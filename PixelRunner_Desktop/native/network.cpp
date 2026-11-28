@@ -31,7 +31,7 @@ Json perform(const Json& input,const std::shared_ptr<Job>& job) {
   if((parts.nScheme!=INTERNET_SCHEME_HTTP&&parts.nScheme!=INTERNET_SCHEME_HTTPS)||parts.dwUserNameLength||parts.dwPasswordLength)throw std::runtime_error("Only HTTP(S) without URL credentials is supported");
   const std::wstring host(parts.lpszHostName,parts.dwHostNameLength);
   std::wstring target(parts.lpszUrlPath,parts.dwUrlPathLength);target.append(parts.lpszExtraInfo,parts.dwExtraInfoLength);if(target.empty())target=L"/";
-  Handle session{WinHttpOpen(L"PixelRunner-Hybrid/0.2.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
+  Handle session{WinHttpOpen(L"PixelRunner-Hybrid/0.2.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
   if(!session.value)throw std::runtime_error("Unable to open native network session");
   const int timeout=std::clamp(input.value("timeoutMs",120000),1000,600000);
   checked(WinHttpSetTimeouts(session.value,30000,30000,timeout,timeout),"Set network timeout");

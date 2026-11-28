@@ -12,10 +12,15 @@
 #include <filesystem>
 #include <memory>
 #include <functional>
+#include <windowsx.h>
+#include <map>
+#include <algorithm>
+#include <fstream>
 
 #ifdef __MINGW32__
 __CRT_UUID_DECL(ICoreWebView2_3,0xa0d6df20,0x3b92,0x416d,0xaa,0x0c,0x43,0x7a,0x9c,0x72,0x78,0x57)
 __CRT_UUID_DECL(ICoreWebView2Settings4,0xcb56846c,0x4168,0x4d53,0xb0,0x4f,0x03,0xb6,0xd6,0x79,0x6f,0xf2)
+__CRT_UUID_DECL(ICoreWebView2CapturePreviewCompletedHandler,0x697e05e9,0x3d8f,0x45fa,0x96,0xf4,0x8f,0xfe,0x1e,0xde,0xda,0xf5)
 __CRT_UUID_DECL(ICoreWebView2WebMessageReceivedEventHandler,0x57213f19,0x00e6,0x49fa,0x8e,0x07,0x89,0x8e,0xa0,0x1e,0xcb,0xd2)
 __CRT_UUID_DECL(ICoreWebView2NavigationStartingEventHandler,0x9adbe429,0xf36d,0x432b,0x9d,0xdc,0xf8,0x88,0x1f,0xbd,0x76,0xe3)
 __CRT_UUID_DECL(ICoreWebView2NewWindowRequestedEventHandler,0xd4c185fe,0xc81c,0x4989,0x97,0xaf,0x2d,0x3f,0xa7,0xab,0x56,0x51)
@@ -27,7 +32,7 @@ __CRT_UUID_DECL(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,0x4e8
 namespace pixelrunner {
 using Json=nlohmann::json;
 namespace {
-constexpr UINT showMessage=WM_APP+1,sendMessage=WM_APP+2,stopMessage=WM_APP+3;
+constexpr UINT showMessage=WM_APP+1,sendMessage=WM_APP+2,stopMessage=WM_APP+3,captureMessage=WM_APP+4;
 const wchar_t* origin=L"https://pixelrunner.local";
 std::mutex stateMutex;
 std::mutex queueMutex;
@@ -62,6 +67,25 @@ public:
   HRESULT STDMETHODCALLTYPE Invoke(Args... args) override{try{return callback(args...);}catch(const std::exception& error){fail(error.what());return E_FAIL;}catch(...){fail("Native window callback failed");return E_FAIL;}}
 };
 bool localSource(LPCWSTR source){return source&&std::wstring(source).rfind(std::wstring(origin)+L"/",0)==0;}
+void sendWindowState(){
+  const auto window=hwnd.load();if(!ready||!webview||!window)return;
+  const auto state=utf16(Json{{"type","pixelrunner.window.state"},{"topmost",(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0},{"maximized",IsZoomed(window)!=FALSE}}.dump());
+  webview->PostWebMessageAsString(state.c_str());
+}
+void handleWindowAction(const Json& message){
+  const auto window=hwnd.load();if(!window)return;
+  const auto type=message.value("type","");
+  if(type=="pixelrunner.window.pin")SetWindowPos(window,message.value("enabled",false)?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+  else if(type=="pixelrunner.window.minimize")ShowWindow(window,SW_MINIMIZE);
+  else if(type=="pixelrunner.window.maximize")ShowWindow(window,IsZoomed(window)?SW_RESTORE:SW_MAXIMIZE);
+  else if(type=="pixelrunner.window.close")ShowWindow(window,SW_HIDE);
+  else if(type=="pixelrunner.window.drag"){ReleaseCapture();SendMessageW(window,WM_NCLBUTTONDOWN,HTCAPTION,0);}
+  else if(type=="pixelrunner.window.resize"&&!IsZoomed(window)){
+    const std::map<std::string,WPARAM> edges={{"n",HTTOP},{"s",HTBOTTOM},{"e",HTRIGHT},{"w",HTLEFT},{"ne",HTTOPRIGHT},{"nw",HTTOPLEFT},{"se",HTBOTTOMRIGHT},{"sw",HTBOTTOMLEFT}};
+    const auto edge=edges.find(message.value("edge",""));if(edge!=edges.end()){ReleaseCapture();SendMessageW(window,WM_NCLBUTTONDOWN,edge->second,0);}
+  }
+  sendWindowState();
+}
 void flush(){
   if(!ready||!webview)return;
   while(!waiting.empty()){const auto message=utf16(waiting.front());check(webview->PostWebMessageAsString(message.c_str()),"Send window message");waitingBytes-=waiting.front().size();waiting.pop_front();}
@@ -98,8 +122,8 @@ void initializeWebView(HWND window){
         LPWSTR source=nullptr;check(args->get_Source(&source),"Read message source");const bool allowed=localSource(source);CoTaskMemFree(source);if(!allowed)return S_OK;
         LPWSTR raw=nullptr;check(args->TryGetWebMessageAsString(&raw),"Read window message");const auto message=utf8(raw?raw:L"");CoTaskMemFree(raw);
         auto envelope=Json::parse(message);
-        if(envelope.value("type","")=="pixelrunner.native.ready"){ready=true;flush();}
-        else if(envelope.value("type","")=="pixelrunner.window.pin"){SetWindowPos(hwnd.load(),envelope.value("enabled",false)?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);}
+        if(envelope.value("type","")=="pixelrunner.native.ready"){ready=true;flush();sendWindowState();}
+        else if(envelope.value("type","").rfind("pixelrunner.window.",0)==0)handleWindowAction(envelope);
         else if(envelope.contains("method")||envelope.value("type","")=="pixelrunner.webview.ready"){queueHostMessage(message);}
         return S_OK;
       });
@@ -119,12 +143,35 @@ void initializeWebView(HWND window){
 LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam){
   try{
     switch(message){
-      case WM_SIZE:if(controller){RECT rect{};GetClientRect(window,&rect);controller->put_Bounds(rect);}return 0;
-      case WM_GETMINMAXINFO:{auto info=reinterpret_cast<MINMAXINFO*>(lParam);info->ptMinTrackSize={480,560};return 0;}
+      case WM_NCCALCSIZE:if(wParam)return 0;break;
+      case WM_NCHITTEST:{
+        if(IsZoomed(window))return HTCLIENT;
+        RECT rect{};GetWindowRect(window,&rect);const int x=GET_X_LPARAM(lParam),y=GET_Y_LPARAM(lParam),edge=std::max(4,int(GetDpiForWindow(window)*5/96));
+        const bool left=x<rect.left+edge,right=x>=rect.right-edge,top=y<rect.top+edge,bottom=y>=rect.bottom-edge;
+        if(top)return left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP;if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;if(left)return HTLEFT;if(right)return HTRIGHT;return HTCLIENT;
+      }
+      case WM_SIZE:if(controller){RECT rect{};GetClientRect(window,&rect);controller->put_Bounds(rect);}sendWindowState();return 0;
+      case WM_GETMINMAXINFO:{
+        auto info=reinterpret_cast<MINMAXINFO*>(lParam);const UINT dpi=GetDpiForWindow(window);info->ptMinTrackSize={MulDiv(340,dpi?dpi:96,96),MulDiv(420,dpi?dpi:96,96)};
+        MONITORINFO monitor{sizeof(MONITORINFO)};if(GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor)){info->ptMaxPosition={monitor.rcWork.left-monitor.rcMonitor.left,monitor.rcWork.top-monitor.rcMonitor.top};info->ptMaxSize={monitor.rcWork.right-monitor.rcWork.left,monitor.rcWork.bottom-monitor.rcWork.top};}return 0;
+      }
       case WM_CLOSE:ShowWindow(window,SW_HIDE);return 0;
-      case showMessage:ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);return 0;
+      case showMessage:ShowWindow(window,IsIconic(window)?SW_RESTORE:SW_SHOW);SetForegroundWindow(window);sendWindowState();return 0;
       case sendMessage:{std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(lParam));if(waitingBytes+text->size()>256*1024*1024)throw std::runtime_error("Window output queue is full");waitingBytes+=text->size();waiting.push_back(std::move(*text));flush();return 0;}
       case stopMessage:DestroyWindow(window);return 0;
+#ifdef PIXELRUNNER_NATIVE_TEST
+      case captureMessage:{
+        std::unique_ptr<std::wstring> filename(reinterpret_cast<std::wstring*>(lParam));if(!webview)throw std::runtime_error("WebView2 is not ready for preview");
+        IStream* raw=nullptr;check(CreateStreamOnHGlobal(nullptr,TRUE,&raw),"Create preview stream");
+        auto stream=std::shared_ptr<IStream>(raw,[](IStream* value){value->Release();});
+        auto callback=new Callback<ICoreWebView2CapturePreviewCompletedHandler,HRESULT>([stream,target=*filename](HRESULT result){
+          check(result,"Capture workspace preview");HGLOBAL memory=nullptr;check(GetHGlobalFromStream(stream.get(),&memory),"Read preview stream");
+          STATSTG stats{};check(stream->Stat(&stats,STATFLAG_NONAME),"Read preview size");auto bytes=GlobalLock(memory);if(!bytes)throw std::runtime_error("Unable to lock preview image");
+          std::ofstream file(std::filesystem::path(target),std::ios::binary);file.write(reinterpret_cast<const char*>(bytes),stats.cbSize.QuadPart);GlobalUnlock(memory);if(!file)throw std::runtime_error("Unable to save preview image");return S_OK;
+        });
+        const auto pending=webview->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,stream.get(),callback);callback->Release();check(pending,"Start workspace preview capture");return 0;
+      }
+#endif
       case WM_DESTROY:PostQuitMessage(0);return 0;
     }
   }catch(const std::exception& error){fail(error.what());}catch(...){fail("Unexpected window error");}
@@ -138,7 +185,7 @@ void runUi(){
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&windowProc),&windowModule);
     WNDCLASSW cls{};cls.lpfnWndProc=windowProc;cls.hInstance=windowModule;cls.lpszClassName=L"PixelRunnerHybridWindow";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
     if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("Unable to register window class");
-    const auto window=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"像素起子 · Windows 工作台",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1050,850,nullptr,nullptr,cls.hInstance,nullptr);
+    const auto window=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"像素起子 · Windows 工作台",WS_POPUP|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,1050,850,nullptr,nullptr,cls.hInstance,nullptr);
     if(!window)throw std::runtime_error("Unable to create native workspace window");
     hwnd=window;ShowWindow(window,SW_SHOW);UpdateWindow(window);SetEvent(started);
     initializeWebView(window);
@@ -170,6 +217,9 @@ bool postWindowMessage(const std::string& message){
   auto text=std::make_unique<std::string>(message);if(!PostMessageW(hwnd,sendMessage,0,reinterpret_cast<LPARAM>(text.get())))throw std::runtime_error("Unable to queue native response");text.release();return true;
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
-std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);const auto window=hwnd.load();return Json{{"open",window!=nullptr},{"visible",window!=nullptr&&IsWindowVisible(window)!=FALSE},{"topmost",window!=nullptr&&(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0},{"ready",ready.load()},{"running",running.load()},{"error",errorText}}.dump();}
+std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);const auto window=hwnd.load();return Json{{"open",window!=nullptr},{"visible",window!=nullptr&&IsWindowVisible(window)!=FALSE},{"topmost",window!=nullptr&&(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0},{"maximized",window!=nullptr&&IsZoomed(window)!=FALSE},{"frameless",window!=nullptr&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==0},{"ready",ready.load()},{"running",running.load()},{"error",errorText}}.dump();}
 void stopRuntime(){stopping=true;stopSockets();stopHttp();if(hwnd)PostMessageW(hwnd,stopMessage,0,0);if(uiThread.joinable())uiThread.join();if(started){CloseHandle(started);started=nullptr;}stopping=false;std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
+#ifdef PIXELRUNNER_NATIVE_TEST
+void captureWindowPreview(const std::wstring& filename){auto value=std::make_unique<std::wstring>(filename);if(!PostMessageW(hwnd,captureMessage,0,reinterpret_cast<LPARAM>(value.get())))throw std::runtime_error("Unable to queue preview capture");value.release();}
+#endif
 }

@@ -7,17 +7,41 @@ import {fileURLToPath} from "node:url";
 import {compile} from "./build-native.mjs";
 import {createNativeFetch} from "../src/host/native-fetch.js";
 import {fetchRunningHubAccountStatus} from "../../PixelRunner/src/host/runninghub.js";
+import assert from "node:assert/strict";
+import {createLegacyFixture} from "./legacy-fixture.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const output=path.join(root,".build");await fs.mkdir(output,{recursive:true});
 const executable=path.join(output,"native-harness.exe");
-await compile(["native/harness.cpp","native/window.cpp","native/network.cpp","native/websocket.cpp","-DPIXELRUNNER_NATIVE_TEST","-O1","-o",executable]);
+await compile(["native/harness.cpp","native/window.cpp","native/network.cpp","native/websocket.cpp","native/user-data.cpp","native/legacy-storage.cpp","-DPIXELRUNNER_NATIVE_TEST","-O1","-o",executable]);
 async function run(args,program=executable,input){
-  return new Promise((resolve,reject)=>{let stdout="",stderr="";const child=spawn(program,args,{cwd:root,windowsHide:true});const timer=setTimeout(()=>{child.kill();reject(new Error("Native test timeout"));},30000);child.stdout.on("data",(chunk)=>{stdout+=chunk;});child.stderr.on("data",(chunk)=>{stderr+=chunk;});child.on("error",reject);child.on("exit",(code)=>{clearTimeout(timer);if(code!==0)reject(new Error(stderr||stdout||`Native test exit ${code}`));else resolve(stdout);});child.stdin.end(input?input+"\n":"");});
+  return new Promise((resolve,reject)=>{let stdout="",stderr="";const child=spawn(program,args,{cwd:root,windowsHide:true});const timer=setTimeout(()=>{child.kill();reject(new Error("Native test timeout"));},30000);child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");child.stdout.on("data",(chunk)=>{stdout+=chunk;});child.stderr.on("data",(chunk)=>{stderr+=chunk;});child.on("error",reject);child.on("exit",(code)=>{clearTimeout(timer);if(code!==0)reject(new Error(stderr||stdout||`Native test exit ${code}`));else resolve(stdout);});child.stdin.end(input?input+"\n":"");});
 }
 const abiExecutable=path.join(output,"abi-harness.exe");
 await compile(["native/abi-harness.cpp","-O1","-o",abiExecutable]);
 console.log((await run([path.join(root,"out/plugin/win/x64/pixelrunner-window.uxpaddon")],abiExecutable)).trim());
 console.log((await run(["codec"])).trim());
+const dataRoot=await fs.mkdtemp(path.join(output,"user-data-test-"));
+assert.equal(JSON.parse(await run(["data-read",dataRoot])).exists,false);
+const savedData={rh_api_key:"private-native-test-key",rh_ai_apps_v2:'[{"id":"自定义应用"}]'};
+await run(["data-write",dataRoot],executable,JSON.stringify({entries:savedData}));
+assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
+assert.equal((await fs.readFile(path.join(dataRoot,"data.v1.dat"))).includes(Buffer.from(savedData.rh_api_key)),false);
+await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:'[{"id":"new-prompt"}]'}}));
+await assert.rejects(run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_api_key:12}})));
+assert.equal(JSON.parse(await run(["data-read",dataRoot])).entries.rh_api_key,savedData.rh_api_key);
+await fs.writeFile(path.join(dataRoot,"data.v1.dat"),"incomplete write");
+assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,true);
+assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
+await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:"[]"}}));
+assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,false);
+console.log("encrypted user data, process restart, failed write and backup recovery passed");
+const legacyRoot=await fs.mkdtemp(path.join(output,"legacy-test-")),legacyFixture=await createLegacyFixture(legacyRoot);
+const imported=JSON.parse(await run(["legacy-read",legacyRoot]));
+assert.deepEqual(Object.keys(imported.entries).sort(),Object.keys(legacyFixture.expected).sort());
+for(const [key,value]of Object.entries(legacyFixture.expected))assert.equal(createHash("sha256").update(imported.entries[key]).digest("hex"),createHash("sha256").update(value).digest("hex"),`Imported data mismatch: ${key}`);
+const originalBytes=await fs.readFile(path.join(legacyFixture.directory,"000001.ldb"));originalBytes[3]^=1;await fs.writeFile(path.join(legacyFixture.directory,"000001.ldb"),originalBytes);
+await assert.rejects(run(["legacy-read",legacyRoot]));
+console.log("original PS data import: Snappy table, fragmented log, deletion, manifest and checksum passed");
 const server=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{const bytes=Buffer.concat(chunks);if(request.method!=="POST"||request.headers.authorization!=="Bearer native-test"||!bytes.equals(Buffer.from([0,1,128,255]))){response.writeHead(400);response.end("invalid");return;}response.setHeader("Content-Type","application/json");response.end(JSON.stringify({text:"原生网络验证 🎨"}));});});
 await new Promise((resolve)=>server.listen(0,"127.0.0.1",resolve));
 try{const raw=await run(["http",`http://127.0.0.1:${server.address().port}/`]);const response=JSON.parse(raw.trim());if(response.error)throw new Error(response.error.message);if(response.result.status!==200||JSON.parse(Buffer.from(response.result.bodyBase64,"base64").toString()).text!=="原生网络验证 🎨")throw new Error("Native HTTP response mismatch");console.log("native WinHTTP passed");}finally{server.closeAllConnections();await new Promise((resolve)=>server.close(resolve));}
@@ -67,6 +91,19 @@ try{
 const fixture=path.join(output,"window-fixture");await fs.mkdir(path.join(fixture,"win/x64"),{recursive:true});
 await fs.writeFile(path.join(fixture,"manifest.json"),"{}");
 await fs.copyFile(path.join(root,".tools/webview2/build/native/x64/WebView2Loader.dll"),path.join(fixture,"win/x64/WebView2Loader.dll"));
-await fs.writeFile(path.join(fixture,"app.html"),'<!DOCTYPE html><meta charset="utf-8"><title>PixelRunner native smoke</title><p>原生 WebView2 验证</p><script>const host=window.chrome.webview;host.postMessage(JSON.stringify({type:"pixelrunner.native.ready"}));host.addEventListener("message",event=>{const message=JSON.parse(event.data);if(message.result?.runtime==="native-test")host.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));});host.postMessage(JSON.stringify({id:"smoke-window",method:"test.ping"}));</script>');
+await fs.mkdir(path.join(fixture,"dist"),{recursive:true});await fs.copyFile(path.join(root,"out/plugin/dist/native-bridge.js"),path.join(fixture,"dist/native-bridge.js"));
+await fs.writeFile(path.join(fixture,"app.html"),`<!DOCTYPE html><meta charset="utf-8"><title>PixelRunner native smoke</title><header class="native-header"><button id="nativePin" aria-pressed="true">pin</button><button id="nativeMaximize">maximize</button><button id="nativeMinimize">minimize</button><button id="nativeClose">close</button></header><script src="dist/native-bridge.js"></script><script>
+const host=window.chrome.webview;let state,pong=false;
+host.addEventListener("message",event=>{const message=JSON.parse(event.data);if(message.type==="pixelrunner.window.state")state=message;if(message.result?.runtime==="native-test")pong=true;});
+const waitFor=(check,label)=>new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const timer=setInterval(()=>{if(check()){clearInterval(timer);resolve();}else if(Date.now()>deadline){clearInterval(timer);reject(new Error("Window control state mismatch: "+label+" "+JSON.stringify(state)+" pong="+pong+" pin="+document.getElementById("nativePin").getAttribute("aria-pressed")));}},20);});
+document.addEventListener("DOMContentLoaded",async()=>{try{
+host.postMessage(JSON.stringify({type:"pixelrunner.window.state.request"}));host.postMessage(JSON.stringify({id:"smoke-window",method:"test.ping"}));await waitFor(()=>pong&&state?.topmost,"initial");
+document.getElementById("nativePin").click();await waitFor(()=>state.topmost===false&&document.getElementById("nativePin").getAttribute("aria-pressed")==="false","unpin");
+document.getElementById("nativeMaximize").click();await waitFor(()=>state.maximized===true,"maximize");
+document.getElementById("nativeMaximize").click();await waitFor(()=>state.maximized===false,"restore");
+document.getElementById("nativePin").click();await waitFor(()=>state.topmost===true,"pin");
+host.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));
+}catch(error){host.postMessage(JSON.stringify({id:"control-error",method:"test.error",args:[error.message]}));}});
+</script>`);
 console.log((await run(["window",fixture])).trim());
 console.log((await run(["workspace",path.join(root,"out/plugin")])).trim());

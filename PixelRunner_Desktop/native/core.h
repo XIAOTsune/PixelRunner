@@ -9,4 +9,7 @@ std::string takeWindowMessages();
 std::string getWindowStatus();
 void queueHostMessage(std::string message);
 void stopRuntime();
+#ifdef PIXELRUNNER_NATIVE_TEST
+void captureWindowPreview(const std::wstring& filename);
+#endif
 }

@@ -38,7 +38,7 @@ int main(){
     if(!initialize||!terminate)throw std::runtime_error("Addon entrypoints missing");
     AddonApiPrefix api{};api.getCallbackInfo=callbackInfo;api.throwError=throwError;api.createFunction=createFunction;api.setNamedProperty=setNamed;api.getUndefined=undefined;api.getBoolean=mockBoolean;api.createUtf8=createString;api.getUtf8=getString;
     std::fprintf(stderr,"ABI test: register callbacks\n");
-    const auto exports=make();if(initialize(nullptr,exports,std::move(api))!=exports||properties.size()!=9)throw std::runtime_error("Addon registration mismatch");
+    const auto exports=make();if(initialize(nullptr,exports,std::move(api))!=exports||properties.size()!=12)throw std::runtime_error("Addon registration mismatch");
     std::fprintf(stderr,"ABI test: inspect initial state\n");
     if(cast(invoke("takeWindowMessages")).text!="[]")throw std::runtime_error("Message queue was not empty");
     if(cast(invoke("getWindowStatus")).text.find("\"open\":false")==std::string::npos)throw std::runtime_error("Initial window state mismatch");

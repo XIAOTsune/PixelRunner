@@ -6,6 +6,7 @@ Add-Type -AssemblyName System.Drawing
 $componentName = 'PixelRunner_Desktop'
 $pluginId = 'com.tsune.pixelrunner.desktop.hybrid'
 $payload = Join-Path $PSScriptRoot 'plugin'
+. (Join-Path $PSScriptRoot 'operations.ps1')
 
 function Show-Message([string]$Text, [string]$Title = '像素起子桌面版') {
   [System.Windows.Forms.MessageBox]::Show($Text, $Title, 'OK', 'Information') | Out-Null
@@ -52,16 +53,6 @@ function Select-Photoshop([string[]]$Paths) {
   if ($form.ShowDialog() -ne 'OK') { return $null }
   return [string]$list.SelectedItem
 }
-function Assert-OwnComponent([string]$Directory) {
-  $manifest = Join-Path $Directory 'manifest.json'
-  if (!(Test-Path -LiteralPath $manifest)) { throw '目标目录存在，但不属于像素起子桌面版，已停止操作。' }
-  if ((Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).id -ne $pluginId) { throw '目标目录插件 ID 不匹配，已停止操作。' }
-}
-function Assert-Child([string]$Directory,[string]$Parent) {
-  $absolute = [IO.Path]::GetFullPath($Directory)
-  if ([IO.Path]::GetDirectoryName($absolute) -ne [IO.Path]::GetFullPath($Parent)) { throw '安装路径校验失败。' }
-}
-
 try {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -72,7 +63,10 @@ try {
     Start-Process -FilePath powershell.exe -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait | Out-Null
     exit
   }
-  if (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) { Show-Message '请先保存图片并关闭 Photoshop，然后重新运行安装程序。'; exit }
+  while (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) {
+    $answer = [System.Windows.Forms.MessageBox]::Show('请先保存图片并关闭所有 Photoshop，再点击「重试」继续安装。','请先关闭 Photoshop','RetryCancel','Information')
+    if ($answer -ne 'Retry') { exit }
+  }
   if (!$PhotoshopPath) { $PhotoshopPath = Select-Photoshop (Get-PhotoshopPaths) }
   if (!$PhotoshopPath) { exit }
   $photoshopExe = Join-Path $PhotoshopPath 'Photoshop.exe'
@@ -80,35 +74,12 @@ try {
   $PhotoshopPath = (Resolve-Path -LiteralPath $PhotoshopPath).Path
   if ((Get-Item -LiteralPath $photoshopExe).VersionInfo.FileMajorPart -lt 26) { throw '此版本需要 Photoshop 26.0 或以上。' }
   $pluginsRoot = Join-Path $PhotoshopPath 'Plug-ins'
-  $target = Join-Path $pluginsRoot $componentName
-  Assert-Child $target $pluginsRoot
   if ($Uninstall) {
-    if (Test-Path -LiteralPath $target) { Assert-OwnComponent $target; Remove-Item -LiteralPath $target -Recurse -Force }
-    Show-Message '像素起子桌面版已卸载。用户设置和生成图片未删除。'; exit
+    Uninstall-DesktopPayload $pluginsRoot
+    Show-Message '程序已卸载。应用、提示词、API 配置和生成图片均已保留；以后重新安装即可继续使用。'; exit
   }
-  $manifestPath = Join-Path $payload 'manifest.json'
-  if (!(Test-Path -LiteralPath $manifestPath)) { throw '安装文件不完整。请完整解压安装包，不要单独移动安装程序。' }
-  if ((Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json).id -ne $pluginId) { throw '安装包插件 ID 不匹配。' }
-  foreach ($required in @('win/x64/pixelrunner-window.uxpaddon','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { if (!(Test-Path -LiteralPath (Join-Path $payload $required))) { throw ('缺少安装文件：' + $required) } }
-  New-Item -ItemType Directory -Path $pluginsRoot -Force | Out-Null
-  $staging = Join-Path $pluginsRoot ($componentName + '.staging-' + [Guid]::NewGuid().ToString('N'))
-  $backup = Join-Path $pluginsRoot ($componentName + '.backup-' + [Guid]::NewGuid().ToString('N'))
-  Assert-Child $staging $pluginsRoot; Assert-Child $backup $pluginsRoot
-  New-Item -ItemType Directory -Path $staging | Out-Null
-  try {
-    Get-ChildItem -LiteralPath $payload -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $staging -Recurse -Force }
-    $expected = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'checksums.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($entry in $expected.PSObject.Properties) {
-      $filename = [IO.Path]::GetFullPath((Join-Path $staging $entry.Name))
-      if (!$filename.StartsWith($staging + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw '安装包校验路径无效。' }
-      if ((Get-FileHash -LiteralPath $filename -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) { throw ('安装文件校验失败：' + $entry.Name) }
-    }
-    if (Test-Path -LiteralPath $target) { Assert-OwnComponent $target; Move-Item -LiteralPath $target -Destination $backup }
-    try { Move-Item -LiteralPath $staging -Destination $target }
-    catch { if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $target }; throw }
-    if (Test-Path -LiteralPath $backup) { Assert-OwnComponent $backup; Remove-Item -LiteralPath $backup -Recurse -Force }
-  } finally { if (Test-Path -LiteralPath $staging) { Assert-Child $staging $pluginsRoot; Remove-Item -LiteralPath $staging -Recurse -Force } }
-  Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。无需选择连接文件夹。'
+  Install-DesktopPayload $payload (Join-Path $PSScriptRoot 'checksums.json') $pluginsRoot
+  Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。已有资料会自动保留，首次打开会自动导入原版插件资料。'
 } catch {
   [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'像素起子安装失败','OK','Error') | Out-Null
   exit 1

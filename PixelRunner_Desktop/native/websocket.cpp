@@ -36,7 +36,7 @@ void receive(const Json& request,const std::shared_ptr<Socket>& socket){
     if(parts.dwUserNameLength||parts.dwPasswordLength)throw std::runtime_error("WebSocket URL credentials are not allowed");
     const std::wstring host(parts.lpszHostName,parts.dwHostNameLength);
     std::wstring target(parts.lpszUrlPath,parts.dwUrlPathLength);target.append(parts.lpszExtraInfo,parts.dwExtraInfoLength);if(target.empty())target=L"/";
-    Handle session{WinHttpOpen(L"PixelRunner-Hybrid/0.2.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
+    Handle session{WinHttpOpen(L"PixelRunner-Hybrid/0.2.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
     if(!session.value)throw std::runtime_error("Unable to open native WebSocket session");
     check(WinHttpSetTimeouts(session.value,8000,8000,8000,8000),"Set WebSocket timeout");
     Handle connection{WinHttpConnect(session.value,host.c_str(),parts.nPort,0)};

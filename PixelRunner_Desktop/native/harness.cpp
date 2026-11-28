@@ -3,6 +3,8 @@
 #include "websocket.h"
 #include "codec.h"
 #include "uxp-abi.h"
+#include "user-data.h"
+#include "legacy-storage.h"
 #include <json.hpp>
 #include <cstdio>
 #include <thread>
@@ -20,6 +22,13 @@ int main(){
   try {
     if(argc<2)throw std::runtime_error("Expected test mode");
     const std::string mode=utf8(argv[1]);
+    if(mode=="data-read"||mode=="data-write"||mode=="legacy-read"){
+      if(argc<3)throw std::runtime_error("Expected isolated data directory");
+      SetEnvironmentVariableW(mode=="legacy-read"?L"PIXELRUNNER_LEGACY_TEST_ROOT":L"PIXELRUNNER_TEST_DATA_ROOT",argv[2]);
+      if(mode=="data-write"){std::string line;std::getline(std::cin,line);writeUserData(line);std::printf("true\n");}
+      else if(mode=="data-read")std::printf("%s\n",readUserData().c_str());
+      else std::printf("%s\n",readPhotoshopData("{\"majorVersion\":26}").c_str());return 0;
+    }
     if(mode=="codec") {
       for(size_t length: {0,1,2,3,4,1000,65536}){std::vector<unsigned char> bytes(length);for(size_t i=0;i<length;i++)bytes[i]=i%256;if(unbase64(base64(bytes))!=bytes)throw std::runtime_error("Base64 round-trip failed");}
       if(utf8(utf16("像素起子 🎨"))!="像素起子 🎨")throw std::runtime_error("UTF round-trip failed");
@@ -53,17 +62,23 @@ int main(){
       }
       throw std::runtime_error("Native WebSocket test timed out");
     }
-    if(mode=="window"||mode=="workspace") {
+    if(mode=="window"||mode=="workspace"||mode=="preview") {
       if(argc<3)throw std::runtime_error("Expected plugin directory");
       showWindow(argv[2]);
       if(!nlohmann::json::parse(getWindowStatus())["topmost"].get<bool>())throw std::runtime_error("Window must default to topmost");
+      if(!nlohmann::json::parse(getWindowStatus())["frameless"].get<bool>())throw std::runtime_error("Window must use compact custom chrome");
       std::map<std::string,nlohmann::json> storage;
-      bool restarted=false;
+      bool restarted=false,previewReady=false;
+      if(mode=="preview"){
+        HWND own=nullptr;EnumWindows([](HWND window,LPARAM argument)->BOOL{DWORD process=0;GetWindowThreadProcessId(window,&process);if(process==GetCurrentProcessId()){*reinterpret_cast<HWND*>(argument)=window;return FALSE;}return TRUE;},reinterpret_cast<LPARAM>(&own));
+        if(own)SetWindowPos(own,nullptr,80,80,480,920,SWP_NOZORDER|SWP_NOACTIVATE);
+      }
       auto deadline=GetTickCount64()+20000;
       while(GetTickCount64()<deadline){
         const auto state=nlohmann::json::parse(getWindowStatus());if(!state["error"].get<std::string>().empty())throw std::runtime_error(state["error"].get<std::string>());
         const auto messages=nlohmann::json::parse(takeWindowMessages());for(const auto& item:messages){
           auto request=nlohmann::json::parse(item.get<std::string>());
+          if(mode=="preview"&&request.value("type","")=="pixelrunner.webview.ready"){previewReady=true;if(argc>3)captureWindowPreview(argv[3]);std::printf("preview ready\n");std::fflush(stdout);continue;}
           if(request.value("type","")=="pixelrunner.test.ready"||mode=="workspace"&&request.value("type","")=="pixelrunner.webview.ready"){
             closeWindow();
             if(nlohmann::json::parse(getWindowStatus())["visible"].get<bool>())throw std::runtime_error("Window did not hide");
@@ -80,6 +95,7 @@ int main(){
           if(request.contains("id")){
             nlohmann::json result={{"runtime","native-test"}};
             const auto method=request.value("method","");const auto args=request.value("args",nlohmann::json::array());
+            if(method=="test.error")throw std::runtime_error(args.at(0).get<std::string>());
             if(method=="storage.getItem"){const auto key=args.at(0).get<std::string>();result=storage.count(key)?storage[key]:nlohmann::json(nullptr);}
             else if(method=="storage.setItem"){storage[args.at(0).get<std::string>()]=args.at(1);result=true;}
             else if(method=="photoshop.getActiveDocumentInfo")result={{"ok",false},{"hasActiveDocument",false}};
@@ -88,6 +104,7 @@ int main(){
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(40));
       }
+      if(mode=="preview"&&previewReady){stopRuntime();return 0;}
       throw std::runtime_error("Native WebView2 smoke timed out");
     }
     throw std::runtime_error("Unknown test mode");

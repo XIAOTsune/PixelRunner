@@ -2,6 +2,8 @@
 #include "core.h"
 #include "network.h"
 #include "websocket.h"
+#include "user-data.h"
+#include "legacy-storage.h"
 #include <windows.h>
 #include <string>
 #include <vector>
@@ -52,6 +54,9 @@ static Value http(Env env, CallbackInfo info) { startHttp(argument(env,info),[](
 static Value cancel(Env env, CallbackInfo info) { cancelHttp(argument(env,info)); return boolean(env,true); }
 static Value socketOpen(Env env, CallbackInfo info){openSocket(argument(env,info));return boolean(env,true);}
 static Value socketClose(Env env, CallbackInfo info){closeSocket(argument(env,info));return boolean(env,true);}
+static Value dataRead(Env env, CallbackInfo){return text(env,readUserData());}
+static Value dataWrite(Env env, CallbackInfo info){writeUserData(argument(env,info));return boolean(env,true);}
+static Value originalRead(Env env, CallbackInfo info){return text(env,readPhotoshopData(argument(env,info)));}
 }
 
 extern "C" __declspec(dllexport) pixelrunner::Value __stdcall uxp_addon_init(
@@ -60,7 +65,7 @@ extern "C" __declspec(dllexport) pixelrunner::Value __stdcall uxp_addon_init(
   api = table;
   try {
     struct Binding { const char* name; Callback callback; };
-    const Binding methods[]={{"showWindow",safe<show>},{"closeWindow",safe<close>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>}};
+    const Binding methods[]={{"showWindow",safe<show>},{"closeWindow",safe<close>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>},{"readUserData",safe<dataRead>},{"writeUserData",safe<dataWrite>},{"readPhotoshopData",safe<originalRead>}};
     for(const auto& method:methods) {
       Value function=nullptr;
       check(api.createFunction(env, method.name, std::strlen(method.name), method.callback, nullptr, &function));

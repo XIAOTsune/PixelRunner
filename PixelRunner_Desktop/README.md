@@ -1,6 +1,6 @@
 # 像素起子桌面版 · Windows 原生浮窗
 
-版本 `0.2.1`。本目录已改为 **UXP Hybrid + C++ + Microsoft WebView2**，替换旧 Electron 工作台。
+版本 `0.2.2`。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
 
 打开方式与一般 PS 插件相同：先启动 Photoshop，从插件菜单打开像素起子。主界面显示在 Windows 浮窗中，界面与原生组件直接传递消息，无需打开 UXP WebView，也无需选择连接文件夹。
 
@@ -9,14 +9,14 @@
 需要 Windows 10/11 x64、Photoshop 26.0+、Microsoft Edge WebView2 Runtime。
 
 1. 保存图片并关闭 Photoshop。
-2. 完整解压 `PixelRunner-Hybrid-0.2.1-Windows` 安装包。
-3. 双击 **双击安装.cmd**，在系统授权窗口选择「是」。
+2. 完整解压 `PixelRunner-Desktop-0.2.2-Windows.zip`，不要在压缩包内直接运行。
+3. 右键 **安装像素起子（右键以管理员身份运行）.cmd**，选择「以管理员身份运行」，在系统授权窗口选择「是」。普通双击也会自动请求系统授权。
 4. 选择要安装的 Photoshop，点击「安装到这里」。
 5. 重新打开 Photoshop，选择 **增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台**。
 
 如果提示 WebView2 Runtime 不可用，打开包内「WebView2运行时下载」链接，安装微软的 Evergreen Standalone Installer（x64），然后重新打开 PS。
 
-安装器只操作自己在 PS `Plug-ins/PixelRunner_Desktop` 中的组件。更新先暂存校验、备份，再切换版本；失败时恢复原版本。卸载通过包内 **卸载桌面版.cmd**，不会删除其他插件、用户设置或生成图片。
+安装器只操作自己在 PS `Plug-ins/PixelRunner_Desktop` 中的组件。更新先暂存校验、备份，再切换版本；失败时恢复原版本。卸载通过包内 **卸载像素起子（保留资料）.cmd**，不会删除其他插件、用户设置或生成图片。PS 运行时会提示保存并关闭，可点击「重试」继续。
 
 本版本使用原生 DLL，尚未签名。当前开发验证不代表所有 PS 版本和安装方式均已通过验收，具体测试结果以交付说明为准。
 
@@ -39,7 +39,7 @@ Photoshop
 - 窗口「×」隐藏浮窗，PS 菜单可再次打开；退出插件时停止网络任务并关闭窗口线程。
 - 新建窗口默认置顶，点击「取消置顶」可关闭；隐藏再打开保留本次窗口的选择。
 - RunningHub API Key 保存前检查网址、Bearer 前缀及空格 / 不可见字符；已有异常值查询时显示具体提示。密钥框关闭浏览器自动填充和密码自动保存。
-- 保留现有 UXP 存储与离线授权。旧 Electron 设置不会自动迁入。可以用资料包导入应用与提示词，并重新配置 API Key。
+- 保存接口与原版保持一致，底层转存到独立的 Windows 用户目录；从旧桌面版 UXP 存储自动迁移，并保留桌面版原有离线授权身份。
 - 依赖系统 WebView2；不再分发 Electron 或独立桌面 EXE。
 
 **网络边界：** WinHTTP 绕过 UXP 网络 API，但原生 addon 由 PS 加载，仍可能受针对 Photoshop 进程的防火墙规则影响。系统代理、DNS、证书和云端服务状态也仍然适用。
@@ -47,6 +47,30 @@ Photoshop
 **实时进度：** RunningHub 的步骤消息通过原生 WinHTTP WebSocket 接收，最终任务状态仍以 REST 查询为准；未收到有效步骤时不估算进度百分比。
 
 **余额查询：** API Key 字段填写密钥字符串；国内版密钥用于国内版，国际版密钥用于国际版。错误码 `806` 表示服务没有找到密钥对应账号，不能据此判断为网络断开。如果提示当前填入的是网址，请在设置中重新粘贴密钥并保存；升级不会覆盖已有配置。
+
+## 资料保留与原版导入
+
+- 应用、API 档案、提示词、资料包、主题和设置保存到 `%APPDATA%\PixelRunnerDesktop\data.v1.dat`，与安装目录和 PS 大版本分开。
+- 整份资料使用 Windows DPAPI 当前用户加密；原子替换前保留 `data.v1.bak`，主文件异常时尝试恢复上一份有效备份。
+- 升级、脚本卸载和重新安装不删除该目录。在同一电脑、同一 Windows 用户下可继续使用。删除 Windows 用户目录或手动删除该目录仍会失去资料；加密文件不能直接复制到另一台电脑使用。
+- 首次启动自动读取原版 `com.tsune.pixelrunner` 的 UXP 用户存储，优先当前 PS 版本；没有资料时再查找其他 PS 大版本。
+- 自动合并应用、提示词、API 档案和设置。桌面版已有修改优先，API 档案按密钥及区域去重，并修正重复档案 ID；不复制原版的授权码和安装身份。
+- 导入只读取原版，不修改其资料。导入成功后记住状态，以后两边独立保存，不实时同步；没有找到原版时下次启动继续检查。读取暂时失败时显示提示，已有桌面版资料仍可使用。
+- 旧桌面版 UXP 存储会保留兼容副本。用户资料写入失败会明确报错，不会悄悄改存到浏览器而显示成功。
+
+## 发给用户的文件
+
+直接分发 `out/PixelRunner-Desktop-0.2.2-Windows.zip`。它包含：
+
+```text
+PixelRunner-Desktop-0.2.2-Windows/
+  安装像素起子（右键以管理员身份运行）.cmd
+  卸载像素起子（保留资料）.cmd
+  先看这里－安装说明.txt
+  files/    程序、安装脚本、校验清单、运行时下载链接
+```
+
+构建目录只打包产品文件，不包含本机 API、应用资料、测试资料或用户数据目录。用户只需解压并右键运行安装入口，无需 UXP Developer Tool。
 
 ## 开发构建
 
@@ -58,21 +82,23 @@ npm run setup:native
 npm run build
 npm test
 npm run test:native
+npm run test:installer
 npm run package:win
 ```
 
 `setup:native` 获取微软官方 WebView2 SDK 和 nlohmann/json 头文件。原生 DLL 通过 Zig 编译为 x64 Windows；可通过环境变量 `PIXELRUNNER_ZIG` 指定其他兼容 Zig 编译器。
 
 - `out/plugin/`：可加载的插件目录，含 manifest、UI、UXP bundle、原生 addon 和 WebView2Loader.dll。
-- `out/PixelRunner-Hybrid-0.2.1-Windows/`：用户安装包目录。
+- `out/PixelRunner-Desktop-0.2.2-Windows.zip`：发给用户的压缩包。
+- `out/PixelRunner-Desktop-0.2.2-Windows/`：压缩包对应目录。
 - `.tools/`：本机 SDK 和下载缓存，不进版本控制。
 - `.build/`：原生编译缓存和验证程序，不进入安装包。
 
 源码：
 
 ```text
-native/              原生窗口、WinHTTP、最小 UXP ABI 适配
-src/host/            UXP 入口与原生网络适配
+native/              原生窗口、WinHTTP、加密资料、原版资料读取、最小 UXP ABI 适配
+src/host/            UXP 入口、网络、资料迁移与合并
 src/renderer/        WebView2 消息适配、浮窗样式
 plugin/              manifest 6 与宿主入口
 installer/           PS 自动检测、安装、更新、卸载
@@ -84,7 +110,9 @@ tests/               网络序列化和权限边界测试
 
 ## 验证范围
 
-`npm test` 验证 Unicode、图片上传、跳转认证边界、请求取消、进度事件路由、Key 校验及错误输入不覆盖已保存密钥；`npm run test:native` 检查 addon 导出与模拟 UXP ABI、编解码、实际 WinHTTP 请求、RunningHub 余额业务经本机 HTTP 服务的鉴权及 JSON POST、WebSocket 分片收包 / 拒绝 / 取消 / 退出，以及 WebView2 双向通信、默认置顶、隐藏重开和线程重启。工作台页面加载测试使用模拟 PS 响应。
+`npm test` 验证网络序列化、取消、进度、Key 校验、资料迁移及合并；`npm run test:native` 验证 addon 模拟 ABI、DPAPI 加密、跨进程重开、损坏恢复、LevelDB 表 / Snappy / 分片日志 / 删除 / 校验、实际 WinHTTP 和 WebSocket，以及无系统标题栏窗口、置顶切换、最大化还原、隐藏重开和线程重启。工作台页面加载测试使用模拟 PS 响应。原版存储读取器已对本机原版资料做只读验证。
+
+`npm run test:installer` 在隔离的测试目录验证首次安装、升级、拒绝损坏安装包、卸载和重装，检查用户资料及其他插件始终保留。
 
 PS 真实插件加载、全部 PS 工具、付费云端调用、PS 忙碌状态和大图需要在实际 Photoshop 中验收。安装器不会在测试时自动修改运行中的 Photoshop。
 
