@@ -1,0 +1,17 @@
+body { padding: 12px; }
+.app-shell { height: calc(100vh - 24px); min-height: 0; max-width: 1440px; margin: 0 auto; }
+.native-header { display:flex; flex:0 0 auto; align-items:center; justify-content:space-between; gap:12px; padding:4px 4px 12px; }
+.native-brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:15px; }
+.native-brand img { width:30px; height:30px; border-radius:7px; }
+.native-brand small { display:block; margin-top:2px; font-size:10px; color:var(--muted); font-weight:400; }
+.native-actions { display:flex; align-items:center; gap:12px; }
+.native-connected { font-size:11px; color:var(--muted); }
+.native-connected::before { content:""; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--accent); }
+@media(min-width:900px){
+  .workspace-grid-classic{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,.85fr);align-items:start;}
+  .workspace-grid-classic>.workspace-app-card{grid-column:1;grid-row:1;}
+  .workspace-grid-classic>.workspace-input-card{grid-column:1;grid-row:2/span 2;}
+  .workspace-grid-classic>.workspace-run-card{grid-column:2;grid-row:1/span 2;}
+  .workspace-grid-classic>.log-card{grid-column:2;grid-row:3;}
+}
+@media(max-width:650px){.native-header{align-items:flex-start;}.native-actions{flex-wrap:wrap;justify-content:flex-end;}.native-connected{width:100%;text-align:right;}}

@@ -1,0 +1,61 @@
+import "../../../PixelRunner/src/host/photoshop.js";
+import {handleBridgeRequest} from "../../../PixelRunner/src/host/main.js";
+import {installNativeNetwork} from "./native-fetch.js";
+import {createNativeWebSocket} from "./native-websocket.js";
+import {validateRunningHubApiKey} from "../shared/runninghub-key.js";
+
+const {entrypoints,storage}=require("uxp");
+let addon=null,network=null,sockets=null,timer=null,draining=false,disposed=false,lastNativeError="";
+const responseTarget={postMessage(message){if(disposed)return;addon.postWindowMessage(JSON.stringify(message));}};
+function status(message){const element=document.getElementById("nativeStatus");if(element)element.textContent=message;}
+function dispatchRequest(message){
+  if(message.method.startsWith("runninghub.")&&message.args?.[0]?.apiKey!=null){
+    try{validateRunningHubApiKey(message.args[0].apiKey);}
+    catch(error){responseTarget.postMessage({id:message.id,result:null,error:{message:error.message,errorCode:null}});return;}
+  }
+  return handleBridgeRequest(message,responseTarget);
+}
+
+async function ensureAddon() {
+  if(addon)return addon;
+  const imported=await require("pixelrunner-window.uxpaddon");
+  const native=imported?.showWindow?imported:imported?.default;
+  if(!native||!["showWindow","postWindowMessage","takeWindowMessages","getWindowStatus","startHttp","cancelHttp","openSocket","closeSocket"].every((name)=>typeof native[name]==="function"))throw new Error("原生窗口组件不完整，请重新安装像素起子桌面版");
+  addon=native;network=installNativeNetwork(addon);
+  sockets=createNativeWebSocket(addon);globalThis.WebSocket=sockets.WebSocket;
+  timer=setInterval(()=>void drain(),40);
+  return addon;
+}
+async function drain(){
+  if(disposed||draining||!addon)return;draining=true;
+  try{
+    const messages=JSON.parse(addon.takeWindowMessages());
+    for(const text of messages){
+      const message=JSON.parse(text);
+      if(message.type==="pixelrunner.native.http")network.receive(message);
+      else if(message.type==="pixelrunner.native.socket")sockets.receive(message);
+      else if(message.type==="pixelrunner.webview.ready")status("工作台已打开");
+      else if(typeof message.method==="string"&&message.id){
+        if(message.method==="native.ping")responseTarget.postMessage({id:message.id,result:{runtime:"uxp-hybrid",network:"winhttp",window:"webview2"},error:null});
+        else void dispatchRequest(message);
+      }
+    }
+    const state=JSON.parse(addon.getWindowStatus());
+    if(state.error){
+      status(`窗口启动失败：${state.error}`);
+      if(state.error!==lastNativeError){
+        lastNativeError=state.error;
+        void require("photoshop").app.showAlert(`像素起子工作台遇到问题：\n${state.error}\n\n如果窗口无法显示，请安装包内链接提供的 Microsoft Edge WebView2 Runtime（x64），然后重新打开 Photoshop。`).catch(()=>{});
+      }
+    }else lastNativeError="";
+  }catch(error){status(`原生组件通信失败：${error.message}`);console.error("[PixelRunner Hybrid]",error.message);}
+  finally{draining=false;}
+}
+async function openWorkspace(){
+  try{const native=await ensureAddon();const folder=await storage.localFileSystem.getPluginFolder();native.showWindow(folder.nativePath);status("正在打开 Windows 工作台…");}
+  catch(error){status(error.message);try{await require("photoshop").app.showAlert(`像素起子桌面版无法打开：\n${error.message}\n\n请确认已安装 Microsoft Edge WebView2 Runtime，并查看安装包中的使用说明。`);}catch(_){}throw error;}
+}
+entrypoints.setup({
+  plugin:{create(){status("像素起子桌面版已加载，可从插件菜单打开工作台。");},destroy(){disposed=true;clearInterval(timer);sockets?.dispose();network?.dispose();try{addon?.closeWindow();}catch(_){}}},
+  commands:{openWorkspace}
+});

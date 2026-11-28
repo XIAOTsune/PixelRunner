@@ -1,0 +1,72 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import {spawn} from "node:child_process";
+import http from "node:http";
+import {createHash} from "node:crypto";
+import {fileURLToPath} from "node:url";
+import {compile} from "./build-native.mjs";
+import {createNativeFetch} from "../src/host/native-fetch.js";
+import {fetchRunningHubAccountStatus} from "../../PixelRunner/src/host/runninghub.js";
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
+const output=path.join(root,".build");await fs.mkdir(output,{recursive:true});
+const executable=path.join(output,"native-harness.exe");
+await compile(["native/harness.cpp","native/window.cpp","native/network.cpp","native/websocket.cpp","-DPIXELRUNNER_NATIVE_TEST","-O1","-o",executable]);
+async function run(args,program=executable,input){
+  return new Promise((resolve,reject)=>{let stdout="",stderr="";const child=spawn(program,args,{cwd:root,windowsHide:true});const timer=setTimeout(()=>{child.kill();reject(new Error("Native test timeout"));},30000);child.stdout.on("data",(chunk)=>{stdout+=chunk;});child.stderr.on("data",(chunk)=>{stderr+=chunk;});child.on("error",reject);child.on("exit",(code)=>{clearTimeout(timer);if(code!==0)reject(new Error(stderr||stdout||`Native test exit ${code}`));else resolve(stdout);});child.stdin.end(input?input+"\n":"");});
+}
+const abiExecutable=path.join(output,"abi-harness.exe");
+await compile(["native/abi-harness.cpp","-O1","-o",abiExecutable]);
+console.log((await run([path.join(root,"out/plugin/win/x64/pixelrunner-window.uxpaddon")],abiExecutable)).trim());
+console.log((await run(["codec"])).trim());
+const server=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{const bytes=Buffer.concat(chunks);if(request.method!=="POST"||request.headers.authorization!=="Bearer native-test"||!bytes.equals(Buffer.from([0,1,128,255]))){response.writeHead(400);response.end("invalid");return;}response.setHeader("Content-Type","application/json");response.end(JSON.stringify({text:"原生网络验证 🎨"}));});});
+await new Promise((resolve)=>server.listen(0,"127.0.0.1",resolve));
+try{const raw=await run(["http",`http://127.0.0.1:${server.address().port}/`]);const response=JSON.parse(raw.trim());if(response.error)throw new Error(response.error.message);if(response.result.status!==200||JSON.parse(Buffer.from(response.result.bodyBase64,"base64").toString()).text!=="原生网络验证 🎨")throw new Error("Native HTTP response mismatch");console.log("native WinHTTP passed");}finally{server.closeAllConnections();await new Promise((resolve)=>server.close(resolve));}
+const accountKey="native-account-test-key",accountRequests=[];
+const accountServer=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{
+  const body=JSON.parse(Buffer.concat(chunks).toString());accountRequests.push({url:request.url,authorization:request.headers.authorization,body});
+  response.setHeader("Content-Type","application/json");
+  response.end(JSON.stringify(body.apikey===accountKey?{code:0,data:{remainMoney:"12.50",remainPoint:40,currentTaskCounts:0}}:{code:806,msg:"APIKEY_USER_NOT_FOUND",data:null}));
+});});
+await new Promise((resolve)=>accountServer.listen(0,"127.0.0.1",resolve));
+const savedFetch=globalThis.fetch;
+const accountTransport=createNativeFetch({startHttp(text){const input=JSON.parse(text);input.url=`http://127.0.0.1:${accountServer.address().port}/uc/openapi/accountStatus`;void run(["http-json",input.url],executable,JSON.stringify(input)).then((raw)=>accountTransport.receive(JSON.parse(raw)),(error)=>accountTransport.receive({id:input.id,error:{message:error.message}}));},cancelHttp(){}});
+globalThis.fetch=accountTransport.fetch;
+try{
+  const account=await fetchRunningHubAccountStatus([{apiKey:accountKey,region:"cn"}]);
+  if(!account.ok||account.balance!=="12.50"||account.points!==40)throw new Error("RunningHub balance bridge mismatch");
+  if(accountRequests[0].authorization!==`Bearer ${accountKey}`||accountRequests[0].body.apikey!==accountKey)throw new Error("RunningHub credentials changed in native transport");
+  let rejected=false;try{await fetchRunningHubAccountStatus([{apiKey:"unknown-test-key",region:"cn"}]);}catch(error){if(error.errorCode!==806)throw error;rejected=true;}
+  if(!rejected)throw new Error("RunningHub account rejection was lost");
+  console.log("RunningHub balance, native JSON POST, authorization and account rejection passed");
+}finally{globalThis.fetch=savedFetch;accountTransport.dispose();accountServer.closeAllConnections();await new Promise((resolve)=>accountServer.close(resolve));}
+const progress=JSON.stringify({message:"原生步骤进度 🎨",progress:42});
+const websocketServer=http.createServer((_request,response)=>{response.writeHead(400);response.end();});
+const connected=new Set();
+function frame(opcode,bytes,final=true){return Buffer.concat([Buffer.from([(final?128:0)|opcode,bytes.length]),bytes]);}
+websocketServer.on("upgrade",(request,socket)=>{
+  connected.add(socket);socket.on("close",()=>connected.delete(socket));socket.on("error",()=>{});
+  if(request.url==="/reject"){socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");return;}
+  const accept=createHash("sha1").update(request.headers["sec-websocket-key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  const bytes=Buffer.from(progress),split=14;
+  // Split a UTF-8 character across frames to exercise native reassembly.
+  socket.write(frame(1,bytes.subarray(0,split),false));socket.write(frame(0,bytes.subarray(split)));
+  if(request.url==="/progress")socket.write(frame(8,Buffer.from([3,232])));
+});
+await new Promise((resolve)=>websocketServer.listen(0,"127.0.0.1",resolve));
+try{
+  for(const [mode,endpoint]of [["websocket","progress"],["websocket-cancel","cancel"],["websocket-stop","stop"],["websocket","reject"]]){
+    const raw=await run([mode,`ws://127.0.0.1:${websocketServer.address().port}/${endpoint}`]);
+    const events=raw.trim().split(/\r?\n/).map((line)=>JSON.parse(line));
+    const expected=endpoint==="reject"?["error","close"]:["open","message","close"];
+    if(JSON.stringify(events.map((event)=>event.event))!==JSON.stringify(expected))throw new Error(`WebSocket ${endpoint} event mismatch: ${raw}`);
+    if(endpoint!=="reject"&&events[1].data!==progress)throw new Error("Native WebSocket Unicode message mismatch");
+  }
+  console.log("native WebSocket receive, reject, cancel and shutdown passed");
+}finally{for(const socket of connected)socket.destroy();await new Promise((resolve)=>websocketServer.close(resolve));}
+const fixture=path.join(output,"window-fixture");await fs.mkdir(path.join(fixture,"win/x64"),{recursive:true});
+await fs.writeFile(path.join(fixture,"manifest.json"),"{}");
+await fs.copyFile(path.join(root,".tools/webview2/build/native/x64/WebView2Loader.dll"),path.join(fixture,"win/x64/WebView2Loader.dll"));
+await fs.writeFile(path.join(fixture,"app.html"),'<!DOCTYPE html><meta charset="utf-8"><title>PixelRunner native smoke</title><p>原生 WebView2 验证</p><script>const host=window.chrome.webview;host.postMessage(JSON.stringify({type:"pixelrunner.native.ready"}));host.addEventListener("message",event=>{const message=JSON.parse(event.data);if(message.result?.runtime==="native-test")host.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));});host.postMessage(JSON.stringify({id:"smoke-window",method:"test.ping"}));</script>');
+console.log((await run(["window",fixture])).trim());
+console.log((await run(["workspace",path.join(root,"out/plugin")])).trim());

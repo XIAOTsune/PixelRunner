@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createNativeWebSocket} from "../src/host/native-websocket.js";
+
+test("native progress sockets route events to the correct task and ignore late events",()=>{
+  const opened=[],closed=[],events=[];
+  const transport=createNativeWebSocket({openSocket(text){opened.push(JSON.parse(text));},closeSocket(id){closed.push(id);}});
+  const first=new transport.WebSocket("wss://progress.example.test/first");
+  const second=new transport.WebSocket("wss://progress.example.test/second");
+  first.onopen=()=>events.push("open");first.onmessage=({data})=>events.push(JSON.parse(data));first.onclose=()=>events.push("close");
+  second.onmessage=()=>assert.fail("Progress delivered to the wrong task");
+  assert.equal(first.readyState,transport.WebSocket.CONNECTING);
+  transport.receive({id:opened[0].id,event:"open"});
+  assert.equal(first.readyState,transport.WebSocket.OPEN);
+  transport.receive({id:opened[0].id,event:"message",data:JSON.stringify({step:"正在生成 🎨",progress:42})});
+  transport.receive({id:opened[0].id,event:"close"});
+  transport.receive({id:opened[0].id,event:"message",data:"late event"});
+  assert.equal(first.readyState,transport.WebSocket.CLOSED);
+  assert.deepEqual(events,["open",{step:"正在生成 🎨",progress:42},"close"]);
+  transport.dispose();assert.deepEqual(closed,[opened[1].id]);assert.equal(second.readyState,transport.WebSocket.CLOSED);
+});
+
+test("native socket errors and explicit cancellation release task state",()=>{
+  const opened=[],closed=[];
+  const transport=createNativeWebSocket({openSocket(text){opened.push(JSON.parse(text));},closeSocket(id){closed.push(id);}});
+  const socket=new transport.WebSocket("wss://progress.example.test/");let errors=0;
+  socket.onerror=()=>errors++;
+  transport.receive({id:opened[0].id,event:"error"});assert.equal(errors,1);
+  socket.close();socket.close();transport.dispose();
+  assert.deepEqual(closed,[opened[0].id]);assert.equal(socket.readyState,transport.WebSocket.CLOSED);
+  assert.throws(()=>new (createNativeWebSocket({openSocket(){throw new Error("Native addon unavailable");}}).WebSocket)("wss://progress.example.test/"),/unavailable/);
+});

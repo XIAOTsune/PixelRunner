@@ -1,0 +1,40 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createNativeFetch,TransportBlob,TransportFormData} from "../src/host/native-fetch.js";
+
+test("native transport preserves Unicode, binary response and auth headers",async()=>{
+  let payload;
+  const network=createNativeFetch({startHttp(text){payload=JSON.parse(text);queueMicrotask(()=>network.receive({id:payload.id,result:{status:200,headers:[["content-type","application/json"]],bodyBase64:Buffer.from(JSON.stringify({text:"像素起子🎨"})).toString("base64")}}));},cancelHttp(){}});
+  const response=await network.fetch("https://api.example.test/generate",{method:"POST",headers:{Authorization:"Bearer example"},body:JSON.stringify({prompt:"中文测试🎨"})});
+  assert.equal(payload.headers.find(([name])=>name==="authorization")[1],"Bearer example");
+  assert.deepEqual(JSON.parse(Buffer.from(payload.bodyBase64,"base64").toString()),{prompt:"中文测试🎨"});
+  assert.deepEqual(await response.json(),{text:"像素起子🎨"});assert.equal(response.ok,true);
+  assert.equal(new TextDecoder().decode(await response.arrayBuffer()),JSON.stringify({text:"像素起子🎨"}));
+});
+test("multipart uploads preserve image bytes and include a valid boundary",async()=>{
+  let payload;
+  const network=createNativeFetch({startHttp(text){payload=JSON.parse(text);queueMicrotask(()=>network.receive({id:payload.id,result:{status:201,headers:[],bodyBase64:""}}));},cancelHttp(){}});
+  const form=new TransportFormData();form.append("token","上传参数");form.append("file",new TransportBlob([new Uint8Array([0,1,128,255])],{type:"image/png"}),"图像.png");
+  await network.fetch("https://upload.example.test/",{method:"POST",body:form});
+  const type=payload.headers.find(([name])=>name==="content-type")[1];const boundary=type.split("boundary=")[1];
+  const bytes=Buffer.from(payload.bodyBase64,"base64");assert.ok(bytes.includes(Buffer.from([0,1,128,255])));assert.ok(bytes.includes(Buffer.from("上传参数")));assert.ok(bytes.includes(Buffer.from('filename="图像.png"')));assert.ok(bytes.toString().endsWith(`--${boundary}--\r\n`));
+});
+test("redirects discard authentication on a different origin and preserve it on same origin",async()=>{
+  const requests=[];
+  const network=createNativeFetch({startHttp(text){const p=JSON.parse(text);requests.push(p);queueMicrotask(()=>network.receive({id:p.id,result:requests.length<3?{status:302,headers:[["location",requests.length===1?"/next":"https://cdn.example.test/result"]],bodyBase64:""}:{status:200,headers:[],bodyBase64:""}}));},cancelHttp(){}});
+  const response=await network.fetch("https://api.example.test/start",{headers:{authorization:"Bearer test","x-api-key":"secret"}});
+  assert.ok(requests[1].headers.some(([name])=>name==="authorization"));assert.equal(requests[2].headers.some(([name])=>name==="authorization"||name==="x-api-key"),false);assert.equal(response.redirected,true);
+});
+test("abort cancels native request and plugin disposal rejects pending work",async()=>{
+  let payload,cancelled;
+  const network=createNativeFetch({startHttp(text){payload=JSON.parse(text);},cancelHttp(id){cancelled=id;}});
+  const controller=new AbortController();const pending=network.fetch("https://api.example.test/",{signal:controller.signal});controller.abort();await assert.rejects(pending,/cancelled/);assert.equal(cancelled,payload.id);
+  const disposed=network.fetch("https://api.example.test/");network.dispose();await assert.rejects(disposed,/插件已关闭/);
+});
+test("host dispatcher does not mount a UXP webview, and manifest enables native addon",async()=>{
+  const fs=await import("node:fs/promises");
+  const manifest=JSON.parse(await fs.readFile(new URL("../plugin/manifest.json",import.meta.url),"utf8"));
+  assert.equal(manifest.manifestVersion,6);assert.equal(manifest.requiredPermissions.enableAddon,true);assert.equal(manifest.requiredPermissions.webview,undefined);assert.equal(manifest.requiredPermissions.network,undefined);assert.equal(manifest.host.data.loadEvent,"startup");
+  assert.equal(manifest.entrypoints.every((entry)=>entry.type==="command"),true);
+  const html=await fs.readFile(new URL("../plugin/index.html",import.meta.url),"utf8");assert.equal(/<webview/i.test(html),false);
+});

@@ -1,0 +1,17 @@
+{
+  "id":"com.tsune.pixelrunner.desktop.hybrid",
+  "name":"像素起子桌面版",
+  "version":"0.2.1",
+  "main":"index.html",
+  "manifestVersion":6,
+  "host":{"app":"PS","minVersion":"26.0.0","data":{"apiVersion":2,"loadEvent":"startup"}},
+  "addon":{"name":"pixelrunner-window.uxpaddon"},
+  "requiredPermissions":{
+    "enableAddon":true,
+    "localFileSystem":"fullAccess",
+    "clipboard":"readAndWrite",
+    "launchProcess":{"schemes":["https","http","file"],"extensions":[".html",".htm"]}
+  },
+  "entrypoints":[{"type":"command","id":"openWorkspace","label":{"default":"打开像素起子工作台"}}],
+  "icons":[{"width":24,"height":24,"path":"icons/plugin.png","scale":[1,2],"theme":["darkest","dark","medium","lightest","light"],"species":["pluginList","generic"]}]
+}
