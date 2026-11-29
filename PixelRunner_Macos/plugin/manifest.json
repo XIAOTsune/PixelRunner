@@ -1,7 +1,7 @@
 {
   "id": "com.tsune.pixelrunner.desktop.hybrid.macos",
   "name": "像素起子 macOS 桌面版",
-  "version": "2.9.5",
+  "version": "2.9.6",
   "main": "index.html",
   "manifestVersion": 6,
   "host": {

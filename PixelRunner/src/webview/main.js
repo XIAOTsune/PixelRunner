@@ -1,3 +1,7 @@
+import { version as manifestVersion } from "../../manifest.json";
+
+const displayVersion = typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion;
+
 window.PixelRunnerModules = window.PixelRunnerModules || {};
 
 window.PixelRunnerModules.main = {
@@ -74,7 +78,7 @@ function initializePixelRunnerApp() {
 
       modules.runtime.postHostMessage({
         type: "pixelrunner.webview.ready",
-        version: "2.9.5"
+        version: displayVersion
       });
     })
     .catch((error) => {

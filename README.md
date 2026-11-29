@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/XIAOTsune/PixelRunner/releases"><img alt="仓库版本" src="https://img.shields.io/badge/source-2.9.4-2f855a?style=flat-square"></a>
+  <a href="https://github.com/XIAOTsune/PixelRunner/releases"><img alt="仓库版本" src="https://img.shields.io/badge/source-2.9.6-2f855a?style=flat-square"></a>
   <a href="https://github.com/XIAOTsune/PixelRunner/blob/main/LICENSE"><img alt="许可证" src="https://img.shields.io/badge/license-GPL--3.0--only-2563eb?style=flat-square"></a>
   <img alt="Photoshop" src="https://img.shields.io/badge/Photoshop-26.0%2B-31a8ff?style=flat-square">
   <img alt="Adobe UXP" src="https://img.shields.io/badge/Adobe%20UXP-Manifest%205-ff61f6?style=flat-square">
@@ -91,7 +91,7 @@
 
 ### 使用发布包
 
-仓库当前源码版本为 `2.9.4`；已发布压缩包的版本以 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 页面为准。要使用 `main` 上的最新源码，请按下方步骤自行构建。
+仓库当前源码版本为 `2.9.6`；已发布压缩包的版本以 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 页面为准。要使用 `main` 上的最新源码，请按下方步骤自行构建。
 
 1. 从 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 下载插件压缩包并解压。
 2. 安装并打开 Adobe UXP Developer Tool。

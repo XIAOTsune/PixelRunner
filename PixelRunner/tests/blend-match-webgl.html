@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Blend match WebGL2 regression</title>
+<pre id="result"></pre>
+<script src="../src/webview/glow/gpu/capabilities.js"></script>
+<script src="../src/webview/blend-match/gpu/webgl-alignment.js"></script>
+<script>
+  // Open in a WebGL2 browser or run Chromium with --headless --dump-dom.
+  const result = document.getElementById("result");
+  let engine;
+  try {
+    engine = window.PixelRunnerModules.blendMatchWebglAlignment.createEngine();
+    const n = 64;
+    const reference = { width: n, height: n, data: new Uint8Array(n * n * 4) };
+    const source = { ...reference, data: new Uint8Array(reference.data.length) };
+    let seed = 97;
+    for (let i = 0; i < reference.data.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const gray = seed >>> 24;
+      reference.data.set([gray, gray, gray, 255], i);
+    }
+    for (let y = 0; y < n - 2; y++) for (let x = 3; x < n; x++) {
+      const j = ((y + 2) * n + x - 3) * 4;
+      source.data.set(reference.data.subarray(j, j + 4), 4 * (y * n + x));
+    }
+    const config = { alignmentMaxOffset: 6, alignmentScaleEnabled: false, alignmentMaxRotation: 0 };
+    const shifted = engine.estimateGradientAlignmentGpu(source, reference, config);
+    const identity = engine.estimateGradientAlignmentGpu(reference, reference, config);
+    if (!shifted.applied || shifted.dx !== -3 || shifted.dy !== 2 || shifted.scoreGap < 0.004) {
+      throw Error("Incorrect shifted candidate " + JSON.stringify([shifted.dx, shifted.dy, shifted.score, shifted.scoreGap]));
+    }
+    if (identity.applied || identity.sharedMask.sharedRatio < 0.85 || engine.gl.getError() !== engine.gl.NO_ERROR) {
+      throw Error("Invalid identity or mask " + JSON.stringify([identity.applied, identity.sharedMask.sharedRatio]));
+    }
+    result.dataset.status = "passed";
+    result.textContent = JSON.stringify({ dx: shifted.dx, dy: shifted.dy, sharedRatio: identity.sharedMask.sharedRatio });
+  } catch (error) {
+    result.dataset.status = "failed";
+    result.textContent = String(error.stack || error);
+  } finally {
+    if (engine) engine.dispose();
+  }
+</script>

@@ -992,6 +992,8 @@ function buildBlendMatchAlignmentHash(alignment) {
     localTotalTiles: Number(local && local.totalTiles) || 0,
     localMaxDistance: Number(local && local.maxDistance) || 0,
     localStrength: Number(local && local.strength) || 0,
+    localRows: Number(local && local.rows) || 0,
+    localCols: Number(local && local.cols) || 0,
     localTiles: Array.isArray(local && local.tiles)
       ? local.tiles.map((tile) => ({
           row: Number(tile && tile.row) || 0,
@@ -1196,7 +1198,7 @@ export function buildConservativeCpuFallbackAlignment(sourceSample, referenceSam
   };
 }
 
-function normalizeTrustedGpuAlignment(gpuPlan, sourceSample, config) {
+function normalizeTrustedGpuAlignment(gpuPlan, sourceSample) {
   const source = gpuPlan && typeof gpuPlan === "object" ? gpuPlan : null;
   const alignment = source && source.alignment && typeof source.alignment === "object" ? source.alignment : source;
   if (!alignment || String(alignment.backend || "") !== "webgl2") return { ok: false, reason: "gpu-backend-mismatch" };
@@ -1208,14 +1210,11 @@ function normalizeTrustedGpuAlignment(gpuPlan, sourceSample, config) {
   const scoreGap = Number(alignment.scoreGap);
   const sampleCount = Math.max(0, Math.floor(Number(alignment.sampleCount) || 0));
   const sharedMask = normalizeGpuSharedMask(source.sharedMask || alignment.sharedMask, width, height);
-  const local = alignment.local && typeof alignment.local === "object" ? alignment.local : {};
-  const localFailed = Boolean(local.rejected) || (config.localAlignmentEnabled !== false && local.enabled !== false && Number(local.totalTiles) > 0 && Number(local.validTiles) <= 0);
   if (!Number.isFinite(score) || !Number.isFinite(secondScore) || !Number.isFinite(scoreGap)) return { ok: false, reason: "gpu-score-invalid" };
   if (confidence < 0.18) return { ok: false, reason: "gpu-low-confidence" };
   if (scoreGap < 0.004) return { ok: false, reason: "gpu-score-gap-too-small" };
   if (sampleCount < 64) return { ok: false, reason: "gpu-insufficient-samples" };
   if (!sharedMask || sharedMask.sharedRatio < 0.08 || sharedMask.excludedRatio > 0.86) return { ok: false, reason: "gpu-shared-region-insufficient" };
-  if (localFailed) return { ok: false, reason: "gpu-local-grid-unreliable" };
   const safeAlignment = {
     ...cloneAlignmentResult(alignment),
     backend: "webgl2",
@@ -1227,10 +1226,8 @@ function normalizeTrustedGpuAlignment(gpuPlan, sourceSample, config) {
     sampleCount,
     sharedMask,
     gpuMetadata: cloneJsonValue(source.metadata || alignment.gpuMetadata || {}),
-    local: {
-      ...cloneJsonValue(local),
-      tiles: Array.isArray(local.tiles) ? local.tiles.slice(0, 64) : []
-    }
+    local: { enabled: false, applied: false, validTiles: 0, totalTiles: 0, tiles: [] },
+    localDeformation: false
   };
   return { ok: true, alignment: safeAlignment, sharedMask };
 }
@@ -2067,28 +2064,50 @@ export function buildTrustedGpuBlendMatchPlanFromSamples(options) {
     timing = null,
     logs = null
   } = options || {};
-  const normalized = normalizeTrustedGpuAlignment(gpuPlan, sourceSample, config || {});
+  const normalized = normalizeTrustedGpuAlignment(gpuPlan, sourceSample);
   if (!normalized.ok) return { plan: null, reason: normalized.reason };
   const corrections = buildCorrections(sourceSample.stats, referenceSample.stats, config);
   if (timing) timing.mark("GPU plan 颜色统计");
   const colorStartedAt = getNowMs();
-  const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, normalized.alignment);
+  const alignment = normalized.alignment;
+  if (config.localAlignmentEnabled && config.alignmentEnabled !== false) {
+    const { width, height } = sourceSample;
+    const transform = alignment.applied ? {
+      dx: alignment.sampleDx, dy: alignment.sampleDy,
+      scaleX: alignment.sampleScaleX, scaleY: alignment.sampleScaleY, rotation: alignment.sampleRotation
+    } : {};
+    alignment.local = fitResidualMesh(sourceSample,
+      buildSobelField(buildLuma(sourceSample.data, width, height), width, height),
+      buildSobelField(buildLuma(referenceSample.data, width, height), width, height),
+      transform, config, { confidence: alignment.confidence, globalScoreGap: alignment.scoreGap, alreadyAligned: !alignment.applied }
+    );
+    alignment.localDeformation = Boolean(alignment.local.applied);
+    if (alignment.localDeformation) {
+      alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment);
+      if (!alignment.applied) alignment.reason = "local-gradient-mesh";
+      if (alignment.sharedMask.sharedRatio < 0.12 || alignment.sharedMask.excludedRatio > 0.86) {
+        return { plan: null, reason: "gpu-local-warp-insufficient-shared-samples" };
+      }
+    }
+    if (timing) timing.mark("局部残差网格", { applied: alignment.localDeformation, validTiles: alignment.local.validTiles || 0 });
+  }
+  const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, alignment);
   if (timing) {
     timing.mark("GPU plan ColorPlan", {
       ms: Number((getNowMs() - colorStartedAt).toFixed(1)),
-      sharedRatio: Number(normalized.sharedMask.sharedRatio.toFixed(3))
+      sharedRatio: Number(alignment.sharedMask.sharedRatio.toFixed(3))
     });
   }
   if (!colorProfile) return { plan: null, reason: "gpu-color-plan-insufficient-shared-samples" };
   const plan = buildBlendMatchPlan({
     ...options,
-    alignment: normalized.alignment,
+    alignment,
     corrections,
     colorProfile,
     warnings: Array.isArray(options && options.warnings) ? options.warnings : []
   });
   if (Array.isArray(logs)) {
-    logs.push(`[对齐与校色] GPU plan 已可信接收：shared=${formatRatioPercent(normalized.sharedMask.sharedRatio)}，excluded=${formatRatioPercent(normalized.sharedMask.excludedRatio)}，scoreGap=${formatFixed(normalized.alignment.scoreGap, 4)}，不执行 CPU shadow search。`);
+    logs.push(`[对齐与校色] GPU plan 已可信接收：shared=${formatRatioPercent(alignment.sharedMask.sharedRatio)}，excluded=${formatRatioPercent(alignment.sharedMask.excludedRatio)}，scoreGap=${formatFixed(alignment.scoreGap, 4)}，不执行 CPU shadow search。`);
   }
   return { plan, reason: "gpu-plan-trusted" };
 }
@@ -2482,7 +2501,7 @@ function buildEdgeBlendMask(sourceChannels, width, height, radius, amount) {
   return mask;
 }
 
-function applyGlobalAndLocalWarp(sample, alignment, alignmentSample) {
+export function applyGlobalAndLocalWarp(sample, alignment, alignmentSample) {
   if (!sample || !sample.data) return null;
   const width = Math.max(1, Number(sample.width) || 1);
   const height = Math.max(1, Number(sample.height) || 1);
@@ -2705,6 +2724,50 @@ function applyInternalColorCorrectionsToRgba(sourceSample, config, corrections, 
   };
 }
 
+// Estimate only the departure from the common cast. Separate exposure bands
+// must have enough shared, unclipped pixels to support a split-tone correction.
+function estimateTonalChroma(source, reference, weights, valid, globalU, globalV, strength, cap) {
+  if (strength <= 0) return null;
+  const bins = 257;
+  const bands = Array.from({ length: 2 }, () => ({
+    u: new Float64Array(bins), v: new Float64Array(bins), weight: 0
+  }));
+  const bin = value => Math.max(0, Math.min(256, Math.round(value) + 128));
+  let total = 0;
+  for (let i = 0; i < weights.length; i++) {
+    if (weights[i] <= 0 || !valid(i)) continue;
+    total += weights[i];
+    const y = source.y[i];
+    if (y > 100 && y < 166) continue;
+    const band = bands[y <= 100 ? 0 : 1];
+    band.u[bin(reference.u[i] - source.u[i])] += weights[i];
+    band.v[bin(reference.v[i] - source.v[i])] += weights[i];
+    band.weight += weights[i];
+  }
+  const minWeight = Math.max(18, total * 0.035);
+  if (bands.some(b => b.weight < minWeight)) return null;
+  function medianAndSpread(hist, weight) {
+    let sum = 0, low = null, median = null;
+    for (let i = 0; i < bins; i++) {
+      sum += hist[i];
+      if (low === null && sum >= weight * 0.25) low = i;
+      if (median === null && sum >= weight * 0.5) median = i;
+      if (sum >= weight * 0.75) return { center: median - 128, spread: i - low };
+    }
+  }
+  const estimates = bands.map(b => [medianAndSpread(b.u, b.weight), medianAndSpread(b.v, b.weight)]);
+  const bandDelta = (channel, global) => {
+    const [dark, light] = estimates.map(pair => pair[channel]);
+    const separation = Math.abs(dark.center - light.center);
+    const certainty = smoothstep(2, 9, separation) * separation / Math.max(1, separation + dark.spread + light.spread);
+    return [dark, light].map(estimate => Math.max(-cap, Math.min(cap, (estimate.center - global) * strength * certainty)));
+  };
+  const [shadowU, highlightU] = bandDelta(0, globalU);
+  const [shadowV, highlightV] = bandDelta(1, globalV);
+  return Math.max(Math.abs(shadowU), Math.abs(shadowV), Math.abs(highlightU), Math.abs(highlightV)) >= 0.5
+    ? { shadowU, shadowV, highlightU, highlightV } : null;
+}
+
 function buildInternalColorProfile(sourceSample, referenceSample, config, alignment) {
   if (!sourceSample || !referenceSample || !sourceSample.data || !referenceSample.data || sourceSample.width !== referenceSample.width || sourceSample.height !== referenceSample.height) {
     return null;
@@ -2836,6 +2899,7 @@ function buildInternalColorProfile(sourceSample, referenceSample, config, alignm
     chromaScale,
     saturationFactor,
     toneCurve,
+    tonalChroma: estimateTonalChroma(sourceChannels, referenceChannels, weights, validAny, uRawDelta, vRawDelta, colorStrength, limits.colorCap * 0.75),
     significantMismatch,
     mismatchSeverity,
     evidenceReliability,
@@ -3553,7 +3617,8 @@ function scoreGradientFieldOffset(sourceField, referenceField, width, height, dx
       const sourceX = x + dx;
       if (sourceX < 1 || sourceX >= width - 1) continue;
       const refIndex = refRow + x;
-      const a = sampleFloatBilinear(sourceField.mag, width, height, sourceX, sourceY);
+      const sourceIndex = sourceY * width + sourceX;
+      const a = sourceField.mag[sourceIndex];
       const b = referenceField.mag[refIndex];
       if (a < 6 && b < 6) continue;
       const edgeWeight = Math.min(2.4, Math.max(a, b) / 18) * (0.35 + Math.min(a, b) / Math.max(1, Math.max(a, b)) * 0.65);
@@ -3564,8 +3629,8 @@ function scoreGradientFieldOffset(sourceField, referenceField, width, height, dx
       sumAB += a * b * edgeWeight;
       const sourceMag = Math.max(0.001, a);
       const refMag = Math.max(0.001, b);
-      const sourceGx = sampleFloatBilinear(sourceField.gx, width, height, sourceX, sourceY);
-      const sourceGy = sampleFloatBilinear(sourceField.gy, width, height, sourceX, sourceY);
+      const sourceGx = sourceField.gx[sourceIndex];
+      const sourceGy = sourceField.gy[sourceIndex];
       const cos = (
         sourceGx * referenceField.gx[refIndex] +
         sourceGy * referenceField.gy[refIndex]
@@ -3595,7 +3660,7 @@ function scoreGradientFieldOffset(sourceField, referenceField, width, height, dx
   };
 }
 
-function scoreGradientFieldWarp(sourceField, referenceField, width, height, transform, local, stride, region = null) {
+function scoreGradientFieldWarp(sourceField, referenceField, width, height, transform, local, stride, movingTiles = null) {
   let sumA = 0;
   let sumB = 0;
   let sumAA = 0;
@@ -3616,14 +3681,12 @@ function scoreGradientFieldWarp(sourceField, referenceField, width, height, tran
   const dy = Number(transform && transform.dy) || 0;
   const mesh = local && local.applied ? buildDenseMeshGrid(local, width, height) : null;
   const localStrength = mesh ? Math.max(0, Math.min(1, Number(local.strength) || DEFAULT_BLEND_MATCH_CONFIG.localMeshStrength)) : 0;
-  const startX = Math.max(1, region ? region.left : 1);
-  const endX = Math.min(width - 1, region ? region.right : width - 1);
-  const startY = Math.max(1, region ? region.top : 1);
-  const endY = Math.min(height - 1, region ? region.bottom : height - 1);
+  const startX = 1, endX = width - 1, startY = 1, endY = height - 1;
   const step = Math.max(1, Number(stride) || 1);
   for (let y = startY; y < endY; y += step) {
     const refRow = y * width;
     for (let x = startX; x < endX; x += step) {
+      if (movingTiles && !movingTiles.cells[Math.floor(y * movingTiles.rows / height) * movingTiles.cols + Math.floor(x * movingTiles.cols / width)]) continue;
       const localX = x - cx;
       const localY = y - cy;
       let sourceX = cx + ((localX * cos - localY * sin) / scaleX) + dx;
@@ -3644,14 +3707,15 @@ function scoreGradientFieldWarp(sourceField, referenceField, width, height, tran
       sumAA += a * a * edgeWeight;
       sumBB += b * b * edgeWeight;
       sumAB += a * b * edgeWeight;
-      const sourceMag = Math.max(0.001, a);
       const refMag = Math.max(0.001, b);
       const sourceGx = sampleFloatBilinear(sourceField.gx, width, height, sourceX, sourceY);
       const sourceGy = sampleFloatBilinear(sourceField.gy, width, height, sourceX, sourceY);
+      // Interpolating oriented vectors shortens them where adjacent directions
+      // differ. Normalize the interpolated vector itself for angular agreement.
       const cosAngle = (
         sourceGx * referenceField.gx[refIndex] +
         sourceGy * referenceField.gy[refIndex]
-      ) / Math.max(0.001, sourceMag * refMag);
+      ) / Math.max(0.001, Math.hypot(sourceGx, sourceGy) * refMag);
       directionSum += Math.max(-1, Math.min(1, cosAngle)) * edgeWeight;
       overlapSum += (Math.min(a, b) / Math.max(1, Math.max(a, b))) * edgeWeight;
       weightSum += edgeWeight;
@@ -5279,14 +5343,13 @@ function searchGlobalAlignmentAroundSeed(sourceGrad, refGrad, width, height, sam
 }
 
 function buildLocalMeshProfile(width, height, config) {
-  const shortEdge = Math.min(width, height);
-  const mode = String(config && config.mode || "balanced");
-  const baseGrid = shortEdge < 220 ? 4 : shortEdge > 520 || mode === "strong" ? 7 : 5;
+  // Tile centers are control points. Keep roughly square support even on panoramic selections.
+  const spacing = Math.max(24, Math.min(48, Math.min(width, height) / 7));
   return {
-    cols: baseGrid,
-    rows: baseGrid,
-    overlap: mode === "natural" ? 0.22 : mode === "strong" ? 0.34 : 0.28,
-    strength: Math.max(0.25, Math.min(0.72, Number(config && config.localMeshStrength) || DEFAULT_BLEND_MATCH_CONFIG.localMeshStrength)),
+    cols: Math.max(2, Math.min(22, Math.round(width / spacing))),
+    rows: Math.max(2, Math.min(22, Math.round(height / spacing))),
+    overlap: 0.08,
+    strength: Math.max(0, Math.min(1, Number(config.localMeshStrength ?? DEFAULT_BLEND_MATCH_CONFIG.localMeshStrength))),
     maxOffset: Math.max(2, Math.min(12, Number(config && config.localMeshMaxOffset) || DEFAULT_BLEND_MATCH_CONFIG.localMeshMaxOffset))
   };
 }
@@ -5308,43 +5371,26 @@ function sampleGradientEnergy(grad, width, height, region, stride) {
   return count ? sum / count : 0;
 }
 
-function smoothTileOffsets(tiles, rows, cols, passes = 2) {
-  const grid = Array.from({ length: rows }, () => Array.from({ length: cols }, () => null));
-  tiles.forEach((tile) => {
-    if (tile.row >= 0 && tile.row < rows && tile.col >= 0 && tile.col < cols) {
-      grid[tile.row][tile.col] = { ...tile };
-    }
-  });
-
-  for (let pass = 0; pass < passes; pass += 1) {
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        const tile = grid[row][col];
-        if (!tile) continue;
-        let weight = 1.8;
-        let dx = tile.dx * weight;
-        let dy = tile.dy * weight;
-        for (let oy = -1; oy <= 1; oy += 1) {
-          for (let ox = -1; ox <= 1; ox += 1) {
-            if (!ox && !oy) continue;
-            const neighbor = grid[row + oy] && grid[row + oy][col + ox];
-            if (!neighbor) continue;
-            const neighborWeight = ox && oy ? 0.42 : 0.68;
-            dx += neighbor.dx * neighborWeight;
-            dy += neighbor.dy * neighborWeight;
-            weight += neighborWeight;
-          }
-        }
-        tile.smoothedDx = dx / Math.max(0.001, weight);
-        tile.smoothedDy = dy / Math.max(0.001, weight);
+function smoothTileOffsets(tiles, rows, cols) {
+  const grid = new Array(rows * cols);
+  for (const tile of tiles) grid[tile.row * cols + tile.col] = tile;
+  return tiles.map(tile => {
+    const neighbours = [];
+    for (let row = Math.max(0, tile.row - 1); row <= Math.min(rows - 1, tile.row + 1); row++) {
+      for (let col = Math.max(0, tile.col - 1); col <= Math.min(cols - 1, tile.col + 1); col++) {
+        const neighbour = grid[row * cols + col];
+        if (neighbour && neighbour !== tile) neighbours.push(neighbour);
       }
     }
-    tiles.forEach((tile) => {
-      tile.dx = Number.isFinite(tile.smoothedDx) ? tile.smoothedDx : tile.dx;
-      tile.dy = Number.isFinite(tile.smoothedDy) ? tile.smoothedDy : tile.dy;
-    });
-  }
-  return tiles;
+    if (neighbours.length < 3) return tile;
+    const median = key => neighbours.map(n => n[key]).sort((a, b) => a - b)[Math.floor(neighbours.length / 2)];
+    const mx = median("dx"), my = median("dy");
+    const distance = Math.hypot(tile.dx - mx, tile.dy - my);
+    const scatter = neighbours.reduce((sum, n) => sum + Math.hypot(n.dx - mx, n.dy - my), 0) / neighbours.length;
+    // Suppress isolated votes, while retaining coherent, spatially varying motion.
+    if (distance <= Math.max(1.5, scatter * 2.6)) return tile;
+    return { ...tile, dx: mx, dy: my };
+  });
 }
 
 function buildLocalMeshSummary(tiles, rows, cols, strength, maxOffset) {
@@ -5375,7 +5421,7 @@ function buildLocalMeshSummary(tiles, rows, cols, strength, maxOffset) {
   const meanAbsDy = tiles.reduce((sum, tile) => sum + Math.abs(tile.dy), 0) / tiles.length;
   const meanDirectionAgreement = tiles.reduce((sum, tile) => sum + (Number(tile.directionAgreement) || 0), 0) / tiles.length;
   const coverage = tiles.length / Math.max(1, rows * cols);
-  const enoughCoverage = tiles.length >= Math.max(4, Math.round(rows * cols * 0.34));
+  const enoughCoverage = tiles.length >= Math.max(4, Math.ceil(rows * cols * 0.08));
   const enoughMotion = maxDistance >= 0.55 || meanDistance >= 0.35 || meanAbsDx >= 0.32 || meanAbsDy >= 0.32;
   const enoughLocalShape = spread >= 0.28 || maxDistance >= 0.8 || meanDistance >= 0.42;
   const applied = enoughCoverage && enoughMotion && enoughLocalShape;
@@ -5397,7 +5443,7 @@ function buildLocalMeshSummary(tiles, rows, cols, strength, maxOffset) {
     meanAbsDy,
     meanDirectionAgreement,
     maxDistance,
-    reason: applied ? "local-gradient-mesh" : coverage < 0.34 ? "low-coverage" : !enoughMotion ? "low-local-motion" : "low-local-spread",
+    reason: applied ? "local-gradient-mesh" : !enoughCoverage ? "low-coverage" : !enoughMotion ? "low-local-motion" : "low-local-spread",
     tiles: tiles.map((tile) => ({
       row: tile.row,
       col: tile.col,
@@ -5470,12 +5516,28 @@ function validateLocalMeshImprovement(sourceField, refField, width, height, affi
     accepted: false
   };
   const enoughSamples = localScore.count >= 64 && globalScore.count >= 64;
-  const accepted =
+  let accepted =
     enoughSamples &&
     scoreGain >= minGain &&
     nccGain >= minNccGain &&
     directionGain >= directionFloor &&
     !complexityPenalty;
+  // A small repaired contour can have substantial local gain but almost no
+  // influence on the whole-image average. Require several supported cells and
+  // verify that the rest of the frame has not paid for that improvement.
+  if (!accepted && enoughSamples && scoreGain >= 0 && nccGain >= -0.002 && directionGain >= -0.012) {
+    const moving = local.tiles.filter(tile => tile.scoreGap > 0.022 && Math.hypot(tile.dx, tile.dy) >= 0.75);
+    if (moving.length >= 3 && moving.length <= local.totalTiles * 0.5) {
+      const cells = new Uint8Array(local.totalTiles);
+      for (const tile of moving) cells[tile.row * local.cols + tile.col] = 1;
+      const support = { rows: local.rows, cols: local.cols, cells };
+      const before = scoreGradientFieldWarp(sourceField, refField, width, height, affineBest, null, validationStride, support);
+      const after = scoreGradientFieldWarp(sourceField, refField, width, height, affineBest, local, validationStride, support);
+      validation.movingScoreGain = roundMetric(after.score - before.score);
+      accepted = Math.min(before.count, after.count) >= 96 && after.score - before.score >= 0.055 &&
+        after.ncc - before.ncc >= 0.025 && after.direction >= before.direction - 0.012;
+    }
+  }
   validation.accepted = accepted;
   validation.reason = accepted
     ? "local-validation-accepted"
@@ -5520,12 +5582,13 @@ function buildDenseMeshGrid(local, width, height, scaleX = 1, scaleY = 1) {
       let weight = 0;
       tiles.forEach((tile) => {
         const distance = Math.hypot(Number(tile.row) - row, Number(tile.col) - col);
-        const tileWeight = (Math.max(0.1, Number(tile.score) || 0.1)) / Math.max(0.75, distance * distance);
+        if (distance >= 2.5) return;
+        const tileWeight = (Math.max(0.1, Number(tile.score) || 0.1)) * (1 - distance / 2.5) / Math.max(0.75, distance * distance);
         dx += (Number(tile.dx) || 0) * scaleX * tileWeight;
         dy += (Number(tile.dy) || 0) * scaleY * tileWeight;
         weight += tileWeight;
       });
-      grid[row][col] = weight > 0 ? { dx: dx / weight, dy: dy / weight, weight } : { dx: 0, dy: 0, weight: 0 };
+      grid[row][col] = { dx: dx / Math.max(1, weight), dy: dy / Math.max(1, weight), weight };
     }
   }
   return { rows, cols, grid, width, height };
@@ -5535,8 +5598,8 @@ function interpolateMeshOffset(mesh, x, y) {
   const cols = mesh.cols;
   const rows = mesh.rows;
   if (cols <= 1 || rows <= 1) return mesh.grid[0][0] || { dx: 0, dy: 0 };
-  const gx = Math.max(0, Math.min(cols - 1, (x / Math.max(1, mesh.width - 1)) * (cols - 1)));
-  const gy = Math.max(0, Math.min(rows - 1, (y / Math.max(1, mesh.height - 1)) * (rows - 1)));
+  const gx = Math.max(0, Math.min(cols - 1, ((x + 0.5) / mesh.width) * cols - 0.5));
+  const gy = Math.max(0, Math.min(rows - 1, ((y + 0.5) / mesh.height) * rows - 0.5));
   const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
   const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
   const x1 = Math.max(0, Math.min(cols - 1, x0 + 1));
@@ -5606,90 +5669,95 @@ function warpSampleWithLocalMesh(sample, local, alignmentSample) {
   };
 }
 
-function estimateTileOffsets(sourceField, refField, width, height, sampleOffset, stride, config = {}) {
-  const tiles = [];
+function estimateTileOffsets(sourceField, refField, width, height, baseDx, baseDy, config, maxSearch) {
   const profile = buildLocalMeshProfile(width, height, config);
-  const cols = profile.cols;
-  const rows = profile.rows;
-  const searchOffset = Math.max(1, Math.min(profile.maxOffset, sampleOffset));
-  const conservative = config.localConservativeMode === true;
-  const lowGlobalConfidence = config.localLowGlobalConfidence === true;
-  const minTileScore = conservative ? 0.235 : lowGlobalConfidence ? 0.215 : 0.18;
-  const minScoreGap = conservative ? 0.014 : lowGlobalConfidence ? 0.01 : 0.004;
-  const minTextureEnergy = conservative ? 7.5 : lowGlobalConfidence ? 6.2 : 4.5;
-  const minDirectionAgreement = conservative ? 0.28 : lowGlobalConfidence ? 0.24 : 0.18;
-  const baseDx = Number(config.baseDx) || 0;
-  const baseDy = Number(config.baseDy) || 0;
-  const residualMode = config.localResidualMode !== false;
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      const tileWidth = width / cols;
-      const tileHeight = height / rows;
-      const padX = tileWidth * profile.overlap;
-      const padY = tileHeight * profile.overlap;
+  const { rows, cols } = profile;
+  const radius = Math.max(1, Math.min(Math.round(profile.maxOffset), maxSearch));
+  const side = 2 * radius + 1;
+  const tiles = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
       const region = {
-        left: Math.max(0, Math.floor((width * col) / cols - padX)),
-        right: Math.min(width, Math.ceil((width * (col + 1)) / cols + padX)),
-        top: Math.max(0, Math.floor((height * row) / rows - padY)),
-        bottom: Math.min(height, Math.ceil((height * (row + 1)) / rows + padY))
+        left: Math.max(1, Math.floor((col - profile.overlap) * width / cols)),
+        right: Math.min(width - 1, Math.ceil((col + 1 + profile.overlap) * width / cols)),
+        top: Math.max(1, Math.floor((row - profile.overlap) * height / rows)),
+        bottom: Math.min(height - 1, Math.ceil((row + 1 + profile.overlap) * height / rows))
       };
-      const textureEnergy = sampleGradientEnergy(refField.mag, width, height, region, Math.max(1, stride));
-      if (textureEnergy < minTextureEnergy) continue;
-      let best = { dx: 0, dy: 0, score: -1, directionAgreement: 0 };
-      let second = -1;
-      for (let dy = -searchOffset; dy <= searchOffset; dy += 1) {
-        for (let dx = -searchOffset; dx <= searchOffset; dx += 1) {
-          const scored = scoreGradientFieldOffset(sourceField, refField, width, height, baseDx + dx, baseDy + dy, stride, region);
-          const score = scored.score;
-          const distance = Math.hypot(dx, dy);
-          const bestDistance = Math.hypot(best.dx, best.dy);
-          const beatsBest =
-            score > best.score + 0.00001 ||
-            (Math.abs(score - best.score) <= 0.00001 && distance > bestDistance && scored.direction > best.directionAgreement + 0.02);
-          if (beatsBest) {
-            second = best.score;
-            best = { dx, dy, score, directionAgreement: scored.direction, overlap: scored.overlap, ncc: scored.ncc };
-          } else if (score > second) {
-            second = score;
+      const stride = Math.max(1, Math.floor(Math.min(region.right - region.left, region.bottom - region.top) / 14));
+      const energy = sampleGradientEnergy(refField.mag, width, height, region, stride);
+      if (energy < 5) continue;
+      const evaluate = (dx, dy) => scoreGradientFieldOffset(sourceField, refField, width, height, baseDx + dx, baseDy + dy, stride, region);
+      const zero = evaluate(0, 0);
+      let best = zero, dx = 0, dy = 0, gap = 0;
+      if (zero.score < 0.985) {
+        const scores = new Float64Array(side * side);
+        const index = (x, y) => (y + radius) * side + x + radius;
+        for (let y = -radius; y <= radius; y++) for (let x = -radius; x <= radius; x++) {
+          const candidate = x || y ? evaluate(x, y) : zero;
+          scores[index(x, y)] = candidate.score;
+          if (candidate.score > best.score) {
+            best = candidate;
+            dx = x;
+            dy = y;
           }
         }
-      }
-      const refineCandidates = [];
-      for (let refineDy = best.dy - 1; refineDy <= best.dy + 1.001; refineDy += 0.5) {
-        for (let refineDx = best.dx - 1; refineDx <= best.dx + 1.001; refineDx += 0.5) {
-          if (Math.abs(refineDx) > searchOffset || Math.abs(refineDy) > searchOffset) continue;
-          refineCandidates.push([Number(refineDx.toFixed(2)), Number(refineDy.toFixed(2))]);
+        if (best.score < 0.32 || best.direction < 0.28) continue;
+        let competitor = -1;
+        for (let y = -radius; y <= radius; y++) for (let x = -radius; x <= radius; x++) {
+          if (Math.abs(x - dx) > 1 || Math.abs(y - dy) > 1) competitor = Math.max(competitor, scores[index(x, y)]);
         }
+        gap = best.score - competitor;
+        if (gap < 0.022) continue;
+        // Fit the peak between samples. Neighbouring subpixel positions belong to the same peak.
+        const peakOffset = (left, right) => {
+          const curvature = 2 * best.score - left - right;
+          return curvature > 0.002 ? Math.max(-0.5, Math.min(0.5, (right - left) / (2 * curvature))) : 0;
+        };
+        const i = index(dx, dy);
+        if (Math.abs(dx) < radius) dx += peakOffset(scores[i - 1], scores[i + 1]);
+        if (Math.abs(dy) < radius) dy += peakOffset(scores[i - side], scores[i + side]);
       }
-      refineCandidates.forEach(([dx, dy]) => {
-        const scored = scoreGradientFieldOffset(sourceField, refField, width, height, baseDx + dx, baseDy + dy, Math.max(1, Math.floor(stride * 0.75)), region);
-        const score = scored.score;
-        const distance = Math.hypot(dx, dy);
-        const bestDistance = Math.hypot(best.dx, best.dy);
-        if (
-          score > best.score + 0.00001 ||
-          (Math.abs(score - best.score) <= 0.00001 && distance > bestDistance && scored.direction > best.directionAgreement + 0.02)
-        ) {
-          second = Math.max(second, best.score);
-          best = { dx, dy, score, directionAgreement: scored.direction, overlap: scored.overlap, ncc: scored.ncc };
-        } else if (score > second && (Math.abs(dx - best.dx) > 0.001 || Math.abs(dy - best.dy) > 0.001)) {
-          second = score;
-        }
-      });
-      const scoreGap = best.score - Math.max(0, second);
-      const nonZeroMotion = Math.hypot(best.dx, best.dy) >= 0.75;
-      const directionOk = best.directionAgreement > minDirectionAgreement;
-      if (best.score > minTileScore && directionOk && (scoreGap > minScoreGap || (!conservative && nonZeroMotion && best.score > minTileScore + 0.06))) {
-        tiles.push({ ...best, row, col, scoreGap, textureEnergy, residual: residualMode });
-      }
+      tiles.push({ row, col, dx, dy, score: best.score, scoreGap: gap, directionAgreement: best.direction, textureEnergy: energy });
     }
   }
-  return {
-    ...buildLocalMeshSummary(smoothTileOffsets(tiles, rows, cols, 2), rows, cols, profile.strength, profile.maxOffset),
-    residualMode,
-    baseDx,
-    baseDy
-  };
+  return buildLocalMeshSummary(smoothTileOffsets(tiles, rows, cols), rows, cols, profile.strength, profile.maxOffset);
+}
+
+function fitResidualMesh(source, sourceField, refField, transform, config, context) {
+  const { width, height } = source;
+  if (!config.localAlignmentEnabled || config.localMeshStrength === 0 || Math.min(width, height) < 32) {
+    return { enabled: false, applied: false, tiles: [], reason: "disabled" };
+  }
+  const { dx = 0, dy = 0, scaleX = 1, scaleY = 1, rotation = 0 } = transform;
+  let matchingField = sourceField;
+  let baseDx = dx, baseDy = dy;
+  const affine = scaleX !== 1 || scaleY !== 1 || rotation !== 0 || !Number.isInteger(dx) || !Number.isInteger(dy);
+  if (affine) {
+    const aligned = applyGlobalAndLocalWarp(source, {
+      applied: true, sampleDx: dx, sampleDy: dy, sampleScaleX: scaleX, sampleScaleY: scaleY, sampleRotation: rotation
+    }, source);
+    matchingField = buildSobelField(buildLuma(aligned.data, width, height), width, height);
+    baseDx = 0;
+    baseDy = 0;
+  }
+  const maxScale = Math.max(Number(source.scaleX) || 1, Number(source.scaleY) || 1);
+  const maxSearch = Math.round((Number(config.alignmentMaxOffset) || DEFAULT_BLEND_MATCH_CONFIG.alignmentMaxOffset) / maxScale);
+  const local = estimateTileOffsets(matchingField, refField, width, height, baseDx, baseDy, config, maxSearch);
+  if (!local.applied) return local;
+  if (affine) {
+    const angle = -rotation * Math.PI / 180;
+    for (const tile of local.tiles) {
+      const x = tile.dx, y = tile.dy;
+      tile.dx = (Math.cos(angle) * x - Math.sin(angle) * y) / scaleX;
+      tile.dy = (Math.sin(angle) * x + Math.cos(angle) * y) / scaleY;
+    }
+  }
+  // Compare a full-strength field and a damped field using the actual output warp.
+  const stride = Math.max(1, Math.floor(Math.max(width, height) / 210));
+  const full = { ...local, strength: Math.min(1, local.strength / DEFAULT_BLEND_MATCH_CONFIG.localMeshStrength) };
+  const validated = validateLocalMeshImprovement(sourceField, refField, width, height, transform, full, stride, context);
+  if (validated.applied || full.strength === local.strength) return validated;
+  return validateLocalMeshImprovement(sourceField, refField, width, height, transform, local, stride, context);
 }
 
 function estimateGradientAlignment(sourceSample, referenceSample, configOrMaxOffset) {
@@ -5752,7 +5820,10 @@ function estimateGradientAlignment(sourceSample, referenceSample, configOrMaxOff
   };
   const refineStartedAt = getNowMs();
   const translationBest = refineTranslationAlignment(sourceGrad, refGrad, width, height, translationSeed, translationSecond, sampleOffset, stride);
-  const affineCandidate = refineAffineAlignment(sourceGrad, refGrad, width, height, best, second, config, sampleOffset, stride);
+  // NCC is bounded by one. A perfect translation cannot gain from affine refinement.
+  const affineCandidate = translationBest.score >= 1 - 1e-7
+    ? translationBest
+    : refineAffineAlignment(sourceGrad, refGrad, width, height, best, second, config, sampleOffset, stride);
   const refineMs = Number((getNowMs() - refineStartedAt).toFixed(1));
   const modelChoice = selectConservativeAlignmentModel(translationBest, affineCandidate);
   const affineBest = modelChoice.best;
@@ -5771,40 +5842,11 @@ function estimateGradientAlignment(sourceSample, referenceSample, configOrMaxOff
     Math.abs(affineScaleXPercent - 100) >= 0.08 ||
     Math.abs(affineScaleYPercent - 100) >= 0.08 ||
     Math.abs(affineRotation) >= 0.03;
-  const globalIsConfident =
-    confidence >= 0.46 &&
-    affineBest.score >= 0.28 &&
-    affineBest.score - comparisonScore >= 0.035;
-  const globalMotionIsSimple =
-    Math.abs(affineScaleXPercent - affineScaleYPercent) < 0.12 &&
-    Math.abs(affineRotation) < 0.08;
-  const localGuardConfig = {
-    ...config,
-    localConservativeMode: !affineSignificant || confidence < 0.28,
-    localLowGlobalConfidence: confidence < 0.34 || affineBest.score - comparisonScore < 0.018,
-    localResidualMode: true,
-    baseDx: affineBest.dx,
-    baseDy: affineBest.dy
-  };
   const localStartedAt = getNowMs();
-  const estimatedLocal = config.localAlignmentEnabled && !(globalIsConfident && globalMotionIsSimple)
-    ? estimateTileOffsets(sourceField, refField, width, height, Math.max(1, Math.min(8, sampleOffset)), Math.max(1, stride), localGuardConfig)
-    : {
-        enabled: Boolean(config.localAlignmentEnabled),
-        applied: false,
-        tiles: [],
-        spread: 0,
-        meanDx: 0,
-        meanDy: 0,
-        validTiles: 0,
-        totalTiles: 0,
-        reason: config.localAlignmentEnabled ? "global-confidence-fast-path" : "disabled"
-      };
-  const local = validateLocalMeshImprovement(sourceField, refField, width, height, affineBest, estimatedLocal, Math.max(1, stride), {
-    confidence,
-    globalScoreGap: affineBest.score - comparisonScore,
-    alreadyAligned: !affineSignificant,
-    previewFastAlignment: config.previewFastAlignment === true
+  const useGlobal = confidence >= 0.18 && affineSignificant;
+  // Validate against the same global transform that Apply will actually use.
+  const local = fitResidualMesh(sourceSample, sourceField, refField, useGlobal ? affineBest : {}, config, {
+    confidence, globalScoreGap: affineBest.score - comparisonScore, alreadyAligned: !useGlobal
   });
   const localMeshMs = Number((getNowMs() - localStartedAt).toFixed(1));
   const alignmentTimings = () => ({
@@ -5863,7 +5905,7 @@ function estimateGradientAlignment(sourceSample, referenceSample, configOrMaxOff
       },
       local,
       localDeformation,
-      reason: significant ? "low-confidence" : "already-aligned"
+      reason: localDeformation ? "local-gradient-mesh" : significant ? "low-confidence" : "already-aligned"
     };
   }
   return {
@@ -7020,7 +7062,7 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
           plan,
           planId: plan.planId
         });
-        logs.push(`[对齐与校色] GPU BlendMatchPlan 已缓存：planId ${plan.planId}，Host 仅完成新鲜度/结构校验和 ColorPlan 序列化。`);
+        logs.push(`[对齐与校色] GPU BlendMatchPlan 已缓存：planId ${plan.planId}，Host 已完成计划校验与颜色分析。`);
       } else {
         logs.push(`[对齐与校色] GPU plan 未达可信门槛：${gpuBuild.reason || "unknown"}；将使用 CPU fallback。`);
       }

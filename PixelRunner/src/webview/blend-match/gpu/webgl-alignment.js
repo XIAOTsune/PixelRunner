@@ -206,23 +206,6 @@
     }
   `;
 
-  const PYRAMID_SHADER = `#version 300 es
-    precision highp float;
-    precision highp sampler2D;
-    uniform sampler2D uInput;
-    uniform ivec2 uInputSize;
-    out vec4 outColor;
-    void main() {
-      ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
-      ivec2 maxPixel = uInputSize - ivec2(1);
-      vec4 a = texelFetch(uInput, min(pixel, maxPixel), 0);
-      vec4 b = texelFetch(uInput, min(pixel + ivec2(1, 0), maxPixel), 0);
-      vec4 c = texelFetch(uInput, min(pixel + ivec2(0, 1), maxPixel), 0);
-      vec4 d = texelFetch(uInput, min(pixel + ivec2(1, 1), maxPixel), 0);
-      outColor = (a + b + c + d) * 0.25;
-    }
-  `;
-
   const CANDIDATE_SUMMARY_SHADER = `#version 300 es
     precision highp float;
     precision highp sampler2D;
@@ -243,32 +226,6 @@
       float agreement = direction.b / count;
       float overlap = direction.a / count;
       outColor = vec4(ncc * 0.62 + agreement * 0.26 + overlap * 0.12, count, agreement, overlap);
-    }
-  `;
-
-  const TOPK_REDUCE_SHADER = `#version 300 es
-    precision highp float;
-    precision highp sampler2D;
-    uniform sampler2D uScores;
-    uniform int uExcluded[8];
-    uniform int uExcludedCount;
-    uniform int uInputWidth;
-    uniform int uTaggedInput;
-    out vec4 outColor;
-    vec4 valueAt(int index) {
-      if (index >= uInputWidth) return vec4(-2.0, float(index), 0.0, 0.0);
-      vec4 value = texelFetch(uScores, ivec2(index, 0), 0);
-      vec4 tagged = uTaggedInput == 1 ? value : vec4(value.r, float(index), value.g, (value.b + 1.0) * 2.0 + value.a * 0.5);
-      for (int excluded = 0; excluded < 8; excluded++) {
-        if (excluded < uExcludedCount && int(floor(tagged.g + 0.5)) == uExcluded[excluded]) tagged.r = -2.0;
-      }
-      return tagged;
-    }
-    void main() {
-      int left = int(gl_FragCoord.x) * 2;
-      vec4 a = valueAt(left);
-      vec4 b = valueAt(left + 1);
-      outColor = b.r > a.r ? b : a;
     }
   `;
 
@@ -420,14 +377,14 @@
     return texture;
   }
 
-  function createFloatTarget(gl, width, height, internalFormat = gl.RGBA32F, format = gl.RGBA) {
+  function createRenderTarget(gl, width, height, internalFormat = gl.RGBA32F, format = gl.RGBA) {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, gl.FLOAT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, internalFormat === gl.RGBA8 ? gl.UNSIGNED_BYTE : gl.FLOAT, null);
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
@@ -521,6 +478,7 @@
       height,
       scaleX: Number(sample.scaleX) || 1,
       scaleY: Number(sample.scaleY) || 1,
+      stats: sample.stats,
       data: data instanceof Uint8Array ? data : new Uint8Array(data)
     };
   }
@@ -552,10 +510,8 @@
         sobel: createProgram(gl, LUMA_SOBEL_SHADER),
         score: createProgram(gl, SCORE_SHADER),
         scoreSum: createProgram(gl, SCORE_SUM_SHADER),
-        pyramid: createProgram(gl, PYRAMID_SHADER),
         reduce: createProgram(gl, REDUCE_SUM_SHADER),
         summary: createProgram(gl, CANDIDATE_SUMMARY_SHADER),
-        topK: createProgram(gl, TOPK_REDUCE_SHADER),
         mask: createProgram(gl, MASK_SHADER),
         maskSmooth: createProgram(gl, MASK_SMOOTH_SHADER)
       };
@@ -563,10 +519,8 @@
         sobel: queryLocations(gl, this.programs.sobel, ["uImage", "uSize"]),
         score: queryLocations(gl, this.programs.score, ["uSourceGrad", "uReferenceGrad", "uCandidates", "uSize", "uTiles", "uStride", "uRegion"]),
         scoreSum: queryLocations(gl, this.programs.scoreSum, ["uSourceGrad", "uReferenceGrad", "uCandidates", "uSize", "uTiles", "uStride", "uRegion"]),
-        pyramid: queryLocations(gl, this.programs.pyramid, ["uInput", "uInputSize"]),
         reduce: queryLocations(gl, this.programs.reduce, ["uInput", "uInputSize"]),
         summary: queryLocations(gl, this.programs.summary, ["uMoments", "uDirection"]),
-        topK: queryLocations(gl, this.programs.topK, ["uScores", "uExcluded", "uExcludedCount", "uInputWidth", "uTaggedInput"]),
         mask: queryLocations(gl, this.programs.mask, ["uSource", "uReference", "uSourceGrad", "uReferenceGrad", "uSize", "uTransform", "uRotation", "uTone", "uToneOffset"]),
         maskSmooth: queryLocations(gl, this.programs.maskSmooth, ["uMask", "uSize", "uRadius", "uStep"])
       };
@@ -585,12 +539,10 @@
       this.scoreTarget = null;
       this.scoreSumTarget = null;
       this.summaryTarget = null;
-      this.topKTargets = [];
       this.maskTarget = null;
       this.maskSmoothTarget = null;
       this.candidateTexture = null;
       this.maxBatchSize = 0;
-      this.topKReadback = new Float32Array(8 * 4);
       this.maskReadback = null;
       this.contextLostReason = "";
       this.canvas.addEventListener("webglcontextlost", (event) => {
@@ -660,19 +612,18 @@
       destroyTarget(gl, this.scoreTarget);
       destroyTarget(gl, this.scoreSumTarget);
       destroyTarget(gl, this.summaryTarget);
-      this.topKTargets.forEach((target) => destroyTarget(gl, target));
       destroyTarget(gl, this.maskTarget);
       destroyTarget(gl, this.maskSmoothTarget);
       this.sourceTexture = null;
       this.referenceTexture = null;
       this.candidateTexture = null;
-      this.sourceGradTarget = createFloatTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
-      this.referenceGradTarget = createFloatTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
-      this.scoreTarget = createFloatTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
-      this.scoreSumTarget = createFloatTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
-      this.summaryTarget = createFloatTarget(gl, safeBatchSize, 1, gl.RGBA32F, gl.RGBA);
-      this.maskTarget = createFloatTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
-      this.maskSmoothTarget = createFloatTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
+      this.sourceGradTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
+      this.referenceGradTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
+      this.scoreTarget = createRenderTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
+      this.scoreSumTarget = createRenderTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
+      this.summaryTarget = createRenderTarget(gl, safeBatchSize, 1, gl.RGBA32F, gl.RGBA);
+      this.maskTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA8, gl.RGBA);
+      this.maskSmoothTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA8, gl.RGBA);
       this.candidateTexture = createFloatTexture(gl, safeBatchSize, 2);
       this.maskReadback = new Uint8Array(safeWidth * safeHeight * 4);
       this.maxBatchSize = safeBatchSize;
@@ -705,11 +656,9 @@
       const gl = this.gl;
       let source = target;
       let sourceHeight = height;
-      const temporary = [];
       while (sourceHeight > 1) {
         const nextHeight = Math.max(1, Math.ceil(sourceHeight / 2));
-        const next = createFloatTarget(gl, batchSize, nextHeight, gl.RGBA32F, gl.RGBA);
-        temporary.push(next);
+        const next = createRenderTarget(gl, batchSize, nextHeight, gl.RGBA32F, gl.RGBA);
         gl.bindFramebuffer(gl.FRAMEBUFFER, next.framebuffer);
         gl.viewport(0, 0, batchSize, nextHeight);
         gl.useProgram(this.programs.reduce);
@@ -725,82 +674,6 @@
       return source;
     }
 
-    buildGradientPyramid(sourceTarget, referenceTarget, width, height) {
-      const gl = this.gl;
-      const levels = [];
-      let source = sourceTarget;
-      let reference = referenceTarget;
-      let levelWidth = width;
-      let levelHeight = height;
-      while (levels.length < 4 && Math.min(levelWidth, levelHeight) >= 48) {
-        const nextWidth = Math.max(1, Math.ceil(levelWidth / 2));
-        const nextHeight = Math.max(1, Math.ceil(levelHeight / 2));
-        const nextSource = createFloatTarget(gl, nextWidth, nextHeight, gl.RGBA32F, gl.RGBA);
-        const nextReference = createFloatTarget(gl, nextWidth, nextHeight, gl.RGBA32F, gl.RGBA);
-        const downsample = (input, output) => {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, output.framebuffer);
-          gl.viewport(0, 0, nextWidth, nextHeight);
-          gl.useProgram(this.programs.pyramid);
-          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, input.texture);
-          gl.uniform1i(this.locations.pyramid.uInput, 0);
-          gl.uniform2i(this.locations.pyramid.uInputSize, levelWidth, levelHeight);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-        };
-        downsample(source, nextSource);
-        downsample(reference, nextReference);
-        levels.push({ source: nextSource, reference: nextReference, width: nextWidth, height: nextHeight });
-        source = nextSource;
-        reference = nextReference;
-        levelWidth = nextWidth;
-        levelHeight = nextHeight;
-      }
-      return levels;
-    }
-
-    readGpuTopK(summaryTarget, batchSize, limit = 8) {
-      const gl = this.gl;
-      const winners = [];
-      for (let rank = 0; rank < Math.min(limit, batchSize); rank += 1) {
-        let source = summaryTarget;
-        let sourceWidth = batchSize;
-        let tagged = false;
-        const temporary = [];
-        while (sourceWidth > 1) {
-          const nextWidth = Math.max(1, Math.ceil(sourceWidth / 2));
-          const next = createFloatTarget(gl, nextWidth, 1, gl.RGBA32F, gl.RGBA);
-          temporary.push(next);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, next.framebuffer);
-          gl.viewport(0, 0, nextWidth, 1);
-          gl.useProgram(this.programs.topK);
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, source.texture);
-          gl.uniform1i(this.locations.topK.uScores, 0);
-          const excluded = new Int32Array(8);
-          excluded.fill(-1);
-          winners.forEach((winner, index) => { excluded[index] = winner.index; });
-          gl.uniform1iv(this.locations.topK.uExcluded, excluded);
-          gl.uniform1i(this.locations.topK.uExcludedCount, winners.length);
-          gl.uniform1i(this.locations.topK.uInputWidth, sourceWidth);
-          gl.uniform1i(this.locations.topK.uTaggedInput, tagged ? 1 : 0);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-          if (source !== summaryTarget) destroyTarget(gl, source);
-          source = next;
-          sourceWidth = nextWidth;
-          tagged = true;
-        }
-        const pixel = new Float32Array(4);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, source.framebuffer);
-        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, pixel);
-        if (source !== summaryTarget) destroyTarget(gl, source);
-        if (pixel[0] <= -1.5) break;
-        const packed = pixel[3];
-        const direction = Math.max(-1, Math.min(1, Math.floor(packed) / 2 - 1));
-        const overlap = Math.max(0, Math.min(1, (packed - Math.floor(packed)) * 2));
-        winners.push({ index: Math.round(pixel[1]), score: pixel[0], sampleCount: Math.round(pixel[2]), directionAgreement: direction, edgeOverlap: overlap });
-      }
-      return winners;
-    }
-
     scoreCandidateBatch(candidates, stride, region = null) {
       if (!Array.isArray(candidates) || !candidates.length) return [];
       if (this.contextLostReason) throw new Error(this.contextLostReason);
@@ -810,12 +683,12 @@
       const scoreHeight = Math.max(1, tilesX * tilesY);
       const candidateData = new Float32Array(this.maxBatchSize * 8);
       candidates.forEach((candidate, index) => {
-        const offset = index * 8;
+        const offset = index * 4;
         candidateData[offset] = Number(candidate.dx) || 0;
         candidateData[offset + 1] = Number(candidate.dy) || 0;
         candidateData[offset + 2] = Number(candidate.scaleX || candidate.scale) || 1;
         candidateData[offset + 3] = Number(candidate.scaleY || candidate.scale) || 1;
-        candidateData[offset + 4] = (Number(candidate.rotation) || 0) * Math.PI / 180;
+        candidateData[this.maxBatchSize * 4 + offset] = (Number(candidate.rotation) || 0) * Math.PI / 180;
       });
       gl.bindTexture(gl.TEXTURE_2D, this.candidateTexture);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.maxBatchSize, 2, gl.RGBA, gl.FLOAT, candidateData);
@@ -848,8 +721,14 @@
       if (reducedMoments !== this.scoreTarget) destroyTarget(gl, reducedMoments);
       if (reducedDirection !== this.scoreSumTarget) destroyTarget(gl, reducedDirection);
       gl.bindVertexArray(null);
-      const winners = this.readGpuTopK(this.summaryTarget, batchSize, 8);
-      return winners.map((winner) => ({ ...winner, candidate: candidates[winner.index] }));
+      // The GPU has already reduced every candidate to four floats (at most 1.5 KiB).
+      // A single read retains the original index and unquantized direction/overlap.
+      const values = new Float32Array(batchSize * 4);
+      gl.readPixels(0, 0, batchSize, 1, gl.RGBA, gl.FLOAT, values);
+      return candidates.map((candidate, i) => ({
+        candidate, score: values[4 * i], sampleCount: values[4 * i + 1],
+        directionAgreement: values[4 * i + 2], edgeOverlap: values[4 * i + 3]
+      })).sort((a, b) => b.score - a.score).slice(0, 8);
     }
 
     searchGlobal(width, height, sampleOffset, scaleCandidates, stride, batchSize) {
@@ -972,7 +851,7 @@
       }
       const rankedTopCandidates = topCandidates.map((candidate, index) => {
         const next = topCandidates[index + 1] || null;
-        const secondScore = Number.isFinite(Number(next && next.score)) ? Number(next.score) : Number(second);
+        const secondScore = next ? next.score : second;
         const scoreGap = Number(candidate.score) - Math.max(0, Number.isFinite(secondScore) ? secondScore : -1);
         return {
           ...candidate,
@@ -1005,7 +884,7 @@
         directionAgreement: Number((Number(best.directionAgreement) || 0).toFixed(6)),
         edgeOverlap: Number((Number(best.edgeOverlap) || 0).toFixed(6)),
         scoreCalls,
-        scoreReadback: "gpu-top-k-scalar-summary"
+        scoreReadback: "gpu-batch-score-summary"
       };
       return {
         best,
@@ -1022,7 +901,7 @@
     }
 
     refineAffine(globalBest, config, stride, batchSize) {
-      const maxScale = Math.max(0, Math.min(4, Number(config.alignmentMaxStretch || config.alignmentMaxScale) || 0));
+      const maxScale = config.alignmentScaleEnabled === false ? 0 : Math.max(0, Math.min(4, Number(config.alignmentMaxStretch ?? config.alignmentMaxScale) || 0));
       const maxRotation = Math.max(0, Math.min(3, Number(config.alignmentMaxRotation) || 0));
       const scaleDelta = maxScale > 0 ? Math.min(maxScale, maxScale <= 1 ? 0.35 : 0.65) / 100 : 0;
       const rotationValues = maxRotation > 0 ? [0, -maxRotation * 0.5, maxRotation * 0.5, -maxRotation, maxRotation] : [0];
@@ -1064,70 +943,6 @@
           directionAgreement: Number(entry.directionAgreement || 0),
           edgeOverlap: Number(entry.edgeOverlap || 0)
         }))
-      };
-    }
-
-    estimateLocalGrid(globalBest, config, stride, batchSize) {
-      if (config.localAlignmentEnabled === false) return { enabled: false, applied: false, validTiles: 0, totalTiles: 0, tiles: [], reason: "disabled" };
-      const { width, height } = this.size;
-      const cols = Math.min(7, Math.max(4, Math.round(width / 110)));
-      const rows = Math.min(6, Math.max(3, Math.round(height / 110)));
-      const maxOffset = Math.max(1, Math.min(12, Number(config.localMeshMaxOffset) || 6));
-      const tiles = [];
-      const totalTiles = cols * rows;
-      for (let row = 0; row < rows; row += 1) {
-        for (let col = 0; col < cols; col += 1) {
-          const region = {
-            left: Math.max(1, (col * width / cols) - width / cols * 0.12),
-            right: Math.min(width - 1, ((col + 1) * width / cols) + width / cols * 0.12),
-            top: Math.max(1, (row * height / rows) - height / rows * 0.12),
-            bottom: Math.min(height - 1, ((row + 1) * height / rows) + height / rows * 0.12)
-          };
-          const candidates = [];
-          for (let dy = -maxOffset; dy <= maxOffset; dy += 1) for (let dx = -maxOffset; dx <= maxOffset; dx += 1) {
-            candidates.push({ ...globalBest, dx: globalBest.dx + dx, dy: globalBest.dy + dy });
-          }
-          const ranked = [];
-          for (let offset = 0; offset < candidates.length; offset += batchSize) {
-            this.scoreCandidateBatch(candidates.slice(offset, offset + batchSize), Math.max(1, stride), region).forEach((entry) => ranked.push(entry));
-          }
-          ranked.sort((left, right) => Number(right.score) - Number(left.score));
-          const best = ranked[0];
-          const second = ranked[1];
-          if (!best || !best.candidate || best.sampleCount < 24 || best.score < 0.13 || Number(best.score) - Number(second && second.score || -1) < 0.003) continue;
-          tiles.push({
-            row, col,
-            x: Number(((region.left + region.right) * 0.5).toFixed(2)),
-            y: Number(((region.top + region.bottom) * 0.5).toFixed(2)),
-            dx: Number((best.candidate.dx - globalBest.dx).toFixed(3)),
-            dy: Number((best.candidate.dy - globalBest.dy).toFixed(3)),
-            score: Number(best.score.toFixed(6)),
-            scoreGap: Number((best.score - Number(second && second.score || -1)).toFixed(6)),
-            sampleCount: Number(best.sampleCount),
-            directionAgreement: Number(best.directionAgreement.toFixed(5)),
-            edgeOverlap: Number(best.edgeOverlap.toFixed(5))
-          });
-        }
-      }
-      const validTiles = tiles.length;
-      const minValid = Math.max(4, Math.ceil(totalTiles * 0.32));
-      const averageScore = validTiles ? tiles.reduce((sum, tile) => sum + tile.score, 0) / validTiles : -1;
-      const localGridImprovement = averageScore - Number(globalBest.score || 0);
-      const smoothness = validTiles > 1
-        ? tiles.reduce((sum, tile) => sum + Math.hypot(tile.dx, tile.dy), 0) / validTiles
-        : 0;
-      const applied = validTiles >= minValid && localGridImprovement >= 0.002 && smoothness <= maxOffset * 0.9;
-      return {
-        enabled: applied,
-        applied,
-        rejected: false,
-        validTiles: applied ? validTiles : 0,
-        totalTiles: applied ? totalTiles : 0,
-        tiles: applied ? tiles : [],
-        strength: Math.max(0, Math.min(1, Number(config.localMeshStrength) || 0.58)),
-        maxDistance: applied ? Math.max(...tiles.map((tile) => Math.hypot(tile.dx, tile.dy))) : 0,
-        localGridImprovement: Number(localGridImprovement.toFixed(6)),
-        reason: applied ? "gpu-tile-match-smoothed" : validTiles < minValid ? "gpu-local-grid-insufficient-global-kept" : "gpu-local-grid-no-gain-global-kept"
       };
     }
 
@@ -1244,29 +1059,17 @@
       this.renderSobel(this.referenceTexture, this.referenceGradTarget, width, height);
       this.gl.finish();
       timings.sobel = roundMs(nowMs() - sobelStartedAt);
-      const pyramidStartedAt = nowMs();
-      this.gl.bindVertexArray(this.vao);
-      const gradientPyramid = this.buildGradientPyramid(this.sourceGradTarget, this.referenceGradTarget, width, height);
-      this.gl.bindVertexArray(null);
-      timings.pyramid = roundMs(nowMs() - pyramidStartedAt);
       const searchStartedAt = nowMs();
       const globalSearch = this.searchGlobal(width, height, sampleOffset, scaleCandidates, stride, maxBatchSize);
       timings.globalSearch = roundMs(nowMs() - searchStartedAt);
-      gradientPyramid.forEach((level) => {
-        destroyTarget(this.gl, level.source);
-        destroyTarget(this.gl, level.reference);
-      });
       const affineStartedAt = nowMs();
       const affineRefine = this.refineAffine(globalSearch.best, config, stride, maxBatchSize);
       const best = affineRefine.best;
       timings.affineRefine = roundMs(nowMs() - affineStartedAt);
-      const localStartedAt = nowMs();
-      const local = this.estimateLocalGrid(best, config, stride, maxBatchSize);
-      timings.localGrid = roundMs(nowMs() - localStartedAt);
+      const local = { enabled: false, applied: false, tiles: [], validTiles: 0, totalTiles: 0, reason: "host-residual-refinement" };
       const maskStartedAt = nowMs();
       const sharedMask = this.buildSharedContentMask(best, sourceSample, referenceSample);
       timings.mask = roundMs(nowMs() - maskStartedAt);
-      timings.readback = roundMs(Math.max(0, (timings.mask || 0) * 0.14));
       timings.total = roundMs(nowMs() - startedAt);
 
       const second = Math.max(0, globalSearch.second, globalSearch.translationSecond, affineRefine.secondScore);
@@ -1348,10 +1151,9 @@
             { name: "sobel-magnitude", backend: "gpu-webgl2" },
             ...globalSearch.stages,
             { name: "affine-refine", candidates: affineRefine.topK.length },
-            { name: "local-grid-tile-match", validTiles: local.validTiles, totalTiles: local.totalTiles },
             { name: "shared-content-mask", sharedRatio: sharedMask.sharedRatio }
           ],
-          gpuStages: ["sobel-magnitude", "image-pyramid", "pyramid-global-search", "affine-refine", "local-grid", "shared-content-mask"],
+          gpuStages: ["sobel-magnitude", "global-search", "affine-refine", "shared-content-mask"],
           topK: affineRefine.topK
         },
         local,
@@ -1373,7 +1175,6 @@
       destroyTarget(gl, this.scoreTarget);
       destroyTarget(gl, this.scoreSumTarget);
       destroyTarget(gl, this.summaryTarget);
-      this.topKTargets.forEach((target) => destroyTarget(gl, target));
       destroyTarget(gl, this.maskTarget);
       destroyTarget(gl, this.maskSmoothTarget);
       if (this.sourceTexture) gl.deleteTexture(this.sourceTexture);
@@ -1390,7 +1191,6 @@
       this.scoreTarget = null;
       this.scoreSumTarget = null;
       this.summaryTarget = null;
-      this.topKTargets = [];
       this.maskTarget = null;
       this.maskSmoothTarget = null;
       this.gl = null;

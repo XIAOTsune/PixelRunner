@@ -2033,7 +2033,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         if (globalValidation) {
           modules.ui.logToWorkspace(`[对齐与校色] GPU validation ready total：${formatPreviewMs(gpuDoneAt - startedAt)}，score=${Number(globalValidation.score || 0).toFixed(4)}，scoreGap=${Number(globalValidation.scoreGap || 0).toFixed(4)}，sampleCount=${globalValidation.sampleCount || 0}，topK=${Array.isArray(globalValidation.topK) ? globalValidation.topK.length : 0}，readback=${globalValidation.scoreReadback || "compact-summary"}。`, "info");
         }
-        modules.ui.logToWorkspace(`[对齐与校色] WebGL2 耗时：raw 解码 ${formatPreviewMs(decodeMs)} / 临时准备 ${formatPreviewMs(correctionsMs)} / GPU upload ${formatPreviewMs(timings.upload || 0)} / Sobel ${formatPreviewMs(timings.sobel || 0)} / 图像金字塔 ${formatPreviewMs(timings.pyramid || 0)} / 全局搜索 ${formatPreviewMs(timings.globalSearch || 0)} / affine refine ${formatPreviewMs(timings.affineRefine || 0)} / 局部网格 ${formatPreviewMs(timings.localGrid || 0)} / readback ${formatPreviewMs(timings.readback || 0)} / mask ${formatPreviewMs(timings.mask || 0)} / ColorPlan 由 Host 统计 / 总计 ${formatPreviewMs(gpuDoneAt - gpuStartedAt)}。`, "info");
+        modules.ui.logToWorkspace(`[对齐与校色] WebGL2 耗时：raw 解码 ${formatPreviewMs(decodeMs)} / 临时准备 ${formatPreviewMs(correctionsMs)} / GPU upload ${formatPreviewMs(timings.upload || 0)} / Sobel ${formatPreviewMs(timings.sobel || 0)} / 全局搜索 ${formatPreviewMs(timings.globalSearch || 0)} / affine refine ${formatPreviewMs(timings.affineRefine || 0)} / mask ${formatPreviewMs(timings.mask || 0)} / 局部残差与 ColorPlan 由 Host 计算 / 总计 ${formatPreviewMs(gpuDoneAt - gpuStartedAt)}。`, "info");
       }
       return { alignment: gpuAlignment, gpuPlan };
     } catch (error) {

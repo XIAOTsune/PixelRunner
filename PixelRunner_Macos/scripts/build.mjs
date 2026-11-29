@@ -31,7 +31,7 @@ const settingsAdapter={name:"hybrid-api-key-validation",setup(builder){builder.o
 });}};
 const options={bundle:true,charset:"utf8",sourcemap:true,logLevel:"info",nodePaths:[path.join(root,"node_modules")],target:"safari15",format:"iife",platform:"browser"};
 await build({...options,entryPoints:[path.join(root,"src/host/main.js")],outfile:path.join(output,"dist/host.bundle.js"),external:["uxp","photoshop","pixelrunner-window.uxpaddon"],plugins:[hostAdapter]});
-for(const [entry,name]of [["webview-core-entry.js","core.bundle.js"],["webview-entry.js","app.bundle.js"]])await build({...options,entryPoints:[path.join(shared,"src",entry)],outfile:path.join(output,"dist",name),plugins:[settingsAdapter]});
+for(const [entry,name]of [["webview-core-entry.js","core.bundle.js"],["webview-entry.js","app.bundle.js"]])await build({...options,entryPoints:[path.join(shared,"src",entry)],outfile:path.join(output,"dist",name),define:{PIXELRUNNER_DISPLAY_VERSION:JSON.stringify(displayVersion)},plugins:[settingsAdapter]});
 await build({...options,entryPoints:[path.join(root,"src/renderer/native-bridge.js")],outfile:path.join(output,"dist/native-bridge.js")});
 for(const name of ["manifest.json","index.html"])await fs.copyFile(path.join(root,"plugin",name),path.join(output,name));
 for(const name of ["assets","icons","video","pages"])await fs.cp(path.join(shared,name),path.join(output,name),{recursive:true});
@@ -49,7 +49,7 @@ html=html.replace('<link rel="stylesheet" href="app.css" />','<meta http-equiv="
   .replace('<div class="app-shell">',`<div class="app-shell">${header}`)
   .replace('</body>',`${["n","s","e","w","ne","nw","se","sw"].map((edge)=>`<div class="native-resize" data-edge="${edge}" aria-hidden="true"></div>`).join("")}</body>`)
   .replace('<script src="dist/core.bundle.js"></script>','<script src="dist/native-bridge.js"></script><script src="dist/core.bundle.js"></script>')
-  .replace(/<span class="version-text">v[^<]+<\/span>/,`<span class="version-text">v${displayVersion}</span>`)
+  .replace(/<span class="version-text">v[^<]+<\/span>/g,`<span class="version-text">v${displayVersion}</span>`)
   .replace(/\[系统\] 像素起子 [\d.]+ 已启动/,`[系统] 像素起子 macOS 工作台 ${displayVersion} 已启动`);
 await fs.writeFile(path.join(output,"app.html"),html);
 console.log(`Hybrid workspace UI built: ${output}`);

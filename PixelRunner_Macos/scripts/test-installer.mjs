@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {spawn} from "node:child_process";
 import {inspectMachO} from "./package.mjs";
+import {version} from "./version.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 let bash=process.env.PIXELRUNNER_BASH||(process.platform==="win32"?"bash.exe":"/bin/bash");
 if(process.platform==="win32"&&!process.env.PIXELRUNNER_BASH){
@@ -30,7 +31,7 @@ if(process.platform!=="darwin"){
   console.log("Installer lifecycle checks require macOS plutil and ditto; not executed on this host.");
 }else{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),"pixelrunner-installer-test-")),payload=path.join(temp,"payload"),plugins=path.join(temp,"Photoshop/Plug-ins"),data=path.join(temp,"Application Support/PixelRunnerDesktop/data.v1.dat");
-  const content={"manifest.json":JSON.stringify({id:"com.tsune.pixelrunner.desktop.hybrid.macos",version:"2.9.5"}),"app.html":"first-version","dist/host.bundle.js":"test-host","mac/arm64/pixelrunner-window.uxpaddon":"test-arm64","mac/x64/pixelrunner-window.uxpaddon":"test-x64"};
+  const content={"manifest.json":JSON.stringify({id:"com.tsune.pixelrunner.desktop.hybrid.macos",version}),"app.html":"first-version","dist/host.bundle.js":"test-host","mac/arm64/pixelrunner-window.uxpaddon":"test-arm64","mac/x64/pixelrunner-window.uxpaddon":"test-x64"};
   for(const [name,text]of Object.entries(content)){const file=path.join(payload,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);}
   await fs.mkdir(path.dirname(data),{recursive:true});await fs.writeFile(data,"private-fixture-data");await fs.mkdir(path.join(plugins,"AnotherPlugin"),{recursive:true});await fs.writeFile(path.join(plugins,"AnotherPlugin/keep.txt"),"keep");
   const checksums=path.join(temp,"checksums.sha256");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { computeSharedContentReference, estimateTranslationReference } from "../src/shared/blend-match-reference.js";
 import { applyBlendMatchColorToRgb, applyBlendMatchColorToRgba } from "../src/shared/blend-match-color.js";
-import { buildConservativeCpuFallbackAlignment, buildCpuBlendMatchPlanFromSamples, buildTrustedGpuBlendMatchPlanFromSamples, getBlendMatchConfig } from "../src/host/photoshop/blend-match.js";
+import { applyGlobalAndLocalWarp, buildConservativeCpuFallbackAlignment, buildCpuBlendMatchPlanFromSamples, buildTrustedGpuBlendMatchPlanFromSamples, getBlendMatchConfig } from "../src/host/photoshop/blend-match.js";
 
 function makeSample(width, height, color = [92, 118, 144, 255]) {
   const data = new Uint8Array(width * height * 4);
@@ -347,9 +347,112 @@ assert.ok(thresholdHighProfile.mismatchSeverity > thresholdLowProfile.mismatchSe
 assert.ok(Math.abs(thresholdHighProfile.midDelta - thresholdLowProfile.midDelta) < 3, "nearby casts must not trigger a discontinuous strategy jump");
 assert.ok(thresholdLowProfile.evidenceReliability > 0.98 && thresholdHighProfile.evidenceReliability > 0.98, "full shared evidence should retain correction strength");
 
-let webglSkipReason = "WebGL2 integration unavailable in Node";
-if (typeof OffscreenCanvas === "function") {
-  const canvas = new OffscreenCanvas(4, 4);
-  webglSkipReason = canvas.getContext("webgl2") ? "WebGL2 integration harness not installed" : "OffscreenCanvas has no WebGL2 context";
+// Use a known inverse warp, the same coordinate convention as the output sampler.
+// Two ramp channels measure endpoint error independently of the texture used to fit it.
+function measureWarp(name, flow, { config = {}, gpuTransform = null, replaceCenter = false, sparse = false } = {}) {
+  const w = 176, h = 144;
+  const source = makeSample(w, h), reference = makeSample(w, h), coordinates = makeSample(w, h);
+  function pattern(x, y) {
+    if (sparse && (x < 50 || x > 125 || y < 38 || y > 108)) return 122;
+    return 122 + 29 * Math.sin(0.38 * x + 0.12 * y) + 24 * Math.cos(0.31 * y - 0.18 * x) +
+      22 * Math.sin(0.16 * x + Math.sin(0.11 * y) * 3) + 18 * Math.cos(0.011 * x * y);
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    const [dx, dy] = flow(x, y);
+    source.data.fill(Math.round(pattern(x, y)), i, i + 3);
+    reference.data.fill(Math.round(pattern(x + dx, y + dy)), i, i + 3);
+    coordinates.data.set([(x % 32) * 8, (y % 32) * 8, 0, 255], i);
+  }
+  if (replaceCenter) paintRect(reference, 58, 42, 120, 98, [228, 48, 64, 255]);
+  const options = {
+    config: { ...getBlendMatchConfig({ mode: "natural", alignmentMaxOffset: 12, alignmentScaleEnabled: false, alignmentMaxScale: 0, alignmentMaxStretch: 0, alignmentMaxRotation: 0 }), ...config },
+    sourceSample: { ...source, scaleX: 1, scaleY: 1, stats: buildStats(source) },
+    referenceSample: { ...reference, scaleX: 1, scaleY: 1, stats: buildStats(reference) },
+    bounds: { left: 0, top: 0, right: w, bottom: h }, documentId: 20, layerId: 2, previewCacheKey: name
+  };
+  const planned = gpuTransform ? buildTrustedGpuBlendMatchPlanFromSamples({
+    ...options,
+    gpuPlan: {
+      alignment: { ...gpuTransform, backend: "webgl2", confidence: 0.8, score: 0.86, secondScore: 0.68, scoreGap: 0.18, sampleCount: 850 },
+      sharedMask: { width: w, height: h, base64: Buffer.alloc(w * h, 255).toString("base64"), sharedRatio: 1, excludedRatio: 0, effectiveWeight: w * h }
+    }
+  }).plan : buildCpuBlendMatchPlanFromSamples(options);
+  const aligned = applyGlobalAndLocalWarp(coordinates, planned.alignment, source) || coordinates;
+  let sum = 0, count = 0;
+  for (let y = 8; y < h - 8; y++) for (let x = 8; x < w - 8; x++) {
+    if (sparse && (x < 50 || x > 125 || y < 38 || y > 108)) continue;
+    if (x % 32 < 8 || x % 32 > 23 || y % 32 < 8 || y % 32 > 23) continue;
+    const i = (y * w + x) * 4;
+    const [dx, dy] = flow(x, y);
+    sum += Math.hypot((aligned.data[i] - coordinates.data[i]) / 8 - dx, (aligned.data[i + 1] - coordinates.data[i + 1]) / 8 - dy);
+    count++;
+  }
+  return { error: sum / count, local: planned.alignment.localDeformation, ms: planned.alignment.search?.timings?.localMeshMs };
 }
-console.log(`Blend-match reference tests passed. Optional WebGL2 integration skipped: ${webglSkipReason}.`);
+
+const wave = measureWarp("opposing-local-motion", (x, y) => [3 + 2.8 * Math.sin(y / 31), -1 + 2 * Math.sin(x / 43)]);
+const bulge = measureWarp("stationary-background", (x, y) => {
+  const weight = Math.exp(-(((x - 86) / 30) ** 2 + ((y - 72) / 33) ** 2));
+  return [4 * weight, -2 * weight];
+});
+const rigid = measureWarp("rigid-motion", () => [3, -2]);
+const replacement = measureWarp("replacement-only", () => [0, 0], { replaceCenter: true });
+function sparseFlow(x, y) {
+  const bump = Math.exp(-(((x - 88) / 30) ** 2 + ((y - 72) / 29) ** 2));
+  return [3.5 * bump, -1.5 * bump];
+}
+const sparse = measureWarp("isolated-texture", sparseFlow, { sparse: true });
+const sparseGlobal = measureWarp("isolated-texture-global-only", sparseFlow, { sparse: true, config: { localAlignmentEnabled: false } });
+const angle = -1.6 * Math.PI / 180;
+function rotatedWave(x, y) {
+  return [
+    (Math.cos(angle) * (x - 88) - Math.sin(angle) * (y - 72)) / 1.02 - (x - 88) + 2.4 * Math.sin(y / 30),
+    (Math.sin(angle) * (x - 88) + Math.cos(angle) * (y - 72)) / 0.99 - (y - 72) + 1.8 * Math.cos(x / 40)
+  ];
+}
+const affine = measureWarp("affine-with-local-residual", rotatedWave, { config: {
+  alignmentScaleEnabled: true, alignmentMaxScale: 2, alignmentMaxStretch: 2, alignmentMaxRotation: 1.6
+} });
+const gpuAffine = measureWarp("trusted-gpu-affine-with-local-residual", rotatedWave, { gpuTransform: {
+  applied: true, sampleDx: 0, sampleDy: 0, sampleRotation: 1.6, sampleScaleX: 1.02, sampleScaleY: 0.99
+} });
+console.log("Mean endpoint error in sample pixels:", { wave, bulge, rigid, affine, gpuAffine });
+assert.ok(wave.local && wave.error < 0.6);
+assert.ok(bulge.local && bulge.error < 0.4);
+assert.ok(!rigid.local && rigid.error < 0.05);
+assert.ok(!replacement.local && replacement.error < 0.05, "a repainted subject must not move the document");
+assert.ok(sparse.local && sparse.error < sparseGlobal.error * 0.7, "isolated texture should improve over global alignment");
+assert.ok(affine.local && affine.error < 0.8);
+assert.ok(gpuAffine.local && gpuAffine.error < 0.7);
+
+const tonalSource = makeSample(96, 72), tonalReference = makeSample(96, 72);
+for (let p = 0; p < 96 * 72; p++) {
+  const y = 45 + (p % 96) * 1.8;
+  const cast = Math.max(-1, Math.min(1, (y - 128) / 60)) * 18;
+  tonalSource.data.set([y - cast, y, y + cast, 255], p * 4);
+  tonalReference.data.set([y, y, y, 255], p * 4);
+}
+const tonalPlan = buildAllSharedColorPlan(tonalSource, tonalReference, "opposing-tonal-casts");
+const tonalOutput = applyBlendMatchColorToRgba(tonalSource, { profile: tonalPlan.color.profile });
+const commonProfile = { ...tonalPlan.color.profile, tonalChroma: null };
+const commonOutput = applyBlendMatchColorToRgba(tonalSource, { profile: commonProfile });
+let chromaError = 0;
+const bandGain = [0, 0];
+for (let p = 0; p < tonalOutput.data.length; p += 4) {
+  const residual = Math.abs(tonalOutput.data[p] - tonalOutput.data[p + 2]);
+  chromaError += residual;
+  const band = tonalReference.data[p] < 128 ? 0 : 1;
+  bandGain[band] += Math.abs(commonOutput.data[p] - commonOutput.data[p + 2]) - residual;
+}
+chromaError /= tonalSource.width * tonalSource.height;
+console.log("Opposing tonal casts, mean absolute red-blue residual:", chromaError.toFixed(3));
+assert.ok(tonalPlan.color.profile.tonalChroma && chromaError < 14);
+assert.ok(bandGain.every(gain => gain > 0), "each exposure band should improve independently");
+for (const limit of [0, 255]) {
+  assert.deepEqual(applyBlendMatchColorToRgb(limit, limit, limit, { profile: tonalPlan.color.profile }),
+    applyBlendMatchColorToRgb(limit, limit, limit, { profile: commonProfile }));
+}
+assert.equal(stableProfile.tonalChroma, null, "one exposure band cannot support split-tone inference");
+
+console.log("Blend-match reference tests passed. Run tests/blend-match-webgl.html in a WebGL2 browser for GPU readback coverage.");

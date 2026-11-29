@@ -85,12 +85,18 @@ export function applyBlendMatchColorToRgb(r, g, b, options = {}) {
     const chromaProtect = 0.52 + midWeight * 0.48;
     const neutralWeight = (1 - smoothstep(0.06, 0.32, saturation)) * (0.36 + midWeight * 0.64);
     const chromaScale = Number(profile.chromaScale) || 1;
-    const u = u0 * (1 + (chromaScale - 1) * chromaProtect) +
+    let u = u0 * (1 + (chromaScale - 1) * chromaProtect) +
       (Number(profile.uDelta) || 0) * chromaProtect +
       (Number(profile.neutralUDelta) || 0) * neutralWeight;
-    const v = v0 * (1 + (chromaScale - 1) * chromaProtect) +
+    let v = v0 * (1 + (chromaScale - 1) * chromaProtect) +
       (Number(profile.vDelta) || 0) * chromaProtect +
       (Number(profile.neutralVDelta) || 0) * neutralWeight;
+    if (profile.tonalChroma) {
+      const cast = profile.tonalChroma;
+      const exposureWeight = smoothstep(4, 30, y0) * (1 - smoothstep(230, 251, y0));
+      u += (cast.shadowU * shadowWeight + cast.highlightU * highlightWeight) * exposureWeight;
+      v += (cast.shadowV * shadowWeight + cast.highlightV * highlightWeight) * exposureWeight;
+    }
     [nextR, nextG, nextB] = yuvToRgb(y, u, v);
     [nextR, nextG, nextB] = applySaturation(
       nextR,
