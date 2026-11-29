@@ -1,14 +1,14 @@
 (function initGlowCrossStarModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
-  const PI2 = Math.PI * 2;
+  const linearFromByte = Float64Array.from({ length: 256 }, (_, byte) => {
+    const value = byte / 255;
+    return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+  });
 
   function clamp01(value) { return Math.max(0, Math.min(1, Number(value) || 0)); }
   function smoothstep(a, b, value) {
     const t = clamp01((value - a) / Math.max(0.0001, b - a));
     return t * t * (3 - 2 * t);
-  }
-  function srgbToLinear(value) {
-    return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
   }
   function layer(width, height) {
     return { width, height, r: new Float32Array(width * height), g: new Float32Array(width * height), b: new Float32Array(width * height) };
@@ -74,12 +74,12 @@
     const luma = new Float32Array(total); const localContrast = new Float32Array(total); const sourceMask = new Float32Array(total);
     const protectMask = new Float32Array(total); const whiteFlatMask = new Float32Array(total); const skinLikeMask = new Float32Array(total); const darkProtect = new Float32Array(total); const contrastMask = new Float32Array(total);
     const sourceLayer = layer(width, height);
-    const maxMap = new Float32Array(total); const minMap = new Float32Array(total); const satMap = new Float32Array(total);
+    const maxMap = new Float32Array(total); const satMap = new Float32Array(total);
     let maxLuma = 0;
     for (let p = 0, i = 0; p < total; p += 1, i += 4) {
-      const r = srgbToLinear(data[i] / 255); const g = srgbToLinear(data[i + 1] / 255); const b = srgbToLinear(data[i + 2] / 255);
+      const r = linearFromByte[data[i]]; const g = linearFromByte[data[i + 1]]; const b = linearFromByte[data[i + 2]];
       const max = Math.max(r, g, b); const min = Math.min(r, g, b); const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
-      luma[p] = lum; maxMap[p] = max; minMap[p] = min; satMap[p] = max > 0 ? (max - min) / max : 0; maxLuma = Math.max(maxLuma, lum);
+      luma[p] = lum; maxMap[p] = max; satMap[p] = max > 0 ? (max - min) / max : 0; maxLuma = Math.max(maxLuma, lum);
     }
     const localMap = integral(luma, width, height);
     const requestedRadius = Number(sourceParams.localRadius);
@@ -91,30 +91,36 @@
     for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
       const p = y * width + x; const local = mean(localMap, width, height, x, y, radius); const contrast = Math.max(0, luma[p] - local); localContrast[p] = contrast;
       const sat = satMap[p]; const white = smoothstep(0.78, 0.97, luma[p]) * (1 - smoothstep(0.02, 0.14, contrast)) * (1 - smoothstep(0.12, 0.38, sat));
-      const skin = sat > 0.16 && sat < 0.7 && luma[p] > 0.3 && luma[p] < 0.92 && maxMap[p] === srgbToLinear(data[p * 4] / 255);
+      const skin = sat > 0.16 && sat < 0.7 && luma[p] > 0.3 && luma[p] < 0.92 && maxMap[p] === linearFromByte[data[p * 4]];
       const dark = 1 - smoothstep(0.12, 0.34, luma[p]); whiteFlatMask[p] = white; skinLikeMask[p] = skin ? 1 : 0; darkProtect[p] = dark;
       const gate = smoothstep(high - 0.1, Math.min(0.99, high + 0.12), maxMap[p]);
       const qualityGate = gate * smoothstep(contrastGate, contrastGate * 4.5, contrast) * (1 - white * 0.96) * (1 - (skin ? 0.42 : 0)) * (1 - dark * 0.9);
       sourceMask[p] = qualityGate; contrastMask[p] = smoothstep(contrastGate, contrastGate * 4, contrast); protectMask[p] = 1 - qualityGate;
       if (qualityGate > 0.055 && white < 0.35) { candidate[p] = 1; debugMask[p] = 255; }
-      const r = srgbToLinear(data[p * 4] / 255); const g = srgbToLinear(data[p * 4 + 1] / 255); const b = srgbToLinear(data[p * 4 + 2] / 255);
+      const r = linearFromByte[data[p * 4]]; const g = linearFromByte[data[p * 4 + 1]]; const b = linearFromByte[data[p * 4 + 2]];
       sourceLayer.r[p] = r * qualityGate; sourceLayer.g[p] = g * qualityGate; sourceLayer.b[p] = b * qualityGate;
     }
     const visited = new Uint8Array(total); const queue = new Int32Array(total); const sources = [];
     for (let start = 0; start < total; start += 1) {
-      if (!candidate[start] || visited[start]) continue; let head = 0; let tail = 0; queue[tail++] = start; visited[start] = 1; const pixels = [];
+      if (!candidate[start] || visited[start]) continue; let head = 0; let tail = 0; queue[tail++] = start; visited[start] = 1;
       let sx = 0; let sy = 0; let sw = 0; let sr = 0; let sg = 0; let sb = 0; let peak = 0; let peakIndex = start; let minX = width; let minY = height; let maxX = 0; let maxY = 0; let perimeter = 0;
       while (head < tail) {
-        const p = queue[head++]; pixels.push(p); const x = p % width; const y = Math.floor(p / width); const w = Math.max(0.0001, sourceMask[p] * (0.4 + 0.6 * maxMap[p]));
-        sw += w; sx += x * w; sy += y * w; sr += srgbToLinear(data[p * 4] / 255) * w; sg += srgbToLinear(data[p * 4 + 1] / 255) * w; sb += srgbToLinear(data[p * 4 + 2] / 255) * w;
+        const p = queue[head++]; const x = p % width; const y = Math.floor(p / width); const w = Math.max(0.0001, sourceMask[p] * (0.4 + 0.6 * maxMap[p]));
+        sw += w; sx += x * w; sy += y * w; sr += linearFromByte[data[p * 4]] * w; sg += linearFromByte[data[p * 4 + 1]] * w; sb += linearFromByte[data[p * 4 + 2]] * w;
         if (luma[p] > peak) { peak = luma[p]; peakIndex = p; } minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
         for (let oy = -1; oy <= 1; oy += 1) for (let ox = -1; ox <= 1; ox += 1) { if (!ox && !oy) continue; const nx = x + ox; const ny = y + oy; if (nx < 0 || nx >= width || ny < 0 || ny >= height) { perimeter += 1; continue; } const q = ny * width + nx; if (!candidate[q]) perimeter += 1; else if (!visited[q]) { visited[q] = 1; queue[tail++] = q; } }
       }
-      const boxArea = Math.max(1, (maxX - minX + 1) * (maxY - minY + 1)); const compactness = Math.min(1, 4 * Math.PI * pixels.length / Math.max(1, perimeter * perimeter)); const density = pixels.length / boxArea;
-      const quality = clamp01(Math.pow(peak / Math.max(0.001, maxLuma), 0.72) * (0.46 + 0.54 * Math.sqrt(Math.max(0, compactness * density))) * (pixels.length > boxArea * 0.78 ? 0.35 : 1));
-      if (quality < 0.035 || (pixels.length > 8 && density < 0.15)) continue;
+      const boxArea = Math.max(1, (maxX - minX + 1) * (maxY - minY + 1)); const compactness = Math.min(1, 4 * Math.PI * tail / Math.max(1, perimeter * perimeter)); const density = tail / boxArea;
+      // A compact resolved lamp can fill its entire two- or three-pixel bounding box.
+      // Keep suppressing isolated noise pixels and larger uniformly filled surfaces.
+      const boxWidth = maxX - minX + 1;
+      const boxHeight = maxY - minY + 1;
+      const smallCore = smoothstep(1, 2, Math.min(boxWidth, boxHeight)) * (1 - smoothstep(3, 7, Math.max(boxWidth, boxHeight)));
+      const fillWeight = density > 0.78 ? 0.35 + 0.65 * smallCore : 1;
+      const quality = clamp01(Math.pow(peak / Math.max(0.001, maxLuma), 0.72) * (0.46 + 0.54 * Math.sqrt(Math.max(0, compactness * density))) * fillWeight);
+      if (quality < 0.035 || (tail > 8 && density < 0.15)) continue;
       const sourceR = sr / sw; const sourceG = sg / sw; const sourceB = sb / sw;
-      sources.push({ x: sx / sw, y: sy / sw, peakX: peakIndex % width, peakY: Math.floor(peakIndex / width), peakIndex, area: pixels.length, diameter: Math.max(1, Math.sqrt(pixels.length / Math.PI) * 2), radius: Math.max(0.5, Math.sqrt(pixels.length / Math.PI)), brightness: peak, quality, compactness, density, bounds: { minX, minY, maxX, maxY }, r: sourceR, g: sourceG, b: sourceB, sourceR, sourceG, sourceB });
+      sources.push({ x: sx / sw, y: sy / sw, peakX: peakIndex % width, peakY: Math.floor(peakIndex / width), peakIndex, area: tail, diameter: Math.max(1, Math.sqrt(tail / Math.PI) * 2), radius: Math.max(0.5, Math.sqrt(tail / Math.PI)), brightness: peak, quality, compactness, density, bounds: { minX, minY, maxX, maxY }, r: sourceR, g: sourceG, b: sourceB, sourceR, sourceG, sourceB });
     }
     sources.sort((a, b) => b.quality - a.quality || b.brightness - a.brightness || a.peakIndex - b.peakIndex);
     const merged = [];

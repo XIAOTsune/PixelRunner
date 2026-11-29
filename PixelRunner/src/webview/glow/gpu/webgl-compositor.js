@@ -10,6 +10,17 @@
     }
   `;
 
+  const SATURATION_GLSL = `
+    vec3 applySaturation(vec3 color, float saturation) {
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      vec3 rgb = vec3(luma) + (color - vec3(luma)) * saturation;
+      float low = min(rgb.r, min(rgb.g, rgb.b));
+      if (low >= 0.0) return rgb;
+      float peak = max(rgb.r, max(rgb.g, rgb.b));
+      return (rgb - low) * (peak / (peak - low));
+    }
+  `;
+
   const COMPOSITE_SHADER = `#version 300 es
     precision highp float;
     uniform sampler2D uBase;
@@ -56,10 +67,7 @@
       return fract(sin(p.x * 12.9898 + p.y * 78.233 + channel * 37.719) * 43758.5453);
     }
 
-    vec3 applySaturation(vec3 color, float saturation) {
-      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      return vec3(luma) + (color - vec3(luma)) * saturation;
-    }
+    ${SATURATION_GLSL}
 
     vec3 applyGlowColorShift(vec3 color) {
       float amount = clamp(uColorShift, -1.0, 1.0);
@@ -171,10 +179,7 @@
       return fract(sin(p.x * 12.9898 + p.y * 78.233 + channel * 37.719) * 43758.5453);
     }
 
-    vec3 applySaturation(vec3 color, float saturation) {
-      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-      return vec3(luma) + (color - vec3(luma)) * saturation;
-    }
+    ${SATURATION_GLSL}
 
     vec3 applyGlowColorShift(vec3 color) {
       float amount = clamp(uColorShift, -1.0, 1.0);
@@ -300,19 +305,8 @@
   }
 
   function imageDataToRgba8(imageData) {
-    return new Uint8Array(imageData.data.buffer.slice(0));
-  }
-
-  function layerToRgba8(layer) {
-    const count = layer.width * layer.height;
-    const data = new Uint8Array(count * 4);
-    for (let pixel = 0, index = 0; pixel < count; pixel += 1, index += 4) {
-      data[index] = Math.round(Math.min(1, Math.max(0, layer.r[pixel])) * 255);
-      data[index + 1] = Math.round(Math.min(1, Math.max(0, layer.g[pixel])) * 255);
-      data[index + 2] = Math.round(Math.min(1, Math.max(0, layer.b[pixel])) * 255);
-      data[index + 3] = 255;
-    }
-    return data;
+    const { buffer, byteOffset, byteLength } = imageData.data;
+    return new Uint8Array(buffer, byteOffset, byteLength);
   }
 
   function layerToFloat32(layer) {
@@ -345,6 +339,7 @@
       this.canvas = document.createElement("canvas");
       this.gl = modules.glowGpuCapabilities.getWebgl2Context(this.canvas);
       if (!this.gl) throw new Error("WebGL2 is unavailable");
+      this.inputTextures = new Map();
       this.programs = {
         composite: createProgram(this.gl, COMPOSITE_SHADER),
         glowLayer: createProgram(this.gl, GLOW_LAYER_SHADER)
@@ -434,48 +429,71 @@
       return new ImageData(pixels, target.width, target.height);
     }
 
+    clearInputTextures() {
+      for (const input of this.inputTextures.values()) this.gl.deleteTexture(input.texture);
+      this.inputTextures.clear();
+    }
+
     compose(baseImageData, glowLayer, masks, params, options = {}) {
       if (!this.floatTextures) {
         throw new Error("WebGL2 glow compositor requires float textures");
       }
       const gl = this.gl;
       const { width, height } = baseImageData;
+      const includePreview = options.includePreview !== false;
       const includeGlowLayer = options.includeGlowLayer !== false;
-      const previewCanvas = options.previewCanvas || null;
-      this.canvas.width = width;
-      this.canvas.height = height;
+      const previewCanvas = includePreview && options.previewCanvas;
+      const previewCtx = previewCanvas && previewCanvas.getContext("2d", { alpha: true, desynchronized: true });
+      if (this.canvas.width !== width) this.canvas.width = width;
+      if (this.canvas.height !== height) this.canvas.height = height;
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.SCISSOR_TEST);
 
-      const baseTexture = createTexture(gl, width, height, imageDataToRgba8(baseImageData));
-      const glowTexture = this.floatTextures
-        ? createTexture(gl, width, height, layerToFloat32(glowLayer), this.sourceFloatFormat)
-        : createTexture(gl, width, height, layerToRgba8(glowLayer));
-      const masksTexture = createTexture(gl, width, height, masksToRgba8(masks, width, height));
-      const previewTarget = previewCanvas ? null : createTarget(gl, width, height);
-      const glowLayerTarget = includeGlowLayer ? createTarget(gl, width, height) : null;
-
+      const temporaryInputs = [];
+      // The preview engine replaces these immutable inputs when their producing stage changes.
+      const inputTexture = (slot, input, pack, format) => {
+        const cached = this.inputTextures.get(slot);
+        if (options.reuseInputs && cached && cached.input === input) return cached.texture;
+        const texture = createTexture(gl, width, height, pack(input, width, height), format);
+        if (options.reuseInputs) {
+          if (cached) gl.deleteTexture(cached.texture);
+          this.inputTextures.set(slot, { input, texture });
+        } else {
+          temporaryInputs.push(texture);
+        }
+        return texture;
+      };
+      let previewTarget;
+      let glowLayerTarget;
       try {
-        let program = this.programs.composite;
-        this.bindProgram(program);
-        this.bindTexture(program, "uBase", baseTexture, 0);
-        this.bindTexture(program, "uGlow", glowTexture, 1);
-        this.bindTexture(program, "uMasks", masksTexture, 2);
-        this.setCompositeUniforms(program, params);
-        this.render(program, previewTarget);
-        if (previewCanvas) {
-          const previewCtx = previewCanvas.getContext("2d", { alpha: true, desynchronized: true });
+        const glowTexture = inputTexture("glow", glowLayer, layerToFloat32, this.sourceFloatFormat);
+        const masksTexture = inputTexture("masks", masks, masksToRgba8);
+        if (includePreview) {
+          const baseTexture = inputTexture("base", baseImageData, imageDataToRgba8);
+          previewTarget = previewCtx ? null : createTarget(gl, width, height);
+          const program = this.programs.composite;
+          this.bindProgram(program);
+          this.bindTexture(program, "uBase", baseTexture, 0);
+          this.bindTexture(program, "uGlow", glowTexture, 1);
+          this.bindTexture(program, "uMasks", masksTexture, 2);
+          this.setCompositeUniforms(program, params);
+          this.render(program, previewTarget);
           if (previewCtx) {
             if (previewCanvas.width !== width) previewCanvas.width = width;
             if (previewCanvas.height !== height) previewCanvas.height = height;
-            previewCtx.clearRect(0, 0, width, height);
+            // Typed-array row zero resides at the bottom of the WebGL canvas.
+            previewCtx.save();
+            previewCtx.setTransform(1, 0, 0, -1, 0, height);
+            previewCtx.globalCompositeOperation = "copy";
             previewCtx.drawImage(this.canvas, 0, 0, width, height);
+            previewCtx.restore();
           }
         }
 
-        if (glowLayerTarget) {
-          program = this.programs.glowLayer;
+        if (includeGlowLayer) {
+          glowLayerTarget = createTarget(gl, width, height);
+          const program = this.programs.glowLayer;
           this.bindProgram(program);
           this.bindTexture(program, "uGlow", glowTexture, 0);
           this.bindTexture(program, "uMasks", masksTexture, 1);
@@ -486,15 +504,16 @@
         return {
           previewImageData: previewTarget ? this.readTarget(previewTarget) : null,
           glowLayerImageData: glowLayerTarget ? this.readTarget(glowLayerTarget) : null,
-          previewRenderedOnGpu: !!previewCanvas,
+          previewRenderedOnGpu: !!previewCtx,
           backend: "webgl2"
         };
       } finally {
-        [baseTexture, glowTexture, masksTexture, previewTarget && previewTarget.texture, glowLayerTarget && glowLayerTarget.texture].filter(Boolean).forEach((texture) => {
-          gl.deleteTexture(texture);
-        });
-        if (previewTarget) gl.deleteFramebuffer(previewTarget.framebuffer);
-        if (glowLayerTarget) gl.deleteFramebuffer(glowLayerTarget.framebuffer);
+        for (const texture of temporaryInputs) gl.deleteTexture(texture);
+        for (const target of [previewTarget, glowLayerTarget]) {
+          if (!target) continue;
+          gl.deleteTexture(target.texture);
+          gl.deleteFramebuffer(target.framebuffer);
+        }
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
@@ -521,12 +540,18 @@
     return getBackend().compose(baseImageData, glowLayer, masks, params, options);
   }
 
+  function clearInputTextures() {
+    if (backend) backend.clearInputTextures();
+  }
+
   function reset() {
+    clearInputTextures();
     backend = null;
   }
 
   modules.glowWebglCompositor = {
     compose,
+    clearInputTextures,
     reset
   };
 })(window);

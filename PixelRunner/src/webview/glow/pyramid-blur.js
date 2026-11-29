@@ -15,6 +15,8 @@
     const nextWidth = Math.max(1, Math.floor(layer.width / 2));
     const nextHeight = Math.max(1, Math.floor(layer.height / 2));
     const out = createLayer(nextWidth, nextHeight);
+    const xScale = layer.width / nextWidth;
+    const yScale = layer.height / nextHeight;
     const offsets = [
       [-2, -2, 0.03125], [0, -2, 0.0625], [2, -2, 0.03125],
       [-2, 0, 0.0625], [0, 0, 0.125], [2, 0, 0.0625],
@@ -23,8 +25,8 @@
     ];
     for (let y = 0; y < nextHeight; y += 1) {
       for (let x = 0; x < nextWidth; x += 1) {
-        const sx = (x + 0.5) * 2 - 0.5;
-        const sy = (y + 0.5) * 2 - 0.5;
+        const sx = (x + 0.5) * xScale - 0.5;
+        const sy = (y + 0.5) * yScale - 0.5;
         const target = y * nextWidth + x;
         let r = 0;
         let g = 0;
@@ -407,53 +409,6 @@
     }
   }
 
-  function sampleLayerRgb(layer, x, y) {
-    return [
-      sampleBilinear(layer, x, y, layer.r),
-      sampleBilinear(layer, x, y, layer.g),
-      sampleBilinear(layer, x, y, layer.b)
-    ];
-  }
-
-  function sampleSourceGate(sourceLayer, x, y, gate, softness) {
-    if (!sourceLayer) return 1;
-    const energy = Math.max(
-      sampleBilinear(sourceLayer, x, y, sourceLayer.r),
-      sampleBilinear(sourceLayer, x, y, sourceLayer.g),
-      sampleBilinear(sourceLayer, x, y, sourceLayer.b)
-    );
-    return smoothstep(gate, gate + softness, energy);
-  }
-
-  function addGatedDirectionalSample(layer, sourceLayer, x, y, dx, dy, distance, weight, gate, softness, spread, accum) {
-    const px = -dy;
-    const py = dx;
-    const taps = [
-      [0, 1],
-      [-spread, 0.36],
-      [spread, 0.36]
-    ];
-    let totalWeight = 0;
-    for (let tapIndex = 0; tapIndex < taps.length; tapIndex += 1) {
-      const offset = taps[tapIndex][0];
-      const tapWeight = taps[tapIndex][1];
-      for (let side = -1; side <= 1; side += 2) {
-        const sx = x + dx * distance * side + px * offset;
-        const sy = y + dy * distance * side + py * offset;
-        const gateValue = sampleSourceGate(sourceLayer, sx, sy, gate, softness);
-        const shapedGate = gateValue * (0.16 + gateValue * 0.84);
-        const localWeight = weight * tapWeight * shapedGate;
-        if (localWeight <= 0.000001) continue;
-        const sample = sampleLayerRgb(layer, sx, sy);
-        accum[0] += sample[0] * localWeight;
-        accum[1] += sample[1] * localWeight;
-        accum[2] += sample[2] * localWeight;
-        totalWeight += localWeight;
-      }
-    }
-    return totalWeight;
-  }
-
   function buildOpticalSourceLayer(sourceLayer, params) {
     const mode = getOpticalMode(params);
     if (!isOpticalMode(mode) || !sourceLayer) return { layer: sourceLayer, activeRatio: 1 };
@@ -517,77 +472,71 @@
     return { layer: opticalSource.layer, emitters: [], activeRatio: opticalSource.activeRatio };
   }
 
-  function applyOpticalShape(layer, sourceLayer, params) {
-    const optics = params && params.blur && params.blur.optics || {};
-    const mode = getOpticalMode(params);
-    const strength = Math.max(0, Number(optics.strength) || 0);
-    const length = Math.max(0, Number(optics.length) || 0);
-    const visibility = Math.max(0, Math.min(1, Number(optics.visibility) || 0));
-    if (!isOpticalMode(mode) || strength <= 0.0001 || length <= 0.5 || visibility <= 0.0001) {
-      return layer;
+  function buildStreakProfile(extent, sharpness) {
+    const profile = new Float32Array(Math.ceil(extent) + 1);
+    for (let distance = 0; distance < profile.length; distance += 1) {
+      const t = Math.min(1, distance / extent);
+      const shoulder = Math.exp(-sharpness * t);
+      const tail = Math.pow(1 - t, 2.18 + sharpness * 0.18);
+      const ridge = 0.58 + 0.42 * Math.exp(-t * 9.4);
+      profile[distance] = (0.58 * shoulder + 0.42 * tail) * ridge * (1 - smoothstep(0.8, 1, t));
+    }
+    return profile;
+  }
+
+  function addStreakAxis(layer, center, stride, position, size, profile, r, g, b) {
+    const radius = profile.length - 1;
+    const first = Math.max(-position, -radius);
+    const last = Math.min(size - 1 - position, radius);
+    let index = center + first * stride;
+    for (let offset = first; offset <= last; offset += 1, index += stride) {
+      const weight = profile[Math.abs(offset)];
+      layer.r[index] += r * weight;
+      layer.g[index] += g * weight;
+      layer.b[index] += b * weight;
+    }
+  }
+
+  function applyAnamorphicStreaks(glowLayer, opticalSource, optics) {
+    const strength = Number(optics.strength) || 0;
+    const length = Number(optics.length) || 0;
+    if (strength <= 0 || length <= 0.5 || optics.visibility <= 0 || !opticalSource.activeRatio) return;
+    const source = opticalSource.layer;
+    const sharpness = Math.max(0.75, Number(optics.sharpness) || 2.32);
+    const horizontal = buildStreakProfile(length, sharpness);
+    const verticalExtent = Math.max(1, length * 0.055);
+    const vertical = buildStreakProfile(verticalExtent, sharpness);
+    const normalization = Math.max(0.22, Number(optics.normalization) || 0.7);
+    const coreWeight = 0.6 * strength * (optics.coreMix ?? 0.26) / normalization;
+    const auraWeight = (optics.baseVeil ?? 0.016) + strength * 0.18;
+    // Spread the available light over both halves of the ray as its length grows.
+    // The core allowance keeps the shortest setting from concentrating all of it.
+    const profileMass = 2 * horizontal.reduce((sum, weight) => sum + weight, 0) - horizontal[0];
+    const streakGain = 1.4 * strength / (normalization * (9 + profileMass));
+    // The short vertical reflection receives only a fraction of the horizontal light.
+    const verticalRatio = 0.018 * (optics.verticalTightness ?? 0.48) * length / verticalExtent;
+    const gate = optics.sourceGate ?? 0;
+    const gateEnd = gate + Math.max(0.006, optics.sourceGateSoftness ?? 0.08);
+
+    for (let index = 0; index < source.r.length; index += 1) {
+      glowLayer.r[index] = glowLayer.r[index] * auraWeight + source.r[index] * coreWeight;
+      glowLayer.g[index] = glowLayer.g[index] * auraWeight + source.g[index] * coreWeight;
+      glowLayer.b[index] = glowLayer.b[index] * auraWeight + source.b[index] * coreWeight;
     }
 
-    const out = createLayer(layer.width, layer.height);
-    const maxDistance = Math.max(1, Math.min(Math.max(layer.width, layer.height) * 0.46, length));
-    const sharpness = Math.max(0.75, Number(optics.sharpness) || (mode === "anamorphic" ? 2.1 : 1.7));
-    const coreMix = Math.max(0.08, Math.min(0.82, Number(optics.coreMix) || 0.35));
-    const sourceCoreMix = Math.max(0, Math.min(0.42, Number(optics.softSourceMix) || 0.05));
-    const verticalTightness = Math.max(0.18, Math.min(1, Number(optics.verticalTightness) || 0.55));
-    const sourceGate = Math.max(0, Math.min(1, Number(optics.sourceGate) || 0));
-    const sourceSoftness = Math.max(0.01, Math.min(0.24, Number(optics.sourceGateSoftness) || (0.13 + (1 - visibility) * 0.08)));
-    const baseVeil = Math.max(0, Math.min(0.28, Number(optics.baseVeil) || 0));
-    const normalization = Math.max(0.22, Math.min(1.35, Number(optics.normalization) || 0.7));
-    const stepSize = mode === "anamorphic" ? 7.2 : 8.4;
-    const maxSteps = mode === "anamorphic" ? 42 : 30;
-    const minSteps = mode === "anamorphic" ? 18 : 14;
-    const steps = Math.max(minSteps, Math.min(maxSteps, Math.ceil(maxDistance / stepSize)));
-    const spread = mode === "anamorphic"
-      ? Math.max(0.65, Math.min(2.4, 0.86 + maxDistance / 210))
-      : Math.max(0.55, Math.min(2.0, 0.68 + maxDistance / 260));
-
-    for (let y = 0; y < layer.height; y += 1) {
-      for (let x = 0; x < layer.width; x += 1) {
-        const index = y * layer.width + x;
-        const sourceEnergy = sourceLayer
-          ? Math.max(sourceLayer.r[index] || 0, sourceLayer.g[index] || 0, sourceLayer.b[index] || 0)
-          : Math.max(layer.r[index] || 0, layer.g[index] || 0, layer.b[index] || 0);
-        const localGate = Math.pow(Math.max(0, Math.min(1, Math.max(sourceEnergy, sampleSourceGate(sourceLayer, x, y, sourceGate, sourceSoftness)) * 1.25)), 0.68);
-        const sourceMix = sourceCoreMix * (0.45 + localGate * 0.55);
-        const accum = [
-          layer.r[index] * coreMix + (sourceLayer ? sourceLayer.r[index] * sourceMix : 0),
-          layer.g[index] * coreMix + (sourceLayer ? sourceLayer.g[index] * sourceMix : 0),
-          layer.b[index] * coreMix + (sourceLayer ? sourceLayer.b[index] * sourceMix : 0)
-        ];
-        let totalWeight = coreMix + sourceMix;
-
-        for (let step = 1; step <= steps; step += 1) {
-          const t = step / steps;
-          const distance = t * maxDistance;
-          const shoulder = Math.exp(-t * (mode === "anamorphic" ? 2.36 : 2.02));
-          const tail = Math.pow(Math.max(0, 1 - t), mode === "anamorphic" ? 2.18 + sharpness * 0.18 : 1.72 + sharpness * 0.22);
-          const ridge = mode === "anamorphic" ? 0.58 + 0.42 * Math.exp(-t * 9.4) : 0.62 + 0.38 * Math.exp(-t * 8.2);
-          const nearFade = smoothstep(0, mode === "anamorphic" ? 0.032 : 0.04, t);
-          const falloff = (shoulder * 0.58 + tail * 0.42) * ridge * nearFade * (mode === "anamorphic" ? 0.34 : 0.27);
-          if (falloff <= 0.000001) continue;
-
-          if (mode === "anamorphic") {
-            totalWeight += addGatedDirectionalSample(layer, sourceLayer, x, y, 1, 0, distance, falloff, sourceGate, sourceSoftness, spread, accum);
-            totalWeight += addGatedDirectionalSample(layer, sourceLayer, x, y, 0, 1, distance * 0.055, falloff * 0.018 * verticalTightness, sourceGate, sourceSoftness, spread * 0.75, accum);
-          }
-        }
-
-        const shapedR = accum[0] / Math.max(0.0001, totalWeight * normalization);
-        const shapedG = accum[1] / Math.max(0.0001, totalWeight * normalization);
-        const shapedB = accum[2] / Math.max(0.0001, totalWeight * normalization);
-        const mix = Math.max(0, Math.min(0.82, strength * (0.3 + localGate * 0.48)));
-        const sparkle = mode === "starburst" ? 1 + localGate * strength * 0.08 : 1;
-        const aura = mode === "anamorphic" ? 0.16 : 0.2;
-        out.r[index] = layer.r[index] * (baseVeil + aura * strength) + shapedR * mix * sparkle;
-        out.g[index] = layer.g[index] * (baseVeil + aura * strength) + shapedG * mix * sparkle;
-        out.b[index] = layer.b[index] * (baseVeil + aura * strength) + shapedB * mix * sparkle;
-      }
+    // Emit from the selected, softened cores. Their footprint sets the streak width.
+    // Walking every output pixel keeps even a single-pixel highlight continuous.
+    for (let index = 0; index < source.r.length; index += 1) {
+      const energy = Math.max(source.r[index], source.g[index], source.b[index]);
+      if (energy <= gate) continue;
+      const gain = smoothstep(gate, gateEnd, energy) * streakGain;
+      const r = source.r[index] * gain;
+      const g = source.g[index] * gain;
+      const b = source.b[index] * gain;
+      addStreakAxis(glowLayer, index, 1, index % source.width, source.width, horizontal, r, g, b);
+      addStreakAxis(glowLayer, index, source.width, Math.floor(index / source.width), source.height,
+        vertical, r * verticalRatio, g * verticalRatio, b * verticalRatio);
     }
-    return out;
   }
 
   function buildMultiScaleGlow(sourceLayer, params) {
@@ -629,16 +578,15 @@
     if (levels.length) {
       addUpsampled(out, combined, params.blur.pyramidWeight || 1);
     }
-    const glowLayer = opticalSource
-      ? applyOpticalShape(out, opticalSource.layer, params)
-      : applyOpticalShape(out, blurSource, params);
-    return { glowLayer, levels: { mips: levels, activeRatio: opticalSource ? opticalSource.activeRatio : 1 } };
+    if (opticalSource) applyAnamorphicStreaks(out, opticalSource, params.blur.optics);
+    return { glowLayer: out, levels: { mips: levels, activeRatio: opticalSource ? opticalSource.activeRatio : 1 } };
   }
 
   modules.glowPyramidBlur = {
     createLayer,
     buildOpticalSourceLayer,
     buildOpticalEmitterLayer,
+    applyAnamorphicStreaks,
     buildMultiScaleGlow
   };
 })(window);

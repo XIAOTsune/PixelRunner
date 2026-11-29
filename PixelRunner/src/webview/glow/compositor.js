@@ -12,11 +12,15 @@
 
   function applySaturation(r, g, b, saturation) {
     const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
-    return [
-      luma + (r - luma) * saturation,
-      luma + (g - luma) * saturation,
-      luma + (b - luma) * saturation
-    ];
+    const sr = luma + (r - luma) * saturation;
+    const sg = luma + (g - luma) * saturation;
+    const sb = luma + (b - luma) * saturation;
+    const low = Math.min(sr, sg, sb);
+    if (low >= 0) return [sr, sg, sb];
+    // Fit all three channels together so a saturated neon retains its hue and peak.
+    const peak = Math.max(sr, sg, sb);
+    const scale = peak / (peak - low);
+    return [(sr - low) * scale, (sg - low) * scale, (sb - low) * scale];
   }
 
   function toneMapGlow(r, g, b, intensity, shoulder) {
@@ -39,10 +43,12 @@
     return v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
   }
 
-  function sampleChannelNearest(layer, x, y, channel) {
-    const sx = Math.min(layer.width - 1, Math.max(0, Math.round(x)));
-    const sy = Math.min(layer.height - 1, Math.max(0, Math.round(y)));
-    return channel[sy * layer.width + sx];
+  function sampleChannelX(layer, x, row, channel) {
+    const sx = clamp(x, 0, layer.width - 1);
+    const left = Math.floor(sx);
+    const a = channel[row + left];
+    const b = channel[row + Math.min(left + 1, layer.width - 1)];
+    return a + (b - a) * (sx - left);
   }
 
   function hashNoise(x, y, channel) {
@@ -86,9 +92,9 @@
     if (amount <= 0.0001) return [r, g, b];
     const tint = Array.isArray(params.composite.colorTint) ? params.composite.colorTint : [1, 0.82, 0.48];
     const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
-    const tintR = luma * (tint[0] || 1) * 1.32;
-    const tintG = luma * (tint[1] || 1) * 1.32;
-    const tintB = luma * (tint[2] || 1) * 1.32;
+    const tintR = luma * (tint[0] ?? 1) * 1.32;
+    const tintG = luma * (tint[1] ?? 1) * 1.32;
+    const tintB = luma * (tint[2] ?? 1) * 1.32;
     return [
       r * (1 - amount) + tintR * amount,
       g * (1 - amount) + tintG * amount,
@@ -114,9 +120,9 @@
       const baseB = data[index + 2] / 255;
       const source = masks.sourceMask[pixel];
       const protect = masks.protectMask[pixel];
-      const layerR = chromaticOffset > 0 ? sampleChannelNearest(glowLayer, x + chromaticOffset, y, glowLayer.r) : glowLayer.r[pixel];
+      const layerR = chromaticOffset > 0 ? sampleChannelX(glowLayer, x + chromaticOffset, pixel - x, glowLayer.r) : glowLayer.r[pixel];
       const layerG = glowLayer.g[pixel];
-      const layerB = chromaticOffset > 0 ? sampleChannelNearest(glowLayer, x - chromaticOffset, y, glowLayer.b) : glowLayer.b[pixel];
+      const layerB = chromaticOffset > 0 ? sampleChannelX(glowLayer, x - chromaticOffset, pixel - x, glowLayer.b) : glowLayer.b[pixel];
       const centerMax = Math.max(glowLayer.r[pixel], glowLayer.g[pixel], glowLayer.b[pixel]);
       const chromaStrength = Math.pow(Math.max(0, Math.min(1, params.composite.chromatic || 0)), 1.16);
       const edgeGate = source * (0.44 + (1 - protect) * 0.24);
@@ -167,9 +173,9 @@
       const y = Math.floor(pixel / glowLayer.width);
       const source = masks.sourceMask[pixel];
       const protect = masks.protectMask[pixel];
-      const layerR = chromaticOffset > 0 ? sampleChannelNearest(glowLayer, x + chromaticOffset, y, glowLayer.r) : glowLayer.r[pixel];
+      const layerR = chromaticOffset > 0 ? sampleChannelX(glowLayer, x + chromaticOffset, pixel - x, glowLayer.r) : glowLayer.r[pixel];
       const layerG = glowLayer.g[pixel];
-      const layerB = chromaticOffset > 0 ? sampleChannelNearest(glowLayer, x - chromaticOffset, y, glowLayer.b) : glowLayer.b[pixel];
+      const layerB = chromaticOffset > 0 ? sampleChannelX(glowLayer, x - chromaticOffset, pixel - x, glowLayer.b) : glowLayer.b[pixel];
       const centerMax = Math.max(glowLayer.r[pixel], glowLayer.g[pixel], glowLayer.b[pixel]);
       const chromaStrength = Math.pow(Math.max(0, Math.min(1, params.composite.chromatic || 0)), 1.16);
       const edgeGate = source * (0.44 + (1 - protect) * 0.24);

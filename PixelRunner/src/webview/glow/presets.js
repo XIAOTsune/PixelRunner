@@ -226,9 +226,17 @@
     const midMipWeights = [0.36, 0.32, 0.24, 0.16, 0.082, 0.035, 0.014];
     // Keep a near-field core floor even at maximum diffusion; far mips add veil instead of replacing bloom.
     const farMipWeights = [0.2, 0.23, 0.24, 0.22, 0.16, 0.09, 0.045];
-    const bloomMipShape = diffusionT < 0.52
+    const diffusionShape = diffusionT < 0.52
       ? mixLists(nearMipWeights, midMipWeights, diffusionT / 0.52)
       : mixLists(midMipWeights, farMipWeights, (diffusionT - 0.52) / 0.48);
+    // Shift energy between existing blur levels, preserving the overall budget.
+    // Black diffusion stays near highlights; white diffusion has a softer outer halo.
+    const bloomMipShape = diffusionShape.map((weight, index) => {
+      const distance = index / (diffusionShape.length - 1);
+      if (style === "darkSoft") return weight * (1.14 - 0.68 * distance);
+      if (style === "whiteSoft") return weight * (0.86 + 0.86 * distance);
+      return weight;
+    });
     const starMipWeights = [0.2, 0.07, 0.022, 0.006, 0.001, 0, 0];
     const anamorphicMipWeights = [0.17, 0.065, 0.026, 0.008, 0.0015, 0, 0];
     const mipShape = opticalStyle

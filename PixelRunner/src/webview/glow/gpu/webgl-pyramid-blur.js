@@ -86,114 +86,6 @@
     }
   `;
 
-  const FINAL_SHADER = `#version 300 es
-    precision highp float;
-    uniform sampler2D uCombined;
-    uniform sampler2D uSource;
-    uniform float uPyramidWeight;
-    uniform float uOpticsMode;
-    uniform float uOpticsStrength;
-    uniform float uOpticsLength;
-    uniform float uOpticsCoreMix;
-    uniform float uOpticsVerticalTightness;
-    uniform float uOpticsRotation;
-    uniform float uOpticsSourceGate;
-    uniform float uOpticsSourceGateSoftness;
-    uniform float uOpticsSoftSourceMix;
-    uniform float uOpticsBaseVeil;
-    uniform float uOpticsNormalization;
-    uniform vec2 uTexel;
-    in vec2 vUv;
-    out vec4 outColor;
-
-    mat2 rotation2d(float angle) {
-      float s = sin(angle);
-      float c = cos(angle);
-      return mat2(c, -s, s, c);
-    }
-
-    float hash12(vec2 p) {
-      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-    }
-
-    float sourceGateAt(vec2 uv) {
-      float sourceEnergy = max(max(texture(uSource, uv).r, texture(uSource, uv).g), texture(uSource, uv).b);
-      float softness = max(0.006, uOpticsSourceGateSoftness);
-      return smoothstep(uOpticsSourceGate, uOpticsSourceGate + softness, sourceEnergy);
-    }
-
-    vec3 samplePair(vec2 direction, float distance, float weight, float spread, inout float totalWeight) {
-      vec2 normal = vec2(-direction.y, direction.x);
-      vec2 crossStep = normal * spread * uTexel;
-      vec3 accum = vec3(0.0);
-      float localWeight = 0.0;
-
-      for (int tap = 0; tap < 3; tap += 1) {
-        float cross = tap == 0 ? 0.0 : (tap == 1 ? -1.0 : 1.0);
-        float tapWeight = tap == 0 ? 1.0 : 0.36;
-        vec2 offset = direction * distance * uTexel + crossStep * cross;
-        vec2 uvA = vUv + offset;
-        vec2 uvB = vUv - offset;
-        float gateA = sourceGateAt(uvA);
-        float gateB = sourceGateAt(uvB);
-        float pairWeight = weight * tapWeight * (0.14 + max(gateA, gateB) * 0.86);
-        vec3 sourceA = texture(uSource, uvA).rgb;
-        vec3 sourceB = texture(uSource, uvB).rgb;
-        vec3 softA = mix(sourceA, texture(uCombined, uvA).rgb, clamp(uOpticsSoftSourceMix + 0.06, 0.0, 0.38));
-        vec3 softB = mix(sourceB, texture(uCombined, uvB).rgb, clamp(uOpticsSoftSourceMix + 0.06, 0.0, 0.38));
-        accum += (softA * gateA * (0.38 + gateA * 0.62) + softB * gateB * (0.38 + gateB * 0.62)) * pairWeight;
-        localWeight += pairWeight * 2.0;
-      }
-
-      totalWeight += localWeight;
-      return accum;
-    }
-
-    vec3 opticalShape(vec3 base) {
-      if (uOpticsStrength <= 0.0001 || uOpticsLength <= 0.5 || uOpticsMode < 0.5) return base;
-      float sourceEnergy = max(max(texture(uSource, vUv).r, texture(uSource, vUv).g), texture(uSource, vUv).b);
-      float localGate = pow(clamp(max(sourceEnergy, sourceGateAt(vUv)) * 1.35, 0.0, 1.0), 0.62);
-      vec3 source = texture(uSource, vUv).rgb;
-      vec3 accum = mix(source, base, clamp(uOpticsSoftSourceMix, 0.0, 0.35)) * uOpticsCoreMix;
-      float totalWeight = uOpticsCoreMix;
-      float steps = clamp(ceil(uOpticsLength / (uOpticsMode > 1.5 ? 6.8 : 7.8)), uOpticsMode > 1.5 ? 18.0 : 14.0, uOpticsMode > 1.5 ? 46.0 : 32.0);
-      mat2 rot = rotation2d(radians(uOpticsRotation));
-
-      for (int i = 1; i <= 46; i += 1) {
-        float stepIndex = float(i);
-        if (stepIndex > steps) break;
-        float t = stepIndex / steps;
-        float distance = t * uOpticsLength;
-        float shoulder = exp(-t * (uOpticsMode > 1.5 ? 2.45 : 2.05));
-        float tail = pow(max(0.0, 1.0 - t), uOpticsMode > 1.5 ? 2.2 : 1.85);
-        float centerRidge = 0.58 + 0.42 * exp(-t * 9.0);
-        float nearFade = smoothstep(0.0, uOpticsMode > 1.5 ? 0.032 : 0.04, t);
-        float falloff = (shoulder * 0.58 + tail * 0.42) * centerRidge * nearFade * (uOpticsMode > 1.5 ? 0.32 : 0.26);
-        if (falloff <= 0.0001) continue;
-        float spread = uOpticsMode > 1.5
-          ? clamp(0.82 + uOpticsLength / 220.0, 0.65, 2.5)
-          : clamp(0.68 + uOpticsLength / 280.0, 0.55, 2.1);
-
-        float shimmer = mix(0.98, 1.02, hash12(vec2(stepIndex, uOpticsLength * 0.017)));
-        accum += samplePair(rot * vec2(1.0, 0.0), distance, falloff * shimmer, spread, totalWeight);
-        accum += samplePair(rot * vec2(0.0, 1.0), distance * 0.055, falloff * 0.018 * uOpticsVerticalTightness, spread * 0.75, totalWeight);
-
-      }
-
-      vec3 shaped = accum / max(0.0001, totalWeight * clamp(uOpticsNormalization, 0.18, 1.4));
-      vec3 aura = texture(uCombined, vUv).rgb * (uOpticsMode > 1.5 ? 0.18 : 0.22);
-      float mixAmount = clamp(uOpticsStrength * (0.34 + localGate * 0.5), 0.0, 0.78);
-      float sparkle = uOpticsMode < 1.5 ? 1.0 + localGate * uOpticsStrength * 0.08 : 1.0;
-      return base * clamp(uOpticsBaseVeil + 0.035, 0.0, 1.0) + aura * uOpticsStrength + shaped * sparkle * mixAmount;
-    }
-
-    void main() {
-      vec3 combined = texture(uCombined, vUv).rgb * uPyramidWeight;
-      vec3 color = uOpticsMode > 0.5 ? opticalShape(combined) : combined;
-      outColor = vec4(color, 1.0);
-    }
-  `;
-
   const FULLSCREEN_TRIANGLE = new Float32Array([
     -1, -1,
      3, -1,
@@ -341,8 +233,7 @@
         downsample: createProgram(this.gl, DOWNSAMPLE_SHADER),
         kawase: createProgram(this.gl, KAWASE_SHADER),
         scale: createProgram(this.gl, SCALE_SHADER),
-        upsampleAdd: createProgram(this.gl, UPSAMPLE_ADD_SHADER),
-        final: createProgram(this.gl, FINAL_SHADER)
+        upsampleAdd: createProgram(this.gl, UPSAMPLE_ADD_SHADER)
       };
       this.vertexBuffer = this.gl.createBuffer();
       this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.vertexBuffer);
@@ -416,9 +307,9 @@
       return target;
     }
 
-    scale(sourceTarget, weight) {
+    scale(sourceTarget, weight, width = sourceTarget.width, height = sourceTarget.height) {
       const gl = this.gl;
-      const target = createTarget(gl, sourceTarget.width, sourceTarget.height, this.targetFormat);
+      const target = createTarget(gl, width, height, this.targetFormat);
       if (this.allocatedTargets) this.allocatedTargets.push(target);
       const program = this.programs.scale;
       this.bindProgram(program);
@@ -442,34 +333,6 @@
       return target;
     }
 
-    finalComposite(combined, sourceTexture, params, width, height) {
-      const gl = this.gl;
-      const target = createTarget(gl, width, height, this.targetFormat);
-      if (this.allocatedTargets) this.allocatedTargets.push(target);
-      const program = this.programs.final;
-      const optics = params && params.blur && params.blur.optics ? params.blur.optics : {};
-      const mode = String(optics.mode || "soft");
-      const opticsMode = mode === "starburst" ? 1 : (mode === "anamorphic" ? 2 : 0);
-      this.bindProgram(program);
-      this.bindTexture(program, "uCombined", combined.texture, 0);
-      this.bindTexture(program, "uSource", sourceTexture, 1);
-      gl.uniform1f(gl.getUniformLocation(program, "uPyramidWeight"), Number(params && params.blur && params.blur.pyramidWeight) || 1);
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsMode"), opticsMode);
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsStrength"), Math.max(0, Number(optics.strength) || 0));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsLength"), Math.max(0, Number(optics.length) || 0));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsCoreMix"), Math.max(0.08, Math.min(0.82, Number(optics.coreMix) || 0.35)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsVerticalTightness"), Math.max(0.25, Math.min(1, Number(optics.verticalTightness) || 1)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsRotation"), Math.max(-180, Math.min(180, Number(optics.rotation) || 0)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsSourceGate"), Math.max(0, Math.min(1, Number(optics.sourceGate) || 0)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsSourceGateSoftness"), Math.max(0.006, Math.min(0.24, Number(optics.sourceGateSoftness) || 0.08)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsSoftSourceMix"), Math.max(0, Math.min(0.35, Number(optics.softSourceMix) || 0)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsBaseVeil"), Math.max(0, Math.min(1, Number(optics.baseVeil) || 0)));
-      gl.uniform1f(gl.getUniformLocation(program, "uOpticsNormalization"), Math.max(0.18, Math.min(1.4, Number(optics.normalization) || 0.65)));
-      gl.uniform2f(gl.getUniformLocation(program, "uTexel"), 1 / Math.max(1, width), 1 / Math.max(1, height));
-      this.renderTo(target, program);
-      return target;
-    }
-
     buildMultiScaleGlow(sourceLayer, params) {
       if (!this.floatTargets) {
         throw new Error("WebGL2 glow blur requires float render targets");
@@ -477,22 +340,9 @@
       const optics = params && params.blur && params.blur.optics ? params.blur.optics : {};
       const mode = String(optics.mode || "soft");
       if (mode === "starburst") throw new Error("Cross-Star is CPU-only; use the shared CPU geometry path");
-      let blurSource = sourceLayer;
-      let activeRatio = 1;
-      if (
-        (mode === "starburst" || mode === "anamorphic") &&
-        modules.glowPyramidBlur &&
-        (
-          typeof modules.glowPyramidBlur.buildOpticalSourceLayer === "function" ||
-          typeof modules.glowPyramidBlur.buildOpticalEmitterLayer === "function"
-        )
-      ) {
-        const opticalSource = typeof modules.glowPyramidBlur.buildOpticalSourceLayer === "function"
-          ? modules.glowPyramidBlur.buildOpticalSourceLayer(sourceLayer, params)
-          : modules.glowPyramidBlur.buildOpticalEmitterLayer(sourceLayer, params);
-        blurSource = opticalSource && opticalSource.layer ? opticalSource.layer : sourceLayer;
-        activeRatio = opticalSource && Number.isFinite(Number(opticalSource.activeRatio)) ? Number(opticalSource.activeRatio) : 1;
-      }
+      const opticalSource = mode === "anamorphic" ? modules.glowPyramidBlur.buildOpticalSourceLayer(sourceLayer, params) : null;
+      const blurSource = opticalSource ? opticalSource.layer : sourceLayer;
+      const activeRatio = opticalSource ? opticalSource.activeRatio : 1;
       const width = blurSource.width;
       const height = blurSource.height;
       const radiusRatio = Math.max(0, Math.min(1, Number(params.radius) / 240 || 0));
@@ -535,13 +385,7 @@
           combined = this.upsampleAdd(combined, levels[index], effectiveWeights[index]);
         }
 
-        const finalTarget = this.finalComposite(
-          combined,
-          currentTexture,
-          params,
-          width,
-          height
-        );
+        const finalTarget = this.scale(combined, Number(params.blur.pyramidWeight) || 1, width, height);
         gl.bindFramebuffer(gl.FRAMEBUFFER, finalTarget.framebuffer);
         let glowLayer;
         if (this.floatTargets) {
@@ -554,6 +398,7 @@
           glowLayer = rgba8ToLayer(pixels, width, height);
         }
 
+        if (opticalSource) modules.glowPyramidBlur.applyAnamorphicStreaks(glowLayer, opticalSource, optics);
         return {
           glowLayer,
           levels: { mips: levels.map((level) => ({ width: level.width, height: level.height })), activeRatio },

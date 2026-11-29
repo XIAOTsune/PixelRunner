@@ -231,6 +231,27 @@ assertImageEqual(
   "source and protection masks must not stamp texture into non-chromatic glow"
 );
 
+const blueTint = presets.normalizeGlowParams({ style: "shine", colorEnabled: true, colorAmount: 100, colorHex: "#0000ff" });
+const bluePixel = compositor.renderGlowLayer(invariantGlow, clearMasks, blueTint).data;
+assert.ok(bluePixel[0] === 0 && bluePixel[1] === 0 && bluePixel[2] > 0, "pure blue tint must preserve zero red and green");
+const neon = modules.glowPyramidBlur.createLayer(1, 1);
+neon.r[0] = 0.6;
+neon.g[0] = 0.015;
+const neonPixel = compositor.renderGlowLayer(neon, createFlatMasks(1, 1), invariantParams).data;
+assert.ok(neonPixel[0] > neonPixel[1] && neonPixel[1] > 0 && neonPixel[2] === 0, "saturating an orange neon must retain the weaker green channel");
+
+const lamp = modules.glowPyramidBlur.createLayer(97, 65);
+const center = 32 * lamp.width + 48;
+lamp.r[center] = 1;
+const haloRatios = ["darkSoft", "shine", "whiteSoft"].map((style) => {
+  const params = presets.normalizeGlowParams({ style, strength: 50, radius: 220 });
+  const { glowLayer } = modules.glowPyramidBlur.buildMultiScaleGlow(lamp, params);
+  assert.ok(Math.abs(glowLayer.r[center - 16] - glowLayer.r[center + 16]) < 1e-7,
+    "soft halos must stay centered at odd image dimensions");
+  return glowLayer.r[center + 16] / glowLayer.r[center];
+});
+assert.ok(haloRatios[0] < haloRatios[1] && haloRatios[1] < haloRatios[2], "black and white diffusion must have distinct outer halos");
+
 const radialSize = 65;
 const radialCenter = Math.floor(radialSize / 2);
 const radialGlow = modules.glowPyramidBlur.createLayer(radialSize, radialSize);
@@ -384,6 +405,15 @@ function createStarImage(width = 96, height = 64, points = [[28, 32], [36, 32]])
 
 const starImage = createStarImage();
 const starParams = presets.normalizeGlowParams({ style: "starburst", strength: 70, starLength: 52, starVisible: 68, starRotation: 0 });
+const smallLamps = createStarImage(96, 64, []);
+for (const [startX, size] of [[20, 1], [70, 2]]) {
+  for (let y = 32; y < 32 + size; y += 1) {
+    for (let x = startX; x < startX + size; x += 1) smallLamps.data.set([255, 255, 255, 255], 4 * (y * smallLamps.width + x));
+  }
+}
+const smallSources = modules.glowSourceMask.buildSourceMask(smallLamps, starParams, { includeDebug: false }).starSources;
+assert.ok(smallSources.find(source => source.area === 4).quality > smallSources.find(source => source.area === 1).quality,
+  "a resolved two-pixel-wide lamp must rank above a lone pixel of equal brightness");
 assert.equal(starParams.blur.optics.starShape, "natural", "Cross-Star must default to natural shape");
 assert.equal(starParams.blur.optics.starCount, undefined, "starCount must not participate in Cross-Star optics");
 const starSource = modules.glowSourceMask.buildSourceMask(starImage, starParams, { includeDebug: false });
@@ -435,6 +465,44 @@ const starSourceKey = modules.glowPreviewEngine.getSourceCacheKey(starParams, 96
 assert.equal(modules.glowPreviewEngine.getSourceCacheKey(presets.normalizeGlowParams({ style: "starburst", strength: 20, starLength: 70 }), 96, 64), starSourceKey, "star geometry changes must keep source analysis hot");
 assert.notEqual(modules.glowPreviewEngine.getGeometryCacheKey(starParams, starBlur), modules.glowPreviewEngine.getGeometryCacheKey(presets.normalizeGlowParams({ style: "starburst", strength: 70, starLength: 70 }), starBlur), "length must invalidate geometry only");
 assert.notEqual(modules.glowPreviewEngine.getCompositeCacheKey(starParams, "geometry"), modules.glowPreviewEngine.getCompositeCacheKey(presets.normalizeGlowParams({ style: "starburst", strength: 20 }), "geometry"), "strength must invalidate composite only");
+
+// A compact lamp on a dark frame used to disappear between directional taps.
+const streakImage = new TestImageData(769, 37);
+const lampX = 362;
+const lampY = 18;
+const lampColors = [[255, 242, 216, 255], [224, 192, 154, 255], [123, 102, 85, 255]];
+const background = [3, 4, 5, 255];
+for (let y = 0; y < streakImage.height; y += 1) {
+  for (let x = 0; x < streakImage.width; x += 1) {
+    const distance = Math.max(Math.abs(x - lampX), Math.abs(y - lampY));
+    streakImage.data.set(lampColors[distance] || background, (y * streakImage.width + x) * 4);
+  }
+}
+const streakConfig = { style: "anamorphic", strength: 70, threshold: 25, streakVisible: 100, streakLength: 300 };
+const streakParams = presets.normalizeGlowParams(streakConfig);
+const streakSource = modules.glowSourceMask.buildSourceMask(streakImage, streakParams, { includeDebug: false });
+const streakBlur = modules.glowPyramidBlur.buildMultiScaleGlow(streakSource.sourceLayer, streakParams);
+const streakOutput = compositor.renderGlowLayer(streakBlur.glowLayer, streakSource.masks, streakParams);
+const streakRed = (x, y) => streakOutput.data[(y * streakImage.width + x) * 4];
+for (const side of [-1, 1]) {
+  let previous = streakRed(lampX + side * 9, lampY);
+  for (let distance = 10; distance <= 233; distance += 1) {
+    const current = streakRed(lampX + side * distance, lampY);
+    assert.ok(current > 0 && current <= previous + 1, "long anamorphic rays must fade without gaps or bright beads");
+    previous = current;
+  }
+}
+assert.ok(streakRed(lampX + 80, lampY) > streakRed(lampX + 80, lampY + 5) + 20, "the continuous streak must stay narrow");
+const shortStreakParams = presets.normalizeGlowParams({ ...streakConfig, streakLength: 16 });
+const shortStreak = modules.glowPyramidBlur.buildMultiScaleGlow(streakSource.sourceLayer, shortStreakParams).glowLayer;
+assert.ok(shortStreak.r[lampY * streakImage.width + lampX + 80] < 0.00001, "the length control must still shorten the ray");
+
+const edgeSeed = modules.glowPyramidBlur.createLayer(97, 9);
+edgeSeed.b[4 * edgeSeed.width] = 1;
+const edgeStreak = modules.glowPyramidBlur.buildMultiScaleGlow(edgeSeed, shortStreakParams).glowLayer;
+assert.ok(edgeStreak.b[4 * edgeSeed.width + 5] > 0, "edge highlights must emit into the canvas");
+assert.equal(edgeStreak.b[3 * edgeSeed.width + 96], 0, "clipped streaks must not wrap onto an adjacent row");
+assert.equal(edgeStreak.r[4 * edgeSeed.width + 5], 0, "streak geometry must preserve the source color");
 
 const shaderSource = fs.readFileSync(path.join(repoRoot, "src/webview/glow/gpu/webgl-compositor.js"), "utf8");
 const gpuBlurSource = fs.readFileSync(path.join(repoRoot, "src/webview/glow/gpu/webgl-pyramid-blur.js"), "utf8");

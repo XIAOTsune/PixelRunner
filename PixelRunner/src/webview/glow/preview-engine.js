@@ -202,7 +202,8 @@
     if (!sourceDataUrl) throw new Error("Glow source image is missing");
     const jobId = Number(options.jobId) || 0;
     const startedAt = performance.now();
-    const includeGlowLayer = options.includeGlowLayer !== false;
+    const includePreview = options.includePreview !== false;
+    const includeGlowLayer = !includePreview || options.includeGlowLayer !== false;
     const requestRawImageData = options.returnImageData === true;
     const gpuOnly = options.gpuOnly === true;
     const previewTargetCanvas = options.previewTargetCanvas || null;
@@ -340,7 +341,6 @@
     try {
       if (
         config.useGpu !== false &&
-        !isCpuStarburst(params) &&
         modules.glowWebglCompositor &&
         modules.glowGpuCapabilities &&
         modules.glowGpuCapabilities.canUseWebgl2(source.width, source.height)
@@ -350,7 +350,7 @@
           blurResult.glowLayer,
           sourceResult.masks,
           params,
-          { includeGlowLayer, previewCanvas: previewTargetCanvas }
+          { includePreview, includeGlowLayer, previewCanvas: previewTargetCanvas, reuseInputs: allowCache }
         );
         previewImageData = compositeResult.previewImageData;
         glowLayerImageData = compositeResult.glowLayerImageData;
@@ -364,7 +364,6 @@
           modules.glowWebglCompositor.reset();
           if (
             config.useGpu !== false &&
-            !isCpuStarburst(params) &&
             modules.glowGpuCapabilities &&
             modules.glowGpuCapabilities.canUseWebgl2(source.width, source.height)
           ) {
@@ -373,7 +372,7 @@
               blurResult.glowLayer,
               sourceResult.masks,
               params,
-              { includeGlowLayer, previewCanvas: previewTargetCanvas }
+              { includePreview, includeGlowLayer, previewCanvas: previewTargetCanvas, reuseInputs: allowCache }
             );
             previewImageData = compositeResult.previewImageData;
             glowLayerImageData = compositeResult.glowLayerImageData;
@@ -407,7 +406,7 @@
       );
     }
 
-    const finalSimImageData = includeGlowLayer && glowLayerImageData
+    const finalSimImageData = includePreview && includeGlowLayer && glowLayerImageData
       ? buildScreenPreview(source.imageData, glowLayerImageData)
       : (previewImageData || null);
     if (!previewImageData && !previewRenderedOnGpu && finalSimImageData) {
@@ -427,6 +426,7 @@
       finalSimDataUrl,
       previewImageData: requestRawImageData ? previewImageData : null,
       finalSimImageData: requestRawImageData ? finalSimImageData : null,
+      glowLayerImageData: requestRawImageData ? glowLayerImageData : null,
       previewRenderedOnGpu,
       glowLayerDataUrl: !requestRawImageData && glowLayerImageData
         ? imageDataToDataUrl(glowLayerImageData, "image/png", 0.92)
@@ -477,6 +477,7 @@
     clearCache() {
       sourceImageCache = { sourceDataUrl: "", image: null, sources: new Map() };
       resetPreviewCache("");
+      modules.glowWebglCompositor?.clearInputTextures();
     }
   };
 })(window);

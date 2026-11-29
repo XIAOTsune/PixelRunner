@@ -325,6 +325,8 @@
     let glowLastPreviewSignature = "";
     let glowLastPreviewQuality = "";
     let glowPreviewQuality = "full";
+    // Stage completed GPU frames until the UI verifies the job ID.
+    const glowFrameCanvas = document.createElement("canvas");
     let glowCpuSourceAsset = null;
     let glowPreviewJobId = 0;
     let glowSliderDragging = false;
@@ -508,15 +510,21 @@
 
     const drawGlowPreviewToCanvas = (glowResult) => {
       if (!glowPreviewResultCanvas || !glowResult) return false;
-      const imageData = glowResult.finalSimImageData || glowResult.previewImageData;
-      if (!imageData || !imageData.width || !imageData.height) return false;
-      const width = Number(imageData.width) || 1;
-      const height = Number(imageData.height) || 1;
+      const frame = glowResult.previewRenderedOnGpu ? glowFrameCanvas : (glowResult.finalSimImageData || glowResult.previewImageData);
+      if (!frame || !frame.width || !frame.height) return false;
+      const { width, height } = frame;
       if (glowPreviewResultCanvas.width !== width) glowPreviewResultCanvas.width = width;
       if (glowPreviewResultCanvas.height !== height) glowPreviewResultCanvas.height = height;
       const ctx = glowPreviewResultCanvas.getContext("2d", { alpha: true, desynchronized: true });
       if (!ctx) return false;
-      ctx.putImageData(imageData, 0, 0);
+      if (glowResult.previewRenderedOnGpu) {
+        ctx.save();
+        ctx.globalCompositeOperation = "copy";
+        ctx.drawImage(frame, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.putImageData(frame, 0, 0);
+      }
       glowPreviewResultCanvas.classList.add("is-active");
       if (glowPreviewResultImage) glowPreviewResultImage.classList.remove("is-active");
       return true;
@@ -610,13 +618,7 @@
         glowPreviewResultImage.removeAttribute("src");
         glowPreviewResultImage.classList.remove("is-active");
       }
-      let drawn = false;
-      if (glowResult.previewRenderedOnGpu && glowPreviewResultCanvas) {
-        glowPreviewResultCanvas.classList.add("is-active");
-        drawn = true;
-      } else {
-        drawn = drawGlowPreviewToCanvas(glowResult);
-      }
+      const drawn = drawGlowPreviewToCanvas(glowResult);
       if (!drawn && !glowResult.previewRenderedOnGpu && glowPreviewResultImage) {
         glowPreviewResultImage.src = String(glowResult.previewDataUrl || glowResult.finalSimDataUrl || "").trim() || sourceDataUrl;
         glowPreviewResultImage.classList.add("is-active");
@@ -652,12 +654,13 @@
         throw new Error("辉光需要授权");
       }
       const state = readGlowState();
+      const jobId = ++glowPreviewJobId;
       if (action === "glowPreviewStart" || !glowCpuSourceAsset) {
-        glowCpuSourceAsset = await captureGlowCpuSource(GLOW_PREVIEW_MAX_DIMENSION);
+        const captured = await captureGlowCpuSource(GLOW_PREVIEW_MAX_DIMENSION);
+        if (!glowPreviewOpen || jobId !== glowPreviewJobId) return { stale: true };
+        glowCpuSourceAsset = captured;
       }
       const sourceDataUrl = String(glowCpuSourceAsset.dataUrl || "").trim();
-      const jobId = glowPreviewJobId + 1;
-      glowPreviewJobId = jobId;
       const isInteractive = glowPreviewQuality === "interactive";
       const useFastInteractivePath = isInteractive && glowSliderDragging;
       const targetProcessDimension = useFastInteractivePath
@@ -676,29 +679,21 @@
         typeof modules.glowGpuCapabilities.canUseWebgl2 === "function" &&
         modules.glowGpuCapabilities.canUseWebgl2(targetWidth, targetHeight)
       );
+      const previewOptions = {
+        jobId,
+        includeDebug: false,
+        includeGlowLayer: false,
+        returnImageData: true,
+        previewTargetCanvas: glowFrameCanvas,
+        processMaxDimension: targetProcessDimension
+      };
       let glowResult;
       try {
-        glowResult = await modules.glowPreviewEngine.createPreview(sourceDataUrl, state, {
-          jobId,
-          includeDebug: false,
-          includeGlowLayer: true,
-          returnImageData: true,
-          gpuOnly: gpuOnlyEligible,
-          previewQuality: isInteractive ? 0.76 : 0.82,
-          processMaxDimension: targetProcessDimension
-        });
+        glowResult = await modules.glowPreviewEngine.createPreview(sourceDataUrl, state, { ...previewOptions, gpuOnly: gpuOnlyEligible });
       } catch (error) {
         if (!gpuOnlyEligible) throw error;
         glowGpuFastPathAvailable = false;
-        glowResult = await modules.glowPreviewEngine.createPreview(sourceDataUrl, state, {
-          jobId,
-          includeDebug: false,
-          includeGlowLayer: true,
-          returnImageData: true,
-          gpuOnly: false,
-          previewQuality: isInteractive ? 0.76 : 0.82,
-          processMaxDimension: targetProcessDimension
-        });
+        glowResult = await modules.glowPreviewEngine.createPreview(sourceDataUrl, state, previewOptions);
       }
       if (Number(glowResult.jobId) !== Number(glowPreviewJobId)) {
         return {
@@ -736,13 +731,13 @@
         glowResult = await modules.glowPreviewEngine.createPreview(
           String(glowCpuSourceAsset.dataUrl || "").trim(),
           { ...state, strength: commitStrength, useGpu: true },
-          { includeDebug: false, processMaxDimension: GLOW_FULL_PROCESS_DIMENSION }
+          { includeDebug: false, includePreview: false, processMaxDimension: GLOW_FULL_PROCESS_DIMENSION }
         );
       } catch (_) {
         glowResult = await modules.glowPreviewEngine.createPreview(
           String(glowCpuSourceAsset.dataUrl || "").trim(),
           { ...state, strength: commitStrength, useGpu: false },
-          { includeDebug: false, processMaxDimension: GLOW_FULL_PROCESS_DIMENSION }
+          { includeDebug: false, includePreview: false, processMaxDimension: GLOW_FULL_PROCESS_DIMENSION }
         );
       }
       const documentInfo = glowCpuSourceAsset.document || {};
@@ -863,11 +858,11 @@
         logToWorkspace(message, "error");
       } finally {
         glowPreviewInFlight = false;
-      }
-
-      if (glowPreviewNeedsReplay && glowPreviewOpen) {
-        glowPreviewNeedsReplay = false;
-        void runGlowPreviewUpdate("glowPreviewUpdate");
+        if (!glowPreviewOpen) modules.glowPreviewEngine?.clearCache();
+        if (glowPreviewNeedsReplay && glowPreviewOpen) {
+          glowPreviewNeedsReplay = false;
+          void runGlowPreviewUpdate("glowPreviewUpdate");
+        }
       }
     };
 
@@ -952,6 +947,7 @@
       glowCpuSourceAsset = null;
       glowPreviewJobId += 1;
       clearInlineGlowPreview();
+      modules.glowPreviewEngine?.clearCache();
       if (glowPreviewTimer) {
         clearTimeout(glowPreviewTimer);
         glowPreviewTimer = 0;
@@ -1151,8 +1147,7 @@
           logToWorkspace(successMessage, "success");
           setGlowStatus(successMessage, "success");
           setQuickGlowStatus(getGlowStateSummary(state), "success");
-          glowPreviewOpen = false;
-          modules.workspace.setModalOpen("glowModal", false);
+          await closeGlowModal(false);
         } catch (error) {
           const message = `应用辉光失败：${error.message}`;
           logToWorkspace(message, "error");
