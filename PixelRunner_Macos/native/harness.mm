@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #include "core.h"
 #include "network.h"
+#include "network-helper.h"
 #include "websocket.h"
 #include "user-data.h"
 #include "legacy-storage.h"
@@ -32,10 +33,17 @@ int main(int argc,char** argv){@autoreleasepool{
       if(mode=="data-write"){std::string line;std::getline(std::cin,line);writeUserData(line);std::cout<<"true\n";}
       else std::cout<<(mode=="data-read"?readUserData():readPhotoshopData("{\"majorVersion\":26}"))<<"\n";return 0;
     }
-    if(mode=="http"){
+    if(mode=="http"||mode=="http-helper"||mode=="http-helper-cancel"){
       std::string line;std::getline(std::cin,line);std::mutex mutex;std::string response;std::atomic<bool> done{false};
-      startHttp(line,[&](std::string message){{std::lock_guard<std::mutex> lock(mutex);response=std::move(message);}done=true;});
-      if(!pumpUntil([&]{return done.load();},20))throw std::runtime_error("Native HTTP test timed out");stopHttp();std::cout<<response<<"\n";return 0;
+      const auto complete=[&](std::string message){{std::lock_guard<std::mutex> lock(mutex);response=std::move(message);}done=true;};
+      if(mode=="http")startHttp(line,complete);
+      else startHelperHttp(line,complete);
+      if(mode=="http-helper-cancel"){
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        cancelHelperHttp(Json::parse(line).at("id").get<std::string>());
+      }
+      if(!pumpUntil([&]{return done.load();},20))throw std::runtime_error("Native HTTP test timed out");
+      stopHelperHttp();stopHttp();std::cout<<response<<"\n";return 0;
     }
     if(mode=="websocket"){
       if(argc<3)throw std::runtime_error("Expected WebSocket URL");openSocket(Json{{"id","test-socket"},{"url",argv[2]}}.dump());bool closed=false;

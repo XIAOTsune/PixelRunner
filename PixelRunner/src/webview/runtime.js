@@ -65,6 +65,10 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
     global.addEventListener("message", (event) => {
       const payload = event && event.data;
       if (!payload || typeof payload !== "object") return;
+      if (payload.type === "pixelrunner.native.notice" && typeof payload.message === "string") {
+        modules.ui?.logToWorkspace(payload.message, "warn");
+        return;
+      }
       if (!("id" in payload) || (!("result" in payload) && !("error" in payload))) return;
 
       const pending = bridgeState.pending.get(payload.id);

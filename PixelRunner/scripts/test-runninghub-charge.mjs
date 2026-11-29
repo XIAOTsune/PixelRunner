@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { fetchBinaryWithMetadata, detectImageFileType } from "../src/host/photoshop/deps.js";
+import { placeImageFromUrl } from "../src/host/photoshop/service.js";
 import {
   extractTaskBalanceCharge,
   extractTaskCoinsCharge,
@@ -76,6 +78,23 @@ const globalFinishedOutputs = {
   ]
 };
 assert.equal(extractReadyOutputUrl(globalFinishedOutputs), "https://rh-hk-images.example.com/final?id=1");
+
+const futureImageUrl = "https://fresh-cdn.example.org/object/42?X-Signature=a%2fb%2Bc+%252f&expires=123";
+const futureOutput = {
+  code: 0,
+  data: { status: "SUCCESS" },
+  artifacts: JSON.stringify([
+    { url: "https://fresh-cdn.example.org/completed.txt", fileType: "text/plain" },
+    { cdn_url: "//fresh-cdn.example.org/object/42?X-Signature=a%2fb%2Bc+%252f&expires=123", mime_type: "image/png" }
+  ])
+};
+assert.equal(extractReadyOutputUrl(futureOutput), futureImageUrl);
+assert.equal(extractReadyOutputUrl({ ...futureOutput, data: { status: "RUNNING" } }), "");
+assert.equal(extractReadyOutputUrl({ status: "SUCCESS", output_images: { signed_urls: ["https://cdn2.example.org/42?token=abcd"] } }),
+  "https://cdn2.example.org/42?token=abcd");
+for (const url of ["file:///tmp/image.png", "https://user:secret@public.example.org/image.png", "http://127.1/image.png", "http://169.254.169.254/image.png"]) {
+  assert.equal(extractOutputUrl({ imageUrl: url }), "", "non-public or credentialed RunningHub results must be ignored");
+}
 
 assertCharge({
   billing: {
@@ -345,6 +364,54 @@ try {
   assert.equal(finishedStatus.outputUrl, "https://rh-hk-images.example.com/final?id=1");
   assert.equal(finishedStatus.stillRunning, false);
 
+  globalTaskSnapshot = futureOutput;
+  const newCdnStatus = await fetchRunningHubTaskStatus([{ apiKey: "global-test-key", region: "global", taskId: "new-cdn" }]);
+  assert.equal(newCdnStatus.outputUrl, futureImageUrl, "results can sit next to the wrapped status rather than under it");
+
+  const previousFetch = globalThis.fetch;
+  const previousRequire = globalThis.require;
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0n8AAAAASUVORK5CYII=", "base64");
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, futureImageUrl, "do not re-encode the signed URL");
+    assert.equal(options.headers, undefined, "do not send RunningHub credentials to its CDN");
+    return {
+      ok: true, url: "https://other-provider.example.net/download?id=8",
+      headers: new Headers({ "content-type": "application/octet-stream" }),
+      async arrayBuffer() { return Uint8Array.from(pngBytes).buffer; }
+    };
+  };
+  try {
+    const fetched = await fetchBinaryWithMetadata(newCdnStatus.outputUrl);
+    assert.equal(fetched.responseUrl, "https://other-provider.example.net/download?id=8");
+    assert.deepEqual(detectImageFileType(fetched.buffer, fetched), { extension: "png", mimeType: "image/png", detectedBy: "signature" });
+    assert.equal(detectImageFileType(new TextEncoder().encode("<title>CDN error</title>").buffer, {
+      mimeType: "image/png", responseUrl: "https://other-provider.example.net/download.png"
+    }), null);
+    let cachedBytes;
+    globalThis.require = (name) => {
+      if (name === "photoshop") return { app: { activeDocument: { id: 7 } } };
+      assert.equal(name, "uxp");
+      return { storage: { formats: { binary: "binary" }, localFileSystem: {
+        async getTemporaryFolder() {
+          return {
+            async createFile(filename) {
+              assert.equal(filename, "pixelrunner-result-new-cdn.png");
+              return { nativePath: filename, async write(bytes) { cachedBytes = Buffer.from(bytes); } };
+            }
+          };
+        }
+      } } };
+    };
+    const cached = await placeImageFromUrl({ url: newCdnStatus.outputUrl, taskId: "new-cdn", cacheOnly: true });
+    assert.equal(cached.cached, true);
+    assert.equal(cached.resultFormat, "png");
+    assert.deepEqual(cachedBytes, pngBytes, "write the validated image into Photoshop's placement cache");
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousRequire === undefined) delete globalThis.require;
+    else globalThis.require = previousRequire;
+  }
+
   globalTaskSnapshot = {
     data: {
       taskId: "point-task",
@@ -413,7 +480,8 @@ try {
 
   globalTaskSnapshot = { taskId: "v1-point-task", status: "SUCCESS", results: null };
   legacyTaskSnapshot = {
-    code: 0,
+    code: 200,
+    status: 200,
     msg: "success",
     data: [
       { fileUrl: "https://example.com/v1-a.png", fileType: "png", taskCostTime: "83", nodeId: "12", settleMode: "POINT", chargedPoint: "1.28" },
@@ -421,6 +489,7 @@ try {
     ]
   };
   const v1FallbackStatus = await fetchRunningHubTaskStatus([{ apiKey: "global-test-key", region: "global", taskId: "v1-point-task" }]);
+  assert.equal(v1FallbackStatus.outputUrl, "https://example.com/v1-a.png");
   assert.equal(v1FallbackStatus.pointsCharge, 1.28);
   assert.equal(v1FallbackStatus.chargeDisplay, "-1.28 积分");
   const v1FallbackPoll = await pollRunningHubTask([{

@@ -98,7 +98,8 @@ async function collectZipFiles(directory, rootDirectory = directory) {
     files.push({
       name: path.relative(rootDirectory, entryPath).split(path.sep).join("/"),
       bytes: await readFile(entryPath),
-      modifiedAt: fileStats.mtime
+      modifiedAt: fileStats.mtime,
+      executable: entry.name.endsWith(".uxpaddon") || entry.name === "PixelRunnerNetworkHelper"
     });
   }
   return files.sort((left, right) => left.name.localeCompare(right.name, "en"));
@@ -133,7 +134,7 @@ function createZipArchive(files) {
 
     const centralHeader = Buffer.alloc(46);
     centralHeader.writeUInt32LE(0x02014b50, 0);
-    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(file.executable ? 0x0314 : 20, 4);
     centralHeader.writeUInt16LE(20, 6);
     centralHeader.writeUInt16LE(ZIP_UTF8_FLAG, 8);
     centralHeader.writeUInt16LE(ZIP_DEFLATE_METHOD, 10);
@@ -143,6 +144,7 @@ function createZipArchive(files) {
     centralHeader.writeUInt32LE(compressed.length, 20);
     centralHeader.writeUInt32LE(file.bytes.length, 24);
     centralHeader.writeUInt16LE(name.length, 28);
+    if (file.executable) centralHeader.writeUInt32LE(0o100755 * 65536, 38);
     centralHeader.writeUInt32LE(offset, 42);
 
     localParts.push(localHeader, name, compressed);
@@ -193,7 +195,7 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-async function buildReleaseDist(packageDir, hardened) {
+async function buildReleaseDist(packageDir, hardened, networkPanel) {
   const args = [
     path.join(rootDir, "scripts", "build.mjs"),
     "--release",
@@ -201,6 +203,7 @@ async function buildReleaseDist(packageDir, hardened) {
     path.join(packageDir, "dist")
   ];
   if (hardened) args.push("--obfuscate");
+  if (networkPanel) args.push("--network-panel");
   await runCommand(process.execPath, args);
 }
 
@@ -270,8 +273,13 @@ async function main() {
   const version = await readManifestVersion();
   const channel = getBuildChannel();
   const hardened = isHardenedRelease();
+  const networkPanel = process.argv.includes("--network-panel");
+  if (networkPanel && (channel !== "release" || hardened)) throw new Error("Hybrid 验证包需要普通 release 构建。");
   if (hardened && channel !== "release") throw new Error("--hardened 仅能与 --release 一起使用");
-  const { packageDirName, packageZipName, entries } = getIncludedEntries(version, channel, hardened);
+  const { packageDirName: baseDirName, entries } = getIncludedEntries(version, channel, hardened);
+  const platformName = process.platform === "win32" ? "Windows" : "macOS";
+  const packageDirName = networkPanel ? `${baseDirName}-Hybrid-Network-${platformName}` : baseDirName;
+  const packageZipName = `${packageDirName}.zip`;
   const packageDir = path.join(releaseRoot, packageDirName);
   const packageZip = path.join(releaseRoot, packageZipName);
   const packageDocs = [
@@ -292,7 +300,21 @@ async function main() {
   }
 
   if (channel === "release") {
-    await buildReleaseDist(packageDir, hardened);
+    if (networkPanel) {
+      const { buildPanelNative, addonName } = await import("./build-network-panel.mjs");
+      await buildPanelNative(packageDir);
+      const manifestPath = path.join(packageDir, "manifest.json");
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      manifest.manifestVersion = 6;
+      manifest.host.data = { apiVersion: 2, loadEvent: "startup" };
+      manifest.requiredPermissions.enableAddon = true;
+      // The UXP message bridge uses localAndRemote; keep this WebView on its
+      // packaged page by removing permission to navigate to external domains.
+      manifest.requiredPermissions.webview.domains = [];
+      manifest.addon = { name: addonName };
+      await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    }
+    await buildReleaseDist(packageDir, hardened, networkPanel);
     await hardenReleasePackage(packageDir);
   }
 

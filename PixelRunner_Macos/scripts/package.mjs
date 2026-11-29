@@ -4,9 +4,10 @@ import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {spawn} from "node:child_process";
 import {version,displayVersion} from "./version.mjs";
+import {networkHelperName,requireMac} from "./build-native.mjs";
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-export function inspectMachO(bytes){
+export function inspectMachO(bytes,{executable=false}={}){
   const slices=[];
   function thin(offset,length){
     if(offset<0||length<32||offset+length>bytes.length)throw new Error("原生组件 Mach-O 文件截断");
@@ -14,7 +15,8 @@ export function inspectMachO(bytes){
     if(!little&&magic!==0xcffaedfe)throw new Error("原生组件必须是 64 位 Mach-O，不能使用 Windows DLL 或占位文件");
     const u32=(at)=>little?bytes.readUInt32LE(at):bytes.readUInt32BE(at);
     const cpu=u32(offset+4),fileType=u32(offset+12),count=u32(offset+16),commandSize=u32(offset+20);
-    if(![6,8].includes(fileType)||commandSize>length-32||count>commandSize/8)throw new Error("原生组件必须是有效 Mach-O 动态库或 bundle");
+    const fileTypes=executable?[2]:[6,8];
+    if(!fileTypes.includes(fileType)||commandSize>length-32||count>commandSize/8)throw new Error(executable?"联网助手必须是有效 Mach-O 可执行文件":"原生组件必须是有效 Mach-O 动态库或 bundle");
     let signed=false,at=offset+32;
     for(let index=0;index<count;index++){
       if(at+8>offset+32+commandSize)throw new Error("原生组件加载命令不完整");
@@ -36,14 +38,16 @@ export function inspectMachO(bytes){
 }
 async function execute(command,args){await new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd:root,stdio:"inherit",windowsHide:true});child.on("error",reject);child.on("exit",(code)=>code===0?resolve():reject(new Error(`${command} exited ${code}`)));});}
 export async function packageMacos(){
+  requireMac();
   const source=path.join(root,"out/plugin"),manifest=JSON.parse(await fs.readFile(path.join(source,"manifest.json"),"utf8").catch(()=>{throw new Error("缺少构建后的 macOS 插件。请先在 Mac 上运行 npm run build；当前源码不能直接当作安装包分发。");}));
   if(manifest.id!=="com.tsune.pixelrunner.desktop.hybrid.macos"||manifest.version!==version)throw new Error("macOS 插件 manifest 与当前版本不一致，请先构建");
   for(const architecture of ["arm64","x64"]){
-    const native=path.join(source,`mac/${architecture}/pixelrunner-window.uxpaddon`);
-    const bytes=await fs.readFile(native).catch(()=>{throw new Error(`缺少 ${architecture} macOS 原生组件。请在 Mac 上运行 npm run build:native；源码准备包不能当作可安装版本分发。`);});
-    if(!inspectMachO(bytes).includes(architecture))throw new Error(`原生组件架构与 ${architecture} 目录不匹配`);
-    if(process.platform!=="darwin")throw new Error("最终 macOS 安装包必须在 Mac 上运行打包，以验证 Apple 代码签名；Windows 上请使用 package:source 生成源码构建包。");
-    await execute("/usr/bin/codesign",["--verify","--strict",native]);
+    for(const name of ["pixelrunner-window.uxpaddon",networkHelperName]){
+      const native=path.join(source,"mac",architecture,name);
+      const bytes=await fs.readFile(native).catch(()=>{throw new Error(`缺少 ${architecture}/${name}。请在 Mac 上运行 npm run build:native。`);});
+      if(!inspectMachO(bytes,{executable:name===networkHelperName}).includes(architecture))throw new Error(`原生组件架构与 ${architecture} 目录不匹配`);
+      await execute("/usr/bin/codesign",["--verify","--strict",native]);
+    }
   }
   const destination=path.join(root,"out",`PixelRunner-Desktop-${displayVersion}-macOS`),files=path.join(destination,"files");
   // Validate all native components before creating anything advertised as installable.
@@ -72,7 +76,7 @@ export async function packageMacos(){
       if(entry.isDirectory())await walk(filename,name+"/");else{
         if(/[\r\n\\]/.test(name))throw new Error("安装包文件名无效");
         checksums.push(`${createHash("sha256").update(await fs.readFile(filename)).digest("hex")}  ${name}`);
-        if(name.endsWith(".uxpaddon"))modes.set(`files/plugin/${name}`,0o100755);
+        if(name.endsWith(".uxpaddon")||path.basename(name)===networkHelperName)modes.set(`files/plugin/${name}`,0o100755);
       }
     }
   }
@@ -95,6 +99,7 @@ export async function packageMacos(){
 卸载：关闭 PS，双击 mac_卸载（保留资料）.command。
 
 要求：macOS 12 或以上、Photoshop 26.0 或以上，支持 Apple Silicon 和 Intel。窗口与联网使用 macOS 原生 WebKit / URLSession，无需 WebView2。
+如果限制了 Photoshop 出站，按需在防火墙中允许插件目录下对应架构的 PixelRunnerNetworkHelper 访问所用 API、上传和下载服务。
 `;
   await fs.writeFile(path.join(destination,"先看这里－安装说明.txt"),instructions);
   const {default:yazl}=await import("yazl");const zip=new yazl.ZipFile(),archive=destination+".zip",temporary=archive+`.new-${process.pid}`;

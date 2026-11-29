@@ -1,6 +1,7 @@
 import { parseRunningHubApp } from "./runninghub-parser.js";
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
+import { readHttpResultUrl } from "../shared/result-url.js";
 
 import { extractRunningHubTaskCostTime } from "../shared/runninghub-progress.js";
 import { observeRunningHubProgress, stopRunningHubProgress } from "./runninghub-progress.js";
@@ -895,39 +896,16 @@ export function formatTaskChargeDisplay(balanceCharge, coinsCharge, region = "cn
   return parts.join(" · ");
 }
 
-const OUTPUT_URL_KEYS = [
-  "fileUrl",
-  "file_url",
-  "url",
-  "downloadUrl",
-  "download_url",
-  "imageUrl",
-  "image_url",
-  "resultUrl",
-  "result_url",
-  "outputUrl",
-  "output_url",
-  "originUrl",
-  "origin_url",
-  "ossUrl",
-  "oss_url"
-];
-
-const OUTPUT_NESTED_KEYS = [
-  "outputs",
-  "output",
-  "data",
-  "result",
-  "results",
-  "list",
-  "items",
-  "files",
-  "fileList",
-  "images",
-  "imageList",
-  "nodeOutputs",
-  "nodeOutputList"
-];
+const OUTPUT_LINK_KEYS = new Set([
+  "url", "fileurl", "downloadurl", "imageurl", "resulturl", "outputurl",
+  "originurl", "originalurl", "ossurl", "cdnurl", "asseturl", "mediaurl",
+  "signedurl", "presignedurl", "publicurl", "downloadlink", "imageuri", "uri", "href", "src"
+]);
+const OUTPUT_CONTAINERS = new Set([
+  "data", "list", "items", "result", "results", "resultdata", "output", "outputs", "outputdata", "files", "filelist",
+  "images", "imagelist", "outputimages", "nodeoutputs", "nodeoutputlist",
+  "artifacts", "assets", "attachments", "download", "links", "urls"
+]);
 
 function parseNestedOutputJson(value) {
   const text = String(value || "").trim();
@@ -946,6 +924,8 @@ function scoreOutputUrlCandidate(url, source = {}, key = "") {
     source.file_type,
     source.mimeType,
     source.mime_type,
+    source.contentType,
+    source.content_type,
     source.mediaType,
     source.outputType,
     source.output_type,
@@ -960,46 +940,41 @@ function scoreOutputUrlCandidate(url, source = {}, key = "") {
   let score = 0;
   if (/image|\b(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)\b/.test(marker)) score += 120;
   if (/\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)(?:[?#]|$)/i.test(normalizedUrl)) score += 100;
-  if (/imageurl|image_url/.test(String(key || "").toLowerCase())) score += 60;
+  if (/^image(?:url|uri|urls|list|s)$/.test(key) || key === "outputimages") score += 60;
+  if (/^(?:fileurl|download|original|origin|signed|presigned)/.test(key)) score += 15;
   if (/video|audio|text|json|zip|archive|\b(?:mp4|mov|webm|mp3|wav|txt|json|zip)\b/.test(marker)) score -= 100;
   if (/\.(?:mp4|mov|webm|mp3|wav|txt|json|zip)(?:[?#]|$)/i.test(normalizedUrl)) score -= 80;
   return score;
 }
 
-function collectOutputUrlCandidates(payload, depth = 0, seen = new Set(), candidates = []) {
+function collectOutputUrlCandidates(payload, depth = 0, seen = new Set(), candidates = [], key = "", metadata = {}) {
   if (!payload || depth > 8) return candidates;
   if (typeof payload === "string") {
-    const text = payload.trim();
-    if (/^https?:\/\//i.test(text)) {
-      candidates.push({ url: text, score: scoreOutputUrlCandidate(text), order: candidates.length });
+    const url = readHttpResultUrl(payload, { publicHost: true });
+    if (url) {
+      candidates.push({ url, score: scoreOutputUrlCandidate(url, metadata, key), order: candidates.length });
       return candidates;
     }
-    const parsed = parseNestedOutputJson(text);
-    if (parsed) collectOutputUrlCandidates(parsed, depth + 1, seen, candidates);
+    const parsed = parseNestedOutputJson(payload);
+    if (parsed) collectOutputUrlCandidates(parsed, depth + 1, seen, candidates, key, metadata);
     return candidates;
   }
   if (typeof payload !== "object" || seen.has(payload)) return candidates;
   seen.add(payload);
 
   if (Array.isArray(payload)) {
-    payload.forEach((item) => collectOutputUrlCandidates(item, depth + 1, seen, candidates));
+    payload.forEach((item) => collectOutputUrlCandidates(item, depth + 1, seen, candidates, key, metadata));
     return candidates;
   }
 
-  OUTPUT_URL_KEYS.forEach((key) => {
-    const value = payload[key];
-    if (typeof value !== "string") return;
-    const url = value.trim();
-    if (!/^https?:\/\//i.test(url)) return;
-    candidates.push({
-      url,
-      score: scoreOutputUrlCandidate(url, payload, key),
-      order: candidates.length
-    });
-  });
-  OUTPUT_NESTED_KEYS.forEach((key) => {
-    collectOutputUrlCandidates(payload[key], depth + 1, seen, candidates);
-  });
+  for (const [field, value] of Object.entries(payload)) {
+    const fieldKey = field.toLowerCase().replace(/[-_]/g, "");
+    if (OUTPUT_LINK_KEYS.has(fieldKey) || (fieldKey.endsWith("s") && OUTPUT_LINK_KEYS.has(fieldKey.slice(0, -1)))) {
+      collectOutputUrlCandidates(value, depth + 1, seen, candidates, fieldKey, payload);
+    } else if (OUTPUT_CONTAINERS.has(fieldKey)) {
+      collectOutputUrlCandidates(value, depth + 1, seen, candidates, fieldKey, payload);
+    }
+  }
   return candidates;
 }
 
@@ -1011,15 +986,13 @@ export function extractOutputUrl(payload) {
 }
 
 export function extractReadyOutputUrl(payload) {
-  const status = extractTaskStatus(payload);
+  const status = extractTaskStatus(payload?.data || payload?.result) || extractTaskStatus(payload);
   if (isPendingStatus(status) || isFailedStatus(status)) return "";
   return extractOutputUrl(payload);
 }
 
 function looksLikeTxtUrl(value) {
-  const text = String(value || "").trim();
-  if (!/^https?:\/\//i.test(text)) return false;
-  return /\.txt(?:[?#]|$)/i.test(text);
+  return /\.txt(?:[?#]|$)/i.test(readHttpResultUrl(value, { publicHost: true }));
 }
 
 function looksLikeTxtName(value) {
@@ -1187,13 +1160,14 @@ async function runAiOptimizeInternal(payload = {}) {
 
 export async function readRunningHubAiOptimizeResult(args = []) {
   const { result, timeout } = args[0] || {};
-  const candidate = collectTxtResultCandidates(result).find(({ url }) => /^https?:\/\//i.test(url));
-  if (!candidate) throw new Error("AI 优化应用未返回可解析的 .txt 文本结果，请检查工作流输出配置。");
+  const candidate = collectTxtResultCandidates(result).find(({ url }) => readHttpResultUrl(url, { publicHost: true }));
+  const txtUrl = readHttpResultUrl(candidate?.url, { publicHost: true });
+  if (!txtUrl) throw new Error("AI 优化应用未返回可解析的 .txt 文本结果，请检查工作流输出配置。");
 
   const timeoutMs = Math.max(10000, (Number(timeout) || 180) * 1000);
-  const text = String(await fetchTextWithTimeout(candidate.url, {}, timeoutMs)).trim();
+  const text = String(await fetchTextWithTimeout(txtUrl, {}, timeoutMs)).trim();
   if (!text) throw new Error("AI 优化应用返回的 .txt 结果为空。");
-  return { text, txtUrl: candidate.url, txtFileName: candidate.fileName || "" };
+  return { text, txtUrl, txtFileName: candidate.fileName || "" };
 }
 
 function parseTaskId(result) {
@@ -1617,8 +1591,8 @@ function isCompletedTaskSnapshot(snapshot, taskId) {
 function classifyV2Fallback(snapshot) {
   const payload = getTaskSnapshotPayload(snapshot);
   if (isRunningHubPendingErrorCode(extractTaskErrorCode(snapshot?.result))) return "";
-  const status = extractTaskStatus(payload);
-  const outputUrl = extractOutputUrl(payload);
+  const status = extractTaskStatus(payload) || extractTaskStatus(snapshot?.result);
+  const outputUrl = extractOutputUrl(snapshot?.result);
   if (outputUrl || isPendingStatus(status) || isFailedStatus(status)) return "";
 
   const httpStatus = Number(snapshot && snapshot.status) || 0;
@@ -1661,7 +1635,7 @@ async function fetchTaskOutputsSnapshot(apiKey, taskId, options = {}) {
     runninghubTaskQueryVersions.set(region, "v2");
     const payload = getTaskSnapshotPayload(v2Snapshot);
     // Keep a confirmed V2 result when the compatibility endpoint only has partial data.
-    if (isSucceededStatus(extractTaskStatus(payload)) && extractReadyOutputUrl(payload) &&
+    if (isSucceededStatus(extractTaskStatus(payload) || extractTaskStatus(v2Snapshot.result)) && extractReadyOutputUrl(v2Snapshot.result) &&
         !hasTaskSettlement(extractTaskSettlement(v2Snapshot.result))) {
       try {
         const billingSnapshot = await fetchTaskSnapshotWithRetry(fetchTaskOutputsV1Snapshot, apiKey, taskId, {
@@ -1681,7 +1655,7 @@ async function fetchTaskOutputsSnapshot(apiKey, taskId, options = {}) {
   const v1Snapshot = await fetchTaskSnapshotWithRetry(fetchTaskOutputsV1Snapshot, apiKey, taskId, options);
   const v1Payload = getTaskSnapshotPayload(v1Snapshot);
   const v1Recognized = Boolean(
-    v1Snapshot && v1Snapshot.ok && (extractOutputUrl(v1Payload) || extractTaskStatus(v1Payload))
+    v1Snapshot && v1Snapshot.ok && (extractOutputUrl(v1Snapshot.result) || extractTaskStatus(v1Payload))
   );
 
   if (fallbackReason === "unsupported") {
@@ -1701,9 +1675,10 @@ async function fetchTaskOutputsSnapshot(apiKey, taskId, options = {}) {
 function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options = {}) {
   const result = snapshot && snapshot.result;
   const payloadData = (result && (result.data || result.result)) || result;
-  const status = extractTaskStatus(payloadData);
-  const restSucceeded = isSucceededStatus(status) || (Array.isArray(payloadData) && getApiCode(result) === 0);
-  const outputUrl = restSucceeded ? extractReadyOutputUrl(payloadData) : "";
+  const status = extractTaskStatus(payloadData) || extractTaskStatus(result);
+  const restSucceeded = isSucceededStatus(status) ||
+    (Array.isArray(payloadData) && [0, 200].includes(getApiCode(result)));
+  const outputUrl = restSucceeded ? extractReadyOutputUrl(result) : "";
   const settlement = extractTaskSettlement(result, snapshot?.settlement);
   const { pointsCharge, balanceCharge, coinsCharge } = settlement;
   const chargePending = Boolean(restSucceeded && outputUrl && !hasTaskSettlement(settlement));

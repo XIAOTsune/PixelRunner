@@ -10,13 +10,15 @@
 Photoshop UXP（取图、选区、蒙版、回贴、工具、授权）
   ├─ 原生 addon 消息队列
   ├─ NSURLSession：HTTP、上传下载、实时 WebSocket
+  ├─ HTTP 在确认请求未发出的连接失败后，可交由独立联网助手处理
   ├─ Cocoa 原生窄边框窗口 → 系统 WKWebView → 共用工作台
   └─ 独立资料文件 + macOS 钥匙串密钥
 ```
 
 - 取消系统标题栏，使用约 30px 单行窄标题栏，默认置顶；可拖动、缩放、最小化、最大化、隐藏重开。
 - 界面通过受限的 `pixelrunner://local` 本地协议读取安装包资源，不需要 UXP WebView 或 WebView2。
-- 联网走原生 `NSURLSession`，按系统代理与证书规则执行，JavaScript 适配控制跳转及跨域凭据；不声明 UXP 网络权限。原生 addon 由 Photoshop 加载，仍可能受针对 PS 的进程网络规则影响。
+- HTTP 默认走 Photoshop 内的 `NSURLSession`。确认 DNS 或连接失败且未发送请求后，插件通过私有本机 IPC 将当前请求交给同一用户下的独立 `PixelRunnerNetworkHelper`，涵盖上传、提交、查询与结果下载。发送状态不明的提交会提示先核对云端任务记录。
+- 助手和直连都沿用系统代理及证书设置。保留 Photoshop 出站限制时，按需单独允许安装目录内 `mac/arm64/PixelRunnerNetworkHelper` 或 `mac/x64/PixelRunnerNetworkHelper` 访问对应服务。实时步骤 WebSocket 仍由 Photoshop 内的组件接收，最终结果可通过 REST 查询。
 - 复用原版界面、PS 工具及云端业务模块。HTTP 序列化、WebSocket 事件和资料合并逻辑复用 Windows 版模块，三个源码目录需保持相邻。用户安装包已经打包所有运行资源，不依赖源码目录或 Node.js。
 - 原生入口自行声明公开 UXP ABI。正式发布前必须通过 Adobe 官方 SDK 核对 arm64 / x64 ABI、Host 加载与分发要求。
 
@@ -51,6 +53,8 @@ npm run test:native
 npm run test:installer
 npm run package:mac
 ```
+
+如果要同时构建原版 Photoshop 停靠面板的 Hybrid 联网验证包，在同一工作区的 `PixelRunner` 目录运行 `npm ci` 和 `npm run package:network-panel`。该验证包沿用原版插件 ID，切换前应退出 Photoshop，同一环境中只加载一个原版面板。
 
 `setup:native` 下载 nlohmann/json 3.12.0 头文件与许可，使用 Apple 自带 Cocoa、WebKit、Foundation、Security、CommonCrypto，不安装额外浏览器内核。
 

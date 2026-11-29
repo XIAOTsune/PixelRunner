@@ -515,6 +515,12 @@ async function handleBridgeRequest(message, responseTarget) {
   }
 }
 
+let startPanelNetwork;
+
+export function registerPanelNetwork(initialize) {
+  startPanelNetwork = initialize;
+}
+
 function mountWebView() {
   const photoshopVersion = getPhotoshopVersionInfo();
   console.log("[PixelRunner/Host] Photoshop version", photoshopVersion ? photoshopVersion.raw : "unknown");
@@ -526,8 +532,23 @@ function mountWebView() {
   }
 
   let webviewReady = false;
+  let networkNotice = "";
+  const reportNetwork = (message) => {
+    networkNotice = message;
+    if (webviewReady) {
+      nextWebview.postMessage({ type: "pixelrunner.native.notice", message });
+      networkNotice = "";
+    }
+  };
+  const networkReady = startPanelNetwork?.(reportNetwork).catch(() => {
+    reportNetwork("像素起子联网组件加载失败，已使用原有 Photoshop 直连。请检查 Hybrid 验证包是否完整。");
+  });
 
   const onMessage = (event) => {
+    const origin = String(event?.origin || "");
+    if (event?.source && event.source !== nextWebview) return;
+    // Keep remote WebView content away from the host's network and document bridge.
+    if (origin && origin !== "null" && !/^(?:plugin|file|uxp):/i.test(origin)) return;
     const payload = event && event.data;
     if (!payload || typeof payload !== "object") return;
 
@@ -535,6 +556,7 @@ function mountWebView() {
       webviewReady = true;
       setHostStatus("像素起子 WebView 已就绪", "success");
       document.body.classList.add("webview-ready");
+      if (networkNotice) reportNetwork(networkNotice);
       return;
     }
 
@@ -548,7 +570,8 @@ function mountWebView() {
     }
 
     if (typeof payload.method === "string" && "id" in payload) {
-      handleBridgeRequest(payload, nextWebview);
+      if (networkReady) void networkReady.then(() => handleBridgeRequest(payload, nextWebview));
+      else void handleBridgeRequest(payload, nextWebview);
     }
   };
 

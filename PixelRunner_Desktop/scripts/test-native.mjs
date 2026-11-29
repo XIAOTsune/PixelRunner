@@ -46,7 +46,11 @@ await assert.rejects(run(["legacy-read",legacyRoot]));
 console.log("original PS data import: Snappy table, fragmented log, deletion, manifest and checksum passed");
 const server=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{const bytes=Buffer.concat(chunks);if(request.method!=="POST"||request.headers.authorization!=="Bearer native-test"||!bytes.equals(Buffer.from([0,1,128,255]))){response.writeHead(400);response.end("invalid");return;}response.setHeader("Content-Type","application/json");response.end(JSON.stringify({text:"原生网络验证 🎨"}));});});
 await new Promise((resolve)=>server.listen(0,"127.0.0.1",resolve));
-try{const raw=await run(["http",`http://127.0.0.1:${server.address().port}/`]);const response=JSON.parse(raw.trim());if(response.error)throw new Error(response.error.message);if(response.result.status!==200||JSON.parse(Buffer.from(response.result.bodyBase64,"base64").toString()).text!=="原生网络验证 🎨")throw new Error("Native HTTP response mismatch");console.log("native WinHTTP passed");}finally{server.closeAllConnections();await new Promise((resolve)=>server.close(resolve));}
+try{
+  const url=`http://127.0.0.1:${server.address().port}/`;
+  const raw=await run(["http",url]);const response=JSON.parse(raw.trim());if(response.error)throw new Error(response.error.message);if(response.result.status!==200||JSON.parse(Buffer.from(response.result.bodyBase64,"base64").toString()).text!=="原生网络验证 🎨")throw new Error("Native HTTP response mismatch");console.log("native WinHTTP passed");
+  if(process.argv[2])console.log((await run([path.resolve(process.argv[2]),url],abiExecutable)).trim());
+}finally{server.closeAllConnections();await new Promise((resolve)=>server.close(resolve));}
 const accountKey="native-account-test-key",accountRequests=[];
 const accountServer=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{
   const body=JSON.parse(Buffer.concat(chunks).toString());accountRequests.push({url:request.url,authorization:request.headers.authorization,body});

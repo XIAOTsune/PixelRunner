@@ -33,9 +33,11 @@ verify_payload() {
   local payload="$1" checksums="$2" line relative expected actual count=0 actual_count
   assert_component "$payload" || return 1
   [ -f "$checksums" ] && [ ! -L "$checksums" ] || { fail '缺少安装文件校验清单。'; return 1; }
-  for relative in app.html dist/host.bundle.js mac/arm64/pixelrunner-window.uxpaddon mac/x64/pixelrunner-window.uxpaddon; do
+  for relative in app.html dist/host.bundle.js mac/arm64/pixelrunner-window.uxpaddon mac/x64/pixelrunner-window.uxpaddon mac/arm64/PixelRunnerNetworkHelper mac/x64/PixelRunnerNetworkHelper; do
     [ -f "$payload/$relative" ] || { fail "缺少安装文件：$relative"; return 1; }
   done
+  [ -x "$payload/mac/arm64/PixelRunnerNetworkHelper" ] && [ -x "$payload/mac/x64/PixelRunnerNetworkHelper" ] ||
+    { fail '联网助手缺少执行权限，请完整解压安装包。'; return 1; }
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     expected="${line%%  *}"; relative="${line#*  }"

@@ -9,6 +9,7 @@ const rootDir = path.resolve(__dirname, "..");
 const watchMode = process.argv.includes("--watch");
 const releaseMode = process.argv.includes("--release");
 const obfuscateRelease = process.argv.includes("--obfuscate");
+const networkPanel = process.argv.includes("--network-panel");
 
 function readArgValue(name) {
   const index = process.argv.indexOf(name);
@@ -46,12 +47,12 @@ const webviewConfig = {
 
 const hostConfig = {
   ...sharedOptions,
-  entryPoints: [path.join(rootDir, "src", "host-entry.js")],
+  entryPoints: [path.join(rootDir, "src", networkPanel ? "host-network-panel-entry.js" : "host-entry.js")],
   outfile: path.join(distDir, "host.bundle.js"),
   format: "iife",
   globalName: "PixelRunnerHostBundle",
   platform: "browser",
-  external: ["photoshop", "uxp"]
+  external: networkPanel ? ["photoshop", "uxp", "pixelrunner-network.uxpaddon"] : ["photoshop", "uxp"]
 };
 
 async function cleanBundleArtifacts() {

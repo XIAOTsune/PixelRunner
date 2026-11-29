@@ -7,6 +7,7 @@
 #include <memory>
 #include <cstring>
 #include <cstdio>
+#include <json.hpp>
 
 using namespace pixelrunner;
 namespace {
@@ -30,6 +31,7 @@ int main(){
   std::fprintf(stderr,"ABI test: load module\n");
   int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
   if(argc<2)return 1;
+  const std::string panelUrl=argc>2?utf8(argv[2]):"";
   HMODULE module=LoadLibraryW(argv[1]);LocalFree(argv);if(!module){std::fprintf(stderr,"Unable to load addon: %lu\n",GetLastError());return 1;}
   try{
     std::fprintf(stderr,"ABI test: resolve entrypoints\n");
@@ -38,7 +40,31 @@ int main(){
     if(!initialize||!terminate)throw std::runtime_error("Addon entrypoints missing");
     AddonApiPrefix api{};api.getCallbackInfo=callbackInfo;api.throwError=throwError;api.createFunction=createFunction;api.setNamedProperty=setNamed;api.getUndefined=undefined;api.getBoolean=mockBoolean;api.createUtf8=createString;api.getUtf8=getString;
     std::fprintf(stderr,"ABI test: register callbacks\n");
-    const auto exports=make();if(initialize(nullptr,exports,std::move(api))!=exports||properties.size()!=13||!properties.count("startHelperHttp"))throw std::runtime_error("Addon registration mismatch");
+    const auto exports=make();
+    if(initialize(nullptr,exports,std::move(api))!=exports||!properties.count("startHelperHttp"))throw std::runtime_error("Addon registration mismatch");
+    if(!panelUrl.empty()){
+      using Json=nlohmann::json;
+      if(properties.size()!=4||!properties.count("takeHttpMessages"))throw std::runtime_error("Panel addon registration mismatch");
+      if(cast(invoke("takeHttpMessages")).text!="[]")throw std::runtime_error("Panel HTTP queue was not empty");
+      const Json request{{"id","panel-helper-test"},{"url",panelUrl},{"method","POST"},
+        {"headers",Json::array({{"Authorization","Bearer native-test"}})},
+        {"bodyBase64","AAGA/w=="},{"timeoutMs",5000}};
+      invoke("startHelperHttp",make(request.dump()));
+      const auto deadline=GetTickCount64()+8000;
+      while(GetTickCount64()<deadline){
+        const auto messages=Json::parse(cast(invoke("takeHttpMessages")).text);
+        if(!messages.empty()){
+          const auto& message=messages.at(0);
+          if(message.value("id","")!="panel-helper-test"||!message.contains("result")||message.at("result").value("status",0)!=200)
+            throw std::runtime_error("Panel helper HTTP request failed");
+          terminate(nullptr);FreeLibrary(module);std::printf("Panel-only addon ABI, private pipe and HTTP response passed\n");return 0;
+        }
+        Sleep(25);
+      }
+      terminate(nullptr);
+      throw std::runtime_error("Panel addon HTTP timed out");
+    }
+    if(properties.size()!=13)throw std::runtime_error("Desktop addon registration mismatch");
     std::fprintf(stderr,"ABI test: inspect initial state\n");
     if(cast(invoke("takeWindowMessages")).text!="[]")throw std::runtime_error("Message queue was not empty");
     if(cast(invoke("getWindowStatus")).text.find("\"open\":false")==std::string::npos)throw std::runtime_error("Initial window state mismatch");

@@ -2,6 +2,7 @@
 #import <WebKit/WebKit.h>
 #include "core.h"
 #include "network.h"
+#include "network-helper.h"
 #include "websocket.h"
 #include <json.hpp>
 #include <filesystem>
@@ -188,5 +189,5 @@ bool postWindowMessage(const std::string& message){
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
 std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);return Json{{"open",windowOpen.load()},{"visible",windowVisible.load()},{"topmost",windowPinned.load()},{"maximized",windowMaximized.load()},{"frameless",true},{"ready",windowReady.load()},{"running",windowOpen.load()},{"error",lastError}}.dump();}
-void stopRuntime(){stopSockets();stopHttp();onMain(^{[workspace stop];workspace=nil;});std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
+void stopRuntime(){stopSockets();stopHelperHttp();stopHttp();onMain(^{[workspace stop];workspace=nil;});std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
 }

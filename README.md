@@ -93,6 +93,12 @@
 
 仓库当前源码版本为 `2.9.6`；已发布压缩包的版本以 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 页面为准。要使用 `main` 上的最新源码，请按下方步骤自行构建。
 
+### 原版停靠面板联网验证包
+
+在工作区的 `PixelRunner` 目录运行 `npm run package:network-panel`，可为当前系统构建带原生联网助手的 2.9.6 Hybrid 验证包。预先按对应[Windows 桌面版](PixelRunner_Desktop/README.md)或 [macOS 桌面版](PixelRunner_Macos/README.md)说明准备原生编译环境。生成的 ZIP 可解压后以 UXP Developer Tool 加载目录下的 `manifest.json`。验证包沿用原版插件 ID，同一环境中只加载一个原版面板。
+
+插件默认在 Photoshop 内直连。确认 DNS 或连接失败且没有发送请求时，插件会启动独立助手。需要保留 Photoshop 出站限制时，可以由用户或管理员单独允许包内 `PixelRunnerNetworkHelper` 访问所用云端服务。
+
 1. 从 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 下载插件压缩包并解压。
 2. 安装并打开 Adobe UXP Developer Tool。
 3. 选择 **Add Plugin**，载入解压目录根部的 `manifest.json`，然后点击 **Load**。

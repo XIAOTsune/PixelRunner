@@ -320,9 +320,9 @@ try {
     assert.equal(app.monitoringUrl, ""); assert.equal(app.inputs[0].nodeId, "configured-input");
   });
 
-  await check("manifest WSS grants are explicit and scoped to host; no workflow progress API", async () => {
+  await check("task progress runs in the host; no workflow progress API", async () => {
     const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
-    for (const suffix of ["cn", "ai"]) assert.ok(manifest.requiredPermissions.network.domains.includes(`wss://www.runninghub.${suffix}`));
+    assert.equal(manifest.requiredPermissions.network.domains, "all");
     assert.ok(!manifest.requiredPermissions.webview.domains.some(domain => domain.startsWith("wss:")));
     for (const name of ["host/runninghub-progress.js", "shared/runninghub-progress.js"]) {
       const source = await readFile(new URL(`../src/${name}`, import.meta.url), "utf8");

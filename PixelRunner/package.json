@@ -54,6 +54,7 @@
     "check:dist:release:hardened": "node ./scripts/check-dist-sync.mjs --release --obfuscate",
     "package:test": "npm test && npm run check:dist && node ./scripts/package-test.mjs",
     "package:release": "npm test && node ./scripts/package-test.mjs --release",
+    "package:network-panel": "node ./scripts/package-test.mjs --release --network-panel",
     "package:release:hardened": "npm test && node ./scripts/package-test.mjs --release --hardened"
   },
   "devDependencies": {

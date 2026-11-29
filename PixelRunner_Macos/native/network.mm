@@ -61,6 +61,12 @@ std::string errorMessage(NSError* error){
   }
   return "Native network request failed";
 }
+bool connectionFailure(NSError* error) {
+  if (![error.domain isEqualToString:NSURLErrorDomain]) return false;
+  const auto code = error.code;
+  return code == NSURLErrorCannotFindHost || code == NSURLErrorDNSLookupFailed ||
+    code == NSURLErrorCannotConnectToHost || code == NSURLErrorNotConnectedToInternet;
+}
 void socketEvent(const std::string& id,const char* event,const std::string& data={}){
   try{
     Json message{{"type","pixelrunner.native.socket"},{"id",id},{"event",event}};
@@ -80,6 +86,7 @@ void socketEvent(const std::string& id,const char* event,const std::string& data
 @property(nonatomic,strong) NSMutableData* bytes;
 @property(nonatomic,copy) NSString* failure;
 @property(nonatomic) BOOL cancelled;
+@property(nonatomic,strong) NSURLSessionTaskMetrics* metrics;
 @end
 @implementation PRHTTPJob
 @end
@@ -254,6 +261,11 @@ void socketEvent(const std::string& id,const char* event,const std::string& data
   }
   if(cancel)[task cancel];
 }
+- (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didFinishCollectingMetrics:(NSURLSessionTaskMetrics*)metrics {
+  std::lock_guard<std::mutex> lock(_mutex);
+  PRHTTPJob* job = _httpTasks[@(task.taskIdentifier)];
+  if (job) job.metrics = metrics;
+}
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
   if([task isKindOfClass:[NSURLSessionWebSocketTask class]]){[self finishSocket:(NSURLSessionWebSocketTask*)task error:error!=nil];return;}
   PRHTTPJob* job;
@@ -263,10 +275,18 @@ void socketEvent(const std::string& id,const char* event,const std::string& data
   }
   try{
     Json message{{"type","pixelrunner.native.http"},{"id",job->identifier}};
-    if(job.failure.length)message["error"]={{"message",utf8(job.failure)}};
-    else if(error)message["error"]={{"message",errorMessage(error)}};
-    else if(!job.response)message["error"]={{"message","Native HTTP response was empty"}};
-    else{
+    if (job.failure.length || error || !job.response) {
+      // A connection error alone is insufficient after a retry or a lost
+      // response. Require metrics for every attempt and no request start.
+      bool beforeSend = job.metrics && !job.response && !task.countOfBytesSent;
+      for (NSURLSessionTaskTransactionMetrics* transaction in job.metrics.transactionMetrics) {
+        if (transaction.requestStartDate || transaction.countOfRequestHeaderBytesSent) beforeSend = false;
+      }
+      const bool cancelled = job.cancelled || ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled);
+      const auto detail = job.failure.length ? utf8(job.failure) : (error ? errorMessage(error) : "Native HTTP response was empty");
+      message["error"] = {{"message", detail}, {"retryViaHelper", beforeSend && !cancelled && connectionFailure(error)},
+        {"responseUnknown", !beforeSend && !cancelled}};
+    } else {
       Json headers=Json::array();for(id key in job.response.allHeaderFields){id value=job.response.allHeaderFields[key];headers.push_back({utf8([key description]),utf8([value description])});}
       message["result"]={{"status",job.response.statusCode},{"headers",headers},{"bodyBase64",utf8([job.bytes base64EncodedStringWithOptions:0])},{"url",utf8(job.response.URL.absoluteString)}};
     }

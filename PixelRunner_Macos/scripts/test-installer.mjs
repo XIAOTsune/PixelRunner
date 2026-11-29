@@ -15,6 +15,10 @@ if(process.platform==="win32"&&!process.env.PIXELRUNNER_BASH){
 assert.throws(()=>inspectMachO(Buffer.from("MZ-not-a-macos-component")),/Mach-O/);
 const nativeFixture=Buffer.alloc(52);nativeFixture.writeUInt32LE(0xfeedfacf,0);nativeFixture.writeUInt32LE(0x0100000c,4);nativeFixture.writeUInt32LE(6,12);nativeFixture.writeUInt32LE(1,16);nativeFixture.writeUInt32LE(16,20);nativeFixture.writeUInt32LE(0x1d,32);nativeFixture.writeUInt32LE(16,36);nativeFixture.writeUInt32LE(48,40);nativeFixture.writeUInt32LE(4,44);
 assert.deepEqual(inspectMachO(nativeFixture),["arm64"]);
+nativeFixture.writeUInt32LE(2,12);
+assert.deepEqual(inspectMachO(nativeFixture,{executable:true}),["arm64"]);
+assert.throws(()=>inspectMachO(nativeFixture),/动态库/);
+nativeFixture.writeUInt32LE(6,12);
 nativeFixture.writeUInt32LE(0,16);nativeFixture.writeUInt32LE(0,20);assert.throws(()=>inspectMachO(nativeFixture),/签名/);
 async function run(args){await new Promise((resolve,reject)=>{const child=spawn(bash,args,{cwd:root,windowsHide:true,stdio:"inherit"});child.on("error",reject);child.on("exit",code=>code===0?resolve():reject(new Error(`Installer check exited ${code}`)));});}
 for(const filename of ["install.sh","operations.sh","install.command","uninstall.command"]){
@@ -31,8 +35,8 @@ if(process.platform!=="darwin"){
   console.log("Installer lifecycle checks require macOS plutil and ditto; not executed on this host.");
 }else{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),"pixelrunner-installer-test-")),payload=path.join(temp,"payload"),plugins=path.join(temp,"Photoshop/Plug-ins"),data=path.join(temp,"Application Support/PixelRunnerDesktop/data.v1.dat");
-  const content={"manifest.json":JSON.stringify({id:"com.tsune.pixelrunner.desktop.hybrid.macos",version}),"app.html":"first-version","dist/host.bundle.js":"test-host","mac/arm64/pixelrunner-window.uxpaddon":"test-arm64","mac/x64/pixelrunner-window.uxpaddon":"test-x64"};
-  for(const [name,text]of Object.entries(content)){const file=path.join(payload,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text);}
+  const content={"manifest.json":JSON.stringify({id:"com.tsune.pixelrunner.desktop.hybrid.macos",version}),"app.html":"first-version","dist/host.bundle.js":"test-host","mac/arm64/pixelrunner-window.uxpaddon":"test-arm64","mac/x64/pixelrunner-window.uxpaddon":"test-x64","mac/arm64/PixelRunnerNetworkHelper":"helper-arm64","mac/x64/PixelRunnerNetworkHelper":"helper-x64"};
+  for(const [name,text]of Object.entries(content)){const file=path.join(payload,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text,{mode:name.endsWith("PixelRunnerNetworkHelper")?0o755:0o644});}
   await fs.mkdir(path.dirname(data),{recursive:true});await fs.writeFile(data,"private-fixture-data");await fs.mkdir(path.join(plugins,"AnotherPlugin"),{recursive:true});await fs.writeFile(path.join(plugins,"AnotherPlugin/keep.txt"),"keep");
   const checksums=path.join(temp,"checksums.sha256");
   await fs.writeFile(checksums,Object.entries(content).map(([name,text])=>`${createHash("sha256").update(text).digest("hex")}  ${name}`).join("\n")+"\n");

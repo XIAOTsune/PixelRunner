@@ -25,6 +25,28 @@ test("redirects discard authentication on a different origin and preserve it on 
   const response=await network.fetch("https://api.example.test/start",{headers:{authorization:"Bearer test","x-api-key":"secret"}});
   assert.ok(requests[1].headers.some(([name])=>name==="authorization"));assert.equal(requests[2].headers.some(([name])=>name==="authorization"||name==="x-api-key"),false);assert.equal(response.redirected,true);
 });
+
+test("result downloads follow a new CDN origin without changing the signed query",async()=>{
+  const requests=[];
+  const target="https://next-cdn.example.net/content?id=4&signature=a%2fb%2Bc+%252f";
+  const network=createNativeFetch({
+    startHttp(text){
+      const payload=JSON.parse(text);
+      requests.push(payload);
+      const result=requests.length===1
+        ? {status:307,headers:[["location",target]],bodyBase64:""}
+        : {status:200,headers:[["content-type","application/octet-stream"]],bodyBase64:"iVBORw0KGgo="};
+      queueMicrotask(()=>network.receive({id:payload.id,result}));
+    },
+    cancelHttp(){}
+  });
+  const response=await network.fetch("https://new-cdn.example.org/final?sig=original");
+  assert.equal(requests[1].url,target);
+  assert.deepEqual(requests[1].headers,[]);
+  assert.equal(response.url,target);
+  assert.equal(response.redirected,true);
+  assert.equal(Buffer.from(await response.arrayBuffer()).toString("base64"),"iVBORw0KGgo=");
+});
 test("abort cancels native request and plugin disposal rejects pending work",async()=>{
   let payload,cancelled;
   const network=createNativeFetch({startHttp(text){payload=JSON.parse(text);},cancelHttp(id){cancelled=id;}});

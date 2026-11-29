@@ -1,3 +1,6 @@
+import { readHttpResultUrl } from "../../shared/result-url.js";
+import { getNativeCloudErrorHint } from "../../shared/runninghub-error-hints.js";
+
 export async function ensureDeps() {
   if (typeof require !== "function") {
     throw new Error("Photoshop host dependencies are unavailable");
@@ -27,6 +30,8 @@ function getResponseMimeType(response) {
 }
 
 export async function fetchBinaryWithMetadata(url, options = {}) {
+  const sourceUrl = readHttpResultUrl(url);
+  if (!sourceUrl) throw new Error("Failed to download result (invalid HTTP(S) URL)");
   const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 120000);
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   let timedOut = false;
@@ -38,19 +43,20 @@ export async function fetchBinaryWithMetadata(url, options = {}) {
     : 0;
 
   try {
-    const response = await fetch(
-      url,
-      controller
-        ? { signal: controller.signal, cache: "no-store" }
-        : { cache: "no-store" }
-    );
+    let response;
+    try {
+      response = await fetch(sourceUrl, { signal: controller?.signal, cache: "no-store" });
+    } catch (error) {
+      const hint = getNativeCloudErrorHint(error?.message);
+      throw new Error(hint || "Failed to download result (network connection or access denied)");
+    }
     if (!response.ok) {
       throw new Error(`Failed to download result (HTTP ${response.status})`);
     }
     return {
       buffer: await response.arrayBuffer(),
       mimeType: getResponseMimeType(response),
-      responseUrl: String(response.url || url || "").trim()
+      responseUrl: readHttpResultUrl(response.url) || sourceUrl
     };
   } catch (error) {
     if (timedOut) {
@@ -114,7 +120,7 @@ function looksLikeErrorText(bytes) {
     .replace(/^\u00ef\u00bb\u00bf/, "")
     .trimStart()
     .toLowerCase();
-  return /^(?:<!doctype|<html|<\?xml|<error|\{|\[)/.test(sample);
+  return /^(?:<|\{|\[)/.test(sample);
 }
 
 function getImageTypeFromMimeType(value) {

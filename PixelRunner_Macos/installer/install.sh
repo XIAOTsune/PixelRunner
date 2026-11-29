@@ -70,7 +70,9 @@ assert_plain_path "$PLUGINS_ROOT"
 if [ "$UNINSTALL" -eq 0 ]; then
   verify_payload "$SCRIPT_DIR/plugin" "$SCRIPT_DIR/checksums.sha256"
   for architecture in arm64 x64; do
-    /usr/bin/codesign --verify --strict "$SCRIPT_DIR/plugin/mac/$architecture/pixelrunner-window.uxpaddon" || { fail '原生组件签名检查失败，请重新下载完整安装包。'; exit 1; }
+    for component in pixelrunner-window.uxpaddon PixelRunnerNetworkHelper; do
+      /usr/bin/codesign --verify --strict "$SCRIPT_DIR/plugin/mac/$architecture/$component" || { fail '原生组件签名检查失败，请重新下载完整安装包。'; exit 1; }
+    done
   done
 fi
 

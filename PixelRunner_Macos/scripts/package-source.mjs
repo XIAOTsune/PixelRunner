@@ -18,12 +18,12 @@ async function collect(directory,prefix){
   }
 }
 await collect(project,"PixelRunner_Macos");
-for(const directory of ["src","assets","icons","pages","video"])await collect(path.join(workspace,"PixelRunner",directory),`PixelRunner/${directory}`);
-for(const file of ["manifest.json","package.json","LICENSE","app.html","app.css","sound-player.html"])zip.addFile(path.join(workspace,"PixelRunner",file),`${basename}/PixelRunner/${file}`,{mode:0o100644});
+for(const directory of ["src","native","assets","icons","pages","video"])await collect(path.join(workspace,"PixelRunner",directory),`PixelRunner/${directory}`);
+for(const file of ["manifest.json","package.json","package-lock.json","LICENSE","Adobe域名拦截.ps1","index.html","app.html","style.css","app.css","sound-player.html","scripts/build.mjs","scripts/build-network-panel.mjs","scripts/package-test.mjs"])zip.addFile(path.join(workspace,"PixelRunner",file),`${basename}/PixelRunner/${file}`,{mode:0o100644});
 await collect(path.join(workspace,"PixelRunner_Desktop/src"),"PixelRunner_Desktop/src");
 for(const file of ["adapt-settings.mjs","legacy-fixture.mjs"])zip.addFile(path.join(workspace,"PixelRunner_Desktop/scripts",file),`${basename}/PixelRunner_Desktop/scripts/${file}`,{mode:0o100644});
 for(const file of ["native-websocket.test.mjs","persistent-storage.test.mjs"])zip.addFile(path.join(workspace,"PixelRunner_Desktop/tests",file),`${basename}/PixelRunner_Desktop/tests/${file}`,{mode:0o100644});
 zip.addFile(path.join(workspace,"LICENSE"),`${basename}/LICENSE`,{mode:0o100644});
-zip.addBuffer(Buffer.from(`PixelRunner macOS ${displayVersion} 源码交接包\n\n这不是可安装版本，没有 macOS 原生二进制。\n请在 Mac 安装 Node.js 24 LTS、Xcode Command Line Tools，然后保持三个项目目录的位置，进入 PixelRunner_Macos 依次运行：\nnpm ci\nnpm run setup:native\nnpm run build\nnpm test\nnpm run test:native\nnpm run test:installer\nnpm run package:mac\n\n最终用户只接收 package:mac 生成的 macOS ZIP，不接收此源码包。\n签名、公证与 Photoshop 实测要求见 PixelRunner_Macos/README.md。\n`),`${basename}/源码包说明－不是安装包.txt`,{mode:0o100644});
+zip.addBuffer(Buffer.from(`PixelRunner macOS ${displayVersion} 源码交接包\n\n这不是可安装版本，没有 macOS 原生二进制。\n请在 Mac 安装 Node.js 24 LTS、Xcode Command Line Tools，然后保持三个项目目录的位置，进入 PixelRunner_Macos 依次运行：\nnpm ci\nnpm run setup:native\nnpm run build\nnpm test\nnpm run test:native\nnpm run test:installer\nnpm run package:mac\n\n在同一工作区进入 PixelRunner，执行 npm ci 和 npm run package:network-panel，可生成 Photoshop 原版停靠面板的独立 Hybrid 联网验证包。\n\n最终用户接收已在 Mac 上签名、公证并验收的安装包。详见 PixelRunner_Macos/README.md。\n`),`${basename}/源码包说明－不是安装包.txt`,{mode:0o100644});
 await new Promise((resolve,reject)=>{const stream=createWriteStream(temporary);zip.outputStream.pipe(stream);stream.on("error",reject);zip.outputStream.on("error",reject);stream.on("close",resolve);zip.end();});
 await fs.rename(temporary,archive);console.log(`macOS source handoff (not installable): ${archive}`);
