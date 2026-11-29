@@ -1,6 +1,6 @@
 import { parseRunningHubApp } from "./runninghub-parser.js";
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
-import { getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
+import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
 
 import { extractRunningHubTaskCostTime } from "../shared/runninghub-progress.js";
 import { observeRunningHubProgress, stopRunningHubProgress } from "./runninghub-progress.js";
@@ -587,6 +587,7 @@ function isTransientHttpStatus(status) {
 }
 
 function isTransientNetworkErrorMessage(message) {
+  if (getNativeCloudErrorHint(message)) return true;
   const text = String(message || "").trim().toLowerCase();
   if (!text) return false;
   return (
@@ -1172,29 +1173,27 @@ async function runAiOptimizeInternal(payload = {}) {
     throw new Error(String((pollResult && pollResult.message) || "AI 优化任务超时"));
   }
 
-  const txtCandidates = collectTxtResultCandidates((pollResult && pollResult.result) || null);
-  const txtCandidate = txtCandidates[0] || null;
-  if (!txtCandidate || !txtCandidate.url) {
-    throw new Error("AI 优化应用未返回可解析的 .txt 文本结果，请检查工作流输出配置。");
-  }
-
-  const textContent = String(await fetchTextWithTimeout(txtCandidate.url, {}, Math.max(10000, Number(settings.timeout || 180) * 1000))).trim();
-  if (!textContent) {
-    throw new Error("AI 优化应用返回的 .txt 结果为空。");
-  }
-
   return {
     ok: true,
     taskId,
-    text: textContent,
+    ...await readRunningHubAiOptimizeResult([{ result: pollResult.result, timeout: settings.timeout }]),
     balanceCharge: pollResult?.balanceCharge ?? null,
     pointsCharge: pollResult?.pointsCharge ?? null,
     chargeDisplay: pollResult?.chargeDisplay ?? "",
-    txtUrl: txtCandidate.url,
-    txtFileName: txtCandidate.fileName || "",
     outputUrl: String((pollResult && pollResult.outputUrl) || "").trim(),
     taskCostTime: pollResult?.taskCostTime ?? null
   };
+}
+
+export async function readRunningHubAiOptimizeResult(args = []) {
+  const { result, timeout } = args[0] || {};
+  const candidate = collectTxtResultCandidates(result).find(({ url }) => /^https?:\/\//i.test(url));
+  if (!candidate) throw new Error("AI 优化应用未返回可解析的 .txt 文本结果，请检查工作流输出配置。");
+
+  const timeoutMs = Math.max(10000, (Number(timeout) || 180) * 1000);
+  const text = String(await fetchTextWithTimeout(candidate.url, {}, timeoutMs)).trim();
+  if (!text) throw new Error("AI 优化应用返回的 .txt 结果为空。");
+  return { text, txtUrl: candidate.url, txtFileName: candidate.fileName || "" };
 }
 
 function parseTaskId(result) {
@@ -1840,9 +1839,7 @@ async function submitRunningHubTaskRequest(args, registerTask) {
         message: getRunningHubSafeError(error?.message, error?.errorCode).message
       });
       lastError = error;
-      if (body.webappId && error && error.message && !error.parameterShape) {
-        throw error;
-      }
+      if (!error?.parameterShape) throw error;
     }
   }
 

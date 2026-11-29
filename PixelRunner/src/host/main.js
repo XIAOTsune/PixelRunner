@@ -6,6 +6,7 @@ import {
   fetchRunningHubTaskStatus,
   fetchRunningHubAccountStatus,
   pollRunningHubTask,
+  readRunningHubAiOptimizeResult,
   runAiOptimizeTask,
   submitRunningHubTask
 } from "./runninghub.js";
@@ -323,6 +324,9 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "runninghub.runAiOptimize":
         result = await runAiOptimizeTask(message.args);
+        break;
+      case "runninghub.readAiOptimizeResult":
+        result = await readRunningHubAiOptimizeResult(message.args);
         break;
       case "runninghub.parseApp":
         result = await parseRunningHubApp(message.args);

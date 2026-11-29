@@ -9,7 +9,7 @@ $checksums = Join-Path $testRoot 'checksums.json'
 foreach ($directory in @($payload,(Join-Path $payload 'win/x64'),(Join-Path $payload 'dist'),(Split-Path -Parent $privateData),(Join-Path $plugins 'AnotherPlugin'))) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
 $manifestVersion = (Get-Content -LiteralPath (Join-Path $projectRoot 'plugin/manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 @{ id = 'com.tsune.pixelrunner.desktop.hybrid'; version = $manifestVersion } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'manifest.json') -Encoding UTF8
-foreach ($filename in @('win/x64/pixelrunner-window.uxpaddon','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { Set-Content -LiteralPath (Join-Path $payload $filename) -Value 'installer-test-v1' -Encoding UTF8 }
+foreach ($filename in @('win/x64/pixelrunner-window.uxpaddon','win/x64/PixelRunnerNetworkHelper.exe','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { Set-Content -LiteralPath (Join-Path $payload $filename) -Value 'installer-test-v1' -Encoding UTF8 }
 Set-Content -LiteralPath $privateData -Value 'private-test-data-stays-outside-plugin' -Encoding UTF8
 $otherPlugin = Join-Path $plugins 'AnotherPlugin/keep.txt'
 Set-Content -LiteralPath $otherPlugin -Value 'do-not-change' -Encoding UTF8

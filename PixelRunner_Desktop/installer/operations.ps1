@@ -18,7 +18,7 @@ function Assert-DesktopComponent([string]$Directory) {
 }
 function Install-DesktopPayload([string]$Payload,[string]$ChecksumFile,[string]$PluginsRoot) {
   Assert-DesktopComponent $Payload
-  foreach ($required in @('win/x64/pixelrunner-window.uxpaddon','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { if (!(Test-Path -LiteralPath (Join-Path $Payload $required))) { throw ('缺少安装文件：' + $required) } }
+  foreach ($required in @('win/x64/pixelrunner-window.uxpaddon','win/x64/PixelRunnerNetworkHelper.exe','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { if (!(Test-Path -LiteralPath (Join-Path $Payload $required))) { throw ('缺少安装文件：' + $required) } }
   $target = Join-Path $PluginsRoot 'PixelRunner_Desktop'
   $staging = Join-Path $PluginsRoot ('PixelRunner_Desktop.staging-' + [Guid]::NewGuid().ToString('N'))
   $backup = Join-Path $PluginsRoot ('PixelRunner_Desktop.backup-' + [Guid]::NewGuid().ToString('N'))

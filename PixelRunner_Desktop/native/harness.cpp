@@ -34,12 +34,17 @@ int main(){
       if(utf8(utf16("像素起子 🎨"))!="像素起子 🎨")throw std::runtime_error("UTF round-trip failed");
       std::printf("codec passed\n");return 0;
     }
-    if(mode=="http"||mode=="http-json") {
+    if(mode=="http"||mode=="http-json"||mode=="http-helper-json"||mode=="http-helper-cancel") {
       if(argc<3)throw std::runtime_error("Expected HTTP URL");
       nlohmann::json input{{"id","test-http"},{"url",utf8(argv[2])},{"method","POST"},{"headers",nlohmann::json::array({{"Content-Type","application/octet-stream"},{"Authorization","Bearer native-test"}})},{"bodyBase64",base64(std::vector<unsigned char>{0,1,128,255})},{"timeoutMs",10000}};
-      if(mode=="http-json"){std::string line;std::getline(std::cin,line);input=nlohmann::json::parse(line);}
+      if(mode!="http"){std::string line;std::getline(std::cin,line);input=nlohmann::json::parse(line);}
+      const bool useHelper = mode.rfind("http-helper",0)==0;
       std::mutex completedMutex;std::condition_variable completedSignal;bool completed=false;
-      startHttp(input.dump(),[&](std::string result){std::printf("%s\n",result.c_str());std::fflush(stdout);{std::lock_guard<std::mutex> lock(completedMutex);completed=true;}completedSignal.notify_one();});
+      startHttp(input.dump(),[&](std::string result){std::printf("%s\n",result.c_str());std::fflush(stdout);{std::lock_guard<std::mutex> lock(completedMutex);completed=true;}completedSignal.notify_one();},useHelper);
+      if(mode=="http-helper-cancel"){
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        cancelHttp(input.at("id").get<std::string>());
+      }
       {std::unique_lock<std::mutex> lock(completedMutex);if(!completedSignal.wait_for(lock,std::chrono::seconds(20),[&]{return completed;}))throw std::runtime_error("Native HTTP timed out");}
       stopHttp();return 0;
     }

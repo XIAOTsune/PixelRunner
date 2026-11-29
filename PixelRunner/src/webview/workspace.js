@@ -2,7 +2,7 @@ import { encodeLocalImageAsJpeg } from "./local-image.js";
 import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runninghub-progress.js";
-import { getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
+import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -1390,6 +1390,7 @@ import { getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/
   }
 
   function isTransientTaskErrorMessage(message) {
+    if (getNativeCloudErrorHint(message)) return true;
     const text = String(message || "").trim().toLowerCase();
     if (!text) return false;
     if (isPermanentTrackingErrorMessage(text)) return false;
@@ -3219,6 +3220,7 @@ import { getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/
   function isResultDownloadRetryableError(error) {
     if (isResultDownloadPermanentError(error) || isAutoPlacementTargetDocumentError(error)) return false;
     const message = getAutoPlacementErrorMessage(error).toLowerCase();
+    if (getNativeCloudErrorHint(message)) return true;
     if (!message) return false;
     return (
       message.includes("failed to download result") ||

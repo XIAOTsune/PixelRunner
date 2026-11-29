@@ -10,6 +10,7 @@ import {
   fetchRunningHubTaskStatus,
   formatTaskChargeDisplay,
   pollRunningHubTask,
+  readRunningHubAiOptimizeResult,
   submitRunningHubTask
 } from "../src/host/runninghub.js";
 
@@ -220,6 +221,35 @@ try {
     (error) => error.errorCode === 416 && /余额或积分不足/.test(error.errorMessage) && error.raw === undefined
   );
   submitErrorResponse = null;
+
+  const mockFetch = globalThis.fetch;
+  let submitAttempts = 0;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/task/openapi/ai-app/run")) {
+      submitAttempts += 1;
+      if (submitAttempts === 1) return {
+        ok: true,
+        async text() { return JSON.stringify({ msg: "webAppId cannot be null" }); }
+      };
+      throw new Error("请求可能已送达，暂未确认结果。若为生成请求，请先在云端核对任务记录再重试。");
+    }
+    if (url === "https://cdn.example.test/optimize-result") return {
+      ok: true,
+      async text() { return " 优化结果 🎨 "; }
+    };
+    return mockFetch(url, options);
+  };
+  try {
+    await assert.rejects(submitRunningHubTask([basePayload]), /请求可能已送达/);
+    assert.equal(submitAttempts, 2, "an unconfirmed submission must not try another body variant");
+    assert.deepEqual(await readRunningHubAiOptimizeResult([{
+      result: { outputs: [{ url: "https://cdn.example.test/optimize-result", fileName: "prompt.txt" }] }
+    }]), {
+      text: "优化结果 🎨", txtUrl: "https://cdn.example.test/optimize-result", txtFileName: "prompt.txt"
+    });
+  } finally {
+    globalThis.fetch = mockFetch;
+  }
 
   const account = await fetchRunningHubAccountStatus([{
     apiKey: "global-test-key",

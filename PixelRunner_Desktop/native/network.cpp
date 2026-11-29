@@ -1,112 +1,190 @@
 #include "network.h"
-#include "codec.h"
-#include <winhttp.h>
-#include <json.hpp>
-#include <thread>
-#include <mutex>
+#include "network-http.h"
+#include "network-pipe.h"
 #include <map>
 #include <memory>
-#include <atomic>
-#include <algorithm>
+#include <thread>
 
 namespace pixelrunner {
-using Json=nlohmann::json;
+using Json = nlohmann::json;
 namespace {
-struct Job { std::atomic<bool> cancelled{false},done{false}; std::mutex mutex; HINTERNET request=nullptr; std::thread thread; };
+struct Job {
+  HttpRequest http;
+  HANDLE helperJob = nullptr; // Owned by the worker while it is published.
+  std::atomic<bool> done{false};
+  std::thread thread;
+};
 std::mutex jobsMutex;
-std::map<std::string,std::shared_ptr<Job>> jobs;
-struct Handle { HINTERNET value=nullptr; ~Handle(){if(value)WinHttpCloseHandle(value);} };
-void checked(BOOL result,const char* operation){if(!result)throw std::runtime_error(std::string(operation)+" failed (Windows "+std::to_string(GetLastError())+")");}
-std::wstring queryText(HINTERNET request,DWORD query) {
-  DWORD size=0; WinHttpQueryHeaders(request,query,WINHTTP_HEADER_NAME_BY_INDEX,nullptr,&size,WINHTTP_NO_HEADER_INDEX);
-  if(!size)return {};
-  std::vector<wchar_t> text(size/sizeof(wchar_t)+1,0);
-  checked(WinHttpQueryHeaders(request,query,WINHTTP_HEADER_NAME_BY_INDEX,text.data(),&size,WINHTTP_NO_HEADER_INDEX),"Read response headers");
-  return std::wstring(text.data());
-}
-Json perform(const Json& input,const std::shared_ptr<Job>& job) {
-  const auto url=utf16(input.at("url").get<std::string>());
-  URL_COMPONENTS parts{};parts.dwStructSize=sizeof(parts);parts.dwSchemeLength=parts.dwHostNameLength=parts.dwUrlPathLength=parts.dwExtraInfoLength=parts.dwUserNameLength=parts.dwPasswordLength=DWORD(-1);
-  checked(WinHttpCrackUrl(url.c_str(),static_cast<DWORD>(url.size()),0,&parts),"Parse URL");
-  if((parts.nScheme!=INTERNET_SCHEME_HTTP&&parts.nScheme!=INTERNET_SCHEME_HTTPS)||parts.dwUserNameLength||parts.dwPasswordLength)throw std::runtime_error("Only HTTP(S) without URL credentials is supported");
-  const std::wstring host(parts.lpszHostName,parts.dwHostNameLength);
-  std::wstring target(parts.lpszUrlPath,parts.dwUrlPathLength);target.append(parts.lpszExtraInfo,parts.dwExtraInfoLength);if(target.empty())target=L"/";
-  Handle session{WinHttpOpen(L"PixelRunner-Hybrid/" PIXELRUNNER_VERSION,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0)};
-  if(!session.value)throw std::runtime_error("Unable to open native network session");
-  const int timeout=std::clamp(input.value("timeoutMs",120000),1000,600000);
-  checked(WinHttpSetTimeouts(session.value,30000,30000,timeout,timeout),"Set network timeout");
-  Handle connection{WinHttpConnect(session.value,host.c_str(),parts.nPort,0)};
-  if(!connection.value)throw std::runtime_error("Unable to connect native network");
-  const auto method=utf16(input.value("method","GET"));
-  HINTERNET request=WinHttpOpenRequest(connection.value,method.c_str(),target.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,parts.nScheme==INTERNET_SCHEME_HTTPS?WINHTTP_FLAG_SECURE:0);
-  if(!request)throw std::runtime_error("Unable to create native HTTP request");
-  {
-    std::lock_guard<std::mutex> lock(job->mutex);
-    if(job->cancelled){WinHttpCloseHandle(request);throw std::runtime_error("Request cancelled");}
-    job->request=request;
+std::map<std::string, std::shared_ptr<Job>> jobs;
+
+class Handle {
+public:
+  HANDLE value = nullptr;
+  Handle() = default;
+  explicit Handle(HANDLE handle) : value(handle) {}
+  ~Handle() { reset(); }
+  Handle(const Handle&) = delete;
+  Handle& operator=(const Handle&) = delete;
+  void reset() {
+    if (value) CloseHandle(value);
+    value = nullptr;
   }
+};
+
+void require(BOOL ok, const char* operation) {
+  if (!ok) throw std::runtime_error(std::string(operation) + " (Windows " + std::to_string(GetLastError()) + ")");
+}
+
+std::wstring helperPath() {
+  static int moduleAnchor;
+  HMODULE module = nullptr;
+  require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    reinterpret_cast<LPCWSTR>(&moduleAnchor), &module), "Locate network addon");
+  std::wstring path(32768, L'\0');
+  const DWORD length = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+  if (!length || length >= path.size()) throw std::runtime_error("Locate network helper");
+  path.resize(length);
+  return path.substr(0, path.find_last_of(L"\\/") + 1) + networkHelperFilename;
+}
+
+class InheritedHandles {
+public:
+  explicit InheritedHandles(HANDLE (&handles)[2]) {
+    SIZE_T bytes = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    buffer.resize(bytes);
+    list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+    require(InitializeProcThreadAttributeList(list, 1, 0, &bytes), "Create helper handle list");
+    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+        handles, sizeof(handles), nullptr, nullptr)) {
+      const DWORD code = GetLastError();
+      DeleteProcThreadAttributeList(list);
+      SetLastError(code);
+      require(FALSE, "Restrict inherited helper handles");
+    }
+  }
+  ~InheritedHandles() { DeleteProcThreadAttributeList(list); }
+  LPPROC_THREAD_ATTRIBUTE_LIST list;
+private:
+  std::vector<unsigned char> buffer;
+};
+
+void runHelperRequest(const Json& input, Job& job, Json& response) {
+  bool handedOff = false;
   try {
-    DWORD automatic=WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
-    WinHttpSetOption(request,WINHTTP_OPTION_AUTOLOGON_POLICY,&automatic,sizeof(automatic));
-    DWORD disabled=WINHTTP_DISABLE_COOKIES;
-    checked(WinHttpSetOption(request,WINHTTP_OPTION_DISABLE_FEATURE,&disabled,sizeof(disabled)),"Disable implicit cookies");
-    DWORD decompression=WINHTTP_DECOMPRESSION_FLAG_ALL;
-    WinHttpSetOption(request,WINHTTP_OPTION_DECOMPRESSION,&decompression,sizeof(decompression));
-    // Do not automatically forward bearer credentials through redirects.
-    DWORD redirects=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    checked(WinHttpSetOption(request,WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects)),"Disable automatic redirects");
-    std::wstring headers;
-    for(const auto& entry:input.value("headers",Json::array())) {
-      const auto key=entry.at(0).get<std::string>(),value=entry.at(1).get<std::string>();
-      if(key.find_first_of("\r\n:")!=std::string::npos||value.find_first_of("\r\n")!=std::string::npos)throw std::runtime_error("Invalid HTTP header");
-      headers+=utf16(key+": "+value+"\r\n");
+    const auto executable = helperPath();
+    Handle childInput, childOutput, writeInput, readOutput;
+    SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+    require(CreatePipe(&childInput.value, &writeInput.value, &inheritable, 0), "Create helper request pipe");
+    require(CreatePipe(&readOutput.value, &childOutput.value, &inheritable, 0), "Create helper response pipe");
+    require(SetHandleInformation(writeInput.value, HANDLE_FLAG_INHERIT, 0), "Protect helper request pipe");
+    require(SetHandleInformation(readOutput.value, HANDLE_FLAG_INHERIT, 0), "Protect helper response pipe");
+    HANDLE publicToChild[] = {childInput.value, childOutput.value};
+    InheritedHandles inherit(publicToChild);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = childInput.value;
+    startup.StartupInfo.hStdOutput = childOutput.value;
+    startup.StartupInfo.hStdError = childOutput.value;
+    startup.lpAttributeList = inherit.list;
+
+    Handle lifetime(CreateJobObjectW(nullptr, nullptr));
+    require(lifetime.value != nullptr, "Create helper lifetime job");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    require(SetInformationJobObject(lifetime.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
+      "Track helper lifetime");
+
+    PROCESS_INFORMATION child{};
+    {
+      std::lock_guard<std::mutex> lock(job.http.mutex);
+      if (job.http.cancelled) throw std::runtime_error("Request cancelled");
+      require(CreateProcessW(executable.c_str(), nullptr, nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
+        nullptr, nullptr, &startup.StartupInfo, &child), "Start network helper");
     }
-    const auto body=unbase64(input.value("bodyBase64",""));
-    if(body.size()>256*1024*1024)throw std::runtime_error("Upload exceeds 256 MB");
-    checked(WinHttpSendRequest(request,headers.empty()?WINHTTP_NO_ADDITIONAL_HEADERS:headers.c_str(),headers.empty()?0:DWORD(-1),body.empty()?WINHTTP_NO_REQUEST_DATA:const_cast<unsigned char*>(body.data()),static_cast<DWORD>(body.size()),static_cast<DWORD>(body.size()),0),"Send HTTP request");
-    checked(WinHttpReceiveResponse(request,nullptr),"Receive HTTP response");
-    DWORD status=0,size=sizeof(status);
-    checked(WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,WINHTTP_HEADER_NAME_BY_INDEX,&status,&size,WINHTTP_NO_HEADER_INDEX),"Read HTTP status");
-    const auto raw=utf8(queryText(request,WINHTTP_QUERY_RAW_HEADERS_CRLF));
-    Json responseHeaders=Json::array();
-    size_t position=raw.find("\r\n");
-    while(position!=std::string::npos){const size_t start=position+2;position=raw.find("\r\n",start);if(position==std::string::npos||position==start)break;const auto line=raw.substr(start,position-start);const auto colon=line.find(':');if(colon!=std::string::npos){auto value=line.substr(colon+1);while(!value.empty()&&value.front()==' ')value.erase(0,1);responseHeaders.push_back({line.substr(0,colon),value});}}
-    std::vector<unsigned char> output;
-    unsigned char buffer[65536];
-    for(;;) {
-      if(job->cancelled)throw std::runtime_error("Request cancelled");
-      DWORD bytes=0;checked(WinHttpReadData(request,buffer,sizeof(buffer),&bytes),"Read HTTP body");if(!bytes)break;
-      if(output.size()+bytes>256*1024*1024)throw std::runtime_error("Download exceeds 256 MB");
-      output.insert(output.end(),buffer,buffer+bytes);
+    Handle process(child.hProcess), thread(child.hThread);
+    if (!AssignProcessToJobObject(lifetime.value, process.value)) {
+      const DWORD code = GetLastError();
+      TerminateProcess(process.value, 1);
+      SetLastError(code);
+      require(FALSE, "Assign helper lifetime job");
     }
-    {std::lock_guard<std::mutex> lock(job->mutex);if(job->request){WinHttpCloseHandle(job->request);job->request=nullptr;}}
-    return Json{{"status",status},{"headers",responseHeaders},{"bodyBase64",base64(output)},{"url",input.at("url")}};
-  } catch(...) {std::lock_guard<std::mutex> lock(job->mutex);if(job->request){WinHttpCloseHandle(job->request);job->request=nullptr;}throw;}
+    {
+      std::lock_guard<std::mutex> lock(job.http.mutex);
+      if (job.http.cancelled) throw std::runtime_error("Request cancelled");
+      require(ResumeThread(thread.value) != DWORD(-1), "Resume network helper");
+      job.helperJob = lifetime.value;
+    }
+    // Clear the published handle before its owner releases it, including on failure.
+    struct Unpublish {
+      Job& job;
+      ~Unpublish() { std::lock_guard<std::mutex> lock(job.http.mutex); job.helperJob = nullptr; }
+    } unpublish{job};
+    childInput.reset();
+    childOutput.reset();
+
+    const auto serialized = input.dump();
+    handedOff = true;
+    writeHttpFrame(writeInput.value, serialized);
+    writeInput.reset();
+    const auto reply = Json::parse(readHttpFrame(readOutput.value));
+    if (reply.contains("error")) response["error"] = reply.at("error");
+    else response["result"] = reply.at("result");
+  } catch (const std::exception& error) {
+    response["error"] = {{"message", error.what()}, {"helperUnavailable", !handedOff && !job.http.cancelled},
+      {"responseUnknown", handedOff && !job.http.cancelled}};
+  }
+}
+
+void cancel(Job& job) {
+  job.http.cancelled = true;
+  std::lock_guard<std::mutex> lock(job.http.mutex);
+  if (job.http.handle) {
+    WinHttpCloseHandle(job.http.handle);
+    job.http.handle = nullptr;
+  }
+  if (job.helperJob) TerminateJobObject(job.helperJob, 1);
 }
 }
-void startHttp(const std::string& message,std::function<void(std::string)> complete) {
-  const auto input=Json::parse(message);
+
+void startHttp(const std::string& message,std::function<void(std::string)> complete, bool useHelper) {
+  auto input=Json::parse(message);
   const auto id=input.at("id").get<std::string>();
   if(id.empty()||id.size()>120)throw std::runtime_error("Invalid HTTP request ID");
   std::lock_guard<std::mutex> lock(jobsMutex);
   for(auto it=jobs.begin();it!=jobs.end();) {if(it->second->done){if(it->second->thread.joinable())it->second->thread.join();it=jobs.erase(it);}else ++it;}
   if(jobs.size()>=32||jobs.count(id))throw std::runtime_error("Native network queue is full or request ID repeated");
-  auto job=std::make_shared<Job>();jobs[id]=job;
-  job->thread=std::thread([job,input,id,complete]{
-    Json response{{"type","pixelrunner.native.http"},{"id",id}};
-    try {response["result"]=perform(input,job);}catch(const std::exception& error){response["error"]={{"message",error.what()}};}catch(...){response["error"]={{"message","Native network failed"}};}
-    try{complete(response.dump());}catch(...){}
-    job->done=true;
-  });
+  auto job=std::make_shared<Job>();
+  jobs.emplace(id, job);
+  try {
+    job->thread=std::thread([job,input=std::move(input),id,complete=std::move(complete),useHelper]{
+      Json response{{"type","pixelrunner.native.http"},{"id",id}};
+      try {
+        if (useHelper) runHelperRequest(input, *job, response);
+        else runHttpRequest(input, job->http, response);
+      } catch (const std::exception& error) {
+        response["error"] = {{"message", error.what()}};
+      } catch (...) {
+        response["error"] = {{"message", "Native network failed"}};
+      }
+      try { complete(response.dump()); } catch (...) {}
+      job->done = true;
+    });
+  } catch (...) {
+    jobs.erase(id);
+    throw;
+  }
 }
 void cancelHttp(const std::string& id) {
   std::lock_guard<std::mutex> lock(jobsMutex);auto found=jobs.find(id);if(found==jobs.end())return;
-  auto job=found->second;job->cancelled=true;std::lock_guard<std::mutex> handle(job->mutex);if(job->request){WinHttpCloseHandle(job->request);job->request=nullptr;}
+  cancel(*found->second);
 }
 void stopHttp() {
   std::map<std::string,std::shared_ptr<Job>> active;
   {std::lock_guard<std::mutex> lock(jobsMutex);active.swap(jobs);}
-  for(auto& [id,job]:active){job->cancelled=true;std::lock_guard<std::mutex> lock(job->mutex);if(job->request){WinHttpCloseHandle(job->request);job->request=nullptr;}}
+  for (auto& [id, job] : active) cancel(*job);
   for(auto& [id,job]:active)if(job->thread.joinable())job->thread.join();
 }
 }

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import http from "node:http";
+import net from "node:net";
 import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {compile} from "./build-native.mjs";
@@ -12,7 +13,8 @@ import {createLegacyFixture} from "./legacy-fixture.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const output=path.join(root,".build");await fs.mkdir(output,{recursive:true});
 const executable=path.join(output,"native-harness.exe");
-await compile(["native/harness.cpp","native/window.cpp","native/network.cpp","native/websocket.cpp","native/user-data.cpp","native/legacy-storage.cpp","-DPIXELRUNNER_NATIVE_TEST","-O1","-o",executable]);
+await compile(["native/harness.cpp","native/window.cpp","native/network.cpp","native/network-http.cpp","native/websocket.cpp","native/user-data.cpp","native/legacy-storage.cpp","-DPIXELRUNNER_NATIVE_TEST","-O1","-o",executable]);
+await fs.copyFile(path.join(root,"out/plugin/win/x64/PixelRunnerNetworkHelper.exe"),path.join(output,"PixelRunnerNetworkHelper.exe"));
 async function run(args,program=executable,input){
   return new Promise((resolve,reject)=>{let stdout="",stderr="";const child=spawn(program,args,{cwd:root,windowsHide:true});const timer=setTimeout(()=>{child.kill();reject(new Error("Native test timeout"));},30000);child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");child.stdout.on("data",(chunk)=>{stdout+=chunk;});child.stderr.on("data",(chunk)=>{stderr+=chunk;});child.on("error",reject);child.on("exit",(code)=>{clearTimeout(timer);if(code!==0)reject(new Error(stderr||stdout||`Native test exit ${code}`));else resolve(stdout);});child.stdin.end(input?input+"\n":"");});
 }
@@ -63,6 +65,95 @@ try{
   if(!rejected)throw new Error("RunningHub account rejection was lost");
   console.log("RunningHub balance, native JSON POST, authorization and account rejection passed");
 }finally{globalThis.fetch=savedFetch;accountTransport.dispose();accountServer.closeAllConnections();await new Promise((resolve)=>accountServer.close(resolve));}
+const refused=net.createServer();
+await new Promise(resolve=>refused.listen(0,"127.0.0.1",resolve));
+const refusedUrl=`http://127.0.0.1:${refused.address().port}`;
+await new Promise(resolve=>refused.close(resolve));
+const media=Buffer.alloc(160*1024,0x8a);
+const cloudCalls=[];
+let markCancelled;
+const cancelledByHelper=new Promise(resolve=>{markCancelled=resolve;});
+const fallbackServer=http.createServer((request,response)=>{
+  const chunks=[];
+  request.on("data",chunk=>chunks.push(chunk));
+  request.on("end",()=>{
+    const body=Buffer.concat(chunks);
+    cloudCalls.push({path:request.url,method:request.method,auth:request.headers.authorization,body});
+    if(request.url==="/broken"){
+      response.writeHead(200,{"Content-Length":5000});response.write("partial");
+      return;
+    }
+    if(request.url==="/cancel"){
+      response.on("close",markCancelled);
+      return;
+    }
+    response.setHeader("Content-Type","application/json");
+    response.end(JSON.stringify(request.url==="/upload"?{file:"asset"}:request.url==="/submit"?{taskId:"123"}:{status:"SUCCESS"}));
+  });
+});
+await new Promise(resolve=>fallbackServer.listen(0,"127.0.0.1",resolve));
+const cloudUrl=`http://127.0.0.1:${fallbackServer.address().port}`;
+const downloadServer=http.createServer((request,response)=>{
+  cloudCalls.push({path:request.url,method:request.method});
+  response.end(media);
+});
+await new Promise(resolve=>downloadServer.listen(0,"127.0.0.1",resolve));
+const downloadUrl=`http://127.0.0.1:${downloadServer.address().port}/asset.png`;
+const attempted=[];
+function runNativeRequest(mode,text,rewrite){
+  const input=JSON.parse(text);
+  attempted.push([mode,new URL(input.url).pathname]);
+  if(rewrite)input.url=rewrite;
+  void run([mode,input.url],executable,JSON.stringify(input)).then(
+    raw=>fallbackTransport.receive(JSON.parse(raw)),
+    error=>fallbackTransport.receive({id:input.id,error:{message:error.message}})
+  );
+}
+const fallbackTransport=createNativeFetch({
+  startHttp(text){
+    runNativeRequest("http-json",text,JSON.parse(text).url.endsWith("/broken")?"":refusedUrl);
+  },
+  startHelperHttp(text){runNativeRequest("http-helper-json",text);},cancelHttp(){}
+},{defaultTimeoutMs:8000});
+try {
+  const upload=await fallbackTransport.fetch(cloudUrl+"/upload",{method:"POST",body:media});
+  assert.deepEqual(await upload.json(),{file:"asset"});
+  const submission=await fallbackTransport.fetch(cloudUrl+"/submit",{method:"POST",headers:{Authorization:"Bearer native-job"},body:'{"file":"asset"}'});
+  assert.deepEqual(await submission.json(),{taskId:"123"});
+  const status=await fallbackTransport.fetch(cloudUrl+"/status",{method:"POST",body:'{"taskId":"123"}'});
+  assert.deepEqual(await status.json(),{status:"SUCCESS"});
+  const result=await fallbackTransport.fetch(downloadUrl);
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()),media);
+  assert.deepEqual(cloudCalls.map(call=>call.path),["/upload","/submit","/status","/asset.png"]);
+  assert.deepEqual(cloudCalls[0].body,media);
+  assert.equal(cloudCalls[1].auth,"Bearer native-job");
+  assert.deepEqual(attempted,[
+    ["http-json","/upload"],["http-helper-json","/upload"],["http-helper-json","/submit"],
+    ["http-helper-json","/status"],["http-json","/asset.png"],["http-helper-json","/asset.png"]
+  ]);
+
+  const broken=JSON.parse(await run(["http-json",cloudUrl+"/broken"],executable,JSON.stringify({
+    id:"test-broken",url:cloudUrl+"/broken",method:"POST",timeoutMs:1000
+  })));
+  assert.equal(broken.error.responseUnknown,true);
+  assert.equal(broken.error.retryViaHelper,false);
+  assert.equal(cloudCalls.filter(call=>call.path==="/broken").length,1);
+  const cancelled=JSON.parse(await run(["http-helper-cancel",cloudUrl+"/cancel"],executable,JSON.stringify({
+    id:"test-helper-cancel",url:cloudUrl+"/cancel",method:"GET",timeoutMs:10000
+  })));
+  assert.ok(cancelled.error);
+  let cancelTimer;
+  try {
+    await Promise.race([cancelledByHelper,new Promise((_,reject)=>{cancelTimer=setTimeout(()=>reject(new Error("Helper kept the HTTP connection open")),3000);})]);
+  } finally { clearTimeout(cancelTimer); }
+  console.log("Independent WinHTTP helper: pre-send fallback, upload, submit, status, download, ambiguous delivery and cancellation passed");
+}finally{
+  fallbackTransport.dispose();
+  for(const server of [fallbackServer,downloadServer]){
+    server.closeAllConnections();
+    await new Promise(resolve=>server.close(resolve));
+  }
+}
 const progress=JSON.stringify({message:"原生步骤进度 🎨",progress:42});
 const websocketServer=http.createServer((_request,response)=>{response.writeHead(400);response.end();});
 const connected=new Set();

@@ -31,6 +31,53 @@ test("abort cancels native request and plugin disposal rejects pending work",asy
   const controller=new AbortController();const pending=network.fetch("https://api.example.test/",{signal:controller.signal});controller.abort();await assert.rejects(pending,/cancelled/);assert.equal(cancelled,payload.id);
   const disposed=network.fetch("https://api.example.test/");network.dispose();await assert.rejects(disposed,/插件已关闭/);
 });
+
+test("only a confirmed pre-send failure switches to the helper and caches the successful origin",async()=>{
+  const direct=[], helper=[];
+  let notifications=0;
+  const network=createNativeFetch({
+    startHttp(text){
+      const request=JSON.parse(text);direct.push(request);
+      const reply=new URL(request.url).hostname==="blocked.example.test"
+        ? {error:{message:"Send HTTP request failed (Windows 12029)",retryViaHelper:true}}
+        : {result:{status:403,headers:[],bodyBase64:""}};
+      queueMicrotask(()=>network.receive({id:request.id,...reply}));
+    },
+    startHelperHttp(text){
+      const request=JSON.parse(text);helper.push(request);
+      queueMicrotask(()=>network.receive({id:request.id,result:{status:200,headers:[],bodyBase64:""}}));
+    },
+    cancelHttp(){}
+  },{onHelperUsed(){notifications++;}});
+  const options={method:"POST",headers:{authorization:"Bearer test"},body:'{"prompt":"测试"}'};
+  await network.fetch("https://blocked.example.test/submit",options);
+  await network.fetch("https://blocked.example.test/status",options);
+  const forbidden=await network.fetch("https://another.example.test/submit",options);
+  assert.equal(forbidden.status,403);
+  assert.equal(direct.length,2);
+  assert.equal(helper.length,2);
+  assert.equal(notifications,2);
+  assert.equal(helper[0].bodyBase64,direct[0].bodyBase64);
+  assert.deepEqual(helper[0].headers,direct[0].headers);
+  assert.notEqual(helper[0].id,direct[0].id);
+});
+
+test("uncertain POST delivery and cancellation never replay the request through the helper",async()=>{
+  const controller=new AbortController();
+  const network=createNativeFetch({
+    startHttp(text){
+      const {id,url}=JSON.parse(text);
+      queueMicrotask(()=>{
+        if(url.endsWith("/cancel"))controller.abort();
+        network.receive({id,error:{message:"Connection ended",responseUnknown:true}});
+      });
+    },
+    startHelperHttp(){assert.fail("The POST may have been sent");},
+    cancelHttp(){}
+  });
+  await assert.rejects(network.fetch("https://api.example.test/submit",{method:"POST"}),/请求可能已送达/);
+  await assert.rejects(network.fetch("https://api.example.test/cancel",{method:"POST",signal:controller.signal}),/cancelled/);
+});
 test("host dispatcher does not mount a UXP webview, and manifest enables native addon",async()=>{
   const fs=await import("node:fs/promises");
   const manifest=JSON.parse(await fs.readFile(new URL("../plugin/manifest.json",import.meta.url),"utf8"));

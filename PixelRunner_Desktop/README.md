@@ -26,12 +26,12 @@
 Photoshop
   UXP startup / command
     ├─ 现有 PS 文档、选区、蒙版、回贴、工具与授权逻辑
-    ├─ 原生 HTTP 适配 → WinHTTP 工作线程
+    ├─ 原生 HTTP 适配 → WinHTTP 工作线程 → 连接失败时可切换到独立联网助手
     └─ pixelrunner-window.uxpaddon
          └─ Windows STA 线程 → WebView2 浮窗 → 现有工作台
 ```
 
-- 原 `../PixelRunner` 的 UI、业务模块和 PS 工具通过构建复用，原目录不修改。
+- 构建复用 `../PixelRunner` 的界面、业务模块和 PS 工具。
 - 原生浮窗使用 `postWindowMessage / takeWindowMessages`，不通过本地文件夹轮询配对。
 - UXP `fetch` 被适配为原生 WinHTTP，支持 JSON、二进制、multipart 上传、取消、超时及结果下载；不声明 UXP 网络权限。
 - 跳转由适配层处理，不会自动把 API 认证信息发送给不同域名。
@@ -40,9 +40,11 @@ Photoshop
 - 新建窗口默认置顶，点击「取消置顶」可关闭；隐藏再打开保留本次窗口的选择。
 - RunningHub API Key 保存前检查网址、Bearer 前缀及空格 / 不可见字符；已有异常值查询时显示具体提示。密钥框关闭浏览器自动填充和密码自动保存。
 - 保存接口与原版保持一致，底层转存到独立的 Windows 用户目录；从旧桌面版 UXP 存储自动迁移，并保留桌面版原有离线授权身份。
-- 依赖系统 WebView2；不再分发 Electron 或独立桌面 EXE。
+- 工作台界面使用系统 WebView2。安装包内的 `PixelRunnerNetworkHelper.exe` 负责需要切换出 Photoshop 的 HTTP 请求。
 
-**网络边界：** WinHTTP 绕过 UXP 网络 API，但原生 addon 由 PS 加载，仍可能受针对 Photoshop 进程的防火墙规则影响。系统代理、DNS、证书和云端服务状态也仍然适用。
+**联网保底。** 默认由 Photoshop 内的 WinHTTP 直连。请求尚未发出且 DNS 或连接失败时，插件通过继承的私有匿名管道，把当前请求交给同一 Windows 用户下运行的 `win/x64/PixelRunnerNetworkHelper.exe`。助手按请求启动、结束或取消即退出，不开放本机网络端口。成功切换的服务地址在当前会话中复用该路径五分钟。认证错误、服务端拒绝及发送结果不明的请求不会触发切换重发。
+
+如果需要保留针对 Photoshop 的出站封锁，由用户或管理员单独允许联网助手访问所用 API、上传和结果下载域名。在 Photoshop 的插件目录中找到 `PixelRunner_Desktop/win/x64/PixelRunnerNetworkHelper.exe`。两条路径都使用系统代理、DNS 和证书。安装器不会修改防火墙规则。
 
 **实时进度：** RunningHub 的步骤消息通过原生 WinHTTP WebSocket 接收，最终任务状态仍以 REST 查询为准；未收到有效步骤时不估算进度百分比。
 

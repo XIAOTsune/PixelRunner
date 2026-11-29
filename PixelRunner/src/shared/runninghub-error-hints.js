@@ -63,9 +63,23 @@ export function normalizeRunningHubErrorCode(value) {
 }
 
 // Diagnose raw messages in memory; never echo any part of platform text.
+export const NATIVE_CLOUD_ERROR_MESSAGES = Object.freeze({
+  helperUnavailable: "像素起子联网助手无法启动，请检查安装文件和系统是否允许它运行。",
+  helperConnect: "像素起子联网助手也无法连接服务，请检查服务地址、系统代理和网络放行规则。",
+  responseUnknown: "请求可能已送达，暂未确认结果。若为生成请求，请先在云端核对任务记录再重试。",
+  responseInterrupted: "网络响应中断，尚未收到完整结果。"
+});
+
+export function getNativeCloudErrorHint(message) {
+  const text = typeof message === "string" ? message : "";
+  return Object.values(NATIVE_CLOUD_ERROR_MESSAGES).find(hint => text.includes(hint)) || "";
+}
+
 export function getRunningHubSafeError(message, errorCode = null, httpStatus = 0) {
   const code = normalizeRunningHubErrorCode(errorCode);
   const raw = typeof message === "string" ? message : "";
+  const networkHint = getNativeCloudErrorHint(raw);
+  if (networkHint) return { errorCode: code, message: networkHint };
   let diagnostic = "";
   if (/content.?policy|safety|moderation|sensitive|nsfw|审核|内容安全|敏感|违规|不合规|违禁/i.test(raw)) {
     diagnostic = "任务未通过 RunningHub 内容审核或安全检测，请调整提示词或输入图片后重试。";

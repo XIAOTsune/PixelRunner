@@ -202,59 +202,6 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     renderTaskCard();
   }
 
-  function looksLikeTxtUrl(value) {
-    return /\.txt(?:$|[?#])/i.test(String(value || "").trim());
-  }
-
-  function looksLikeTxtName(value) {
-    return /\.txt$/i.test(String(value || "").trim());
-  }
-
-  function collectTxtResultCandidates(payload, results = [], seen = new Set(), depth = 0) {
-    if (!payload || depth > 6) return results;
-    if (typeof payload === "string") {
-      if (looksLikeTxtUrl(payload) && !seen.has(payload)) {
-        seen.add(payload);
-        results.push({ url: payload, fileName: "" });
-      }
-      return results;
-    }
-    if (Array.isArray(payload)) {
-      payload.forEach((item) => collectTxtResultCandidates(item, results, seen, depth + 1));
-      return results;
-    }
-    if (typeof payload !== "object") return results;
-
-    const source = payload;
-    const fileName = String(
-      source.fileName || source.filename || source.name || source.title || source.label || source.key || ""
-    ).trim();
-    const directUrl = String(
-      source.url || source.fileUrl || source.downloadUrl || source.download_url || source.resultUrl || source.textUrl || ""
-    ).trim();
-
-    if (directUrl && (looksLikeTxtUrl(directUrl) || looksLikeTxtName(fileName))) {
-      const marker = `${directUrl}|${fileName}`;
-      if (!seen.has(marker)) {
-        seen.add(marker);
-        results.push({ url: directUrl, fileName });
-      }
-    }
-
-    Object.values(source).forEach((value) => {
-      if (value && typeof value === "object") {
-        collectTxtResultCandidates(value, results, seen, depth + 1);
-        return;
-      }
-      if (typeof value === "string" && looksLikeTxtUrl(value) && !seen.has(value)) {
-        seen.add(value);
-        results.push({ url: value, fileName });
-      }
-    });
-
-    return results;
-  }
-
   function pickPreferredPromptInput(inputs) {
     const list = Array.isArray(inputs) ? inputs : [];
     const promptLike = list.filter((input) => {
@@ -411,38 +358,6 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     return payload && payload.bytes > 0 && payload.bytes <= DEFAULT_UPLOAD_HARD_LIMIT_BYTES
       ? payload
       : buildCompressedUploadPayload(asset);
-  }
-
-  async function resolveResultText(pollResult, timeoutSeconds) {
-    const txtCandidates = collectTxtResultCandidates((pollResult && pollResult.result) || null);
-    const txtCandidate = txtCandidates[0] || null;
-    if (!txtCandidate || !txtCandidate.url) {
-      throw new Error("AI优化应用未返回可解析的 .txt 文本结果，请检查工作流输出配置。");
-    }
-
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timeoutMs = Math.max(10000, Number(timeoutSeconds || 180) * 1000);
-    const timer = controller ? global.setTimeout(() => controller.abort(), timeoutMs) : 0;
-    try {
-      const response = await fetch(txtCandidate.url, {
-        method: "GET",
-        signal: controller ? controller.signal : undefined
-      });
-      if (!response.ok) {
-        throw new Error(`读取优化结果失败 (HTTP ${response.status})`);
-      }
-      const text = String(await response.text()).trim();
-      if (!text) {
-        throw new Error("AI优化应用返回的 .txt 结果为空。");
-      }
-      return {
-        text,
-        txtUrl: txtCandidate.url,
-        txtFileName: txtCandidate.fileName || ""
-      };
-    } finally {
-      if (timer) global.clearTimeout(timer);
-    }
   }
 
   function updateWorkspacePromptHint(field, text) {
@@ -1138,7 +1053,11 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
           if (state.taskId === taskId && state.chargePending) {
             void refreshTaskCharge(taskId, apiKey, runningHubRegion);
           }
-          const result = await resolveResultText(pollResult, modules.state.state.settings.timeout);
+          const result = await modules.runtime.callHost(
+            "runninghub.readAiOptimizeResult",
+            [{ result: pollResult.result, timeout: settings.timeout }],
+            { timeoutMs: Math.max(30000, (Number(settings.timeout) || 180) * 1000 + 15000) }
+          );
 
           state.taskStatus = "success";
           state.taskUpdatedAt = Date.now();

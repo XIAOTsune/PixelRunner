@@ -7,6 +7,7 @@ import {initializeDesktopStorage} from "./persistent-storage.js";
 
 const {entrypoints,storage}=require("uxp");
 let addon=null,network=null,sockets=null,timer=null,draining=false,disposed=false,lastNativeError="",dataNotice="";
+let reportedHelper=false;
 const responseTarget={postMessage(message){if(disposed)return;addon.postWindowMessage(JSON.stringify(message));}};
 function status(message){const element=document.getElementById("nativeStatus");if(element)element.textContent=message;}
 function dispatchRequest(message){
@@ -21,9 +22,16 @@ async function ensureAddon() {
   if(addon)return addon;
   const imported=await require("pixelrunner-window.uxpaddon");
   const native=imported?.showWindow?imported:imported?.default;
-  if(!native||!["showWindow","postWindowMessage","takeWindowMessages","getWindowStatus","startHttp","cancelHttp","openSocket","closeSocket","readUserData","writeUserData","readPhotoshopData"].every((name)=>typeof native[name]==="function"))throw new Error("原生窗口组件不完整，请重新安装像素起子桌面版");
+  if(!native||!["showWindow","postWindowMessage","takeWindowMessages","getWindowStatus","startHttp","startHelperHttp","cancelHttp","openSocket","closeSocket","readUserData","writeUserData","readPhotoshopData"].every((name)=>typeof native[name]==="function"))throw new Error("原生窗口组件不完整，请重新安装像素起子桌面版");
   dataNotice=initializeDesktopStorage(native,{legacy:globalThis.localStorage,photoshopMajor:Number(String(require("photoshop").app.version).split(".")[0])||0}).migrationWarning;
-  addon=native;network=installNativeNetwork(addon);
+  addon=native;
+  network=installNativeNetwork(addon,{
+    onHelperUsed(){
+      if(reportedHelper)return;
+      reportedHelper=true;
+      responseTarget.postMessage({type:"pixelrunner.native.notice",message:"Photoshop 内直连失败，云端请求已通过像素起子联网助手接续。"});
+    }
+  });
   sockets=createNativeWebSocket(addon);globalThis.WebSocket=sockets.WebSocket;
   timer=setInterval(()=>void drain(),40);
   return addon;

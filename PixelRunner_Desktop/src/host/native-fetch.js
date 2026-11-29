@@ -1,3 +1,5 @@
+import { NATIVE_CLOUD_ERROR_MESSAGES } from "../../../PixelRunner/src/shared/runninghub-error-hints.js";
+
 function encodeUtf8(value) {
   const output=[];
   for(const character of String(value)) {
@@ -56,15 +58,18 @@ class TransportHeaders {
   [Symbol.iterator](){return this.entries();}
 }
 
-export function createNativeFetch(addon,{defaultTimeoutMs=120000}={}) {
-  const pending=new Map();let sequence=0;
+export function createNativeFetch(addon,{defaultTimeoutMs=120000,onHelperUsed}={}) {
+  const pending=new Map();
+  const helperRoutes=new Map();
+  const canUseHelper=typeof addon.startHelperHttp==="function";
+  let sequence=0,disposed=false;
   async function requestOnce(url,options={}) {
     if(options.signal?.aborted)throw new Error("Request cancelled");
-    const id=`http-${Date.now()}-${++sequence}`;
+    if(disposed)throw new Error("插件已关闭");
     const headers=new TransportHeaders(options.headers);
     let body;
     if(options.body instanceof TransportFormData) {
-      const boundary=`----PixelRunner${Date.now()}${sequence}`;
+      const boundary=`----PixelRunner${Date.now()}${++sequence}`;
       const chunks=[];
       const quote=(value)=>String(value).replace(/[\r\n]/g,"").replace(/"/g,"%22");
       for(const [name,value,filename]of options.body.fields) {
@@ -77,22 +82,78 @@ export function createNativeFetch(addon,{defaultTimeoutMs=120000}={}) {
     } else if(options.body!=null) body=bytesFrom(options.body);
     if(body?.byteLength>256*1024*1024)throw new Error("上传图片超过 256 MB");
     const timeoutMs=Math.max(1000,Math.min(600000,Number(options.timeoutMs)||defaultTimeoutMs));
-    return new Promise((resolve,reject)=>{
-      const cleanup=()=>{clearTimeout(timer);options.signal?.removeEventListener?.("abort",abort);pending.delete(id);};
-      const cancel=(message)=>{cleanup();try{addon.cancelHttp(id);}catch(_){}reject(new Error(message));};
-      const abort=()=>cancel("Request cancelled");
-      const timer=setTimeout(()=>cancel("Native network request timed out"),timeoutMs+1000);
-      pending.set(id,{resolve:(result)=>{cleanup();resolve(result);},reject:(error)=>{cleanup();reject(error);}});
-      options.signal?.addEventListener?.("abort",abort,{once:true});
-      try {addon.startHttp(JSON.stringify({id,url:String(url),method:String(options.method||"GET").toUpperCase(),headers:[...headers],bodyBase64:body?encodeBase64(body):"",timeoutMs}));}
-      catch(error){cleanup();reject(error);}
-    });
+    const deadline=Date.now()+timeoutMs+1000;
+    const method=String(options.method||"GET").toUpperCase();
+    const bodyBase64=body?encodeBase64(body):"";
+    const origin=canUseHelper ? new URL(url).origin : "";
+    const send=(viaHelper)=>{
+      if(disposed||options.signal?.aborted)throw new Error(disposed?"插件已关闭":"Request cancelled");
+      const remaining=deadline-Date.now();
+      if(remaining<1000)throw new Error("Native network request timed out");
+      const id=`http-${Date.now()}-${++sequence}`;
+      return new Promise((resolve,reject)=>{
+        const cleanup=()=>{clearTimeout(timer);options.signal?.removeEventListener?.("abort",abort);pending.delete(id);};
+        const cancel=(message,timedOut=false)=>{
+          cleanup();
+          try{addon.cancelHttp(id);}catch(_){}
+          const error=new Error(message);
+          error.responseUnknown=canUseHelper&&timedOut;
+          reject(error);
+        };
+        const abort=()=>cancel("Request cancelled");
+        const timer=setTimeout(()=>cancel("Native network request timed out",true),remaining);
+        pending.set(id,{resolve:(result)=>{cleanup();resolve(result);},reject:(error)=>{cleanup();reject(error);}});
+        options.signal?.addEventListener?.("abort",abort,{once:true});
+        const request={id,url:String(url),method,headers:[...headers],bodyBase64,timeoutMs:Math.min(timeoutMs,remaining)};
+        if(canUseHelper&&!viaHelper)request.connectTimeoutMs=Math.min(8000,Math.floor(remaining/2));
+        try {
+          if(viaHelper)addon.startHelperHttp(JSON.stringify(request));
+          else addon.startHttp(JSON.stringify(request));
+        } catch(error){cleanup();reject(error);}
+      });
+    };
+    const sendViaHelper=async()=>{
+      try {
+        const result=await send(true);
+        try {onHelperUsed?.();} catch(_) {}
+        return result;
+      } catch(error) {
+        // The next request can probe direct connectivity. This one might have reached the provider.
+        helperRoutes.delete(origin);
+        if(error.helperUnavailable)error.message=NATIVE_CLOUD_ERROR_MESSAGES.helperUnavailable;
+        else if(error.retryViaHelper)error.message=NATIVE_CLOUD_ERROR_MESSAGES.helperConnect;
+        throw error;
+      }
+    };
+    if(helperRoutes.get(origin)>Date.now())return sendViaHelper();
+    helperRoutes.delete(origin);
+    try {
+      return await send(false);
+    } catch(error) {
+      if(!canUseHelper||error.retryViaHelper!==true||error.responseUnknown||disposed||options.signal?.aborted)throw error;
+      const result=await sendViaHelper();
+      // Reuse the proven route for status polling and subsequent requests to this origin.
+      if(helperRoutes.size>=64)helperRoutes.delete(helperRoutes.keys().next().value);
+      helperRoutes.set(origin,Date.now()+5*60*1000);
+      return result;
+    }
   }
   async function nativeFetch(input,options={}) {
     let url=String(input),current={...options,headers:new TransportHeaders(options.headers)};
     let redirected=false;
     for(let hop=0;hop<=5;hop++) {
-      const result=await requestOnce(url,current);
+      let result;
+      try {
+        result=await requestOnce(url,current);
+      } catch(error) {
+        const method=String(current.method||"GET").toUpperCase();
+        if(error.responseUnknown){
+          error.message=["GET","HEAD"].includes(method)
+            ? NATIVE_CLOUD_ERROR_MESSAGES.responseInterrupted
+            : NATIVE_CLOUD_ERROR_MESSAGES.responseUnknown;
+        }
+        throw error;
+      }
       const headers=new TransportHeaders(result.headers);
       if([301,302,303,307,308].includes(result.status)&&headers.get("location")&&current.redirect!=="manual") {
         if(current.redirect==="error"||hop===5)throw new Error("HTTP redirect limit exceeded");
@@ -108,12 +169,24 @@ export function createNativeFetch(addon,{defaultTimeoutMs=120000}={}) {
     }
   }
   return {fetch:nativeFetch,
-    receive(message){const entry=pending.get(message.id);if(!entry)return;message.error?entry.reject(new Error(message.error.message)):entry.resolve(message.result);},
-    dispose(){for(const [id,entry]of [...pending]){try{addon.cancelHttp(id);}catch(_){}entry.reject(new Error("插件已关闭"));}}
+    receive(message){
+      const entry=pending.get(message.id);
+      if(!entry)return;
+      if(!message.error){entry.resolve(message.result);return;}
+      const error=new Error(message.error.message);
+      error.retryViaHelper=message.error.retryViaHelper===true;
+      error.responseUnknown=message.error.responseUnknown===true;
+      error.helperUnavailable=message.error.helperUnavailable===true;
+      entry.reject(error);
+    },
+    dispose(){
+      disposed=true;helperRoutes.clear();
+      for(const [id,entry]of [...pending]){try{addon.cancelHttp(id);}catch(_){}entry.reject(new Error("插件已关闭"));}
+    }
   };
 }
-export function installNativeNetwork(addon) {
-  const transport=createNativeFetch(addon);
+export function installNativeNetwork(addon,options) {
+  const transport=createNativeFetch(addon,options);
   globalThis.fetch=transport.fetch;
   globalThis.FormData=TransportFormData;
   globalThis.Blob=TransportBlob;

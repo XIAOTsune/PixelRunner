@@ -41,7 +41,7 @@ test("an existing URL saved as the Key returns an actionable host error before a
     });
   }}]});
   let entries,tick;const replies=[],requests=[JSON.stringify({id:"saved-key-check",method:"runninghub.fetchAccountStatus",args:[{apiKey:"https://example.test/copied-link",region:"cn"}]})];
-  const addon={showWindow(){},postWindowMessage(text){replies.push(JSON.parse(text));},takeWindowMessages(){return JSON.stringify(requests.splice(0));},getWindowStatus(){return JSON.stringify({error:""});},startHttp(){assert.fail("Invalid saved key reached the network");},cancelHttp(){},openSocket(){},closeSocket(){},closeWindow(){},readUserData(){return '{"entries":{}}';},writeUserData(){return true;},readPhotoshopData(){return '{"found":false}';}};
+  const addon={showWindow(){},postWindowMessage(text){replies.push(JSON.parse(text));},takeWindowMessages(){return JSON.stringify(requests.splice(0));},getWindowStatus(){return JSON.stringify({error:""});},startHttp(){assert.fail("Invalid saved key reached the network");},startHelperHttp(){assert.fail("Invalid saved key reached the network helper");},cancelHttp(){},openSocket(){},closeSocket(){},closeWindow(){},readUserData(){return '{"entries":{}}';},writeUserData(){return true;},readPhotoshopData(){return '{"found":false}';}};
   const context={delegated:0,document:{getElementById(){return null;}},console,setInterval(fn){tick=fn;return 1;},clearInterval(){},setTimeout,clearTimeout,require(name){
     if(name==="uxp")return {entrypoints:{setup(value){entries=value;}},storage:{localFileSystem:{async getPluginFolder(){return {nativePath:"C:\\test-plugin"};}}}};
     if(name==="pixelrunner-window.uxpaddon")return addon;
