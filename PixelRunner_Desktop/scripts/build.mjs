@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {adaptSettingsSource} from "./adapt-settings.mjs";
+import {displayVersion,syncVersionMetadata} from "./version.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const shared=path.resolve(root,"../PixelRunner"),output=path.join(root,"out/plugin");
-const {version}=JSON.parse(await fs.readFile(path.join(root,"package.json"),"utf8"));
+await syncVersionMetadata();
 await fs.mkdir(path.join(output,"dist"),{recursive:true});
 const hostAdapter={name:"hybrid-host-dispatch",setup(builder){builder.onLoad({filter:/[\\/]host[\\/]main\.js$/},async(args)=>{
   if(path.resolve(args.path)!==path.join(shared,"src/host/main.js"))return;
@@ -48,7 +49,7 @@ html=html.replace('<link rel="stylesheet" href="app.css" />','<meta http-equiv="
   .replace('<div class="app-shell">',`<div class="app-shell">${header}`)
   .replace('</body>',`${["n","s","e","w","ne","nw","se","sw"].map((edge)=>`<div class="native-resize" data-edge="${edge}" aria-hidden="true"></div>`).join("")}</body>`)
   .replace('<script src="dist/core.bundle.js"></script>','<script src="dist/native-bridge.js"></script><script src="dist/core.bundle.js"></script>')
-  .replace(/<span class="version-text">v[^<]+<\/span>/,`<span class="version-text">Hybrid ${version}</span>`)
-  .replace(/\[系统\] 像素起子 [\d.]+ 已启动/,`[系统] 像素起子原生工作台 ${version} 已启动`);
+  .replace(/<span class="version-text">v[^<]+<\/span>/,`<span class="version-text">v${displayVersion}</span>`)
+  .replace(/\[系统\] 像素起子 [\d.]+ 已启动/,`[系统] 像素起子原生工作台 ${displayVersion} 已启动`);
 await fs.writeFile(path.join(output,"app.html"),html);
 console.log(`Hybrid workspace UI built: ${output}`);

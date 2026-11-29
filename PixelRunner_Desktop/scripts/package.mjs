@@ -3,9 +3,9 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
 import {spawn} from "node:child_process";
+import {displayVersion} from "./version.mjs";
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
-const {version}=JSON.parse(await fs.readFile(path.join(root,"package.json"),"utf8"));
-const destination=path.join(root,"out",`PixelRunner-Desktop-${version}-Windows`),files=path.join(destination,"files");
+const destination=path.join(root,"out",`PixelRunner-Desktop-${displayVersion}-Windows`),files=path.join(destination,"files");
 await fs.mkdir(files,{recursive:true});
 await fs.cp(path.join(root,"out/plugin"),path.join(files,"plugin"),{recursive:true,filter:(filename)=>!/[.](pdb|lib|map)$/i.test(filename)});
 for(const name of ["install.ps1","operations.ps1"])await fs.writeFile(path.join(files,name),"\uFEFF"+await fs.readFile(path.join(root,"installer",name),"utf8"),"utf8");
@@ -14,7 +14,7 @@ const checksums={};
 async function walk(directory){for(const entry of await fs.readdir(directory,{withFileTypes:true})){const filename=path.join(directory,entry.name);if(entry.isDirectory())await walk(filename);else checksums[path.relative(path.join(files,"plugin"),filename)]=createHash("sha256").update(await fs.readFile(filename)).digest("hex");}}
 await walk(path.join(files,"plugin"));
 await fs.writeFile(path.join(files,"checksums.json"),JSON.stringify(checksums,null,2));
-const instructions=`像素起子 Windows 桌面版 ${version}
+const instructions=`像素起子 Windows 桌面版 ${displayVersion}
 
 安装只需三步：
 1. 完整解压 ZIP。不要在压缩包里直接运行，也不要单独移动安装脚本。

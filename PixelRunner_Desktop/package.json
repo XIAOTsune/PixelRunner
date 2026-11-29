@@ -1,7 +1,7 @@
 {
   "name": "pixelrunner-desktop",
   "productName": "像素起子桌面版",
-  "version": "0.2.2",
+  "version": "2.9.5",
   "private": true,
   "description": "Photoshop UXP hybrid plugin with a native Windows WebView2 workspace.",
   "license": "GPL-3.0-only",

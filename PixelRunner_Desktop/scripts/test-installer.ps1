@@ -7,7 +7,8 @@ $plugins = Join-Path $testRoot 'Photoshop/Plug-ins'
 $privateData = Join-Path $testRoot 'AppData/PixelRunnerDesktop/data.v1.dat'
 $checksums = Join-Path $testRoot 'checksums.json'
 foreach ($directory in @($payload,(Join-Path $payload 'win/x64'),(Join-Path $payload 'dist'),(Split-Path -Parent $privateData),(Join-Path $plugins 'AnotherPlugin'))) { New-Item -ItemType Directory -Path $directory -Force | Out-Null }
-Set-Content -LiteralPath (Join-Path $payload 'manifest.json') -Value '{"id":"com.tsune.pixelrunner.desktop.hybrid","version":"0.2.2"}' -Encoding UTF8
+$manifestVersion = (Get-Content -LiteralPath (Join-Path $projectRoot 'plugin/manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+@{ id = 'com.tsune.pixelrunner.desktop.hybrid'; version = $manifestVersion } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'manifest.json') -Encoding UTF8
 foreach ($filename in @('win/x64/pixelrunner-window.uxpaddon','win/x64/WebView2Loader.dll','dist/host.bundle.js','app.html')) { Set-Content -LiteralPath (Join-Path $payload $filename) -Value 'installer-test-v1' -Encoding UTF8 }
 Set-Content -LiteralPath $privateData -Value 'private-test-data-stays-outside-plugin' -Encoding UTF8
 $otherPlugin = Join-Path $plugins 'AnotherPlugin/keep.txt'

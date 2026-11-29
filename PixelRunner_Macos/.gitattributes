@@ -1,0 +1,6 @@
+*.command text eol=lf
+*.sh text eol=lf
+*.mm text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.mjs text eol=lf

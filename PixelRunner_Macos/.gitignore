@@ -1,0 +1,5 @@
+node_modules/
+.tools/
+.build/
+out/
+.DS_Store
