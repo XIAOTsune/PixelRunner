@@ -126,6 +126,8 @@
       "focus": "专注金"
     },
     "customImage": "自定义背景照片",
+    "imageOpacity": "背景图片不透明度",
+    "imageOpacityEmptyHint": "上传自定义背景照片后可拖动调节不透明度",
     "clearImage": "移除照片",
     "hint": "风格与配色可自由组合，选择后立即预览并保存。"
   },

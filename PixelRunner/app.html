@@ -418,8 +418,9 @@
 
           <details id="licenseSettingsDetails" class="surface-card settings-collapsible license-settings-card">
             <summary class="settings-collapse-summary">
-              <span data-i18n="settings.license.title">授权与设备</span>
+              <span class="settings-collapse-title" data-i18n="settings.license.title">授权与设备</span>
               <span id="licenseStatusBadge" class="status-chip license-status-badge" data-status="info" data-i18n="settings.license.inactive">未激活</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body">
               <label class="field">
@@ -476,8 +477,9 @@
 
           <details class="surface-card settings-collapsible prompt-history-settings-card">
             <summary class="settings-collapse-summary">
-              <span data-i18n="settings.promptHistory.title">提示词历史</span>
+              <span class="settings-collapse-title" data-i18n="settings.promptHistory.title">提示词历史</span>
               <span id="promptHistorySettingsSummary" class="status-chip" data-i18n="settings.promptHistory.zeroCount">0 条</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="collapsible-body prompt-history-settings-body">
               <div class="prompt-history-settings-row">
@@ -490,7 +492,10 @@
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary"><span data-i18n="settings.advanced.title">高级设置</span></summary>
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.advanced.title">高级设置</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
+            </summary>
             <div class="form-stack collapsible-body">
               <div class="summary-strip" data-i18n="settings.advanced.autoSaveHint">这里的选项会在修改后自动保存并立即生效。</div>
               <div class="dual-grid">
@@ -558,7 +563,10 @@
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary"><span data-i18n="settings.generativeFill.title">创成式填充设置</span></summary>
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.generativeFill.title">创成式填充设置</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
+            </summary>
             <div class="form-stack collapsible-body">
               <label class="field">
                 <span class="field-label" data-i18n="settings.generativeFill.appIdLabel">RunningHub 创成式填充应用 ID</span>
@@ -597,7 +605,10 @@
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary"><span data-i18n="settings.theme.title">主题设置</span></summary>
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.theme.title">主题设置</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
+            </summary>
             <div class="form-stack collapsible-body">
               <div class="field">
                 <span class="field-label" data-i18n="settings.theme.styleLabel">界面风格（可与配色自由搭配）</span>
@@ -661,6 +672,14 @@
                 <span class="field-label" data-i18n="settings.theme.customImage">自定义背景照片</span>
                 <input id="themeImageInput" class="field-input" type="file" accept="image/*" />
               </label>
+              <div id="themeImageOpacityField" class="field theme-opacity-field is-disabled">
+                <div class="theme-opacity-head">
+                  <label class="field-label" for="themeImageOpacityInput" data-i18n="settings.theme.imageOpacity">背景图片不透明度</label>
+                  <span id="themeImageOpacityValue" class="theme-opacity-value">100%</span>
+                </div>
+                <input id="themeImageOpacityInput" class="theme-opacity-range" type="range" min="0" max="100" step="1" value="100" disabled aria-label="背景图片不透明度" data-i18n-aria-label="settings.theme.imageOpacity" />
+                <span id="themeImageOpacityEmptyHint" class="field-hint settings-field-hint" data-i18n="settings.theme.imageOpacityEmptyHint">上传自定义背景照片后可拖动调节不透明度</span>
+              </div>
               <div class="action-row">
                 <button id="btnClearThemeImage" class="secondary-btn" type="button" data-i18n="settings.theme.clearImage">移除照片</button>
               </div>
@@ -669,7 +688,10 @@
           </details>
 
           <details id="thirdPartySettingsDetails" class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary"><span data-i18n="settings.thirdParty.title">第三方支持</span></summary>
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.thirdParty.title">第三方支持</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
+            </summary>
             <div class="form-stack collapsible-body">
               <div class="field">
                 <span class="field-label" data-i18n="settings.thirdParty.provider">供应商</span>

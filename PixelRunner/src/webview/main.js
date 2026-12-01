@@ -18,6 +18,7 @@ function initializePixelRunnerApp() {
 
   modules.ui.bindTabs();
   modules.ui.bindTactileFeedback();
+  modules.ui.bindSettingsCollapsibles();
   modules.ui.bindToolActions();
   modules.imageSplitter.bindActions();
   modules.blendMatch.bindBlendMatchActions();

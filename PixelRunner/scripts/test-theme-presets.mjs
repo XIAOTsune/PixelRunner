@@ -31,10 +31,15 @@ assert.deepEqual(
     style: "cyberpunk",
     customImage: "data:image/png;base64,AA==",
     customImageName: "",
+    customImageOpacity: 100,
     glass: true
   },
-  "custom backgrounds preserve a base preset and UI style"
+  "custom backgrounds preserve a base preset, UI style, and default opacity"
 );
+assert.equal(normalizeTheme({ customImageOpacity: 0 }).customImageOpacity, 0, "0% custom image opacity is preserved");
+assert.equal(normalizeTheme({ customImageOpacity: 42.6 }).customImageOpacity, 43, "custom image opacity rounds to integer percent");
+assert.equal(normalizeTheme({ customImageOpacity: -20 }).customImageOpacity, 0, "negative custom image opacity clamps to 0");
+assert.equal(normalizeTheme({ customImageOpacity: 180 }).customImageOpacity, 100, "overshoot custom image opacity clamps to 100");
 assert.equal(normalizeTheme({ preset: "unknown", style: "unknown" }).preset, "focus", "unknown presets fall back safely");
 assert.equal(normalizeTheme({ preset: "unknown", style: "unknown" }).style, "business", "unknown styles fall back safely");
 assert.equal(normalizeTheme({ style: "glass" }).glass, true, "glass UI style enables glass flag");
@@ -60,6 +65,7 @@ assert.deepEqual(registeredPresets, expectedPresets, "theme token registry match
 
 for (const token of [
   "--app-background",
+  "--theme-image-opacity",
   "--control-radius",
   "--field-radius",
   "--workspace-card-radius",
@@ -67,5 +73,6 @@ for (const token of [
 ]) {
   assert.match(css, new RegExp(`var\\(${token.replace("--", "--")}\\)`), `${token} is consumed by the stylesheet`);
 }
+assert.match(html, /id="themeImageOpacityInput"/, "settings UI exposes custom background opacity slider");
 
 console.log("Theme preset checks passed.");

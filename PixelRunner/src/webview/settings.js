@@ -1365,16 +1365,32 @@
     clearInlineThemeImages();
     if (!imageValue) return false;
 
-    document.body.style.backgroundImage = [
-      "linear-gradient(180deg, rgba(9, 13, 18, 0.04), rgba(9, 13, 18, 0.1))",
-      imageValue,
-      "linear-gradient(180deg, var(--bg-top), var(--bg-bottom))"
-    ].join(", ");
-    document.body.style.backgroundSize = "cover";
-    document.body.style.backgroundPosition = "center";
+    document.documentElement.style.setProperty("--theme-image", imageValue);
     document.body.dataset.customThemeImageReady = "true";
 
     return true;
+  }
+
+  function syncThemeOpacityUi(opacityPercent, hasCustomImage) {
+    const numericOpacity = Math.min(100, Math.max(0, Math.round(Number(opacityPercent ?? 100))));
+    const field = modules.runtime.getById("themeImageOpacityField");
+    const input = modules.runtime.getById("themeImageOpacityInput");
+    const valueEl = modules.runtime.getById("themeImageOpacityValue");
+    const emptyHint = modules.runtime.getById("themeImageOpacityEmptyHint");
+    if (field) {
+      field.classList.toggle("is-disabled", !hasCustomImage);
+    }
+    if (input) {
+      input.value = String(numericOpacity);
+      input.disabled = !hasCustomImage;
+      input.style.setProperty("--range-progress", `${numericOpacity}%`);
+    }
+    if (valueEl) {
+      valueEl.textContent = `${numericOpacity}%`;
+    }
+    if (emptyHint) {
+      emptyHint.hidden = Boolean(hasCustomImage);
+    }
   }
 
   function refreshThemeSkin() {
@@ -1434,21 +1450,28 @@
       root.style.setProperty("color-scheme", "dark");
     }
 
+    const hasCustomImage = Boolean(normalized.customImage);
+    const opacityPercent = normalized.customImageOpacity;
+    const opacityRatio = hasCustomImage ? Math.max(0, Math.min(1, opacityPercent / 100)) : 0;
+
     document.body.dataset.themePreset = presetName;
     document.body.dataset.themeStyle = styleName;
-    document.body.classList.toggle("has-custom-theme-image", Boolean(normalized.customImage));
+    document.body.classList.toggle("has-custom-theme-image", hasCustomImage);
     document.body.classList.toggle("has-glass-theme", Boolean(normalized.glass || styleName === "glass"));
-    if (normalized.customImage) {
+    if (hasCustomImage) {
       const imageValue = makeThemeImageValue(normalized.customImage);
       root.style.setProperty("--theme-image", imageValue);
+      root.style.setProperty("--theme-image-opacity", String(opacityRatio));
       root.style.setProperty("--surface-alpha", "0.24");
       root.style.setProperty("--surface-soft-alpha", "0.18");
       root.style.setProperty("--surface-glass-alpha", "0.14");
       applyInlineThemeImages(normalized.customImage);
     } else {
       root.style.removeProperty("--theme-image");
+      root.style.setProperty("--theme-image-opacity", "0");
       clearInlineThemeImages();
     }
+    syncThemeOpacityUi(opacityPercent, hasCustomImage);
     modules.state.state.theme = normalized;
 
     document.querySelectorAll(".theme-style-card[data-theme-style]").forEach((button) => {
@@ -1473,11 +1496,16 @@
         : (THEME_PRESET_LABELS[presetName] || "专注");
       modules.runtime.setSummaryStatus(
         statusEl,
-        normalized.customImage
+        hasCustomImage
           ? pickText(
-              "已启用「{style} · {preset}」+ 自定义背景：{name}",
-              "Active: {style} · {preset} + Custom BG ({name})",
-              { style: styleLabel, preset: presetLabel, name: normalized.customImageName || pickText("背景照片", "Image") }
+              "已启用「{style} · {preset}」+ 自定义背景：{name}（{opacity}%）",
+              "Active: {style} · {preset} + Custom BG ({name}, {opacity}%)",
+              {
+                style: styleLabel,
+                preset: presetLabel,
+                name: normalized.customImageName || pickText("背景照片", "Image"),
+                opacity: opacityPercent
+              }
             )
           : pickText("已启用「{style} · {preset}」。", "Active theme: {style} · {preset}.", { style: styleLabel, preset: presetLabel }),
         "success"
@@ -1921,6 +1949,7 @@
     const refreshGrsModelsButton = runtime.getById("btnRefreshThirdPartyGrsModels");
     const refreshGeminiModelsButton = runtime.getById("btnRefreshThirdPartyGeminiModels");
     const themeImageInput = runtime.getById("themeImageInput");
+    const themeImageOpacityInput = runtime.getById("themeImageOpacityInput");
     const clearThemeImageButton = runtime.getById("btnClearThemeImage");
     const clearPromptHistoryButton = runtime.getById("btnClearPromptHistory");
     const fieldIds = [
@@ -2279,6 +2308,10 @@ if (customNewApiUrlInput) {
         try {
           const dataUrl = await readImageFileAsDataUrl(file);
           const skinDataUrl = await compressThemeImageDataUrl(dataUrl);
+          const nextOpacity =
+            Number(modules.state.state.theme && modules.state.state.theme.customImageOpacity) > 0
+              ? Number(modules.state.state.theme.customImageOpacity)
+              : 100;
           await saveThemeSnapshot({
             ...modules.state.state.theme,
             preset: "custom",
@@ -2288,17 +2321,57 @@ if (customNewApiUrlInput) {
                 : modules.state.state.theme.preset || "classic",
             customImage: skinDataUrl,
             customImageName: String(file.name || "自定义照片"),
+            customImageOpacity: nextOpacity,
             glass: true
           });
           runtime.setSummaryStatus(
             runtime.getById("themeStatusSummary"),
-            `自定义主题已启用：${file.name || "背景照片"}，皮肤图片约 ${Math.ceil(skinDataUrl.length / 1024)} KB。`,
+            pickText(
+              "自定义主题已启用：{name}（{opacity}%，约 {kb} KB）。",
+              "Custom background applied: {name} ({opacity}%, ~{kb} KB).",
+              { name: file.name || pickText("背景照片", "Image"), opacity: nextOpacity, kb: Math.ceil(skinDataUrl.length / 1024) }
+            ),
             "success"
           );
         } catch (error) {
-          runtime.setSummaryStatus(runtime.getById("themeStatusSummary"), `主题照片应用失败：${error.message}`, "error");
+          runtime.setSummaryStatus(
+            runtime.getById("themeStatusSummary"),
+            pickText("主题照片应用失败：{msg}", "Failed to apply background image: {msg}", { msg: error.message }),
+            "error"
+          );
         } finally {
           themeImageInput.value = "";
+        }
+      });
+    }
+
+    if (themeImageOpacityInput) {
+      themeImageOpacityInput.addEventListener("input", () => {
+        const nextOpacity = Math.min(100, Math.max(0, Math.round(Number(themeImageOpacityInput.value) || 0)));
+        const hasCustomImage = Boolean(modules.state.state.theme && modules.state.state.theme.customImage);
+        syncThemeOpacityUi(nextOpacity, hasCustomImage);
+        if (hasCustomImage) {
+          document.documentElement.style.setProperty("--theme-image-opacity", String(nextOpacity / 100));
+          modules.state.state.theme = {
+            ...modules.state.state.theme,
+            customImageOpacity: nextOpacity
+          };
+        }
+      });
+      themeImageOpacityInput.addEventListener("change", async () => {
+        const nextOpacity = Math.min(100, Math.max(0, Math.round(Number(themeImageOpacityInput.value) || 0)));
+        if (!modules.state.state.theme || !modules.state.state.theme.customImage) return;
+        try {
+          await saveThemeSnapshot({
+            ...modules.state.state.theme,
+            customImageOpacity: nextOpacity
+          });
+        } catch (error) {
+          runtime.setSummaryStatus(
+            runtime.getById("themeStatusSummary"),
+            pickText("不透明度保存失败：{msg}", "Failed to save opacity: {msg}", { msg: error.message }),
+            "error"
+          );
         }
       });
     }

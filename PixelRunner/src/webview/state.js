@@ -155,6 +155,7 @@ import {
     style: "business",
     customImage: "",
     customImageName: "",
+    customImageOpacity: 100,
     glass: false
   };
 
@@ -287,12 +288,18 @@ import {
     const basePreset = THEME_PRESET_NAMES.includes(String(source.basePreset || ""))
       ? String(source.basePreset)
       : preset;
+    const rawOpacity = source.customImageOpacity;
+    const customImageOpacity =
+      rawOpacity !== undefined && rawOpacity !== null && rawOpacity !== "" && Number.isFinite(Number(rawOpacity))
+        ? Math.min(100, Math.max(0, Math.round(Number(rawOpacity))))
+        : DEFAULT_THEME.customImageOpacity;
     return {
       preset: customImage ? "custom" : preset,
       basePreset: customImage ? basePreset : preset,
       style,
       customImage,
       customImageName: String(source.customImageName || "").trim(),
+      customImageOpacity,
       glass: Boolean(source.glass || customImage || style === "glass")
     };
   }

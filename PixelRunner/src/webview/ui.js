@@ -175,6 +175,152 @@
     window.addEventListener("blur", clearActive);
   }
 
+  function bindSettingsCollapsibles() {
+    const detailsList = Array.from(document.querySelectorAll("details.settings-collapsible"));
+    const prefersReducedMotion = () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    detailsList.forEach((details) => {
+      if (!details || details.dataset.prAccordionBound === "true") return;
+      const children = Array.from(details.children || []);
+      const summary = children.find((el) => el.matches && el.matches("summary.settings-collapse-summary"));
+      const body = children.find((el) => el.classList && el.classList.contains("collapsible-body"));
+      if (!summary || !body) return;
+      details.dataset.prAccordionBound = "true";
+
+      const anim = { timer: null, onEnd: null, phase: "idle" };
+
+      const clearListeners = () => {
+        if (anim.timer) {
+          clearTimeout(anim.timer);
+          anim.timer = null;
+        }
+        if (anim.onEnd) {
+          body.removeEventListener("transitionend", anim.onEnd);
+          anim.onEnd = null;
+        }
+      };
+
+      const finishAnimation = (finalOpen) => {
+        clearListeners();
+        details.classList.remove("is-animating", "is-expanding", "is-collapsing");
+        body.style.removeProperty("transition");
+        body.style.removeProperty("height");
+        body.style.removeProperty("padding-top");
+        body.style.removeProperty("padding-bottom");
+        body.style.removeProperty("opacity");
+        body.style.removeProperty("transform");
+        body.style.removeProperty("overflow");
+        body.style.removeProperty("will-change");
+        details.open = finalOpen;
+        anim.phase = "idle";
+      };
+
+      summary.addEventListener("click", (event) => {
+        if (prefersReducedMotion()) return;
+        event.preventDefault();
+
+        const shouldExpand =
+          anim.phase === "expanding"
+            ? false
+            : anim.phase === "collapsing"
+              ? true
+              : !details.open;
+
+        const isPixelStyle = document.body && document.body.dataset.themeStyle === "pixel";
+        const expandEase = isPixelStyle ? "steps(5)" : "cubic-bezier(0.22, 1, 0.36, 1)";
+        const collapseEase = isPixelStyle ? "steps(4)" : "cubic-bezier(0.4, 0, 0.2, 1)";
+
+        if (shouldExpand) {
+          const interruptingCollapse = anim.phase === "collapsing";
+          const startHeight = interruptingCollapse ? body.getBoundingClientRect().height : 0;
+          const startOpacity = interruptingCollapse ? (getComputedStyle(body).opacity || "0") : "0";
+          clearListeners();
+
+          details.open = true;
+          details.classList.remove("is-collapsing");
+          details.classList.add("is-animating", "is-expanding");
+          anim.phase = "expanding";
+
+          body.style.transition = "none";
+          body.style.height = "auto";
+          body.style.paddingTop = "";
+          body.style.paddingBottom = "";
+          body.style.overflow = "hidden";
+          const targetHeight = body.offsetHeight || body.scrollHeight;
+
+          body.style.height = `${startHeight}px`;
+          body.style.opacity = startOpacity;
+          body.style.transform = interruptingCollapse ? "translateY(-2px)" : "translateY(-6px)";
+          if (!interruptingCollapse) {
+            body.style.paddingTop = "0px";
+            body.style.paddingBottom = "0px";
+          }
+          void body.offsetHeight;
+
+          body.style.willChange = "height, opacity, transform";
+          body.style.transition = [
+            `height 250ms ${expandEase}`,
+            `padding-top 250ms ${expandEase}`,
+            `padding-bottom 250ms ${expandEase}`,
+            "opacity 200ms ease-out",
+            `transform 250ms ${expandEase}`
+          ].join(", ");
+          body.style.height = `${targetHeight}px`;
+          body.style.paddingTop = "";
+          body.style.paddingBottom = "";
+          body.style.opacity = "1";
+          body.style.transform = "translateY(0)";
+
+          anim.onEnd = (endEvent) => {
+            if (endEvent.target !== body || endEvent.propertyName !== "height") return;
+            finishAnimation(true);
+          };
+          body.addEventListener("transitionend", anim.onEnd);
+          anim.timer = setTimeout(() => finishAnimation(true), 320);
+        } else {
+          const startHeight = body.getBoundingClientRect().height || body.offsetHeight;
+          const startOpacity = getComputedStyle(body).opacity || "1";
+          clearListeners();
+
+          details.classList.remove("is-expanding");
+          details.classList.add("is-animating", "is-collapsing");
+          anim.phase = "collapsing";
+
+          body.style.transition = "none";
+          body.style.overflow = "hidden";
+          body.style.height = `${startHeight}px`;
+          body.style.opacity = startOpacity;
+          body.style.transform = "translateY(0)";
+          void body.offsetHeight;
+
+          body.style.willChange = "height, opacity, transform";
+          body.style.transition = [
+            `height 200ms ${collapseEase}`,
+            `padding-top 200ms ${collapseEase}`,
+            `padding-bottom 200ms ${collapseEase}`,
+            "opacity 145ms ease-in",
+            `transform 200ms ${collapseEase}`
+          ].join(", ");
+          body.style.height = "0px";
+          body.style.paddingTop = "0px";
+          body.style.paddingBottom = "0px";
+          body.style.opacity = "0";
+          body.style.transform = "translateY(-4px)";
+
+          anim.onEnd = (endEvent) => {
+            if (endEvent.target !== body || endEvent.propertyName !== "height") return;
+            finishAnimation(false);
+          };
+          body.addEventListener("transitionend", anim.onEnd);
+          anim.timer = setTimeout(() => finishAnimation(false), 270);
+        }
+      });
+    });
+  }
+
   function bindPlaceholderActions() {
     const runtime = modules.runtime;
     const logWindow = runtime.getById("logWindow");
@@ -1615,6 +1761,7 @@
     refreshDynamicLabels,
     bindTabs,
     bindTactileFeedback,
+    bindSettingsCollapsibles,
     bindPlaceholderActions,
     bindToolActions
   };

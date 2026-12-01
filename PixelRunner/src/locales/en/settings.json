@@ -126,6 +126,8 @@
       "focus": "Focus"
     },
     "customImage": "Custom Background Image",
+    "imageOpacity": "Background Image Opacity",
+    "imageOpacityEmptyHint": "Upload a background image to adjust its opacity",
     "clearImage": "Remove Image",
     "hint": "Mix any style and color freely — previews and saves instantly."
   },
