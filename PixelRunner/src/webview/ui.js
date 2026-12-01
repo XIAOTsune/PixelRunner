@@ -90,7 +90,7 @@
     const navRect = nav.getBoundingClientRect();
     const tabRect = activeTab.getBoundingClientRect();
     if (!navRect.width || !tabRect.width) return;
-    const left = Math.max(0, tabRect.left - navRect.left);
+    const left = Math.max(0, tabRect.left - navRect.left - (nav.clientLeft || 0));
     indicator.style.width = `${tabRect.width}px`;
     indicator.style.transform = `translate3d(${left}px, 0, 0)`;
     indicator.classList.add("is-ready");
@@ -144,7 +144,7 @@
   }
 
   function bindTactileFeedback() {
-    const TACTILE_SELECTOR = ".ghost-btn, .mini-btn, .secondary-btn, .primary-btn, .nav-tab, .donation-card, .region-segmented-btn, .theme-swatch, .post-fx-effect-card";
+    const TACTILE_SELECTOR = ".ghost-btn, .mini-btn, .secondary-btn, .primary-btn, .nav-tab, .donation-card, .region-segmented-btn, .theme-swatch, .theme-style-card, .post-fx-effect-card";
     let activeEl = null;
     let releaseTimer = null;
     const clearActive = () => {

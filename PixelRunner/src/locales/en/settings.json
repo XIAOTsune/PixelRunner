@@ -103,7 +103,18 @@
   },
   "theme": {
     "title": "Theme & Appearance",
-    "groupAria": "Interface Theme",
+    "styleLabel": "UI Style (mix freely with any palette)",
+    "styleGroupAria": "UI Style",
+    "styles": {
+      "business": "Business",
+      "flat": "Flat",
+      "pixel": "Pixel",
+      "cyberpunk": "Cyberpunk",
+      "glass": "Glass",
+      "cream": "Cream"
+    },
+    "paletteLabel": "Color Palette",
+    "groupAria": "Color Palette",
     "presets": {
       "classic": "Classic",
       "aurora": "Aurora",
@@ -116,7 +127,7 @@
     },
     "customImage": "Custom Background Image",
     "clearImage": "Remove Image",
-    "hint": "Themes preview and save immediately."
+    "hint": "Mix any style and color freely — previews and saves instantly."
   },
   "thirdParty": {
     "title": "Third-Party Providers",

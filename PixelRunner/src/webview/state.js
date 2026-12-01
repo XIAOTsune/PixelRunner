@@ -152,10 +152,20 @@ import {
   const DEFAULT_THEME = {
     preset: "focus",
     basePreset: "focus",
+    style: "business",
     customImage: "",
     customImageName: "",
     glass: false
   };
+
+  const THEME_STYLE_NAMES = Object.freeze([
+    "business",
+    "flat",
+    "pixel",
+    "cyberpunk",
+    "glass",
+    "cream"
+  ]);
 
   const THEME_PRESET_NAMES = Object.freeze([
     "classic",
@@ -270,6 +280,9 @@ import {
     const preset = THEME_PRESET_NAMES.includes(String(source.preset || ""))
       ? String(source.preset)
       : DEFAULT_THEME.preset;
+    const style = THEME_STYLE_NAMES.includes(String(source.style || ""))
+      ? String(source.style)
+      : DEFAULT_THEME.style;
     const customImage = String(source.customImage || "").trim();
     const basePreset = THEME_PRESET_NAMES.includes(String(source.basePreset || ""))
       ? String(source.basePreset)
@@ -277,9 +290,10 @@ import {
     return {
       preset: customImage ? "custom" : preset,
       basePreset: customImage ? basePreset : preset,
+      style,
       customImage,
       customImageName: String(source.customImageName || "").trim(),
-      glass: Boolean(source.glass || customImage)
+      glass: Boolean(source.glass || customImage || style === "glass")
     };
   }
 
@@ -885,6 +899,7 @@ import {
     THIRD_PARTY_APP_ID,
     GENERATIVE_FILL_APP_ID,
     DEFAULT_THEME,
+    THEME_STYLE_NAMES,
     THEME_PRESET_NAMES,
     DEFAULT_TEMPLATE_CATEGORY_ID,
     DEFAULT_TEMPLATE_CATEGORY_NAME,

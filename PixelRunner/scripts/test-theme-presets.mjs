@@ -4,37 +4,49 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const expectedStyles = ["business", "flat", "pixel", "cyberpunk", "glass", "cream"];
 const expectedPresets = ["classic", "aurora", "graphite", "rose", "studio", "minimal", "mist", "focus"];
 
 globalThis.window = {};
 await import("../src/webview/state.js");
 
-const { THEME_PRESET_NAMES, normalizeTheme } = window.PixelRunnerModules.state;
+const { THEME_STYLE_NAMES, THEME_PRESET_NAMES, normalizeTheme } = window.PixelRunnerModules.state;
+assert.deepEqual([...THEME_STYLE_NAMES], expectedStyles, "theme normalization exposes every supported UI style");
 assert.deepEqual([...THEME_PRESET_NAMES], expectedPresets, "theme normalization exposes every supported preset");
 assert.equal(normalizeTheme({}).preset, "focus", "new installations default to the focus preset");
+assert.equal(normalizeTheme({}).style, "business", "new installations default to the business UI style");
 
+for (const style of expectedStyles) {
+  assert.equal(normalizeTheme({ style }).style, style, `${style} survives theme style normalization`);
+}
 for (const preset of expectedPresets) {
   assert.equal(normalizeTheme({ preset }).preset, preset, `${preset} survives theme normalization`);
 }
 
 assert.deepEqual(
-  normalizeTheme({ preset: "custom", basePreset: "focus", customImage: "data:image/png;base64,AA==" }),
+  normalizeTheme({ preset: "custom", basePreset: "focus", style: "cyberpunk", customImage: "data:image/png;base64,AA==" }),
   {
     preset: "custom",
     basePreset: "focus",
+    style: "cyberpunk",
     customImage: "data:image/png;base64,AA==",
     customImageName: "",
     glass: true
   },
-  "custom backgrounds preserve a new base preset"
+  "custom backgrounds preserve a base preset and UI style"
 );
-assert.equal(normalizeTheme({ preset: "unknown" }).preset, "focus", "unknown presets fall back safely");
+assert.equal(normalizeTheme({ preset: "unknown", style: "unknown" }).preset, "focus", "unknown presets fall back safely");
+assert.equal(normalizeTheme({ preset: "unknown", style: "unknown" }).style, "business", "unknown styles fall back safely");
+assert.equal(normalizeTheme({ style: "glass" }).glass, true, "glass UI style enables glass flag");
 
 const [html, settingsSource, css] = await Promise.all([
   readFile(path.join(rootDir, "app.html"), "utf8"),
   readFile(path.join(rootDir, "src", "webview", "settings.js"), "utf8"),
   readFile(path.join(rootDir, "app.css"), "utf8")
 ]);
+
+const htmlStyles = [...html.matchAll(/data-theme-style="([^"]+)"/g)].map((match) => match[1]);
+assert.deepEqual(htmlStyles, expectedStyles, "settings UI lists every UI style exactly once and in the intended order");
 
 const htmlPresets = [...html.matchAll(/data-theme-preset="([^"]+)"/g)].map((match) => match[1]);
 assert.deepEqual(htmlPresets, expectedPresets, "settings UI lists every theme exactly once and in the intended order");

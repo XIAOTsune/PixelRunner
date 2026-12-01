@@ -7906,39 +7906,36 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* ---------- 1. Lively Sliding Capsule Navigation ---------- */
+/* ---------- 1. Lively Sliding Capsule Navigation (Tighter Radii & Lighter Depth) ---------- */
 .view-nav {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   border-radius: var(--nav-radius);
   border: 1px solid var(--border-strong);
   background: rgba(var(--surface-soft-rgb), 0.78);
-  box-shadow:
-    inset 0 1px 3px rgba(0, 0, 0, 0.28),
-    0 2px 8px rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
   overflow: visible;
 }
 
 .nav-active-indicator {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  top: 2px;
+  bottom: 2px;
   left: 0;
   z-index: 0;
   border-radius: var(--nav-tab-radius);
   background: linear-gradient(
     180deg,
-    rgba(var(--control-rgb), 0.98) 0%,
-    rgba(var(--surface-rgb), 0.98) 100%
+    rgba(var(--control-rgb), 0.96) 0%,
+    rgba(var(--surface-rgb), 0.96) 100%
   );
   border: 1px solid var(--cta-strong);
   box-shadow:
     var(--pr3-inner-highlight),
-    0 2px 0 var(--control-edge),
-    0 4px 10px rgba(0, 0, 0, 0.2);
+    0 1px 0 var(--control-edge);
   opacity: 0;
   pointer-events: none;
   will-change: transform, width;
@@ -7958,10 +7955,10 @@ body {
   display: inline-flex;
   flex: 1 1 0;
   min-width: 0;
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   gap: 5px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--nav-tab-radius);
   border: 1px solid transparent;
   background: transparent;
@@ -7978,10 +7975,10 @@ body {
 
 .view-nav .nav-tab:hover {
   color: var(--text-strong);
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.04);
   border-color: transparent;
   box-shadow: none;
-  transform: translateY(-0.5px);
+  transform: none;
 }
 
 .view-nav .nav-tab.active {
@@ -7993,7 +7990,7 @@ body {
 
 .view-nav .nav-tab:active,
 .view-nav .nav-tab.is-pressed {
-  transform: scale(0.975);
+  transform: scale(0.98);
   box-shadow: none;
 }
 
@@ -8024,7 +8021,6 @@ body {
 .view-nav .nav-tab.active .nav-tab-icon {
   opacity: 1;
   color: var(--accent);
-  transform: scale(1.06);
 }
 
 .nav-tab-label {
@@ -8038,7 +8034,7 @@ body {
 @keyframes pr3ViewEnter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -8050,18 +8046,18 @@ body {
   animation: pr3ViewEnter var(--pr3-dur-ui) var(--pr3-ease-spring);
 }
 
-/* ---------- 2. Refined Tactile Press Physics ---------- */
+/* ---------- 2. Subtle Tactile Press Physics (Lighter 3D Depth) ---------- */
 .ghost-btn,
 .mini-btn,
 .secondary-btn,
 .primary-btn {
-  min-height: 29px;
+  min-height: 27px;
+  border-radius: var(--control-radius);
+  border-width: var(--control-border-width);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
-  box-shadow:
-    var(--pr3-inner-highlight),
-    var(--control-shadow-offset) var(--btn-shadow);
+  box-shadow: var(--control-shadow-offset) var(--btn-shadow);
   transition:
     transform var(--pr3-dur-tap) var(--pr3-ease-spring),
     box-shadow var(--pr3-dur-tap) var(--pr3-ease-spring),
@@ -8072,7 +8068,7 @@ body {
 
 .primary-btn {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
     var(--control-shadow-offset) var(--btn-shadow);
 }
 
@@ -8081,9 +8077,7 @@ body {
 .secondary-btn:hover,
 .primary-btn:hover {
   transform: var(--control-hover-transform);
-  box-shadow:
-    var(--pr3-inner-highlight),
-    var(--control-hover-shadow-offset) var(--btn-shadow);
+  box-shadow: var(--control-hover-shadow-offset) var(--btn-shadow);
   filter: brightness(1.04);
 }
 
@@ -8096,10 +8090,17 @@ body {
 .secondary-btn.is-pressed,
 .primary-btn.is-pressed {
   transform: var(--control-active-transform);
-  box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.22),
-    var(--control-active-shadow-offset) var(--btn-shadow);
+  box-shadow: var(--control-active-shadow-offset) var(--btn-shadow);
   filter: brightness(0.97);
+}
+
+.sound-toggle-btn {
+  border-radius: var(--control-radius);
+  box-shadow: var(--control-shadow-offset) var(--control-edge);
+}
+
+.sound-toggle-btn:hover {
+  box-shadow: var(--control-hover-shadow-offset) var(--control-edge);
 }
 
 .ghost-btn:focus-visible,
@@ -8109,6 +8110,7 @@ body {
 .nav-tab:focus-visible,
 .region-segmented-btn:focus-visible,
 .theme-swatch:focus-visible,
+.theme-style-card:focus-visible,
 .field-input:focus-visible {
   outline: none;
   box-shadow: var(--pr3-focus-ring);
@@ -8624,5 +8626,1262 @@ body.has-custom-theme-image .workspace-run-card {
   .overlay-card {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+
+/* ==========================================================================
+   PixelRunner 3.0 — Tighter Radii + 6 Orthogonal Theme Style Engines
+   Styles: business | flat | pixel | cyberpunk | glass | cream
+   ========================================================================== */
+
+/* Normalize hardcoded legacy large radii to theme tokens */
+.metric-pill,
+.status-chip,
+.summary-strip,
+.selection-meta,
+.log-window,
+.running-task-item,
+#viewTools .tool-item,
+.theme-swatch,
+.picker-item,
+.list-item,
+.input-zone,
+.image-capture-stage,
+.image-capture-preview,
+.generative-fill-toolbar {
+  border-radius: var(--radius-md);
+}
+
+.version-text,
+.account-region-badge {
+  border-radius: var(--radius-sm);
+}
+
+.overlay-card {
+  border-radius: var(--radius-xl);
+}
+
+.region-segmented {
+  border-radius: var(--nav-radius);
+}
+
+.region-segmented-btn {
+  border-radius: var(--nav-tab-radius);
+}
+
+.region-segmented-btn.is-active {
+  box-shadow: var(--control-shadow-offset) var(--control-edge);
+}
+
+.sound-volume-popover,
+.studio-modal-card .glow-preview-tools,
+.studio-modal-card .space-fx-preview-tools,
+.studio-modal-card .post-fx-preview-zoom-tools,
+.studio-modal-card .blend-match-preview-tools {
+  border-radius: var(--radius-md);
+}
+
+/* ---------- Style Selector Grid (6 Miniature Visual Previews) ---------- */
+.theme-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 5px;
+  border-radius: var(--control-radius);
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--surface-soft-rgb), 0.72);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  transition:
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    border-color var(--pr3-dur-ui) ease,
+    box-shadow var(--pr3-dur-ui) ease,
+    background-color var(--pr3-dur-ui) ease;
+}
+
+.theme-style-card:hover {
+  border-color: var(--cta-strong);
+  transform: translateY(-1px);
+}
+
+.theme-style-card:active,
+.theme-style-card.is-pressed {
+  transform: scale(0.97);
+}
+
+.theme-style-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.theme-style-card strong {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.theme-style-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  height: 22px;
+  padding: 3px 4px;
+  overflow: hidden;
+}
+
+.theme-style-preview i {
+  display: block;
+  height: 10px;
+  font-style: normal;
+}
+
+.theme-style-preview i:first-child {
+  flex: 1 1 auto;
+}
+
+.theme-style-preview i:last-child {
+  width: 14px;
+  flex: 0 0 14px;
+}
+
+.theme-style-preview-business {
+  border-radius: 4px;
+  background: #181d22;
+  border: 1px solid rgba(190, 206, 222, 0.28);
+}
+.theme-style-preview-business i:first-child {
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.theme-style-preview-business i:last-child {
+  border-radius: 3px;
+  background: var(--accent);
+  box-shadow: 0 1px 0 var(--accent-strong);
+}
+
+.theme-style-preview-flat {
+  border-radius: 1px;
+  background: #161a20;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 3px solid var(--accent);
+}
+.theme-style-preview-flat i:first-child {
+  border-radius: 1px;
+  background: transparent;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+}
+.theme-style-preview-flat i:last-child {
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.theme-style-preview-pixel {
+  border-radius: 0;
+  background:
+    repeating-conic-gradient(#1b2230 0% 25%, #141925 0% 50%) 0 0 / 6px 6px;
+  border: 2px solid #96aec9;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3), 2px 2px 0 #000;
+}
+.theme-style-preview-pixel i:first-child {
+  border-radius: 0;
+  background: #2b3548;
+  border: 1px solid #000;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.25);
+}
+.theme-style-preview-pixel i:last-child {
+  border-radius: 0;
+  background: var(--accent);
+  border: 1px solid #000;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.45), 2px 2px 0 #000;
+}
+
+.theme-style-preview-cyberpunk {
+  border-radius: 1px;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 3px),
+    linear-gradient(135deg, #060914, #140c24);
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 9px var(--accent-soft), inset 0 1px 0 var(--accent);
+}
+.theme-style-preview-cyberpunk i:first-child {
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--accent-soft), transparent);
+  border-left: 2px solid var(--accent);
+}
+.theme-style-preview-cyberpunk i:last-child {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+}
+
+.theme-style-preview-glass {
+  border-radius: 7px;
+  background:
+    radial-gradient(circle at 18% 25%, var(--accent) 0%, transparent 55%),
+    radial-gradient(circle at 85% 80%, rgba(120, 195, 255, 0.55) 0%, transparent 55%),
+    rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.46);
+  border-bottom-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.65);
+}
+.theme-style-preview-glass i:first-child {
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+.theme-style-preview-glass i:last-child {
+  border-radius: 4px;
+  background: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.theme-style-preview-cream {
+  border-radius: 7px;
+  background: linear-gradient(180deg, #fffdf9, #f2e5d2);
+  border: 1.5px solid #d9c5ac;
+  box-shadow: inset 0 0 0 1px #ffffff;
+}
+.theme-style-preview-cream i:first-child {
+  border-radius: 4px;
+  background: #e6d6c1;
+}
+.theme-style-preview-cream i:last-child {
+  border-radius: 5px;
+  background: var(--accent);
+  box-shadow: 0 1.5px 0 var(--accent-strong);
+}
+
+/* ==========================================================================
+   Style 1: FLAT — Swiss International / Bauhaus Editorial Grid
+   Zero shadows, zero gradients, bold 3px accent anchor bars, underline tabs,
+   crisp outlined secondary buttons, high-contrast solid flat blocks.
+   ========================================================================== */
+body[data-theme-style="flat"] * {
+  text-shadow: none !important;
+}
+
+body[data-theme-style="flat"] .ghost-btn,
+body[data-theme-style="flat"] .mini-btn,
+body[data-theme-style="flat"] .secondary-btn,
+body[data-theme-style="flat"] .primary-btn,
+body[data-theme-style="flat"] .nav-active-indicator,
+body[data-theme-style="flat"] .region-segmented-btn.is-active,
+body[data-theme-style="flat"] .panel-header-strip,
+body[data-theme-style="flat"] .surface-card,
+body[data-theme-style="flat"] .overlay-card,
+body[data-theme-style="flat"] .sound-toggle-btn,
+body[data-theme-style="flat"] .field-input,
+body[data-theme-style="flat"] .tool-item,
+body[data-theme-style="flat"] .picker-item {
+  box-shadow: none !important;
+  background-image: none !important;
+}
+
+body[data-theme-style="flat"] .ghost-btn::after,
+body[data-theme-style="flat"] .mini-btn::after,
+body[data-theme-style="flat"] .secondary-btn::after,
+body[data-theme-style="flat"] .primary-btn::after {
+  display: none !important;
+}
+
+/* Underline-only editorial tab bar */
+body[data-theme-style="flat"] .view-nav {
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-bottom: 2px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body[data-theme-style="flat"] .nav-active-indicator {
+  top: auto;
+  bottom: -2px;
+  height: 3px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent) !important;
+}
+
+body[data-theme-style="flat"] .view-nav .nav-tab {
+  height: 32px;
+  border-radius: 0;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+body[data-theme-style="flat"] .view-nav .nav-tab.active {
+  color: var(--accent);
+}
+
+/* Bold Swiss left accent anchor bars on primary panels */
+body[data-theme-style="flat"] .panel-header-strip,
+body[data-theme-style="flat"] .workspace-app-card,
+body[data-theme-style="flat"] .workspace-input-card,
+body[data-theme-style="flat"] .workspace-run-card,
+body[data-theme-style="flat"] .log-card,
+body[data-theme-style="flat"] .language-settings-card,
+body[data-theme-style="flat"] .settings-collapsible,
+body[data-theme-style="flat"] #viewTools .tool-glow-card,
+body[data-theme-style="flat"] #viewTools .tool-space-fx-card,
+body[data-theme-style="flat"] #viewTools .tool-post-fx-card,
+body[data-theme-style="flat"] #viewTools .tool-blend-match-card,
+body[data-theme-style="flat"] #viewTools .image-splitter-tool-card {
+  background: rgb(var(--surface-rgb));
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--border-strong);
+  border-radius: 2px;
+}
+
+body[data-theme-style="flat"] .workspace-app-card,
+body[data-theme-style="flat"] .workspace-run-card,
+body[data-theme-style="flat"] .language-settings-card,
+body[data-theme-style="flat"] .settings-collapsible[open] {
+  border-left-color: var(--accent);
+}
+
+/* Outline wireframe secondary buttons + bold solid primary buttons */
+body[data-theme-style="flat"] .ghost-btn,
+body[data-theme-style="flat"] .mini-btn,
+body[data-theme-style="flat"] .secondary-btn {
+  background: transparent;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-strong);
+}
+
+body[data-theme-style="flat"] .ghost-btn:hover,
+body[data-theme-style="flat"] .mini-btn:hover,
+body[data-theme-style="flat"] .secondary-btn:hover {
+  background: rgb(var(--control-rgb));
+  border-color: var(--cta-strong);
+  filter: none;
+}
+
+body[data-theme-style="flat"] .primary-btn {
+  background: var(--accent);
+  border: 1.5px solid var(--accent);
+  color: var(--control-ink);
+  letter-spacing: 0.03em;
+}
+
+body[data-theme-style="flat"] .primary-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* Flat crisp segmented switch & underline-emphasized fields */
+body[data-theme-style="flat"] .region-segmented {
+  padding: 2px;
+  background: rgb(var(--surface-soft-rgb));
+  border: 1.5px solid var(--border-strong);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+body[data-theme-style="flat"] .region-segmented-btn {
+  border-radius: 1px;
+}
+
+body[data-theme-style="flat"] .region-segmented-btn.is-active {
+  background: var(--accent);
+  color: var(--control-ink);
+  border-color: var(--accent);
+}
+
+body[data-theme-style="flat"] .region-segmented-btn.is-active small {
+  color: var(--control-ink);
+  opacity: 0.8;
+}
+
+body[data-theme-style="flat"] .field-input {
+  background: rgb(var(--surface-soft-rgb));
+  border: 0;
+  border-bottom: 2px solid var(--border-strong);
+  border-radius: 1px 1px 0 0;
+}
+
+body[data-theme-style="flat"] .field-input:focus {
+  border-bottom-color: var(--accent);
+  background: rgba(var(--control-rgb), 0.28);
+}
+
+body[data-theme-style="flat"] .status-chip,
+body[data-theme-style="flat"] .version-text {
+  border-radius: 1px;
+  border: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 800;
+}
+
+body[data-theme-style="flat"] .card-title,
+body[data-theme-style="flat"] .panel-title {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+/* ==========================================================================
+   Style 2: PIXEL — 16-bit Pixel Art Workstation / Retro Console OS
+   Checkerboard pixel canvas, 3-tone pixel bevel borders, 0px corners,
+   dithered retro title bars, stepped frame transitions, segmented blocks.
+   ========================================================================== */
+body[data-theme-style="pixel"] {
+  image-rendering: pixelated;
+}
+
+body[data-theme-style="pixel"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.024) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.024) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(0, 0, 0, 0.08) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+body[data-theme-style="pixel"].has-custom-theme-image::after {
+  opacity: 0.25;
+}
+
+body[data-theme-style="pixel"] .nav-tab-label,
+body[data-theme-style="pixel"] .card-title,
+body[data-theme-style="pixel"] .panel-title,
+body[data-theme-style="pixel"] .field-label,
+body[data-theme-style="pixel"] .workspace-app-label,
+body[data-theme-style="pixel"] .primary-btn,
+body[data-theme-style="pixel"] .secondary-btn,
+body[data-theme-style="pixel"] .mini-btn,
+body[data-theme-style="pixel"] .ghost-btn,
+body[data-theme-style="pixel"] .metric-value,
+body[data-theme-style="pixel"] .status-chip,
+body[data-theme-style="pixel"] .version-text,
+body[data-theme-style="pixel"] .running-task-title,
+body[data-theme-style="pixel"] .settings-collapse-summary {
+  font-family: var(--font-mono), "Consolas", monospace;
+  letter-spacing: 0.04em;
+}
+
+/* Strictly 0px hard pixel corners everywhere */
+body[data-theme-style="pixel"] .view-nav,
+body[data-theme-style="pixel"] .nav-active-indicator,
+body[data-theme-style="pixel"] .nav-tab,
+body[data-theme-style="pixel"] .panel-header-strip,
+body[data-theme-style="pixel"] .surface-card,
+body[data-theme-style="pixel"] .overlay-card,
+body[data-theme-style="pixel"] .ghost-btn,
+body[data-theme-style="pixel"] .mini-btn,
+body[data-theme-style="pixel"] .secondary-btn,
+body[data-theme-style="pixel"] .primary-btn,
+body[data-theme-style="pixel"] .field-input,
+body[data-theme-style="pixel"] .metric-pill,
+body[data-theme-style="pixel"] .status-chip,
+body[data-theme-style="pixel"] .summary-strip,
+body[data-theme-style="pixel"] .region-segmented,
+body[data-theme-style="pixel"] .region-segmented-btn,
+body[data-theme-style="pixel"] .theme-swatch,
+body[data-theme-style="pixel"] .theme-style-card,
+body[data-theme-style="pixel"] .running-task-item,
+body[data-theme-style="pixel"] .tool-item,
+body[data-theme-style="pixel"] .picker-item,
+body[data-theme-style="pixel"] .version-text,
+body[data-theme-style="pixel"] .log-window,
+body[data-theme-style="pixel"] .sound-toggle-btn,
+body[data-theme-style="pixel"] .sound-volume-popover,
+body[data-theme-style="pixel"] .input-zone,
+body[data-theme-style="pixel"] .image-capture-stage {
+  border-radius: 0 !important;
+}
+
+/* 3-Tone 16-bit Pixel Bevel Cards with Classic Striped Header Accents */
+body[data-theme-style="pixel"] .panel-header-strip,
+body[data-theme-style="pixel"] .workspace-app-card,
+body[data-theme-style="pixel"] .workspace-input-card,
+body[data-theme-style="pixel"] .workspace-run-card,
+body[data-theme-style="pixel"] .log-card,
+body[data-theme-style="pixel"] .language-settings-card,
+body[data-theme-style="pixel"] .settings-collapsible,
+body[data-theme-style="pixel"] .overlay-card,
+body[data-theme-style="pixel"] #viewTools .tool-glow-card,
+body[data-theme-style="pixel"] #viewTools .tool-space-fx-card,
+body[data-theme-style="pixel"] #viewTools .tool-post-fx-card,
+body[data-theme-style="pixel"] #viewTools .tool-blend-match-card,
+body[data-theme-style="pixel"] #viewTools .image-splitter-tool-card {
+  border: 2px solid #090c12;
+  background: rgb(var(--surface-rgb));
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.2),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.44),
+    3px 3px 0 rgba(0, 0, 0, 0.82);
+}
+
+/* Pixel square cursor glyph before section titles */
+body[data-theme-style="pixel"] .card-title::before,
+body[data-theme-style="pixel"] .workspace-app-label::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--accent);
+  box-shadow: 1px 1px 0 #000;
+}
+
+body[data-theme-style="pixel"] .card-head,
+body[data-theme-style="pixel"] .workspace-app-toolbar {
+  padding-bottom: 5px;
+  border-bottom: 2px dashed var(--border-strong);
+}
+
+/* Retro Cartridge Navigation Tabs */
+body[data-theme-style="pixel"] .view-nav {
+  padding: 3px;
+  gap: 3px;
+  border: 2px solid #090c12;
+  background: rgb(var(--surface-soft-rgb));
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.5),
+    inset -2px -2px 0 rgba(255, 255, 255, 0.1),
+    3px 3px 0 rgba(0, 0, 0, 0.78);
+}
+
+body[data-theme-style="pixel"] .nav-active-indicator {
+  top: 3px;
+  bottom: 3px;
+  border: 2px solid #090c12;
+  background: var(--accent);
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.45),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.32),
+    2px 2px 0 #000;
+  transition: transform 140ms steps(4), width 140ms steps(4);
+}
+
+body[data-theme-style="pixel"] .view-nav .nav-tab.active,
+body[data-theme-style="pixel"] .view-nav .nav-tab.active .nav-tab-icon {
+  color: var(--control-ink);
+}
+
+/* Mechanical 8-bit Tactile Buttons with Inverted Press Bevel */
+body[data-theme-style="pixel"] .ghost-btn,
+body[data-theme-style="pixel"] .mini-btn,
+body[data-theme-style="pixel"] .secondary-btn {
+  border: 2px solid #090c12;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.22),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.36),
+    2px 2px 0 #000;
+  transition: transform 55ms steps(2), box-shadow 55ms steps(2);
+}
+
+body[data-theme-style="pixel"] .primary-btn {
+  border: 2px solid #090c12;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.48),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.32),
+    3px 3px 0 #000;
+  transition: transform 55ms steps(2), box-shadow 55ms steps(2);
+}
+
+body[data-theme-style="pixel"] .ghost-btn:active,
+body[data-theme-style="pixel"] .mini-btn:active,
+body[data-theme-style="pixel"] .secondary-btn:active,
+body[data-theme-style="pixel"] .primary-btn:active,
+body[data-theme-style="pixel"] .ghost-btn.is-pressed,
+body[data-theme-style="pixel"] .mini-btn.is-pressed,
+body[data-theme-style="pixel"] .secondary-btn.is-pressed,
+body[data-theme-style="pixel"] .primary-btn.is-pressed {
+  transform: translate(2px, 2px);
+  box-shadow:
+    inset 2px 2px 0 rgba(0, 0, 0, 0.48),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Pixel Segmented Progress Bar on Running Tasks */
+body[data-theme-style="pixel"] .running-task-item[data-active="true"] {
+  border: 2px solid var(--accent);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--accent-soft) 0px,
+    var(--accent-soft) 8px,
+    transparent 8px,
+    transparent 11px
+  );
+  background-size: 100% 6px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+
+body[data-theme-style="pixel"] .status-chip,
+body[data-theme-style="pixel"] .metric-pill {
+  border: 2px solid #090c12;
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.15), 2px 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+body[data-theme-style="pixel"] .panel-main::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  border: 2px solid #090c12;
+  background: var(--accent);
+}
+
+/* ==========================================================================
+   Style 3: CYBERPUNK — Night City Tactical HUD / Neural Terminal
+   24px tactical coordinate grid + CRT scanlines, glowing L-corner brackets,
+   45° chamfered neon CTAs, holographic hatch lines, terminal console log.
+   ========================================================================== */
+body[data-theme-style="cyberpunk"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.028) 0px,
+      rgba(255, 255, 255, 0.028) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 100% 3px, 24px 24px, 24px 24px;
+}
+
+body[data-theme-style="cyberpunk"] .nav-tab-label,
+body[data-theme-style="cyberpunk"] .card-title,
+body[data-theme-style="cyberpunk"] .panel-title,
+body[data-theme-style="cyberpunk"] .workspace-app-label,
+body[data-theme-style="cyberpunk"] .primary-btn,
+body[data-theme-style="cyberpunk"] .metric-value,
+body[data-theme-style="cyberpunk"] .status-chip,
+body[data-theme-style="cyberpunk"] .version-text,
+body[data-theme-style="cyberpunk"] .settings-collapse-summary {
+  font-family: var(--font-mono), var(--font-ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Tactical HUD Navigation Bar with Glowing Laser Underline */
+body[data-theme-style="cyberpunk"] .view-nav {
+  padding: 2px;
+  border: 1px solid var(--accent);
+  background: rgba(5, 8, 16, 0.92);
+  box-shadow:
+    0 0 16px var(--accent-soft),
+    inset 0 0 12px rgba(0, 0, 0, 0.8);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+
+body[data-theme-style="cyberpunk"] .nav-active-indicator {
+  border: 1px solid var(--accent);
+  background:
+    repeating-linear-gradient(-45deg, var(--accent-wash) 0 3px, transparent 3px 7px),
+    linear-gradient(180deg, var(--accent-soft), rgba(6, 10, 20, 0.94));
+  box-shadow:
+    inset 0 -2px 0 var(--accent),
+    0 0 14px var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .view-nav .nav-tab.active {
+  color: var(--accent);
+  text-shadow: 0 0 10px var(--accent-soft);
+}
+
+/* Tactical HUD Cards with Glowing Corner Brackets & Neon Top Rail */
+body[data-theme-style="cyberpunk"] .panel-header-strip,
+body[data-theme-style="cyberpunk"] .workspace-app-card,
+body[data-theme-style="cyberpunk"] .workspace-input-card,
+body[data-theme-style="cyberpunk"] .workspace-run-card,
+body[data-theme-style="cyberpunk"] .log-card,
+body[data-theme-style="cyberpunk"] .language-settings-card,
+body[data-theme-style="cyberpunk"] .settings-collapsible,
+body[data-theme-style="cyberpunk"] .overlay-card,
+body[data-theme-style="cyberpunk"] #viewTools .tool-glow-card,
+body[data-theme-style="cyberpunk"] #viewTools .tool-space-fx-card,
+body[data-theme-style="cyberpunk"] #viewTools .tool-post-fx-card,
+body[data-theme-style="cyberpunk"] #viewTools .tool-blend-match-card,
+body[data-theme-style="cyberpunk"] #viewTools .image-splitter-tool-card {
+  border: 1px solid var(--accent-soft);
+  background-color: rgba(8, 11, 22, 0.92);
+  background-image:
+    linear-gradient(90deg, var(--accent) 0 14px, transparent 14px),
+    linear-gradient(180deg, var(--accent) 0 14px, transparent 14px),
+    linear-gradient(270deg, var(--cta) 0 14px, transparent 14px),
+    linear-gradient(0deg, var(--cta) 0 14px, transparent 14px),
+    linear-gradient(180deg, rgba(14, 18, 34, 0.92), rgba(7, 9, 18, 0.96));
+  background-size: 14px 2px, 2px 14px, 14px 2px, 2px 14px, 100% 100%;
+  background-position: top left, top left, bottom right, bottom right, 0 0;
+  background-repeat: no-repeat;
+  box-shadow:
+    inset 0 1px 0 var(--accent-wash),
+    0 0 18px rgba(0, 0, 0, 0.55),
+    0 0 12px var(--accent-wash);
+}
+
+/* Chamfered Neon Holographic Primary Buttons */
+body[data-theme-style="cyberpunk"] .primary-btn {
+  border: 1px solid var(--accent);
+  background:
+    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.14) 0 4px, transparent 4px 10px),
+    var(--accent);
+  color: #05070e;
+  font-weight: 800;
+  box-shadow: 0 0 16px var(--accent-soft);
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+
+body[data-theme-style="cyberpunk"] .primary-btn:hover {
+  box-shadow: 0 0 24px var(--accent);
+  filter: brightness(1.12);
+}
+
+body[data-theme-style="cyberpunk"] .secondary-btn,
+body[data-theme-style="cyberpunk"] .mini-btn,
+body[data-theme-style="cyberpunk"] .ghost-btn {
+  border: 1px solid var(--accent-soft);
+  background: rgba(9, 13, 24, 0.9);
+  color: var(--text-strong);
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
+}
+
+body[data-theme-style="cyberpunk"] .secondary-btn:hover,
+body[data-theme-style="cyberpunk"] .mini-btn:hover,
+body[data-theme-style="cyberpunk"] .ghost-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-wash);
+  box-shadow: 0 0 12px var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .field-input,
+body[data-theme-style="cyberpunk"] .log-window {
+  background: rgba(4, 6, 14, 0.94);
+  border: 1px solid var(--accent-soft);
+  color: var(--text-strong);
+  font-family: var(--font-mono), var(--font-ui);
+}
+
+body[data-theme-style="cyberpunk"] .log-window {
+  color: var(--accent);
+  text-shadow: 0 0 6px var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .metric-value {
+  color: var(--accent);
+  text-shadow: 0 0 10px var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .status-chip,
+body[data-theme-style="cyberpunk"] .version-text {
+  border: 1px solid var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+  text-shadow: 0 0 6px var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .region-segmented {
+  background: rgba(4, 6, 14, 0.92);
+  border: 1px solid var(--accent-soft);
+}
+
+body[data-theme-style="cyberpunk"] .region-segmented-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 12px var(--accent-soft), inset 0 1px 0 var(--accent);
+}
+
+@keyframes pr3CyberScan {
+  0% { background-position: -120% 0; }
+  100% { background-position: 220% 0; }
+}
+
+body[data-theme-style="cyberpunk"] .running-task-item[data-active="true"] {
+  border-color: var(--accent);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent-soft) 50%,
+    transparent 100%
+  );
+  background-size: 55% 100%;
+  background-repeat: no-repeat;
+  animation: pr3CyberScan 2.2s linear infinite;
+}
+
+/* ==========================================================================
+   Style 4: GLASS — VisionOS / Liquid Glass Translucent Prism Material
+   Luminous aurora mesh orbs behind ultra-frosted panels, specular Fresnel
+   top-left rims, crystalline pill navigation, frosted glacial controls.
+   ========================================================================== */
+body[data-theme-style="glass"]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 12% 10%, var(--accent) 0%, transparent 40%),
+    radial-gradient(circle at 88% 22%, var(--cta) 0%, transparent 42%),
+    radial-gradient(circle at 76% 88%, var(--accent) 0%, transparent 46%),
+    radial-gradient(circle at 16% 84%, rgba(130, 175, 255, 0.55) 0%, transparent 42%);
+  filter: blur(44px) saturate(1.45);
+  opacity: 0.34;
+}
+
+body[data-theme-style="glass"].has-custom-theme-image::before {
+  background: none;
+  background-image: var(--theme-image);
+  background-size: cover;
+  background-position: center;
+  filter: none;
+  opacity: 1;
+}
+
+/* Liquid Glass Frosted Cards with Specular Top-Left Rim Light */
+body[data-theme-style="glass"] .panel-header-strip,
+body[data-theme-style="glass"] .workspace-app-card,
+body[data-theme-style="glass"] .workspace-input-card,
+body[data-theme-style="glass"] .workspace-run-card,
+body[data-theme-style="glass"] .log-card,
+body[data-theme-style="glass"] .language-settings-card,
+body[data-theme-style="glass"] .settings-collapsible,
+body[data-theme-style="glass"] .overlay-card,
+body[data-theme-style="glass"] .sound-volume-popover,
+body[data-theme-style="glass"] #viewTools .tool-glow-card,
+body[data-theme-style="glass"] #viewTools .tool-space-fx-card,
+body[data-theme-style="glass"] #viewTools .tool-post-fx-card,
+body[data-theme-style="glass"] #viewTools .tool-blend-match-card,
+body[data-theme-style="glass"] #viewTools .image-splitter-tool-card {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(var(--surface-rgb), 0.36) 44%,
+    rgba(var(--surface-soft-rgb), 0.24) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.42);
+  border-left-color: rgba(255, 255, 255, 0.28);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(28px) saturate(1.75) brightness(1.05);
+  -webkit-backdrop-filter: blur(28px) saturate(1.75) brightness(1.05);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.2),
+    0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+/* Crystalline Floating Navigation Capsule */
+body[data-theme-style="glass"] .view-nav {
+  padding: 3px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-top-color: rgba(255, 255, 255, 0.42);
+  backdrop-filter: blur(28px) saturate(1.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.3),
+    0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+body[data-theme-style="glass"] .nav-active-indicator {
+  top: 3px;
+  bottom: 3px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.65),
+    0 4px 16px rgba(0, 0, 0, 0.18);
+}
+
+/* Translucent Glacial Buttons & Recessed Frosted Inputs */
+body[data-theme-style="glass"] .secondary-btn,
+body[data-theme-style="glass"] .mini-btn,
+body[data-theme-style="glass"] .ghost-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.07));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-top-color: rgba(255, 255, 255, 0.44);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+body[data-theme-style="glass"] .secondary-btn:hover,
+body[data-theme-style="glass"] .mini-btn:hover,
+body[data-theme-style="glass"] .ghost-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.12));
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+body[data-theme-style="glass"] .primary-btn {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.04) 50%, rgba(0, 0, 0, 0.08) 100%),
+    var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.65),
+    0 6px 20px var(--accent-soft);
+}
+
+body[data-theme-style="glass"] .field-input,
+body[data-theme-style="glass"] .log-window,
+body[data-theme-style="glass"] .summary-strip,
+body[data-theme-style="glass"] .metric-pill,
+body[data-theme-style="glass"] .running-task-item,
+body[data-theme-style="glass"] #viewTools .tool-item,
+body[data-theme-style="glass"] .region-segmented {
+  background: rgba(12, 18, 28, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+
+body[data-theme-style="glass"] .region-segmented-btn.is-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.1));
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+body[data-theme-style="glass"] .native-header {
+  background: rgba(255, 255, 255, 0.08);
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+}
+
+/* ==========================================================================
+   Style 5: CREAM — Enhanced Soft French Buttercream & Stationery Aesthetic
+   Warm dot-grid paper backdrop, double-frosted biscuit cards (white icing
+   inner ring + caramel outline), soft macaron tactile buttons, full light UI.
+   ========================================================================== */
+body[data-theme-style="cream"] {
+  color: #3f352c;
+}
+
+/* Delicate stationery dot-grid paper texture */
+body[data-theme-style="cream"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(148, 118, 86, 0.14) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+body[data-theme-style="cream"].has-custom-theme-image::after {
+  opacity: 0.15;
+}
+
+/* Oat-Milk Recessed Track + Fluffy Milk-Foam Capsule Slider */
+body[data-theme-style="cream"] .view-nav {
+  padding: 3px;
+  background: #ebe0cf;
+  border: 1.5px solid #dccbb4;
+  box-shadow: inset 0 2px 4px rgba(132, 100, 68, 0.12);
+}
+
+body[data-theme-style="cream"] .nav-active-indicator {
+  top: 3px;
+  bottom: 3px;
+  background: linear-gradient(180deg, #ffffff 0%, #fcf6ec 100%);
+  border: 1.5px solid #dfd0ba;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 #d8c6ae,
+    0 4px 10px rgba(132, 100, 68, 0.14);
+}
+
+body[data-theme-style="cream"] .view-nav .nav-tab {
+  color: #82705e;
+}
+
+body[data-theme-style="cream"] .view-nav .nav-tab:hover,
+body[data-theme-style="cream"] .view-nav .nav-tab.active {
+  color: #2b2118;
+}
+
+/* Double-Icing Cream Biscuit Cards */
+body[data-theme-style="cream"] .panel-header-strip,
+body[data-theme-style="cream"] .workspace-app-card,
+body[data-theme-style="cream"] .workspace-input-card,
+body[data-theme-style="cream"] .workspace-run-card,
+body[data-theme-style="cream"] .log-card,
+body[data-theme-style="cream"] .language-settings-card,
+body[data-theme-style="cream"] .settings-collapsible,
+body[data-theme-style="cream"] .overlay-card,
+body[data-theme-style="cream"] .sound-volume-popover,
+body[data-theme-style="cream"] #viewTools .tool-glow-card,
+body[data-theme-style="cream"] #viewTools .tool-space-fx-card,
+body[data-theme-style="cream"] #viewTools .tool-post-fx-card,
+body[data-theme-style="cream"] #viewTools .tool-blend-match-card,
+body[data-theme-style="cream"] #viewTools .image-splitter-tool-card {
+  background: linear-gradient(180deg, #fffefb 0%, #faf2e6 100%);
+  border: 1.5px solid #e1d2bc;
+  color: #3f352c;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.94),
+    0 5px 16px rgba(138, 102, 66, 0.1);
+}
+
+/* Subtle colored stationery dot accent before card titles */
+body[data-theme-style="cream"] .card-title::before,
+body[data-theme-style="cream"] .workspace-app-label::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* Soft Macaron Tactile Buttons */
+body[data-theme-style="cream"] .ghost-btn,
+body[data-theme-style="cream"] .mini-btn,
+body[data-theme-style="cream"] .secondary-btn {
+  --btn-edge: #d7c5ae;
+  --btn-shadow: #d7c5ae;
+  background: linear-gradient(180deg, #ffffff 0%, #f5ebdc 100%);
+  color: #35291f;
+  border: 1.5px solid #dbcaa8;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 0 #d7c5ae;
+}
+
+body[data-theme-style="cream"] .ghost-btn:hover,
+body[data-theme-style="cream"] .mini-btn:hover,
+body[data-theme-style="cream"] .secondary-btn:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #faf2e6 100%);
+  border-color: #c2aa8d;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 3px 0 #cbb59a;
+}
+
+body[data-theme-style="cream"] .primary-btn {
+  --btn-edge: var(--accent-strong);
+  --btn-shadow: var(--accent-strong);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 60%),
+    var(--accent);
+  border: 1.5px solid var(--accent-strong);
+  color: #241b13;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 2.5px 0 var(--accent-strong),
+    0 6px 14px var(--accent-soft);
+}
+
+body[data-theme-style="cream"] .field-input,
+body[data-theme-style="cream"] .log-window,
+body[data-theme-style="cream"] .input-zone,
+body[data-theme-style="cream"] .picker-list,
+body[data-theme-style="cream"] .selection-meta {
+  background: #fffdf9;
+  color: #2e241b;
+  border: 1.5px solid #dfd0bb;
+  box-shadow: inset 0 2px 4px rgba(138, 102, 66, 0.06);
+}
+
+body[data-theme-style="cream"] select.field-input option {
+  background: #fffdf9;
+  color: #2e241b;
+}
+
+body[data-theme-style="cream"] .summary-strip,
+body[data-theme-style="cream"] .metric-pill,
+body[data-theme-style="cream"] .status-chip,
+body[data-theme-style="cream"] .version-text,
+body[data-theme-style="cream"] .running-task-item,
+body[data-theme-style="cream"] #viewTools .tool-item,
+body[data-theme-style="cream"] .picker-item,
+body[data-theme-style="cream"] .list-item {
+  background: #f6ede0;
+  border: 1px solid #e2d3be;
+  color: #42352a;
+}
+
+body[data-theme-style="cream"] .status-chip,
+body[data-theme-style="cream"] .version-text {
+  background: var(--accent-soft);
+  border-color: rgba(154, 128, 102, 0.25);
+  color: #3a2d22;
+}
+
+/* Complete light cream harmonization for Studio Modal hero headers */
+body[data-theme-style="cream"] .glow-modal-hero,
+body[data-theme-style="cream"] .space-fx-modal-hero,
+body[data-theme-style="cream"] .post-fx-modal-hero,
+body[data-theme-style="cream"] .blend-match-status-panel,
+body[data-theme-style="cream"] .generative-fill-toolbar {
+  background: linear-gradient(180deg, #fffdf8, #f4e9d8) !important;
+  border-color: #dfd0ba !important;
+  color: #3f352c !important;
+}
+
+body[data-theme-style="cream"] .region-segmented {
+  background: #ebe0cf;
+  border: 1.5px solid #dccbb4;
+  box-shadow: inset 0 2px 4px rgba(132, 100, 68, 0.1);
+}
+
+body[data-theme-style="cream"] .region-segmented-btn {
+  color: #776554;
+}
+
+body[data-theme-style="cream"] .region-segmented-btn.is-active {
+  background: #ffffff;
+  color: #261e17;
+  border-color: #dbcaa8;
+  box-shadow: 0 2px 0 #d5c2a8, inset 0 1px 0 #ffffff;
+}
+
+body[data-theme-style="cream"] .theme-style-card,
+body[data-theme-style="cream"] .theme-swatch {
+  background: #fffcf6;
+  border: 1.5px solid #e0d0ba;
+  color: #3a3027;
+}
+
+body[data-theme-style="cream"] .theme-style-card.is-selected,
+body[data-theme-style="cream"] .theme-swatch.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: #261e17;
+}
+
+body[data-theme-style="cream"] .native-header {
+  background: rgba(252, 247, 238, 0.94);
+  border-bottom-color: #e1d2bc;
+  color: #2f261e;
+}
+
+body[data-theme-style="cream"] .native-control {
+  color: #776554;
+}
+
+body[data-theme-style="cream"] .native-control:hover {
+  background: rgba(138, 102, 66, 0.1);
+  color: #261e17;
+}
+
+body[data-theme-style="cream"] .panel-main::-webkit-scrollbar-track {
+  background: rgba(138, 102, 66, 0.08);
+}
+
+body[data-theme-style="cream"] .panel-main::-webkit-scrollbar-thumb {
+  background: #cdb89e;
+  border-color: #f6ede0;
+}
+
+body[data-theme-style="cream"] .workspace-run-card {
+  background: linear-gradient(180deg, rgba(255, 253, 248, 0.96), rgba(248, 240, 228, 0.98));
+}
+
+body[data-theme-style="cream"] .log-toggle-trigger:hover {
+  background: rgba(138, 102, 66, 0.08);
+}
+
+body[data-theme-style="cream"] .card-title,
+body[data-theme-style="cream"] .panel-title,
+body[data-theme-style="cream"] .field-label,
+body[data-theme-style="cream"] .running-task-title,
+body[data-theme-style="cream"] .tool-item h4,
+body[data-theme-style="cream"] .metric-value,
+body[data-theme-style="cream"] .settings-collapse-summary {
+  color: #2b2118;
+}
+
+/* Preserve custom background visibility across all non-business styles while keeping each style's signature frame */
+body[data-theme-style="flat"].has-custom-theme-image .panel-header-strip,
+body[data-theme-style="flat"].has-custom-theme-image .workspace-app-card,
+body[data-theme-style="flat"].has-custom-theme-image .workspace-input-card,
+body[data-theme-style="flat"].has-custom-theme-image .workspace-run-card,
+body[data-theme-style="flat"].has-custom-theme-image .log-card,
+body[data-theme-style="flat"].has-custom-theme-image .language-settings-card,
+body[data-theme-style="flat"].has-custom-theme-image .settings-collapsible {
+  background: rgba(var(--surface-rgb), 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+body[data-theme-style="pixel"].has-custom-theme-image .panel-header-strip,
+body[data-theme-style="pixel"].has-custom-theme-image .workspace-app-card,
+body[data-theme-style="pixel"].has-custom-theme-image .workspace-input-card,
+body[data-theme-style="pixel"].has-custom-theme-image .workspace-run-card,
+body[data-theme-style="pixel"].has-custom-theme-image .log-card,
+body[data-theme-style="pixel"].has-custom-theme-image .language-settings-card,
+body[data-theme-style="pixel"].has-custom-theme-image .settings-collapsible {
+  background: rgba(var(--surface-rgb), 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+body[data-theme-style="cyberpunk"].has-custom-theme-image .panel-header-strip,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .workspace-app-card,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .workspace-input-card,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .workspace-run-card,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .log-card,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .language-settings-card,
+body[data-theme-style="cyberpunk"].has-custom-theme-image .settings-collapsible {
+  background-color: rgba(8, 11, 22, 0.72);
+  background-image:
+    linear-gradient(90deg, var(--accent) 0 14px, transparent 14px),
+    linear-gradient(180deg, var(--accent) 0 14px, transparent 14px),
+    linear-gradient(270deg, var(--cta) 0 14px, transparent 14px),
+    linear-gradient(0deg, var(--cta) 0 14px, transparent 14px),
+    linear-gradient(180deg, rgba(14, 18, 34, 0.72), rgba(7, 9, 18, 0.8));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+body[data-theme-style="cream"].has-custom-theme-image .panel-header-strip,
+body[data-theme-style="cream"].has-custom-theme-image .workspace-app-card,
+body[data-theme-style="cream"].has-custom-theme-image .workspace-input-card,
+body[data-theme-style="cream"].has-custom-theme-image .workspace-run-card,
+body[data-theme-style="cream"].has-custom-theme-image .log-card,
+body[data-theme-style="cream"].has-custom-theme-image .language-settings-card,
+body[data-theme-style="cream"].has-custom-theme-image .settings-collapsible {
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.82) 0%, rgba(250, 242, 230, 0.76) 100%);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-theme-style="cyberpunk"] .running-task-item[data-active="true"] {
+    animation: none !important;
   }
 }

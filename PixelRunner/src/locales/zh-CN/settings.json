@@ -103,20 +103,31 @@
   },
   "theme": {
     "title": "主题设置",
-    "groupAria": "界面主题",
+    "styleLabel": "界面风格（可与配色自由搭配）",
+    "styleGroupAria": "界面风格",
+    "styles": {
+      "business": "简洁商务",
+      "flat": "平面风",
+      "pixel": "像素风",
+      "cyberpunk": "赛博朋克",
+      "glass": "玻璃风",
+      "cream": "奶油风"
+    },
+    "paletteLabel": "配色方案",
+    "groupAria": "界面配色",
     "presets": {
-      "classic": "经典",
-      "aurora": "极光",
-      "graphite": "石墨",
-      "rose": "玫瑰",
-      "studio": "影棚",
-      "minimal": "极简黑",
-      "mist": "雾银",
-      "focus": "专注"
+      "classic": "经典绿",
+      "aurora": "极光青",
+      "graphite": "石墨灰",
+      "rose": "玫瑰粉",
+      "studio": "影棚金",
+      "minimal": "极简银",
+      "mist": "雾薄荷",
+      "focus": "专注金"
     },
     "customImage": "自定义背景照片",
     "clearImage": "移除照片",
-    "hint": "选择主题后会立即预览并保存。"
+    "hint": "风格与配色可自由组合，选择后立即预览并保存。"
   },
   "thirdParty": {
     "title": "第三方支持",

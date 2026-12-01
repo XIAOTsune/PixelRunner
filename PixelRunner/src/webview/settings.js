@@ -811,122 +811,256 @@
     "--muted-soft": "#8092a3"
   };
 
-  const LEGACY_THEME_STYLE = {
-    "--app-background": "radial-gradient(circle at 0% 0%, var(--accent-soft), transparent 28%), radial-gradient(circle at 96% 6%, var(--accent-wash), transparent 26%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 36%, var(--bg-bottom) 100%)",
-    "--chrome-border-width": "1px",
-    "--chrome-shadow": "0 4px 14px rgba(10, 16, 24, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06)",
-    "--control-radius": "10px",
-    "--control-border-width": "1.5px",
-    "--control-shadow-offset": "0 3px 0",
-    "--control-sheen": "linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0))",
-    "--control-hover-transform": "translateY(-1px)",
-    "--control-hover-shadow-offset": "0 4px 0",
-    "--control-active-transform": "translateY(2px)",
-    "--control-active-shadow-offset": "0 1px 0",
-    "--control-disabled-shadow": "0 1px 0 rgba(24, 36, 48, 0.45)",
-    "--nav-radius": "12px",
-    "--nav-tab-radius": "8px",
-    "--layout-gap": "6px",
-    "--workspace-section-gap": "10px",
-    "--surface-card-padding": "8px 10px",
-    "--surface-card-decoration": "linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0))",
-    "--joined-card-radius": "12px",
-    "--field-radius": "9px",
-    "--field-border-width": "1px",
-    "--field-shadow": "inset 0 1px 2px rgba(8, 14, 22, 0.28)",
-    "--field-focus-transform": "none",
-    "--field-focus-shadow": "0 0 0 2px var(--accent-soft), inset 0 1px 2px rgba(8, 14, 22, 0.2)",
-    "--workspace-card-gap": "8px",
-    "--workspace-card-padding": "10px 12px",
-    "--workspace-card-radius": "14px",
-    "--workspace-card-border": "1px solid rgba(136, 168, 196, 0.24)",
-    "--workspace-card-background": "linear-gradient(180deg, rgba(var(--surface-rgb), var(--surface-alpha)) 0%, rgba(var(--surface-soft-rgb), var(--surface-soft-alpha)) 100%)",
-    "--workspace-card-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 16px rgba(8, 14, 22, 0.22)",
-    "--item-border-width": "1px",
-    "--item-shadow": "0 2px 0 rgba(16, 24, 34, 0.42)",
-    "--item-hover-transform": "translateY(-1px)",
-    "--item-hover-shadow": "0 3px 0 var(--control-edge)",
-    "--radius-xl": "14px",
-    "--radius-lg": "12px",
-    "--radius-md": "9px",
-    "--radius-sm": "7px"
+  const THEME_STYLE_LABELS = {
+    business: "简洁商务",
+    flat: "平面风",
+    pixel: "像素风",
+    cyberpunk: "赛博朋克",
+    glass: "玻璃风",
+    cream: "奶油风"
   };
 
-  const MINIMAL_THEME_STYLE = {
-    "--app-background": "radial-gradient(circle at 12% 0%, rgba(255, 255, 255, 0.035), transparent 34%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 52%, var(--bg-bottom) 100%)",
-    "--chrome-border-width": "1px",
-    "--chrome-shadow": "0 4px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04)",
-    "--control-radius": "8px",
-    "--control-border-width": "1px",
-    "--control-shadow-offset": "0 2px 0",
-    "--control-sheen": "linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0) 58%)",
-    "--control-hover-transform": "translateY(-1px)",
-    "--control-hover-shadow-offset": "0 3px 0",
-    "--control-active-transform": "translateY(1.5px)",
-    "--control-active-shadow-offset": "0 0.5px 0",
-    "--control-disabled-shadow": "none",
-    "--nav-radius": "10px",
-    "--nav-tab-radius": "7px",
-    "--layout-gap": "6px",
-    "--workspace-section-gap": "9px",
-    "--surface-card-padding": "8px 10px",
-    "--surface-card-decoration": "none",
-    "--joined-card-radius": "10px",
-    "--field-radius": "8px",
-    "--field-border-width": "1px",
-    "--field-shadow": "inset 0 1px 2px rgba(0, 0, 0, 0.26)",
-    "--field-focus-transform": "none",
-    "--field-focus-shadow": "0 0 0 2px var(--accent-soft)",
-    "--workspace-card-gap": "8px",
-    "--workspace-card-padding": "10px 11px",
-    "--workspace-card-radius": "11px",
-    "--workspace-card-border": "1px solid var(--border-strong)",
-    "--workspace-card-background": "rgba(var(--surface-rgb), var(--surface-alpha))",
-    "--workspace-card-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 14px rgba(0, 0, 0, 0.2)",
-    "--item-border-width": "1px",
-    "--item-shadow": "0 1.5px 0 rgba(0, 0, 0, 0.3)",
-    "--item-hover-transform": "translateY(-1px)",
-    "--item-hover-shadow": "0 2.5px 0 var(--control-edge)",
-    "--radius-xl": "12px",
-    "--radius-lg": "10px",
-    "--radius-md": "8px",
-    "--radius-sm": "6px"
+  const THEME_STYLE_TOKENS = {
+    business: {
+      "--chrome-border-width": "1px",
+      "--chrome-shadow": "0 2px 8px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.04)",
+      "--control-radius": "4px",
+      "--control-border-width": "1px",
+      "--control-shadow-offset": "0 1px 0",
+      "--control-sheen": "linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0) 55%)",
+      "--control-hover-transform": "translateY(-0.5px)",
+      "--control-hover-shadow-offset": "0 2px 0",
+      "--control-active-transform": "translateY(1px)",
+      "--control-active-shadow-offset": "0 0 0",
+      "--control-disabled-shadow": "none",
+      "--nav-radius": "5px",
+      "--nav-tab-radius": "4px",
+      "--layout-gap": "5px",
+      "--workspace-section-gap": "8px",
+      "--surface-card-padding": "7px 9px",
+      "--surface-card-decoration": "none",
+      "--joined-card-radius": "5px",
+      "--field-radius": "4px",
+      "--field-border-width": "1px",
+      "--field-shadow": "inset 0 1px 2px rgba(0, 0, 0, 0.22)",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 2px var(--accent-soft)",
+      "--workspace-card-gap": "7px",
+      "--workspace-card-padding": "9px 10px",
+      "--workspace-card-radius": "6px",
+      "--workspace-card-border": "1px solid var(--border-strong)",
+      "--workspace-card-background": "rgba(var(--surface-rgb), var(--surface-alpha))",
+      "--workspace-card-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 2px 8px rgba(0, 0, 0, 0.16)",
+      "--item-border-width": "1px",
+      "--item-shadow": "none",
+      "--item-hover-transform": "none",
+      "--item-hover-shadow": "none",
+      "--radius-xl": "6px",
+      "--radius-lg": "5px",
+      "--radius-md": "4px",
+      "--radius-sm": "3px"
+    },
+    flat: {
+      "--chrome-border-width": "1px",
+      "--chrome-shadow": "none",
+      "--control-radius": "2px",
+      "--control-border-width": "1.5px",
+      "--control-shadow-offset": "0 0 0",
+      "--control-sheen": "none",
+      "--control-hover-transform": "none",
+      "--control-hover-shadow-offset": "0 0 0",
+      "--control-active-transform": "scale(0.985)",
+      "--control-active-shadow-offset": "0 0 0",
+      "--control-disabled-shadow": "none",
+      "--nav-radius": "0px",
+      "--nav-tab-radius": "0px",
+      "--layout-gap": "6px",
+      "--workspace-section-gap": "8px",
+      "--surface-card-padding": "8px 10px",
+      "--surface-card-decoration": "none",
+      "--joined-card-radius": "2px",
+      "--field-radius": "2px",
+      "--field-border-width": "1.5px",
+      "--field-shadow": "none",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 1px var(--accent)",
+      "--workspace-card-gap": "8px",
+      "--workspace-card-padding": "10px 11px",
+      "--workspace-card-radius": "2px",
+      "--workspace-card-border": "1px solid var(--border-strong)",
+      "--workspace-card-background": "rgb(var(--surface-rgb))",
+      "--workspace-card-shadow": "none",
+      "--item-border-width": "1px",
+      "--item-shadow": "none",
+      "--item-hover-transform": "none",
+      "--item-hover-shadow": "none",
+      "--radius-xl": "2px",
+      "--radius-lg": "2px",
+      "--radius-md": "2px",
+      "--radius-sm": "1px"
+    },
+    pixel: {
+      "--chrome-border-width": "2px",
+      "--chrome-shadow": "3px 3px 0 rgba(0, 0, 0, 0.82)",
+      "--control-radius": "0px",
+      "--control-border-width": "2px",
+      "--control-shadow-offset": "2px 2px 0",
+      "--control-sheen": "none",
+      "--control-hover-transform": "translate(-1px, -1px)",
+      "--control-hover-shadow-offset": "3px 3px 0",
+      "--control-active-transform": "translate(2px, 2px)",
+      "--control-active-shadow-offset": "0 0 0",
+      "--control-disabled-shadow": "1px 1px 0 rgba(0, 0, 0, 0.55)",
+      "--nav-radius": "0px",
+      "--nav-tab-radius": "0px",
+      "--layout-gap": "7px",
+      "--workspace-section-gap": "9px",
+      "--surface-card-padding": "8px 10px",
+      "--surface-card-decoration": "none",
+      "--joined-card-radius": "0px",
+      "--field-radius": "0px",
+      "--field-border-width": "2px",
+      "--field-shadow": "inset 2px 2px 0 rgba(0, 0, 0, 0.48), inset -1px -1px 0 rgba(255, 255, 255, 0.14)",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 2px var(--accent), inset 2px 2px 0 rgba(0, 0, 0, 0.45)",
+      "--workspace-card-gap": "8px",
+      "--workspace-card-padding": "9px 10px",
+      "--workspace-card-radius": "0px",
+      "--workspace-card-border": "2px solid var(--control-edge)",
+      "--workspace-card-background": "rgb(var(--surface-rgb))",
+      "--workspace-card-shadow": "inset 2px 2px 0 rgba(255, 255, 255, 0.16), inset -2px -2px 0 rgba(0, 0, 0, 0.42), 3px 3px 0 rgba(0, 0, 0, 0.78)",
+      "--item-border-width": "2px",
+      "--item-shadow": "inset 1px 1px 0 rgba(255, 255, 255, 0.14), 2px 2px 0 rgba(0, 0, 0, 0.65)",
+      "--item-hover-transform": "translate(-1px, -1px)",
+      "--item-hover-shadow": "3px 3px 0 var(--accent)",
+      "--radius-xl": "0px",
+      "--radius-lg": "0px",
+      "--radius-md": "0px",
+      "--radius-sm": "0px"
+    },
+    cyberpunk: {
+      "--chrome-border-width": "1px",
+      "--chrome-shadow": "0 0 18px var(--accent-soft), inset 0 1px 0 var(--accent)",
+      "--control-radius": "1px",
+      "--control-border-width": "1px",
+      "--control-shadow-offset": "0 0 0",
+      "--control-sheen": "repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.06) 0 3px, transparent 3px 8px)",
+      "--control-hover-transform": "translateY(-1px)",
+      "--control-hover-shadow-offset": "0 0 14px",
+      "--control-active-transform": "translateY(1px)",
+      "--control-active-shadow-offset": "0 0 6px",
+      "--control-disabled-shadow": "none",
+      "--nav-radius": "1px",
+      "--nav-tab-radius": "1px",
+      "--layout-gap": "6px",
+      "--workspace-section-gap": "8px",
+      "--surface-card-padding": "8px 10px",
+      "--surface-card-decoration": "none",
+      "--joined-card-radius": "1px",
+      "--field-radius": "1px",
+      "--field-border-width": "1px",
+      "--field-shadow": "inset 0 0 12px rgba(0, 0, 0, 0.65)",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 1px var(--accent), 0 0 16px var(--accent-soft)",
+      "--workspace-card-gap": "8px",
+      "--workspace-card-padding": "9px 10px",
+      "--workspace-card-radius": "2px",
+      "--workspace-card-border": "1px solid var(--accent-soft)",
+      "--workspace-card-background": "linear-gradient(160deg, rgba(10, 13, 24, 0.94), rgba(6, 8, 16, 0.96))",
+      "--workspace-card-shadow": "inset 0 1px 0 var(--accent-soft), 0 0 18px var(--accent-wash)",
+      "--item-border-width": "1px",
+      "--item-shadow": "none",
+      "--item-hover-transform": "translateX(2px)",
+      "--item-hover-shadow": "0 0 12px var(--accent-soft)",
+      "--radius-xl": "2px",
+      "--radius-lg": "2px",
+      "--radius-md": "1px",
+      "--radius-sm": "1px"
+    },
+    glass: {
+      "--chrome-border-width": "1px",
+      "--chrome-shadow": "inset 0 1px 1px rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(0, 0, 0, 0.2), 0 10px 30px rgba(0, 0, 0, 0.28)",
+      "--control-radius": "8px",
+      "--control-border-width": "1px",
+      "--control-shadow-offset": "0 2px 10px",
+      "--control-sheen": "linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.05) 45%, rgba(255, 255, 255, 0) 68%)",
+      "--control-hover-transform": "translateY(-1px)",
+      "--control-hover-shadow-offset": "0 4px 16px",
+      "--control-active-transform": "scale(0.975)",
+      "--control-active-shadow-offset": "0 1px 4px",
+      "--control-disabled-shadow": "none",
+      "--nav-radius": "10px",
+      "--nav-tab-radius": "7px",
+      "--layout-gap": "7px",
+      "--workspace-section-gap": "9px",
+      "--surface-card-padding": "8px 11px",
+      "--surface-card-decoration": "linear-gradient(135deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.02) 48%, transparent)",
+      "--joined-card-radius": "9px",
+      "--field-radius": "7px",
+      "--field-border-width": "1px",
+      "--field-shadow": "inset 0 1px 1px rgba(255, 255, 255, 0.18), inset 0 -1px 2px rgba(0, 0, 0, 0.2)",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 2px var(--accent-soft), inset 0 1px 1px rgba(255, 255, 255, 0.28)",
+      "--workspace-card-gap": "8px",
+      "--workspace-card-padding": "10px 12px",
+      "--workspace-card-radius": "10px",
+      "--workspace-card-border": "1px solid rgba(255, 255, 255, 0.22)",
+      "--workspace-card-background": "linear-gradient(145deg, rgba(255, 255, 255, 0.12), rgba(var(--surface-rgb), 0.34) 48%, rgba(var(--surface-soft-rgb), 0.22))",
+      "--workspace-card-shadow": "inset 0 1px 1px rgba(255, 255, 255, 0.3), inset 0 -1px 0 rgba(0, 0, 0, 0.18), 0 12px 32px rgba(0, 0, 0, 0.24)",
+      "--item-border-width": "1px",
+      "--item-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.16)",
+      "--item-hover-transform": "translateY(-1px)",
+      "--item-hover-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 16px rgba(0, 0, 0, 0.2)",
+      "--radius-xl": "10px",
+      "--radius-lg": "9px",
+      "--radius-md": "7px",
+      "--radius-sm": "5px"
+    },
+    cream: {
+      "--chrome-border-width": "1px",
+      "--chrome-shadow": "0 5px 16px rgba(138, 102, 66, 0.12), inset 0 0 0 1.5px rgba(255, 255, 255, 0.92)",
+      "--control-radius": "8px",
+      "--control-border-width": "1px",
+      "--control-shadow-offset": "0 2px 0",
+      "--control-sheen": "linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.08) 54%, rgba(255, 255, 255, 0))",
+      "--control-hover-transform": "translateY(-1px)",
+      "--control-hover-shadow-offset": "0 3px 0",
+      "--control-active-transform": "translateY(1.5px)",
+      "--control-active-shadow-offset": "0 0.5px 0",
+      "--control-disabled-shadow": "none",
+      "--nav-radius": "10px",
+      "--nav-tab-radius": "7px",
+      "--layout-gap": "7px",
+      "--workspace-section-gap": "9px",
+      "--surface-card-padding": "9px 11px",
+      "--surface-card-decoration": "none",
+      "--joined-card-radius": "9px",
+      "--field-radius": "7px",
+      "--field-border-width": "1.5px",
+      "--field-shadow": "inset 0 2px 4px rgba(138, 102, 66, 0.08)",
+      "--field-focus-transform": "none",
+      "--field-focus-shadow": "0 0 0 3px var(--accent-soft)",
+      "--workspace-card-gap": "8px",
+      "--workspace-card-padding": "10px 12px",
+      "--workspace-card-radius": "10px",
+      "--workspace-card-border": "1.5px solid #e2d3be",
+      "--workspace-card-background": "linear-gradient(180deg, #fffdf9 0%, #faf3e8 100%)",
+      "--workspace-card-shadow": "inset 0 0 0 1.5px rgba(255, 255, 255, 0.92), 0 5px 15px rgba(138, 102, 66, 0.1)",
+      "--item-border-width": "1px",
+      "--item-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(138, 102, 66, 0.08)",
+      "--item-hover-transform": "translateY(-1px)",
+      "--item-hover-shadow": "0 4px 10px rgba(138, 102, 66, 0.14)",
+      "--radius-xl": "10px",
+      "--radius-lg": "9px",
+      "--radius-md": "7px",
+      "--radius-sm": "6px"
+    }
   };
 
-  const MATTE_THEME_STYLE = {
-    ...MINIMAL_THEME_STYLE,
-    "--app-background": "radial-gradient(circle at 50% 0%, rgba(159, 199, 189, 0.1), transparent 34%), linear-gradient(180deg, var(--bg-top), var(--bg-bottom))",
-    "--chrome-shadow": "0 6px 18px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.05)",
-    "--control-radius": "9px",
-    "--control-shadow-offset": "0 2px 0",
-    "--control-hover-shadow-offset": "0 3px 0",
-    "--nav-radius": "11px",
-    "--nav-tab-radius": "8px",
-    "--joined-card-radius": "11px",
-    "--field-radius": "8px",
-    "--workspace-card-radius": "12px",
-    "--workspace-card-shadow": "inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 18px rgba(0, 0, 0, 0.18)"
-  };
-
-  const FOCUS_THEME_STYLE = {
-    ...MINIMAL_THEME_STYLE,
-    "--app-background": "radial-gradient(circle at 10% 0%, rgba(217, 180, 108, 0.08), transparent 30%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 50%, var(--bg-bottom) 100%)",
-    "--control-radius": "8px",
-    "--nav-radius": "10px",
-    "--nav-tab-radius": "7px",
-    "--layout-gap": "6px",
-    "--workspace-section-gap": "8px",
-    "--surface-card-padding": "8px 10px",
-    "--joined-card-radius": "10px",
-    "--field-radius": "8px",
-    "--workspace-card-gap": "8px",
-    "--workspace-card-padding": "10px 11px",
-    "--workspace-card-radius": "11px",
-    "--radius-xl": "12px",
-    "--radius-lg": "10px",
-    "--radius-md": "8px",
-    "--radius-sm": "6px"
-  };
+  const LEGACY_THEME_STYLE = THEME_STYLE_TOKENS.business;
+  const MINIMAL_THEME_STYLE = THEME_STYLE_TOKENS.business;
+  const MATTE_THEME_STYLE = THEME_STYLE_TOKENS.business;
+  const FOCUS_THEME_STYLE = THEME_STYLE_TOKENS.business;
 
   const THEME_PRESET_LABELS = {
     classic: "经典",
@@ -1256,11 +1390,54 @@
     const normalized = modules.state.normalizeTheme(theme);
     const root = document.documentElement;
     const presetName = normalized.preset === "custom" ? normalized.basePreset : normalized.preset;
-    const preset = THEME_PRESETS[presetName] || THEME_PRESETS.classic;
+    const styleName = normalized.style || "business";
+    const preset = THEME_PRESETS[presetName] || THEME_PRESETS.focus;
+    const styleTokens = THEME_STYLE_TOKENS[styleName] || THEME_STYLE_TOKENS.business;
+    const appBackground =
+      styleName === "cream"
+        ? "radial-gradient(circle at 12% 4%, var(--accent-soft), transparent 40%), radial-gradient(circle at 88% 92%, rgba(255, 214, 165, 0.22), transparent 44%), linear-gradient(180deg, #fcf7ee 0%, #f5ecde 52%, #ede0cd 100%)"
+        : styleName === "cyberpunk"
+          ? "radial-gradient(circle at 6% 4%, var(--accent-soft), transparent 42%), radial-gradient(circle at 96% 92%, var(--accent-wash), transparent 46%), linear-gradient(180deg, #05070e 0%, #090d19 52%, #04060b 100%)"
+          : styleName === "glass"
+            ? "radial-gradient(circle at 14% 10%, var(--accent-soft), transparent 48%), radial-gradient(circle at 86% 24%, rgba(120, 178, 255, 0.22), transparent 44%), radial-gradient(circle at 74% 88%, var(--accent-soft), transparent 50%), radial-gradient(circle at 18% 82%, rgba(164, 126, 255, 0.16), transparent 44%), linear-gradient(155deg, var(--bg-top) 0%, var(--bg-mid) 46%, var(--bg-bottom) 100%)"
+            : styleName === "flat"
+              ? "var(--bg-bottom)"
+              : styleName === "pixel"
+                ? "linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%)"
+                : "radial-gradient(circle at 8% 0%, var(--accent-wash), transparent 32%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 48%, var(--bg-bottom) 100%)";
+
     Object.entries(preset).forEach(([key, value]) => root.style.setProperty(key, value));
+    Object.entries(styleTokens).forEach(([key, value]) => root.style.setProperty(key, value));
+    root.style.setProperty("--app-background", appBackground);
+
+    if (styleName === "cream") {
+      root.style.setProperty("--bg-top", "#faf6ef");
+      root.style.setProperty("--bg-mid", "#f4ede2");
+      root.style.setProperty("--bg-bottom", "#ede4d6");
+      root.style.setProperty("--panel", "#fdfaf4");
+      root.style.setProperty("--panel-soft", "#f5eee3");
+      root.style.setProperty("--panel-strong", "#ece2d3");
+      root.style.setProperty("--surface-rgb", "253, 250, 244");
+      root.style.setProperty("--surface-soft-rgb", "244, 236, 224");
+      root.style.setProperty("--control-rgb", "238, 229, 215");
+      root.style.setProperty("--control-edge", "#cbbba6");
+      root.style.setProperty("--ink", "#d5c7b5");
+      root.style.setProperty("--border", "rgba(130, 108, 86, 0.2)");
+      root.style.setProperty("--border-strong", "rgba(130, 108, 86, 0.34)");
+      root.style.setProperty("--text", "#3f352c");
+      root.style.setProperty("--text-strong", "#261e17");
+      root.style.setProperty("--muted", "#7b6c5d");
+      root.style.setProperty("--muted-soft", "#9b8c7c");
+      root.style.setProperty("--control-ink", "#261e17");
+      root.style.setProperty("color-scheme", "light");
+    } else {
+      root.style.setProperty("color-scheme", "dark");
+    }
+
     document.body.dataset.themePreset = presetName;
+    document.body.dataset.themeStyle = styleName;
     document.body.classList.toggle("has-custom-theme-image", Boolean(normalized.customImage));
-    document.body.classList.toggle("has-glass-theme", Boolean(normalized.glass));
+    document.body.classList.toggle("has-glass-theme", Boolean(normalized.glass || styleName === "glass"));
     if (normalized.customImage) {
       const imageValue = makeThemeImageValue(normalized.customImage);
       root.style.setProperty("--theme-image", imageValue);
@@ -1274,6 +1451,11 @@
     }
     modules.state.state.theme = normalized;
 
+    document.querySelectorAll(".theme-style-card[data-theme-style]").forEach((button) => {
+      const isSelected = String(button.getAttribute("data-theme-style")) === styleName;
+      button.classList.toggle("is-selected", isSelected);
+      button.setAttribute("aria-pressed", String(isSelected));
+    });
     const swatches = document.querySelectorAll(".theme-swatch[data-theme-preset]");
     swatches.forEach((button) => {
       const isSelected = String(button.getAttribute("data-theme-preset")) === presetName;
@@ -1283,20 +1465,26 @@
     const statusEl = modules.runtime.getById("themeStatusSummary");
     if (statusEl) {
       const i18n = getI18n();
+      const styleLabel = i18n
+        ? i18n.t(`settings.theme.styles.${styleName}`, undefined, THEME_STYLE_LABELS[styleName] || styleName)
+        : (THEME_STYLE_LABELS[styleName] || "简洁商务");
       const presetLabel = i18n
         ? i18n.t(`settings.theme.presets.${presetName}`, undefined, THEME_PRESET_LABELS[presetName] || presetName)
-        : (THEME_PRESET_LABELS[presetName] || "经典");
+        : (THEME_PRESET_LABELS[presetName] || "专注");
       modules.runtime.setSummaryStatus(
         statusEl,
         normalized.customImage
           ? pickText(
-              "自定义主题已启用：{name}，背景已写入界面皮肤。",
-              "Custom background active: {name}.",
-              { name: normalized.customImageName || pickText("背景照片", "Custom image") }
+              "已启用「{style} · {preset}」+ 自定义背景：{name}",
+              "Active: {style} · {preset} + Custom BG ({name})",
+              { style: styleLabel, preset: presetLabel, name: normalized.customImageName || pickText("背景照片", "Image") }
             )
-          : pickText("已启用「{name}」主题。", "Theme switched to {name}.", { name: presetLabel }),
+          : pickText("已启用「{style} · {preset}」。", "Active theme: {style} · {preset}.", { style: styleLabel, preset: presetLabel }),
         "success"
       );
+    }
+    if (modules.ui && typeof modules.ui.syncNavIndicator === "function") {
+      requestAnimationFrame(() => modules.ui.syncNavIndicator());
     }
   }
 
@@ -2052,20 +2240,34 @@ if (customNewApiUrlInput) {
       });
     }
 
-    document.querySelectorAll(".theme-swatch[data-theme-preset]").forEach((button) => {
+    document.querySelectorAll(".theme-style-card[data-theme-style]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const preset = String(button.getAttribute("data-theme-preset") || "classic");
+        const style = String(button.getAttribute("data-theme-style") || "business");
         try {
           await saveThemeSnapshot({
             ...modules.state.state.theme,
-            preset,
-            basePreset: preset,
-            customImage: "",
-            customImageName: "",
-            glass: false
+            style,
+            glass: Boolean(modules.state.state.theme.customImage || style === "glass")
           });
         } catch (error) {
-          runtime.setSummaryStatus(runtime.getById("themeStatusSummary"), `主题保存失败：${error.message}`, "error");
+          runtime.setSummaryStatus(runtime.getById("themeStatusSummary"), pickText("风格保存失败：{msg}", "Failed to save style: {msg}", { msg: error.message }), "error");
+        }
+      });
+    });
+
+    document.querySelectorAll(".theme-swatch[data-theme-preset]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const preset = String(button.getAttribute("data-theme-preset") || "focus");
+        const hasCustomImage = Boolean(modules.state.state.theme && modules.state.state.theme.customImage);
+        try {
+          await saveThemeSnapshot({
+            ...modules.state.state.theme,
+            preset: hasCustomImage ? "custom" : preset,
+            basePreset: preset,
+            glass: Boolean(hasCustomImage || modules.state.state.theme.style === "glass")
+          });
+        } catch (error) {
+          runtime.setSummaryStatus(runtime.getById("themeStatusSummary"), pickText("配色保存失败：{msg}", "Failed to save palette: {msg}", { msg: error.message }), "error");
         }
       });
     });
@@ -2107,12 +2309,12 @@ if (customNewApiUrlInput) {
           ...modules.state.state.theme,
           preset:
             modules.state.state.theme.preset === "custom"
-              ? modules.state.state.theme.basePreset || "classic"
+              ? modules.state.state.theme.basePreset || "focus"
               : modules.state.state.theme.preset,
-          basePreset: modules.state.state.theme.basePreset || "classic",
+          basePreset: modules.state.state.theme.basePreset || "focus",
           customImage: "",
           customImageName: "",
-          glass: false
+          glass: modules.state.state.theme.style === "glass"
         });
       });
     }

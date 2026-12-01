@@ -599,31 +599,63 @@
           <details class="surface-card settings-collapsible">
             <summary class="settings-collapse-summary"><span data-i18n="settings.theme.title">主题设置</span></summary>
             <div class="form-stack collapsible-body">
-              <div class="theme-preset-grid" id="themePresetGrid" role="group" aria-label="界面主题" data-i18n-aria-label="settings.theme.groupAria">
-                <button class="theme-swatch" type="button" data-theme-preset="classic" aria-pressed="false">
-                  <span style="--swatch-surface:#263746;--swatch-accent:#63d67b"></span><strong data-i18n="settings.theme.presets.classic">经典</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="aurora" aria-pressed="false">
-                  <span style="--swatch-surface:#17424b;--swatch-accent:#74d8c7"></span><strong data-i18n="settings.theme.presets.aurora">极光</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="graphite" aria-pressed="false">
-                  <span style="--swatch-surface:#2a333d;--swatch-accent:#9ab0c6"></span><strong data-i18n="settings.theme.presets.graphite">石墨</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="rose" aria-pressed="false">
-                  <span style="--swatch-surface:#422e48;--swatch-accent:#ff9bb4"></span><strong data-i18n="settings.theme.presets.rose">玫瑰</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="studio" aria-pressed="false">
-                  <span style="--swatch-surface:#36392f;--swatch-accent:#ffd56a"></span><strong data-i18n="settings.theme.presets.studio">影棚</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="minimal" aria-pressed="false">
-                  <span style="--swatch-surface:#202125;--swatch-accent:#e4e5e8"></span><strong data-i18n="settings.theme.presets.minimal">极简黑</strong>
-                </button>
-                <button class="theme-swatch" type="button" data-theme-preset="mist" aria-pressed="false">
-                  <span style="--swatch-surface:#293136;--swatch-accent:#9fc7bd"></span><strong data-i18n="settings.theme.presets.mist">雾银</strong>
-                </button>
-                <button class="theme-swatch is-selected" type="button" data-theme-preset="focus" aria-pressed="true">
-                  <span style="--swatch-surface:#1d2123;--swatch-accent:#d9b46c"></span><strong data-i18n="settings.theme.presets.focus">专注</strong>
-                </button>
+              <div class="field">
+                <span class="field-label" data-i18n="settings.theme.styleLabel">界面风格（可与配色自由搭配）</span>
+                <div class="theme-style-grid" id="themeStyleGrid" role="group" aria-label="界面风格" data-i18n-aria-label="settings.theme.styleGroupAria">
+                  <button class="theme-style-card is-selected" type="button" data-theme-style="business" aria-pressed="true">
+                    <span class="theme-style-preview theme-style-preview-business" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.business">简洁商务</strong>
+                  </button>
+                  <button class="theme-style-card" type="button" data-theme-style="flat" aria-pressed="false">
+                    <span class="theme-style-preview theme-style-preview-flat" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.flat">平面风</strong>
+                  </button>
+                  <button class="theme-style-card" type="button" data-theme-style="pixel" aria-pressed="false">
+                    <span class="theme-style-preview theme-style-preview-pixel" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.pixel">像素风</strong>
+                  </button>
+                  <button class="theme-style-card" type="button" data-theme-style="cyberpunk" aria-pressed="false">
+                    <span class="theme-style-preview theme-style-preview-cyberpunk" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.cyberpunk">赛博朋克</strong>
+                  </button>
+                  <button class="theme-style-card" type="button" data-theme-style="glass" aria-pressed="false">
+                    <span class="theme-style-preview theme-style-preview-glass" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.glass">玻璃风</strong>
+                  </button>
+                  <button class="theme-style-card" type="button" data-theme-style="cream" aria-pressed="false">
+                    <span class="theme-style-preview theme-style-preview-cream" aria-hidden="true"><i></i><i></i></span>
+                    <strong data-i18n="settings.theme.styles.cream">奶油风</strong>
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label" data-i18n="settings.theme.paletteLabel">配色方案</span>
+                <div class="theme-preset-grid" id="themePresetGrid" role="group" aria-label="界面配色" data-i18n-aria-label="settings.theme.groupAria">
+                  <button class="theme-swatch" type="button" data-theme-preset="classic" aria-pressed="false">
+                    <span style="--swatch-surface:#263746;--swatch-accent:#63d67b"></span><strong data-i18n="settings.theme.presets.classic">经典绿</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="aurora" aria-pressed="false">
+                    <span style="--swatch-surface:#17424b;--swatch-accent:#74d8c7"></span><strong data-i18n="settings.theme.presets.aurora">极光青</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="graphite" aria-pressed="false">
+                    <span style="--swatch-surface:#2a333d;--swatch-accent:#9ab0c6"></span><strong data-i18n="settings.theme.presets.graphite">石墨灰</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="rose" aria-pressed="false">
+                    <span style="--swatch-surface:#422e48;--swatch-accent:#ff9bb4"></span><strong data-i18n="settings.theme.presets.rose">玫瑰粉</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="studio" aria-pressed="false">
+                    <span style="--swatch-surface:#36392f;--swatch-accent:#ffd56a"></span><strong data-i18n="settings.theme.presets.studio">影棚金</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="minimal" aria-pressed="false">
+                    <span style="--swatch-surface:#202125;--swatch-accent:#e4e5e8"></span><strong data-i18n="settings.theme.presets.minimal">极简银</strong>
+                  </button>
+                  <button class="theme-swatch" type="button" data-theme-preset="mist" aria-pressed="false">
+                    <span style="--swatch-surface:#293136;--swatch-accent:#9fc7bd"></span><strong data-i18n="settings.theme.presets.mist">雾薄荷</strong>
+                  </button>
+                  <button class="theme-swatch is-selected" type="button" data-theme-preset="focus" aria-pressed="true">
+                    <span style="--swatch-surface:#1d2123;--swatch-accent:#d9b46c"></span><strong data-i18n="settings.theme.presets.focus">专注金</strong>
+                  </button>
+                </div>
               </div>
               <label class="field">
                 <span class="field-label" data-i18n="settings.theme.customImage">自定义背景照片</span>
@@ -632,7 +664,7 @@
               <div class="action-row">
                 <button id="btnClearThemeImage" class="secondary-btn" type="button" data-i18n="settings.theme.clearImage">移除照片</button>
               </div>
-              <div id="themeStatusSummary" class="summary-strip" data-i18n="settings.theme.hint">选择主题后会立即预览并保存。</div>
+              <div id="themeStatusSummary" class="summary-strip" data-i18n="settings.theme.hint">风格与配色可自由组合，选择后立即预览并保存。</div>
             </div>
           </details>
 

@@ -185,7 +185,17 @@ void runUi(){
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&windowProc),&windowModule);
     WNDCLASSW cls{};cls.lpfnWndProc=windowProc;cls.hInstance=windowModule;cls.lpszClassName=L"PixelRunnerHybridWindow";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
     if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)throw std::runtime_error("Unable to register window class");
-    const auto window=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"像素起子 · Windows 工作台",WS_POPUP|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX,CW_USEDEFAULT,CW_USEDEFAULT,1050,850,nullptr,nullptr,cls.hInstance,nullptr);
+    RECT workArea{0,0,1920,1080};
+    SystemParametersInfoW(SPI_GETWORKAREA,0,&workArea,0);
+    const int workWidth=std::max(420,int(workArea.right-workArea.left));
+    const int workHeight=std::max(520,int(workArea.bottom-workArea.top));
+    const UINT sysDpi=GetDpiForSystem();
+    const int dpi=sysDpi?int(sysDpi):96;
+    const int targetWidth=std::min(workWidth-32,MulDiv(400,dpi,96));
+    const int targetHeight=std::min(int(workHeight*0.9),MulDiv(820,dpi,96));
+    const int posX=workArea.right-targetWidth-MulDiv(24,dpi,96);
+    const int posY=workArea.top+std::max(0,(workHeight-targetHeight)/2);
+    const auto window=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"像素起子 · Windows 工作台",WS_POPUP|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX,posX,posY,targetWidth,targetHeight,nullptr,nullptr,cls.hInstance,nullptr);
     if(!window)throw std::runtime_error("Unable to create native workspace window");
     hwnd=window;ShowWindow(window,SW_SHOW);UpdateWindow(window);SetEvent(started);
     initializeWebView(window);

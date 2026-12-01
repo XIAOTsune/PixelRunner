@@ -11,6 +11,7 @@
 #include <atomic>
 #include <set>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 using Json=nlohmann::json;
@@ -70,11 +71,15 @@ static PRWorkspace* workspace=nil;
   if(self.window){[self.window deminiaturize:nil];[self.window makeKeyAndOrderFront:nil];[self updateState];[self publishState];return;}
   self.stopping=NO;self.root=root;
   const NSWindowStyleMask style=NSWindowStyleMaskBorderless|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable;
-  self.window=[[PRNativeWindow alloc] initWithContentRect:NSMakeRect(0,0,960,800) styleMask:style backing:NSBackingStoreBuffered defer:NO];
+  const NSRect screenFrame=NSScreen.mainScreen?NSScreen.mainScreen.visibleFrame:NSMakeRect(0,0,1440,900);
+  const CGFloat width=std::min<CGFloat>(400,std::max<CGFloat>(340,screenFrame.size.width-40));
+  const CGFloat height=std::min<CGFloat>(820,std::max<CGFloat>(560,screenFrame.size.height-48));
+  const CGFloat originX=NSMaxX(screenFrame)-width-20;
+  const CGFloat originY=NSMinY(screenFrame)+std::floor((screenFrame.size.height-height)*0.5);
+  self.window=[[PRNativeWindow alloc] initWithContentRect:NSMakeRect(originX,originY,width,height) styleMask:style backing:NSBackingStoreBuffered defer:NO];
   self.window.title=@"像素起子 · macOS 工作台";self.window.releasedWhenClosed=NO;self.window.delegate=self;
   self.window.minSize=NSMakeSize(340,420);self.window.level=NSFloatingWindowLevel;self.window.hasShadow=YES;
   self.window.collectionBehavior=NSWindowCollectionBehaviorFullScreenAuxiliary;self.window.backgroundColor=[NSColor colorWithWhite:0.07 alpha:1.0];
-  [self.window center];
   WKWebViewConfiguration* config=[[WKWebViewConfiguration alloc] init];
   config.websiteDataStore=WKWebsiteDataStore.nonPersistentDataStore;
   [config.userContentController addScriptMessageHandler:self name:@"pixelrunner"];
