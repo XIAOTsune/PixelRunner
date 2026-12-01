@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
@@ -7,18 +7,28 @@
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <a class="skip-link" href="#appMain">跳到主要内容</a>
+  <a class="skip-link" href="#appMain" data-i18n="common.skipToMain">跳到主要内容</a>
 
   <div class="app-shell">
-    <nav class="view-nav">
-      <button id="tabWorkspace" class="nav-tab active" type="button">
-        <span class="nav-tab-label">工作台</span>
+    <nav class="view-nav" role="tablist">
+      <span id="navActiveIndicator" class="nav-active-indicator" aria-hidden="true"></span>
+      <button id="tabWorkspace" class="nav-tab active" type="button" role="tab" aria-selected="true">
+        <span class="nav-tab-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false"><rect x="2.2" y="2.2" width="5" height="5" rx="1.2"></rect><rect x="8.8" y="2.2" width="5" height="5" rx="1.2"></rect><rect x="2.2" y="8.8" width="5" height="5" rx="1.2"></rect><path d="M11.3 8.8v5M8.8 11.3h5"></path></svg>
+        </span>
+        <span class="nav-tab-label" data-i18n="common.nav.workspace">工作台</span>
       </button>
-      <button id="tabTools" class="nav-tab" type="button">
-        <span class="nav-tab-label">工具箱</span>
+      <button id="tabTools" class="nav-tab" type="button" role="tab" aria-selected="false">
+        <span class="nav-tab-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false"><path d="M9.8 2.4a3.4 3.4 0 0 0-4.3 4.3L2.6 9.6a1.4 1.4 0 0 0 2 2l2.9-2.9a3.4 3.4 0 0 0 4.3-4.3L10 6.2 8.2 4.4l1.6-2Z"></path></svg>
+        </span>
+        <span class="nav-tab-label" data-i18n="common.nav.tools">工具箱</span>
       </button>
-      <button id="tabSettings" class="nav-tab" type="button">
-        <span class="nav-tab-label">设置</span>
+      <button id="tabSettings" class="nav-tab" type="button" role="tab" aria-selected="false">
+        <span class="nav-tab-icon" aria-hidden="true">
+          <svg viewBox="0 0 16 16" focusable="false"><circle cx="8" cy="8" r="2.3"></circle><path d="M8 1.9v1.5M8 12.6v1.5M1.9 8h1.5M12.6 8h1.5M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"></path></svg>
+        </span>
+        <span class="nav-tab-label" data-i18n="common.nav.settings">设置</span>
       </button>
     </nav>
 
@@ -28,19 +38,19 @@
           <div class="panel-header-side workspace-header-side">
             <div id="accountSummary" class="account-summary is-empty">
               <div class="metric-pill">
-                <span id="accountBalanceLabel" class="metric-label">余额</span>
+                <span id="accountBalanceLabel" class="metric-label" data-i18n="workspace.account.balance">余额</span>
                 <strong id="accountBalanceValue" class="metric-value">--</strong>
               </div>
               <div class="metric-pill">
-                <span id="accountPointsLabel" class="metric-label">积分</span>
+                <span id="accountPointsLabel" class="metric-label" data-i18n="workspace.account.points">积分</span>
                 <strong id="accountPointsValue" class="metric-value">--</strong>
               </div>
               <div id="accountRechargeActions" class="account-recharge-actions" hidden>
-                <button id="btnAccountRecharge" class="mini-btn account-recharge-btn" type="button">充值</button>
-                <span id="accountRunningHubRegion" class="account-region-badge" role="status" title="当前 RunningHub API 区域" hidden></span>
+                <button id="btnAccountRecharge" class="mini-btn account-recharge-btn" type="button" data-i18n="common.actions.recharge">充值</button>
+                <span id="accountRunningHubRegion" class="account-region-badge" role="status" title="当前 RunningHub API 区域" data-i18n-title="workspace.account.regionTitle" hidden></span>
               </div>
             </div>
-            <button id="btnSoundToggle" class="mini-btn sound-toggle-btn" type="button" aria-pressed="true" title="左键开关提示音，右键或长按调节音量" aria-label="切换任务完成提示音，右键或长按调节音量">
+            <button id="btnSoundToggle" class="mini-btn sound-toggle-btn" type="button" aria-pressed="true" title="左键开关提示音，右键或长按调节音量" aria-label="切换任务完成提示音，右键或长按调节音量" data-i18n-title="workspace.sound.toggleTitle" data-i18n-aria-label="workspace.sound.toggleAria">
               <span class="sound-toggle-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" focusable="false">
                   <path class="sound-wave" d="M14.5 8.5a5 5 0 0 1 0 7"></path>
@@ -51,19 +61,19 @@
               </span>
             </button>
             <div class="workspace-header-actions">
-              <button id="btnDonate" class="ghost-btn" type="button">支持与教程</button>
-              <span class="version-text">v2.9.6</span>
+              <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
+              <span class="version-text">v3.0.0</span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
-            <div id="soundVolumePopover" class="sound-volume-popover" role="dialog" aria-label="提示音音量" hidden>
+            <div id="soundVolumePopover" class="sound-volume-popover" role="dialog" aria-label="提示音音量" data-i18n-aria-label="workspace.sound.volumeTitle" hidden>
               <div class="sound-volume-head">
-                <p class="sound-volume-title">提示音音量</p>
+                <p class="sound-volume-title" data-i18n="workspace.sound.volumeTitle">提示音音量</p>
                 <output id="soundVolumeValue" class="sound-volume-value" for="soundVolumeSlider">80%</output>
               </div>
-              <input id="soundVolumeSlider" class="sound-volume-slider" type="range" min="0" max="100" step="1" value="80" aria-label="提示音音量" />
+              <input id="soundVolumeSlider" class="sound-volume-slider" type="range" min="0" max="100" step="1" value="80" aria-label="提示音音量" data-i18n-aria-label="workspace.sound.volumeTitle" />
               <div class="sound-volume-actions">
-                <button id="btnSoundMute" class="mini-btn" type="button" aria-pressed="false" title="静音或取消静音">静音</button>
-                <button id="btnSoundPreview" class="mini-btn" type="button" title="试听提示音">试听</button>
+                <button id="btnSoundMute" class="mini-btn" type="button" aria-pressed="false" title="静音或取消静音" data-i18n="workspace.sound.mute" data-i18n-title="workspace.sound.muteTitle">静音</button>
+                <button id="btnSoundPreview" class="mini-btn" type="button" title="试听提示音" data-i18n="workspace.sound.preview" data-i18n-title="workspace.sound.previewTitle">试听</button>
               </div>
             </div>
           </div>
@@ -74,14 +84,14 @@
         <div class="workspace-grid workspace-grid-classic">
           <section class="surface-card workspace-app-card">
             <div class="workspace-app-toolbar">
-              <div class="workspace-app-label">选择应用</div>
+              <div class="workspace-app-label" data-i18n="workspace.app.selectTitle">选择应用</div>
               <div class="inline-actions workspace-app-actions">
-                <button id="btnOpenAppPicker" class="mini-btn" type="button">切换</button>
-                <button id="btnRefreshWorkspaceApps" class="mini-btn" type="button">刷新</button>
-                <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口">快捷</button>
+                <button id="btnOpenAppPicker" class="mini-btn" type="button" data-i18n="common.actions.switch">切换</button>
+                <button id="btnRefreshWorkspaceApps" class="mini-btn" type="button" data-i18n="common.actions.refresh">刷新</button>
+                <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口" data-i18n="workspace.app.quickBtn" data-i18n-title="workspace.app.quickBtnTitle">快捷</button>
               </div>
             </div>
-            <div id="appPickerMeta" class="selection-meta workspace-app-meta">暂未选择应用</div>
+            <div id="appPickerMeta" class="selection-meta workspace-app-meta" data-i18n="workspace.app.noneSelected">暂未选择应用</div>
           </section>
 
           <section id="workspaceInputArea" class="surface-card workspace-input-card">
@@ -89,54 +99,58 @@
 
             <div id="dynamicInputContainer" class="input-zone input-zone-form">
               <div class="empty-panel">
-                <h4>动态表单区</h4>
-                <p>这里会根据应用输入结构渲染文本、图像、布尔和枚举字段。</p>
+                <h4 data-i18n="workspace.app.emptyTitle">动态表单区</h4>
+                <p data-i18n="workspace.app.emptyDesc">这里会根据应用输入结构渲染文本、图像、布尔和枚举字段。</p>
               </div>
             </div>
           </section>
 
           <section class="surface-card workspace-run-card">
             <div class="action-row workspace-run-actions">
-              <button id="btnRun" class="primary-btn workspace-run-btn" type="button" disabled>开始运行</button>
+              <button id="btnRun" class="primary-btn workspace-run-btn" type="button" disabled data-i18n="workspace.run.start">开始运行</button>
               <button
                 id="btnRunPlus"
                 class="secondary-btn workspace-run-plus-btn"
                 type="button"
                 title="使用 Plus 模式运行（48G 显存）"
                 aria-label="使用 Plus 模式运行，48G 显存"
+                data-i18n-title="workspace.run.plusTitle"
+                data-i18n-aria-label="workspace.run.plusAria"
                 disabled
                 hidden
               >Plus</button>
             </div>
             <div id="runningTaskList" class="running-task-list">
-              <div class="running-task-empty">当前没有进行中的任务。</div>
+              <div class="running-task-empty" data-i18n="workspace.run.noTasks">当前没有进行中的任务。</div>
             </div>
-            <div id="taskStatusSummary" class="summary-strip">后台任务：暂时空闲</div>
+            <div id="taskStatusSummary" class="summary-strip" data-i18n="workspace.run.idleSummary">后台任务：暂时空闲</div>
           </section>
 
-          <section class="surface-card log-card">
-            <div class="card-head">
-              <div>
-                <h3 class="card-title">运行日志</h3>
-              </div>
-              <button id="btnClearLog" class="mini-btn" type="button">清空</button>
+          <section id="logCard" class="surface-card log-card is-collapsed">
+            <div class="card-head log-card-head">
+              <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logWindow">
+                <span class="log-toggle-chevron" aria-hidden="true"></span>
+                <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
+                <span id="logLatestPreview" class="log-latest-preview">v3.0.0</span>
+              </button>
+              <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear">清空</button>
             </div>
-            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 2.9.6 已启动，等待选择应用并提交任务。</textarea>
+            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 3.0.0 已启动，等待选择应用并提交任务。</textarea>
           </section>
         </div>
       </section>
 
       <section id="viewTools" class="panel-view is-hidden">
-        <div class="panel-header-strip">
+        <div class="panel-header-strip panel-header-compact">
           <div class="panel-header-main">
             <div class="panel-heading-group">
-              <p class="panel-eyebrow">常用工具</p>
-              <h2 class="panel-title">工具箱</h2>
+              <p class="panel-eyebrow" data-i18n="tools.eyebrow">常用工具</p>
+              <h2 class="panel-title" data-i18n="tools.title">工具箱</h2>
             </div>
           </div>
           <div class="panel-header-side">
-            <button id="btnDonateTools" class="ghost-btn" type="button">支持与教程</button>
-            <span class="version-text">v2.9.6</span>
+            <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
+            <span class="version-text">v3.0.0</span>
           </div>
         </div>
 
@@ -144,170 +158,170 @@
           <div class="tool-glow-launcher">
             <div class="tool-glow-summary-main">
               <div class="tool-glow-header-line">
-                <h3 class="card-title">辉光</h3>
-                <span id="glowStrengthValue" class="status-chip">自然 47%</span>
-                <span class="status-chip license-tool-status" data-license-status-for="glow">已锁定</span>
+                <h3 class="card-title" data-i18n="tools.cards.glow.title">辉光</h3>
+                <span id="glowStrengthValue" class="status-chip" data-i18n="tools.cards.glow.defaultBadge">自然 47%</span>
+                <span class="status-chip license-tool-status" data-license-status-for="glow" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note">点击打开独立预览面板，实时调节高光辉光，再确认生成最终结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.glow.desc">点击打开独立预览面板，实时调节高光辉光，再确认生成最终结果层。</p>
             </div>
-            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow">打开辉光面板</button>
+            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow" data-i18n="tools.cards.glow.open">打开辉光面板</button>
           </div>
-          <div id="glowQuickHint" class="summary-strip">默认参数已切换为当前这组更自然的高光辉光手感。</div>
+          <div id="glowQuickHint" class="summary-strip" data-i18n="tools.cards.glow.hint">默认参数已切换为当前这组更自然的高光辉光手感。</div>
         </section>
 
         <section class="surface-card tool-space-fx-card">
           <div class="tool-space-fx-launcher">
             <div class="tool-space-fx-summary-main">
               <div class="tool-space-fx-header-line">
-                <h3 class="card-title">空间特效</h3>
-                <span id="spaceFxPresetBadge" class="status-chip">热浪</span>
-                <span class="status-chip license-tool-status" data-license-status-for="spaceFx">已锁定</span>
+                <h3 class="card-title" data-i18n="tools.cards.spaceFx.title">空间特效</h3>
+                <span id="spaceFxPresetBadge" class="status-chip" data-i18n="tools.cards.spaceFx.defaultBadge">热浪</span>
+                <span class="status-chip license-tool-status" data-license-status-for="spaceFx" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note">生成热浪、气流、刀光等本地空间扭曲效果，实时预览后输出可编辑结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.spaceFx.desc">生成热浪、气流、刀光等本地空间扭曲效果，实时预览后输出可编辑结果层。</p>
             </div>
-            <button id="btnOpenSpaceFxPanel" class="primary-btn space-fx-open-btn" type="button" data-license-feature="spaceFx">打开空间特效</button>
+            <button id="btnOpenSpaceFxPanel" class="primary-btn space-fx-open-btn" type="button" data-license-feature="spaceFx" data-i18n="tools.cards.spaceFx.open">打开空间特效</button>
           </div>
-          <div id="spaceFxQuickHint" class="summary-strip">点击预览图放置特效中心，滚轮可放大预览，拖动可查看局部。</div>
+          <div id="spaceFxQuickHint" class="summary-strip" data-i18n="tools.cards.spaceFx.hint">点击预览图放置特效中心，滚轮可放大预览，拖动可查看局部。</div>
         </section>
 
         <section class="surface-card tool-post-fx-card">
           <div class="tool-post-fx-launcher">
             <div class="tool-post-fx-summary-main">
               <div class="tool-post-fx-header-line">
-                <h3 class="card-title">镜头与后期</h3>
-                <span id="postFxPresetBadge" class="status-chip">自然胶片</span>
-                <span class="status-chip license-tool-status" data-license-status-for="postFx">已锁定</span>
+                <h3 class="card-title" data-i18n="tools.cards.postFx.title">镜头与后期</h3>
+                <span id="postFxPresetBadge" class="status-chip" data-i18n="tools.cards.postFx.defaultBadge">自然胶片</span>
+                <span class="status-chip license-tool-status" data-license-status-for="postFx" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note">对整张盖印图层施加统一成像与风格化后期：CRT、像素化、风切拖影、破碎与胶片收尾。</p>
+              <p class="subtle-note" data-i18n="tools.cards.postFx.desc">对整张盖印图层施加统一成像与风格化后期：CRT、像素化、风切拖影、破碎与胶片收尾。</p>
             </div>
-            <button id="btnOpenPostFxPanel" class="primary-btn post-fx-open-btn" type="button" data-license-feature="postFx">打开镜头与后期</button>
+            <button id="btnOpenPostFxPanel" class="primary-btn post-fx-open-btn" type="button" data-license-feature="postFx" data-i18n="tools.cards.postFx.open">打开镜头与后期</button>
           </div>
-          <div id="postFxQuickHint" class="summary-strip">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
+          <div id="postFxQuickHint" class="summary-strip" data-i18n="tools.cards.postFx.hint">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
         </section>
 
         <section class="surface-card tool-blend-match-card">
           <div class="tool-blend-match-launcher">
             <div class="tool-blend-match-summary-main">
               <div class="tool-blend-match-header-line">
-                <h3 class="card-title">对齐与校色</h3>
-                <span id="blendMatchModeBadge" class="status-chip">自动</span>
-                <span class="status-chip license-tool-status" data-license-status-for="blendMatch">已锁定</span>
+                <h3 class="card-title" data-i18n="tools.cards.blendMatch.title">对齐与校色</h3>
+                <span id="blendMatchModeBadge" class="status-chip" data-i18n="tools.cards.blendMatch.defaultBadge">自动</span>
+                <span class="status-chip license-tool-status" data-license-status-for="blendMatch" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note">隐藏当前返图图层后采样原图参考，生成更匹配明度、色彩和边缘过渡的融合结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.blendMatch.desc">隐藏当前返图图层后采样原图参考，生成更匹配明度、色彩和边缘过渡的融合结果层。</p>
             </div>
-            <button id="btnOpenBlendMatchPanel" class="primary-btn blend-match-open-btn" type="button" data-license-feature="blendMatch">打开对齐与校色</button>
+            <button id="btnOpenBlendMatchPanel" class="primary-btn blend-match-open-btn" type="button" data-license-feature="blendMatch" data-i18n="tools.cards.blendMatch.open">打开对齐与校色</button>
           </div>
-          <div id="blendMatchQuickHint" class="summary-strip">强度 100% / 自动对齐与校色</div>
+          <div id="blendMatchQuickHint" class="summary-strip" data-i18n="tools.cards.blendMatch.hint">强度 100% / 自动对齐与校色</div>
           <label class="freq-sep-check-field blend-match-auto-field">
             <input id="blendMatchAutoToggle" type="checkbox" />
-            <span>AI 返图后立即对齐与校色</span>
+            <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
           </label>
         </section>
 
         <section class="surface-card image-splitter-tool-card">
           <div class="card-head">
             <div class="image-splitter-tool-heading">
-              <h3 class="card-title">社交平台切图</h3>
-              <span class="status-chip">免费工具</span>
+              <h3 class="card-title" data-i18n="tools.cards.imageSplitter.title">社交平台切图</h3>
+              <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button id="btnOpenImageSplitter" class="primary-btn" type="button">打开切图</button>
+            <button id="btnOpenImageSplitter" class="primary-btn" type="button" data-i18n="tools.cards.imageSplitter.open">打开切图</button>
           </div>
-          <div class="summary-strip">本地图片或当前 Photoshop 文档 · JPG / PNG</div>
+          <div class="summary-strip" data-i18n="tools.cards.imageSplitter.hint">本地图片或当前 Photoshop 文档 · JPG / PNG</div>
         </section>
 
         <div class="tool-group-grid">
           <section class="surface-card layer-assist-card">
             <div class="card-head">
-              <h3 class="card-title">图层辅助</h3>
-              <span class="status-chip">4 项预置</span>
+              <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
+              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">4 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
-                  <h4>黑白观察层</h4>
-                  <p>用于快速检查明暗和反差。</p>
+                  <h4 data-i18n="tools.items.observer.title">黑白观察层</h4>
+                  <p data-i18n="tools.items.observer.desc">用于快速检查明暗和反差。</p>
                 </div>
-                <button id="btnObserver" class="mini-btn" type="button" title="创建黑白观察层。用于快速检查明暗和反差。">创建</button>
+                <button id="btnObserver" class="mini-btn" type="button" title="创建黑白观察层。用于快速检查明暗和反差。" data-i18n="common.actions.create">创建</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
-                  <h4>中性灰图层</h4>
-                  <p>预留 50% 灰加柔光的修图入口。</p>
+                  <h4 data-i18n="tools.items.neutralGray.title">中性灰图层</h4>
+                  <p data-i18n="tools.items.neutralGray.desc">预留 50% 灰加柔光的修图入口。</p>
                 </div>
-                <button id="btnNeutralGray" class="mini-btn" type="button" title="创建中性灰图层。预留 50% 灰加柔光的修图入口。">创建</button>
+                <button id="btnNeutralGray" class="mini-btn" type="button" title="创建中性灰图层。预留 50% 灰加柔光的修图入口。" data-i18n="common.actions.create">创建</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
-                  <h4>高低频</h4>
-                  <p>分离为纹理层和颜色层，便于精修。</p>
+                  <h4 data-i18n="tools.items.freqSep.title">高低频</h4>
+                  <p data-i18n="tools.items.freqSep.desc">分离为纹理层和颜色层，便于精修。</p>
                 </div>
-                <button id="btnFreqSep" class="mini-btn" type="button" title="创建高低频。分离为纹理层和颜色层，便于精修。">创建</button>
+                <button id="btnFreqSep" class="mini-btn" type="button" title="创建高低频。分离为纹理层和颜色层，便于精修。" data-i18n="common.actions.create">创建</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
-                  <h4>饱和度观察层</h4>
-                  <p>快速检查颜色分布和饱和度。</p>
+                  <h4 data-i18n="tools.items.saturationObserver.title">饱和度观察层</h4>
+                  <p data-i18n="tools.items.saturationObserver.desc">快速检查颜色分布和饱和度。</p>
                 </div>
-                <button id="btnSaturationObserver" class="mini-btn" type="button" title="创建饱和度观察层。快速检查颜色分布和饱和度。">创建</button>
+                <button id="btnSaturationObserver" class="mini-btn" type="button" title="创建饱和度观察层。快速检查颜色分布和饱和度。" data-i18n="common.actions.create">创建</button>
               </article>
             </div>
           </section>
 
           <section class="surface-card compact-tool-card">
             <div class="card-head">
-              <h3 class="card-title">滤镜与修复</h3>
-              <span class="status-chip">4 项预置</span>
+              <h3 class="card-title" data-i18n="tools.groups.filters">滤镜与修复</h3>
+              <span class="status-chip" data-i18n="tools.groups.filtersCount">4 项预置</span>
             </div>
             <div class="tool-list compact-tool-list">
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>高斯模糊</h4>
-                  <p>保留系统滤镜对话框入口。</p>
+                  <h4 data-i18n="tools.items.gaussianBlur.title">高斯模糊</h4>
+                  <p data-i18n="tools.items.gaussianBlur.desc">保留系统滤镜对话框入口。</p>
                 </div>
-                <button id="btnGaussianBlur" class="mini-btn" type="button">运行</button>
+                <button id="btnGaussianBlur" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>锐化</h4>
-                  <p>快速执行常用锐化动作。</p>
+                  <h4 data-i18n="tools.items.sharpen.title">锐化</h4>
+                  <p data-i18n="tools.items.sharpen.desc">快速执行常用锐化动作。</p>
                 </div>
-                <button id="btnSharpen" class="mini-btn" type="button">运行</button>
+                <button id="btnSharpen" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>高反差保留</h4>
-                  <p>为精修流程预留可配置入口。</p>
+                  <h4 data-i18n="tools.items.highPass.title">高反差保留</h4>
+                  <p data-i18n="tools.items.highPass.desc">为精修流程预留可配置入口。</p>
                 </div>
-                <button id="btnHighPass" class="mini-btn" type="button">运行</button>
+                <button id="btnHighPass" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>内容识别填充</h4>
-                  <p>与选区上下文联动的修复动作。</p>
+                  <h4 data-i18n="tools.items.contentAwareFill.title">内容识别填充</h4>
+                  <p data-i18n="tools.items.contentAwareFill.desc">与选区上下文联动的修复动作。</p>
                 </div>
-                <button id="btnContentAwareFill" class="mini-btn" type="button">运行</button>
+                <button id="btnContentAwareFill" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
             </div>
           </section>
           <section class="surface-card compact-tool-card">
             <div class="card-head">
-              <h3 class="card-title">合并操作</h3>
-              <span class="status-chip">2 项预置</span>
+              <h3 class="card-title" data-i18n="tools.groups.merge">合并操作</h3>
+              <span class="status-chip" data-i18n="tools.groups.mergeCount">2 项预置</span>
             </div>
             <div class="tool-list compact-tool-list">
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>选择并遮住</h4>
-                  <p>打开 Photoshop 原生面板，需先存在选区。</p>
+                  <h4 data-i18n="tools.items.selectAndMask.title">选择并遮住</h4>
+                  <p data-i18n="tools.items.selectAndMask.desc">打开 Photoshop 原生面板，需先存在选区。</p>
                 </div>
-                <button id="btnSelectAndMask" class="mini-btn" type="button">运行</button>
+                <button id="btnSelectAndMask" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
-                  <h4>盖印图层</h4>
-                  <p>高频合并动作的快捷入口。</p>
+                  <h4 data-i18n="tools.items.stamp.title">盖印图层</h4>
+                  <p data-i18n="tools.items.stamp.desc">高频合并动作的快捷入口。</p>
                 </div>
-                <button id="btnStamp" class="mini-btn" type="button">执行</button>
+                <button id="btnStamp" class="mini-btn" type="button" data-i18n="common.actions.execute">执行</button>
               </article>
             </div>
           </section>
@@ -315,56 +329,76 @@
       </section>
 
       <section id="viewSettings" class="panel-view is-hidden">
-        <div class="panel-header-strip">
+        <div class="panel-header-strip panel-header-compact">
           <div class="panel-header-main">
             <div class="panel-heading-group">
-              <p class="panel-eyebrow">运行设置</p>
-              <h2 class="panel-title">设置</h2>
+              <p class="panel-eyebrow" data-i18n="settings.eyebrow">运行设置</p>
+              <h2 class="panel-title" data-i18n="settings.title">设置</h2>
             </div>
           </div>
           <div class="panel-header-side">
-            <button id="btnDonateSettings" class="ghost-btn" type="button">支持与教程</button>
-          <span class="version-text">v2.9.6</span>
+            <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
+            <span class="version-text">v3.0.0</span>
           </div>
         </div>
 
         <div class="settings-grid">
-          <section class="surface-card">
+          <section class="surface-card language-settings-card">
             <div class="card-head">
-              <h3 class="card-title">API 设置</h3>
+              <h3 class="card-title" data-i18n="settings.language.title">语言 / Language</h3>
             </div>
             <div class="form-stack">
               <div class="field">
-                <span class="field-label">RunningHub 服务区域</span>
-                <div id="runningHubRegionControl" class="region-segmented" role="group" aria-label="RunningHub 服务区域">
+                <span class="field-label" data-i18n="settings.language.label">界面与图层语言</span>
+                <div id="localeControl" class="region-segmented locale-segmented" role="group" aria-label="界面与图层语言" data-i18n-aria-label="settings.language.label">
+                  <button class="region-segmented-btn is-active" type="button" data-locale-option="zh-CN" aria-pressed="true">
+                    <span data-i18n="settings.language.zhCn">简体中文</span><small>ZH</small>
+                  </button>
+                  <button class="region-segmented-btn" type="button" data-locale-option="en" aria-pressed="false">
+                    <span data-i18n="settings.language.en">English</span><small>EN</small>
+                  </button>
+                </div>
+                <span class="field-hint settings-field-hint" data-i18n="settings.language.hint">切换后立即生效，Photoshop 新建图层名称与运行日志也会同步跟随。</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="surface-card">
+            <div class="card-head">
+              <h3 class="card-title" data-i18n="settings.api.title">API 设置</h3>
+            </div>
+            <div class="form-stack">
+              <div class="field">
+                <span class="field-label" data-i18n="settings.api.regionLabel">RunningHub 服务区域</span>
+                <div id="runningHubRegionControl" class="region-segmented" role="group" aria-label="RunningHub 服务区域" data-i18n-aria-label="settings.api.regionLabel">
                   <button class="region-segmented-btn is-active" type="button" data-runninghub-region="cn" aria-pressed="true">
-                    <span>国内版</span><small>.cn</small>
+                    <span data-i18n="settings.api.cnLabel">国内版</span><small>.cn</small>
                   </button>
                   <button class="region-segmented-btn" type="button" data-runninghub-region="global" aria-pressed="false">
-                    <span>国际版</span><small>.ai</small>
+                    <span data-i18n="settings.api.globalLabel">国际版</span><small>.ai</small>
                   </button>
                 </div>
               </div>
               <div class="field">
                 <div class="api-key-field-heading">
-                  <label class="field-label" for="settingsApiKeyInput">RunningHub API Key</label>
-                  <button id="btnRunningHubApiKeyPage" class="mini-btn" type="button">获取 API Key</button>
+                  <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
+                  <button id="btnRunningHubApiKeyPage" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
                 </div>
-                <input id="settingsApiKeyInput" class="field-input" type="password" placeholder="保存在宿主本地存储中" />
+                <input id="settingsApiKeyInput" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
                 <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
               </div>
               <label class="field">
-                <span class="field-label">API 档案名称</span>
-                <input id="settingsApiProfileNameInput" class="field-input" type="text" placeholder="例如：主账号、客户项目 A" />
+                <span class="field-label" data-i18n="settings.api.profileNameLabel">API 档案名称</span>
+                <input id="settingsApiProfileNameInput" class="field-input" type="text" placeholder="例如：主账号、客户项目 A" data-i18n-placeholder="settings.api.profileNamePlaceholder" />
               </label>
               <label class="field">
-                <span class="field-label">当前使用</span>
+                <span class="field-label" data-i18n="settings.api.activeProfileLabel">当前使用</span>
                 <select id="settingsApiProfileSelect" class="field-input">
-                  <option value="">尚未保存 API 档案</option>
+                  <option value="" data-i18n="settings.api.noProfiles">尚未保存 API 档案</option>
                 </select>
               </label>
               <div class="action-row">
-                <button id="btnResetSettings" class="secondary-btn api-visibility-btn" type="button" aria-label="显示 API Key" title="显示 API Key" aria-pressed="false">
+                <button id="btnResetSettings" class="secondary-btn api-visibility-btn" type="button" aria-label="显示 API Key" title="显示 API Key" data-i18n-title="settings.api.showKey" data-i18n-aria-label="settings.api.showKey" aria-pressed="false">
                   <span class="api-visibility-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" focusable="false">
                       <path class="eye-outline" d="M2.5 12s3.6-6 9.5-6 9.5 6 9.5 6-3.6 6-9.5 6-9.5-6-9.5-6Z"></path>
@@ -373,41 +407,41 @@
                     </svg>
                   </span>
                 </button>
-                <button id="btnNewApiProfile" class="secondary-btn" type="button">新增</button>
-                <button id="btnDeleteApiProfile" class="secondary-btn" type="button">删除</button>
-                <button id="btnSaveSettings" class="primary-btn" type="button">保存设置</button>
+                <button id="btnNewApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.add">新增</button>
+                <button id="btnDeleteApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.delete">删除</button>
+                <button id="btnSaveSettings" class="primary-btn" type="button" data-i18n="settings.api.saveSettings">保存设置</button>
               </div>
               <div id="apiProfileList" class="api-profile-list"></div>
-              <div id="settingsStatusSummary" class="summary-strip">设置尚未加载</div>
+              <div id="settingsStatusSummary" class="summary-strip" data-i18n="settings.api.notLoaded">设置尚未加载</div>
             </div>
           </section>
 
           <details id="licenseSettingsDetails" class="surface-card settings-collapsible license-settings-card">
             <summary class="settings-collapse-summary">
-              <span>授权与设备</span>
-              <span id="licenseStatusBadge" class="status-chip license-status-badge" data-status="info">未激活</span>
+              <span data-i18n="settings.license.title">授权与设备</span>
+              <span id="licenseStatusBadge" class="status-chip license-status-badge" data-status="info" data-i18n="settings.license.inactive">未激活</span>
             </summary>
             <div class="form-stack collapsible-body">
               <label class="field">
-                <span class="field-label">设备代码</span>
-                <input id="licenseDeviceCode" class="field-input license-device-code" type="text" readonly aria-label="设备代码" />
-                <span class="field-hint settings-field-hint">此代码只代表本次插件安装，不读取硬件序列号或机器指纹。</span>
+                <span class="field-label" data-i18n="settings.license.deviceCode">设备代码</span>
+                <input id="licenseDeviceCode" class="field-input license-device-code" type="text" readonly aria-label="设备代码" data-i18n-aria-label="settings.license.deviceCode" />
+                <span class="field-hint settings-field-hint" data-i18n="settings.license.deviceCodeHint">此代码只代表本次插件安装，不读取硬件序列号或机器指纹。</span>
               </label>
               <div class="action-row license-device-actions">
-                <button id="btnCopyLicenseDeviceCode" class="secondary-btn" type="button">复制设备代码</button>
+                <button id="btnCopyLicenseDeviceCode" class="secondary-btn" type="button" data-i18n="settings.license.copyDeviceCode">复制设备代码</button>
               </div>
               <label class="field">
-                <span class="field-label">激活码</span>
-                <textarea id="licenseActivationCode" class="field-input license-activation-input" rows="3" autocomplete="off" spellcheck="false" placeholder="粘贴开发者提供的激活码"></textarea>
+                <span class="field-label" data-i18n="settings.license.activationCode">激活码</span>
+                <textarea id="licenseActivationCode" class="field-input license-activation-input" rows="3" autocomplete="off" spellcheck="false" placeholder="粘贴开发者提供的激活码" data-i18n-placeholder="settings.license.activationPlaceholder"></textarea>
               </label>
               <div class="action-row license-action-row">
-                <button id="btnActivateLicense" class="primary-btn" type="button">激活</button>
-                <button id="btnRemoveLicense" class="secondary-btn license-remove-btn" type="button">移除本机授权</button>
+                <button id="btnActivateLicense" class="primary-btn" type="button" data-i18n="settings.license.activate">激活</button>
+                <button id="btnRemoveLicense" class="secondary-btn license-remove-btn" type="button" data-i18n="settings.license.remove">移除本机授权</button>
               </div>
               <div id="licenseActiveDetails" class="license-active-details" hidden>
                 <div id="licenseActiveDetailsText"></div>
               </div>
-              <div id="licenseStatusSummary" class="summary-strip" role="status" aria-live="polite">此设备尚未激活。</div>
+              <div id="licenseStatusSummary" class="summary-strip" role="status" aria-live="polite" data-i18n="settings.license.notActivated">此设备尚未激活。</div>
               <div class="license-contact-note">
                 <span>联系插件开发者小T激活</span>
                 <span>QQ：1048855084</span>
@@ -420,212 +454,212 @@
           <section class="surface-card bundle-transfer-card">
             <div class="card-head">
               <div>
-                <h3 class="card-title">资料包导入导出</h3>
-                <p class="subtle-note">资料包会打包应用、提示词分类、提示词预设和快捷入口。RunningHub 国内版与国际版应用会分区保存，导入旧版资料包时无区域信息的应用会归入国内版。</p>
+                <h3 class="card-title" data-i18n="settings.bundle.title">资料包导入导出</h3>
+                <p class="subtle-note" data-i18n="settings.bundle.desc">资料包会打包应用、提示词分类、提示词预设和快捷入口。RunningHub 国内版与国际版应用会分区保存，导入旧版资料包时无区域信息的应用会归入国内版。</p>
               </div>
             </div>
             <div class="bundle-guide">
-              <span>导出会同时备份两个区域的应用</span>
-              <span>导入按“区域 + 名称”合并，同名应用不会串区</span>
-              <span>新版分类完全兼容旧模板 JSON</span>
+              <span data-i18n="settings.bundle.guide1">导出会同时备份两个区域的应用</span>
+              <span data-i18n="settings.bundle.guide2">导入按“区域 + 名称”合并，同名应用不会串区</span>
+              <span data-i18n="settings.bundle.guide3">新版分类完全兼容旧模板 JSON</span>
             </div>
             <div class="bundle-manager-head">
-              <span class="field-label">当前资料包</span>
-              <span id="activePromptBundleStatus" class="status-chip">像素起子资料包（内置基础版）</span>
+              <span class="field-label" data-i18n="settings.bundle.activeLabel">当前资料包</span>
+              <span id="activePromptBundleStatus" class="status-chip" data-i18n="settings.bundle.builtinName">像素起子资料包（内置基础版）</span>
             </div>
-            <div id="promptBundleList" class="prompt-bundle-list" role="list" aria-label="资料包列表"></div>
+            <div id="promptBundleList" class="prompt-bundle-list" role="list" aria-label="资料包列表" data-i18n-aria-label="settings.bundle.listAria"></div>
             <div class="action-row">
-              <button id="btnExportTemplatesJson" class="secondary-btn" type="button">导出资料包</button>
-              <button id="btnImportTemplatesJson" class="primary-btn" type="button">导入资料包</button>
+              <button id="btnExportTemplatesJson" class="secondary-btn" type="button" data-i18n="settings.bundle.export">导出资料包</button>
+              <button id="btnImportTemplatesJson" class="primary-btn" type="button" data-i18n="settings.bundle.import">导入资料包</button>
             </div>
           </section>
 
           <details class="surface-card settings-collapsible prompt-history-settings-card">
             <summary class="settings-collapse-summary">
-              <span>提示词历史</span>
-              <span id="promptHistorySettingsSummary" class="status-chip">0 条</span>
+              <span data-i18n="settings.promptHistory.title">提示词历史</span>
+              <span id="promptHistorySettingsSummary" class="status-chip" data-i18n="settings.promptHistory.zeroCount">0 条</span>
             </summary>
             <div class="collapsible-body prompt-history-settings-body">
               <div class="prompt-history-settings-row">
-                <span class="settings-field-hint">保留最近 30 条成功使用过的提示词。</span>
-                <button id="btnClearPromptHistory" class="secondary-btn" type="button">清空历史</button>
+                <span class="settings-field-hint" data-i18n="settings.promptHistory.hint">保留最近 30 条成功使用过的提示词。</span>
+                <button id="btnClearPromptHistory" class="secondary-btn" type="button" data-i18n="settings.promptHistory.clear">清空历史</button>
               </div>
-              <div id="promptHistorySettingsStatus" class="summary-strip" role="status">暂无历史记录。</div>
-              <div id="promptHistorySettingsList" class="prompt-history-settings-list" role="region" aria-label="提示词历史列表"></div>
+              <div id="promptHistorySettingsStatus" class="summary-strip" role="status" data-i18n="settings.promptHistory.empty">暂无历史记录。</div>
+              <div id="promptHistorySettingsList" class="prompt-history-settings-list" role="region" aria-label="提示词历史列表" data-i18n-aria-label="settings.promptHistory.listAria"></div>
             </div>
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary">高级设置</summary>
+            <summary class="settings-collapse-summary"><span data-i18n="settings.advanced.title">高级设置</span></summary>
             <div class="form-stack collapsible-body">
-              <div class="summary-strip">这里的选项会在修改后自动保存并立即生效。</div>
+              <div class="summary-strip" data-i18n="settings.advanced.autoSaveHint">这里的选项会在修改后自动保存并立即生效。</div>
               <div class="dual-grid">
                 <label class="field">
-                  <span class="field-label">轮询间隔（秒）</span>
-                  <input id="settingsPollIntervalInput" class="field-input" type="number" min="1" max="15" placeholder="1-15 秒" />
+                  <span class="field-label" data-i18n="settings.advanced.pollInterval">轮询间隔（秒）</span>
+                  <input id="settingsPollIntervalInput" class="field-input" type="number" min="1" max="15" placeholder="1-15 秒" data-i18n-placeholder="settings.advanced.pollPlaceholder" />
                 </label>
                 <label class="field">
-                  <span class="field-label">任务超时（秒）</span>
-                  <input id="settingsTimeoutInput" class="field-input" type="number" min="10" max="600" placeholder="10-600 秒" />
+                  <span class="field-label" data-i18n="settings.advanced.timeout">任务超时（秒）</span>
+                  <input id="settingsTimeoutInput" class="field-input" type="number" min="10" max="600" placeholder="10-600 秒" data-i18n-placeholder="settings.advanced.timeoutPlaceholder" />
                 </label>
                 <label class="field">
-                  <span class="field-label">最大并发任务数</span>
+                  <span class="field-label" data-i18n="settings.advanced.maxConcurrent">最大并发任务数</span>
                   <input id="settingsMaxConcurrentTasksInput" class="field-input" type="number" min="1" max="100" placeholder="1-100" />
                 </label>
               </div>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">本地排队</span>
+                <span class="field-label" data-i18n="settings.advanced.localQueue">本地排队</span>
                 <label class="checkbox-line">
                   <input id="settingsLocalQueueEnabledInput" type="checkbox" />
-                  <span>轮流上传任务，一个完成后再上传下一个</span>
+                  <span data-i18n="settings.advanced.localQueueLabel">轮流上传任务，一个完成后再上传下一个</span>
                 </label>
-                <span class="field-hint settings-field-hint">适合 API 不支持多个任务同时上传的情况。开启后新任务会先进入本地队列，当前云端任务完成或结束后再自动提交；关闭后等待中的本地任务会按当前最大并发数立即放行。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.advanced.localQueueHint">适合 API 不支持多个任务同时上传的情况。开启后新任务会先进入本地队列，当前云端任务完成或结束后再自动提交；关闭后等待中的本地任务会按当前最大并发数立即放行。</span>
               </div>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">复用应用参数</span>
+                <span class="field-label" data-i18n="settings.advanced.reuseForm">复用应用参数</span>
                 <label class="checkbox-line">
                   <input id="settingsReuseAppFormValuesInput" type="checkbox" />
-                  <span>切换回应用时恢复上次使用的提示词和参数</span>
+                  <span data-i18n="settings.advanced.reuseFormLabel">切换回应用时恢复上次使用的提示词和参数</span>
                 </label>
-                <span class="field-hint settings-field-hint">开启后按应用分别保存文本、选项和数值；关闭时切换应用会使用应用默认值。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.advanced.reuseFormHint">开启后按应用分别保存文本、选项和数值；关闭时切换应用会使用应用默认值。</span>
               </div>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">比例偏移修正</span>
+                <span class="field-label" data-i18n="settings.advanced.ratioCorrection">比例偏移修正</span>
                 <label class="checkbox-line">
                   <input id="settingsRatioOffsetCorrectionInput" type="checkbox" />
-                  <span>强制以 1:1 运行并裁回原比例</span>
+                  <span data-i18n="settings.advanced.ratioCorrectionLabel">强制以 1:1 运行并裁回原比例</span>
                 </label>
-                <span class="field-hint settings-field-hint">默认关闭。开启后不检查当前比例是否为 Auto：主图会居中补边为方形，结果按原上传比例居中裁回；超宽或超高图片会损失较多有效分辨率。RunningHub 应用若提供可识别的方形比例选项，也会一并强制使用。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.advanced.ratioCorrectionHint">默认关闭。开启后不检查当前比例是否为 Auto：主图会居中补边为方形，结果按原上传比例居中裁回；超宽或超高图片会损失较多有效分辨率。RunningHub 应用若提供可识别的方形比例选项，也会一并强制使用。</span>
               </div>
               <label class="field">
-                <span class="field-label">AI 优化应用 ID</span>
-                <input id="settingsAiOptimizeAppIdInput" class="field-input" type="text" placeholder="填写 RunningHub AI优化应用 ID" />
+                <span class="field-label" data-i18n="settings.advanced.aiOptimizeAppId">AI 优化应用 ID</span>
+                <input id="settingsAiOptimizeAppIdInput" class="field-input" type="text" placeholder="填写 RunningHub AI优化应用 ID" data-i18n-placeholder="settings.advanced.aiOptimizePlaceholder" />
               </label>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">应用切换密度</span>
+                <span class="field-label" data-i18n="settings.advanced.pickerDensity">应用切换密度</span>
                 <label class="checkbox-line">
                   <input id="settingsAppPickerLayoutInput" type="checkbox" />
-                  <span>使用仅文字的高密度列表</span>
+                  <span data-i18n="settings.advanced.pickerDensityLabel">使用仅文字的高密度列表</span>
                 </label>
-                <span class="field-hint settings-field-hint">关闭时保持封面图加文字的卡片样式；开启后应用切换面板会隐藏封面图，让同屏显示更多应用。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.advanced.pickerDensityHint">关闭时保持封面图加文字的卡片样式；开启后应用切换面板会隐藏封面图，让同屏显示更多应用。</span>
               </div>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">Plus 模式</span>
+                <span class="field-label" data-i18n="settings.advanced.plusMode">Plus 模式</span>
                 <label class="checkbox-line">
                   <input id="settingsPlusModeEnabledInput" type="checkbox" />
-                  <span>在工作台显示 Plus 按钮</span>
+                  <span data-i18n="settings.advanced.plusModeLabel">在工作台显示 Plus 按钮</span>
                 </label>
-                <span class="field-hint settings-field-hint">开启后工作台会显示 Plus 按钮；Plus 会启动 48G 显存机器，适合显存吃紧的任务，但消耗约为普通模式的 2 倍。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.advanced.plusModeHint">开启后工作台会显示 Plus 按钮；Plus 会启动 48G 显存机器，适合显存吃紧的任务，但消耗约为普通模式的 2 倍。</span>
               </div>
               <div class="action-row">
-                <button id="btnResetAiOptimizeAppId" class="secondary-btn" type="button">恢复默认</button>
+                <button id="btnResetAiOptimizeAppId" class="secondary-btn" type="button" data-i18n="common.actions.restoreDefault">恢复默认</button>
               </div>
             </div>
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary">创成式填充设置</summary>
+            <summary class="settings-collapse-summary"><span data-i18n="settings.generativeFill.title">创成式填充设置</span></summary>
             <div class="form-stack collapsible-body">
               <label class="field">
-                <span class="field-label">RunningHub 创成式填充应用 ID</span>
-                <input id="settingsGenerativeFillAppIdInput" class="field-input" type="text" placeholder="填写 RunningHub 创成式填充应用 ID" />
-                <span class="field-hint settings-field-hint">当前国内版默认使用 2072190882207584257；选择第三方 API 来源时改用“第三方支持”中的当前配置。</span>
+                <span class="field-label" data-i18n="settings.generativeFill.appIdLabel">RunningHub 创成式填充应用 ID</span>
+                <input id="settingsGenerativeFillAppIdInput" class="field-input" type="text" placeholder="填写 RunningHub 创成式填充应用 ID" data-i18n-placeholder="settings.generativeFill.appIdPlaceholder" />
+                <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.appIdHint">当前国内版默认使用 2072190882207584257；选择第三方 API 来源时改用“第三方支持”中的当前配置。</span>
               </label>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label">回贴自动校色</span>
+                <span class="field-label" data-i18n="settings.generativeFill.colorCorrection">回贴自动校色</span>
                 <label class="checkbox-line">
                   <input id="settingsGenerativeFillColorCorrectionInput" type="checkbox" checked />
-                  <span>自动校正明度和色彩</span>
+                  <span data-i18n="settings.generativeFill.colorCorrectionLabel">自动校正明度和色彩</span>
                 </label>
-                <span class="field-hint settings-field-hint">默认开启。回贴时使用对齐与校色同款算法，以自然强度校正明度和色彩，不执行对比度、饱和度、对齐或额外羽化。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.colorCorrectionHint">默认开启。回贴时使用对齐与校色同款算法，以自然强度校正明度和色彩，不执行对比度、饱和度、对齐或额外羽化。</span>
               </div>
               <div class="dual-grid">
                 <label class="field">
-                  <span class="field-label">创成式填充上下文（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.contextPx">创成式填充上下文（像素）</span>
                   <input id="settingsGenerativeFillContextInput" class="field-input" type="number" min="0" max="2048" step="1" placeholder="0-2048" />
-                  <span class="field-hint settings-field-hint">默认在选区四周额外读取 128px。</span>
+                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.contextHint">默认在选区四周额外读取 128px。</span>
                 </label>
                 <label class="field">
-                  <span class="field-label">创成式填充选区扩展（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.maskExpandPx">创成式填充选区扩展（像素）</span>
                   <input id="settingsGenerativeFillMaskExpansionInput" class="field-input" type="number" min="0" max="128" step="1" placeholder="0-128" />
-                  <span class="field-hint settings-field-hint">默认向外扩展 4px 后生成和回贴。</span>
+                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.maskExpandHint">默认向外扩展 4px 后生成和回贴。</span>
                 </label>
                 <label class="field">
-                  <span class="field-label">创成式填充选区向外羽化（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.featherPx">创成式填充选区向外羽化（像素）</span>
                   <input id="settingsGenerativeFillFeatherInput" class="field-input" type="number" min="0" max="128" step="1" placeholder="0-128" />
-                  <span class="field-hint settings-field-hint">默认 36px；选区内部保持不透明，外部平滑渐变至透明。生图上下文会自动预留安全边距；贴近画布边缘时按画布边界裁切。</span>
+                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.featherHint">默认 36px；选区内部保持不透明，外部平滑渐变至透明。生图上下文会自动预留安全边距；贴近画布边缘时按画布边界裁切。</span>
                 </label>
               </div>
               <div class="action-row">
-                <button id="btnResetGenerativeFillAppId" class="secondary-btn" type="button">恢复创成式填充默认</button>
+                <button id="btnResetGenerativeFillAppId" class="secondary-btn" type="button" data-i18n="settings.generativeFill.reset">恢复创成式填充默认</button>
               </div>
             </div>
           </details>
 
           <details class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary">主题设置</summary>
+            <summary class="settings-collapse-summary"><span data-i18n="settings.theme.title">主题设置</span></summary>
             <div class="form-stack collapsible-body">
-              <div class="theme-preset-grid" id="themePresetGrid" role="group" aria-label="界面主题">
+              <div class="theme-preset-grid" id="themePresetGrid" role="group" aria-label="界面主题" data-i18n-aria-label="settings.theme.groupAria">
                 <button class="theme-swatch" type="button" data-theme-preset="classic" aria-pressed="false">
-                  <span style="--swatch-surface:#263746;--swatch-accent:#63d67b"></span><strong>经典</strong>
+                  <span style="--swatch-surface:#263746;--swatch-accent:#63d67b"></span><strong data-i18n="settings.theme.presets.classic">经典</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="aurora" aria-pressed="false">
-                  <span style="--swatch-surface:#17424b;--swatch-accent:#74d8c7"></span><strong>极光</strong>
+                  <span style="--swatch-surface:#17424b;--swatch-accent:#74d8c7"></span><strong data-i18n="settings.theme.presets.aurora">极光</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="graphite" aria-pressed="false">
-                  <span style="--swatch-surface:#2a333d;--swatch-accent:#9ab0c6"></span><strong>石墨</strong>
+                  <span style="--swatch-surface:#2a333d;--swatch-accent:#9ab0c6"></span><strong data-i18n="settings.theme.presets.graphite">石墨</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="rose" aria-pressed="false">
-                  <span style="--swatch-surface:#422e48;--swatch-accent:#ff9bb4"></span><strong>玫瑰</strong>
+                  <span style="--swatch-surface:#422e48;--swatch-accent:#ff9bb4"></span><strong data-i18n="settings.theme.presets.rose">玫瑰</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="studio" aria-pressed="false">
-                  <span style="--swatch-surface:#36392f;--swatch-accent:#ffd56a"></span><strong>影棚</strong>
+                  <span style="--swatch-surface:#36392f;--swatch-accent:#ffd56a"></span><strong data-i18n="settings.theme.presets.studio">影棚</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="minimal" aria-pressed="false">
-                  <span style="--swatch-surface:#202125;--swatch-accent:#e4e5e8"></span><strong>极简黑</strong>
+                  <span style="--swatch-surface:#202125;--swatch-accent:#e4e5e8"></span><strong data-i18n="settings.theme.presets.minimal">极简黑</strong>
                 </button>
                 <button class="theme-swatch" type="button" data-theme-preset="mist" aria-pressed="false">
-                  <span style="--swatch-surface:#293136;--swatch-accent:#9fc7bd"></span><strong>雾银</strong>
+                  <span style="--swatch-surface:#293136;--swatch-accent:#9fc7bd"></span><strong data-i18n="settings.theme.presets.mist">雾银</strong>
                 </button>
                 <button class="theme-swatch is-selected" type="button" data-theme-preset="focus" aria-pressed="true">
-                  <span style="--swatch-surface:#1d2123;--swatch-accent:#d9b46c"></span><strong>专注</strong>
+                  <span style="--swatch-surface:#1d2123;--swatch-accent:#d9b46c"></span><strong data-i18n="settings.theme.presets.focus">专注</strong>
                 </button>
               </div>
               <label class="field">
-                <span class="field-label">自定义背景照片</span>
+                <span class="field-label" data-i18n="settings.theme.customImage">自定义背景照片</span>
                 <input id="themeImageInput" class="field-input" type="file" accept="image/*" />
               </label>
               <div class="action-row">
-                <button id="btnClearThemeImage" class="secondary-btn" type="button">移除照片</button>
+                <button id="btnClearThemeImage" class="secondary-btn" type="button" data-i18n="settings.theme.clearImage">移除照片</button>
               </div>
-              <div id="themeStatusSummary" class="summary-strip">选择主题后会立即预览并保存。</div>
+              <div id="themeStatusSummary" class="summary-strip" data-i18n="settings.theme.hint">选择主题后会立即预览并保存。</div>
             </div>
           </details>
 
           <details id="thirdPartySettingsDetails" class="surface-card settings-collapsible">
-            <summary class="settings-collapse-summary">第三方支持</summary>
+            <summary class="settings-collapse-summary"><span data-i18n="settings.thirdParty.title">第三方支持</span></summary>
             <div class="form-stack collapsible-body">
               <div class="field">
-                <span class="field-label">供应商</span>
-                <div id="thirdPartyProviderControl" class="region-segmented third-party-provider-control" role="group" aria-label="第三方 API 供应商">
+                <span class="field-label" data-i18n="settings.thirdParty.provider">供应商</span>
+                <div id="thirdPartyProviderControl" class="region-segmented third-party-provider-control" role="group" aria-label="第三方 API 供应商" data-i18n-aria-label="settings.thirdParty.providerAria">
                   <button class="region-segmented-btn is-active" type="button" data-third-party-provider="grs" aria-pressed="true">
-                    <span>GRS</span><small>原有渠道</small>
+                    <span>GRS</span><small data-i18n="settings.thirdParty.grsDesc">原有渠道</small>
                   </button>
                   <button class="region-segmented-btn" type="button" data-third-party-provider="gemini" aria-pressed="false">
-                    <span>NewAPI</span><small>Aji / Momo / 自定义</small>
+                    <span>NewAPI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 自定义</small>
                   </button>
                 </div>
               </div>
               <div id="thirdPartyGrsSettingsGroup" class="third-party-provider-fields">
                 <div class="dual-grid">
                   <div class="field">
-                    <span class="field-label">GRS 服务节点</span>
-                    <div id="thirdPartyGrsRegionControl" class="region-segmented" role="group" aria-label="GRS 服务节点">
+                    <span class="field-label" data-i18n="settings.thirdParty.grsNode">GRS 服务节点</span>
+                    <div id="thirdPartyGrsRegionControl" class="region-segmented" role="group" aria-label="GRS 服务节点" data-i18n-aria-label="settings.thirdParty.grsNode">
                       <button class="region-segmented-btn is-active" type="button" data-grs-region="cn" aria-pressed="true">
-                        <span>国内节点</span><small>直连</small>
+                        <span data-i18n="settings.thirdParty.grsCn">国内节点</span><small data-i18n="settings.thirdParty.grsCnSub">直连</small>
                       </button>
                       <button class="region-segmented-btn" type="button" data-grs-region="global" aria-pressed="false">
-                        <span>国际节点</span><small>海外</small>
+                        <span data-i18n="settings.thirdParty.grsGlobal">国际节点</span><small data-i18n="settings.thirdParty.grsGlobalSub">海外</small>
                       </button>
                     </div>
                   </div>
@@ -633,104 +667,104 @@
                     <div class="api-key-field-heading">
                       <label class="field-label" for="thirdPartyGrsApiKeyInput">GRS API Key</label>
                       <div class="inline-actions">
-                        <button id="btnGrsApiKeyPage" class="mini-btn" type="button">获取 API Key</button>
-                        <button id="btnGrsRechargePage" class="mini-btn" type="button">充值</button>
+                        <button id="btnGrsApiKeyPage" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
+                        <button id="btnGrsRechargePage" class="mini-btn" type="button" data-i18n="common.actions.recharge">充值</button>
                       </div>
                     </div>
-                    <input id="thirdPartyGrsApiKeyInput" class="field-input" type="password" autocomplete="off" spellcheck="false" placeholder="保存在宿主本地存储中" />
+                    <input id="thirdPartyGrsApiKeyInput" class="field-input" type="password" autocomplete="off" spellcheck="false" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
                     <div id="grsAccountLinkStatus" class="summary-strip" role="status" hidden></div>
                   </div>
                 </div>
                 <div class="dual-grid">
                   <div class="field">
-                    <label class="field-label" for="thirdPartyGrsDefaultModelInput">默认生图模型</label>
+                    <label class="field-label" for="thirdPartyGrsDefaultModelInput" data-i18n="settings.thirdParty.defaultImageModel">默认生图模型</label>
                     <div class="third-party-model-row">
                       <select id="thirdPartyGrsDefaultModelInput" class="field-input"></select>
-                      <button id="btnRefreshThirdPartyGrsModels" class="mini-btn" type="button">刷新模型</button>
+                      <button id="btnRefreshThirdPartyGrsModels" class="mini-btn" type="button" data-i18n="settings.thirdParty.refreshModels">刷新模型</button>
                     </div>
                   </div>
                   <label class="field">
-                    <span class="field-label">AI 优化文本模型</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.chatModel">AI 优化文本模型</span>
                     <select id="thirdPartyGrsChatModelInput" class="field-input"></select>
                   </label>
                 </div>
                 <div class="dual-grid">
                   <label class="field">
-                    <span class="field-label">默认比例</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.defaultRatio">默认比例</span>
                     <select id="thirdPartyGrsDefaultRatioInput" class="field-input"></select>
                   </label>
                   <label class="field">
-                    <span class="field-label">默认分辨率</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.defaultResolution">默认分辨率</span>
                     <select id="thirdPartyGrsDefaultResolutionInput" class="field-input"></select>
                   </label>
                 </div>
               </div>
               <div id="thirdPartyGeminiSettingsGroup" class="third-party-provider-fields" hidden>
                 <div class="field">
-                  <span class="field-label">NewAPI 渠道</span>
-                  <div id="thirdPartyGeminiChannelControl" class="region-segmented" role="group" aria-label="NewAPI 渠道">
+                  <span class="field-label" data-i18n="settings.thirdParty.newApiChannel">NewAPI 渠道</span>
+                  <div id="thirdPartyGeminiChannelControl" class="region-segmented" role="group" aria-label="NewAPI 渠道" data-i18n-aria-label="settings.thirdParty.newApiChannel">
                     <button class="region-segmented-btn is-active" type="button" data-gemini-channel="aji" aria-pressed="true">
-                      <span>阿吉 Aji</span>
+                      <span data-i18n="settings.thirdParty.channelAji">阿吉 Aji</span>
                     </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="momo" aria-pressed="false">
-                      <span>墨墨 Momo</span>
+                      <span data-i18n="settings.thirdParty.channelMomo">墨墨 Momo</span>
                     </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="custom" aria-pressed="false">
-                      <span>自定义 NewAPI</span>
+                      <span data-i18n="settings.thirdParty.channelCustom">自定义 NewAPI</span>
                     </button>
                   </div>
                 </div>
                 <div id="thirdPartyMomoEndpointGroup" hidden>
                   <label class="field">
-                    <span class="field-label">服务地址</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.serviceUrl">服务地址</span>
                     <select id="thirdPartyMomoEndpointInput" class="field-input"></select>
                   </label>
                 </div>
                 <div id="thirdPartyCustomNewApiGroup" hidden>
                   <label class="field">
-                    <span class="field-label">NewAPI 服务地址</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.customUrlLabel">NewAPI 服务地址</span>
                     <input id="thirdPartyCustomNewApiUrlInput" class="field-input" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://api.example.com" />
-                    <span class="field-hint">填写服务根地址，不要附加 /v1 或具体接口路径。</span>
+                    <span class="field-hint" data-i18n="settings.thirdParty.customUrlHint">填写服务根地址，不要附加 /v1 或具体接口路径。</span>
                   </label>
                 </div>
                 <div class="field">
                   <div class="api-key-field-heading">
                     <label class="field-label" for="thirdPartyGeminiApiKeyInput">API Key</label>
                     <div id="newApiAccountActions" class="inline-actions" hidden>
-                      <button id="btnNewApiKeyPage" class="mini-btn" type="button">获取 API Key</button>
-                      <button id="btnNewRechargePage" class="mini-btn" type="button">充值</button>
+                      <button id="btnNewApiKeyPage" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
+                      <button id="btnNewRechargePage" class="mini-btn" type="button" data-i18n="common.actions.recharge">充值</button>
                     </div>
                   </div>
-                  <input id="thirdPartyGeminiApiKeyInput" class="field-input" type="password" autocomplete="off" spellcheck="false" placeholder="当前渠道独立保存" />
+                  <input id="thirdPartyGeminiApiKeyInput" class="field-input" type="password" autocomplete="off" spellcheck="false" placeholder="当前渠道独立保存" data-i18n-placeholder="settings.thirdParty.channelKeyPlaceholder" />
                   <div id="newApiAccountLinkStatus" class="summary-strip" role="status" hidden></div>
                 </div>
                 <div class="field">
-                  <label class="field-label" for="thirdPartyGeminiDefaultModelInput">默认生图模型</label>
+                  <label class="field-label" for="thirdPartyGeminiDefaultModelInput" data-i18n="settings.thirdParty.defaultImageModel">默认生图模型</label>
                   <div class="third-party-model-row">
                     <select id="thirdPartyGeminiDefaultModelInput" class="field-input"></select>
-                    <button id="btnRefreshThirdPartyGeminiModels" class="mini-btn" type="button">刷新模型</button>
+                    <button id="btnRefreshThirdPartyGeminiModels" class="mini-btn" type="button" data-i18n="settings.thirdParty.refreshModels">刷新模型</button>
                   </div>
                 </div>
                 <label class="field">
-                  <span class="field-label">AI 优化文本模型</span>
+                  <span class="field-label" data-i18n="settings.thirdParty.chatModel">AI 优化文本模型</span>
                   <select id="thirdPartyGeminiChatModelInput" class="field-input"></select>
                 </label>
                 <div class="dual-grid">
                   <label class="field">
-                    <span class="field-label">默认比例</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.defaultRatio">默认比例</span>
                     <select id="thirdPartyGeminiDefaultRatioInput" class="field-input"></select>
                   </label>
                   <label class="field">
-                    <span class="field-label">默认分辨率</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.defaultResolution">默认分辨率</span>
                     <select id="thirdPartyGeminiDefaultResolutionInput" class="field-input"></select>
                   </label>
                 </div>
-                <span class="field-hint settings-field-hint">模型列表来自当前渠道；刷新失败时会保留已保存模型。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.thirdParty.modelListHint">模型列表来自当前渠道；刷新失败时会保留已保存模型。</span>
               </div>
               <div class="action-row">
-                <button id="btnSaveThirdPartySettings" class="primary-btn" type="button">保存第三方设置</button>
+                <button id="btnSaveThirdPartySettings" class="primary-btn" type="button" data-i18n="settings.thirdParty.save">保存第三方设置</button>
               </div>
-              <div id="thirdPartyStatusSummary" class="summary-strip">第三方 API 卡片始终显示在工作台应用切换中；运行前请完成当前供应商配置。</div>
+              <div id="thirdPartyStatusSummary" class="summary-strip" data-i18n="settings.thirdParty.summary">第三方 API 卡片始终显示在工作台应用切换中；运行前请完成当前供应商配置。</div>
             </div>
           </details>
         </div>
@@ -743,14 +777,14 @@
     <section class="overlay-card license-feature-modal-card" aria-labelledby="licenseFeatureTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker">授权</p>
-          <h3 id="licenseFeatureTitle" class="card-title">该功能需要授权</h3>
+          <p class="card-kicker" data-i18n="workspace.licenseModal.kicker">授权</p>
+          <h3 id="licenseFeatureTitle" class="card-title" data-i18n="workspace.licenseModal.title">该功能需要授权</h3>
         </div>
-        <button id="licenseFeatureModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="licenseFeatureModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
-      <p id="licenseFeatureHint" class="subtle-note">请前往授权与设备，复制设备代码后联系开发者激活。</p>
+      <p id="licenseFeatureHint" class="subtle-note" data-i18n="workspace.licenseModal.hint">请前往授权与设备，复制设备代码后联系开发者激活。</p>
       <div class="action-row">
-        <button id="btnOpenLicenseSettings" class="primary-btn" type="button">前往授权与设备</button>
+        <button id="btnOpenLicenseSettings" class="primary-btn" type="button" data-i18n="workspace.licenseModal.openSettings">前往授权与设备</button>
       </div>
     </section>
   </div>
@@ -760,23 +794,23 @@
     <section class="overlay-card resizable-overlay-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工作台</p>
-          <h3 id="appPickerTitle" class="card-title">选择与管理应用</h3>
+          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
+          <h3 id="appPickerTitle" class="card-title" data-i18n="workspace.appPicker.title">选择与管理应用</h3>
         </div>
-        <button id="appPickerModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="appPickerModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div id="appPickerListView" class="app-picker-view">
         <div class="picker-topbar">
           <label class="field app-picker-search-field">
-            <span class="field-label">搜索应用</span>
-            <input id="appPickerSearchInput" class="field-input" type="search" placeholder="输入应用名称或应用 ID 进行筛选" />
+            <span class="field-label" data-i18n="workspace.appPicker.searchLabel">搜索应用</span>
+            <input id="appPickerSearchInput" class="field-input" type="search" placeholder="输入应用名称或应用 ID 进行筛选" data-i18n-placeholder="workspace.appPicker.searchPlaceholder" />
           </label>
-          <button id="btnAppPickerAddApp" class="secondary-btn" type="button">添加应用</button>
+          <button id="btnAppPickerAddApp" class="secondary-btn" type="button" data-i18n="workspace.appPicker.addApp">添加应用</button>
         </div>
 
         <div class="picker-toolbar">
-          <span class="picker-caption">已保存应用</span>
+          <span class="picker-caption" data-i18n="workspace.appPicker.savedApps">已保存应用</span>
           <span id="appPickerStats" class="picker-stats">0 / 0</span>
         </div>
 
@@ -785,42 +819,42 @@
 
       <div id="appPickerEditorView" class="app-picker-view app-picker-editor-view" hidden>
         <label class="field">
-          <span class="field-label">应用 ID / URL</span>
-          <input id="appPickerEditorAppIdInput" class="field-input" type="text" placeholder="例如：123456 或 RunningHub 应用链接" />
+          <span class="field-label" data-i18n="workspace.appPicker.appIdLabel">应用 ID / URL</span>
+          <input id="appPickerEditorAppIdInput" class="field-input" type="text" placeholder="例如：123456 或 RunningHub 应用链接" data-i18n-placeholder="workspace.appPicker.appIdPlaceholder" />
         </label>
         <div class="action-row">
-          <button id="btnParsePickerApp" class="secondary-btn" type="button">解析</button>
+          <button id="btnParsePickerApp" class="secondary-btn" type="button" data-i18n="common.actions.parse">解析</button>
         </div>
         <label class="field">
-          <span class="field-label">应用名称</span>
-          <input id="appPickerEditorNameInput" class="field-input" type="text" placeholder="例如：SDXL 风格化" />
+          <span class="field-label" data-i18n="workspace.appPicker.appNameLabel">应用名称</span>
+          <input id="appPickerEditorNameInput" class="field-input" type="text" placeholder="例如：SDXL 风格化" data-i18n-placeholder="workspace.appPicker.appNamePlaceholder" />
         </label>
         <label class="field app-picker-advanced-field" hidden>
-          <span class="field-label">说明</span>
+          <span class="field-label" data-i18n="workspace.appPicker.descLabel">说明</span>
           <textarea id="appPickerEditorDescriptionInput" class="field-input field-textarea" rows="2"></textarea>
         </label>
         <label class="field app-picker-advanced-field" hidden>
-          <span class="field-label">预览图 URL / 路径</span>
-          <input id="appPickerEditorPreviewImageInput" class="field-input" type="text" placeholder="可选：RunningHub 封面、图片 URL、plugin:/ 或 data:image" />
+          <span class="field-label" data-i18n="workspace.appPicker.previewImageLabel">预览图 URL / 路径</span>
+          <input id="appPickerEditorPreviewImageInput" class="field-input" type="text" placeholder="可选：RunningHub 封面、图片 URL、plugin:/ 或 data:image" data-i18n-placeholder="workspace.appPicker.previewImagePlaceholder" />
         </label>
         <label class="field app-picker-advanced-field" hidden>
-          <span class="field-label">输入结构 JSON</span>
+          <span class="field-label" data-i18n="workspace.appPicker.inputsSchemaLabel">输入结构 JSON</span>
           <textarea id="appPickerEditorInputsInput" class="field-input field-textarea" rows="7"></textarea>
         </label>
-        <div id="appPickerEditorSchemaSummary" class="summary-strip app-picker-advanced-field" hidden>输入结构摘要</div>
-        <div id="appPickerEditorStatus" class="summary-strip">输入应用 ID 或链接后解析，确认名称后保存。</div>
+        <div id="appPickerEditorSchemaSummary" class="summary-strip app-picker-advanced-field" hidden data-i18n="workspace.appPicker.schemaSummary">输入结构摘要</div>
+        <div id="appPickerEditorStatus" class="summary-strip" data-i18n="workspace.appPicker.editorHint">输入应用 ID 或链接后解析，确认名称后保存。</div>
         <div class="action-row">
-          <button id="btnCancelPickerAppEditor" class="secondary-btn" type="button">取消</button>
-          <button id="btnSavePickerAppEditor" class="primary-btn" type="button">保存应用</button>
+          <button id="btnCancelPickerAppEditor" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+          <button id="btnSavePickerAppEditor" class="primary-btn" type="button" data-i18n="workspace.appPicker.saveApp">保存应用</button>
         </div>
       </div>
 
       <div id="appPickerConfirmView" class="app-picker-view app-picker-confirm-view" hidden>
-        <h4 id="appPickerConfirmTitle" class="confirm-title">确认操作</h4>
-        <div id="appPickerConfirmMessage" class="summary-strip">确定继续吗？</div>
+        <h4 id="appPickerConfirmTitle" class="confirm-title" data-i18n="workspace.appPicker.confirmTitle">确认操作</h4>
+        <div id="appPickerConfirmMessage" class="summary-strip" data-i18n="workspace.appPicker.confirmMessage">确定继续吗？</div>
         <div class="action-row">
-          <button id="btnCancelAppPickerConfirm" class="secondary-btn" type="button">取消</button>
-          <button id="btnConfirmAppPickerAction" class="primary-btn" type="button">确认</button>
+          <button id="btnCancelAppPickerConfirm" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+          <button id="btnConfirmAppPickerAction" class="primary-btn" type="button" data-i18n="common.actions.confirm">确认</button>
         </div>
       </div>
     </section>
@@ -831,20 +865,20 @@
     <section class="overlay-card quick-entry-name-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工作台</p>
-          <h3 id="quickEntryNameTitle" class="card-title">添加到快捷入口</h3>
+          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
+          <h3 id="quickEntryNameTitle" class="card-title" data-i18n="workspace.quickEntry.addTitle">添加到快捷入口</h3>
         </div>
-        <button id="quickEntryNameModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="quickEntryNameModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <label class="field">
-        <span class="field-label">名称</span>
-        <input id="quickEntryNameInput" class="field-input" type="text" placeholder="例如：一键磨皮" />
+        <span class="field-label" data-i18n="workspace.quickEntry.nameLabel">名称</span>
+        <input id="quickEntryNameInput" class="field-input" type="text" placeholder="例如：一键磨皮" data-i18n-placeholder="workspace.quickEntry.namePlaceholder" />
       </label>
-      <div id="quickEntryNameHint" class="summary-strip">将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。</div>
+      <div id="quickEntryNameHint" class="summary-strip" data-i18n="workspace.quickEntry.addHint">将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。</div>
       <div class="action-row">
-        <button id="btnCancelQuickEntryName" class="secondary-btn" type="button">取消</button>
-        <button id="btnSaveQuickEntryName" class="primary-btn" type="button">保存</button>
+        <button id="btnCancelQuickEntryName" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="btnSaveQuickEntryName" class="primary-btn" type="button" data-i18n="common.actions.save">保存</button>
       </div>
     </section>
   </div>
@@ -854,16 +888,16 @@
     <section class="overlay-card quick-entry-name-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工作台</p>
-          <h3 class="card-title">删除快捷入口</h3>
+          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
+          <h3 class="card-title" data-i18n="workspace.quickEntry.deleteTitle">删除快捷入口</h3>
         </div>
-        <button id="quickEntryDeleteModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="quickEntryDeleteModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
-      <div id="quickEntryDeleteHint" class="summary-strip">确定删除这个快捷入口吗？</div>
+      <div id="quickEntryDeleteHint" class="summary-strip" data-i18n="workspace.quickEntry.deleteHint">确定删除这个快捷入口吗？</div>
       <div class="action-row">
-        <button id="btnCancelQuickEntryDelete" class="secondary-btn" type="button">取消</button>
-        <button id="btnConfirmQuickEntryDelete" class="primary-btn" type="button">删除</button>
+        <button id="btnCancelQuickEntryDelete" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="btnConfirmQuickEntryDelete" class="primary-btn" type="button" data-i18n="common.actions.delete">删除</button>
       </div>
     </section>
   </div>
@@ -873,15 +907,15 @@
     <section class="overlay-card quick-entry-notice-card">
       <div class="card-head">
         <div>
-          <p id="quickEntryNoticeKicker" class="card-kicker">快捷入口</p>
-          <h3 id="quickEntryNoticeTitle" class="card-title">运行前需要选区</h3>
+          <p id="quickEntryNoticeKicker" class="card-kicker" data-i18n="workspace.quickEntry.kicker">快捷入口</p>
+          <h3 id="quickEntryNoticeTitle" class="card-title" data-i18n="workspace.quickEntry.noticeTitle">运行前需要选区</h3>
         </div>
-        <button id="quickEntryNoticeModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="quickEntryNoticeModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
-      <div id="quickEntryNoticeHint" class="summary-strip quick-entry-notice-hint">请先在 Photoshop 中框选要处理的区域，再运行快捷入口。</div>
+      <div id="quickEntryNoticeHint" class="summary-strip quick-entry-notice-hint" data-i18n="workspace.quickEntry.noticeHint">请先在 Photoshop 中框选要处理的区域，再运行快捷入口。</div>
       <div class="action-row quick-entry-notice-actions">
-        <button id="btnConfirmQuickEntryNotice" class="primary-btn" type="button">知道了</button>
+        <button id="btnConfirmQuickEntryNotice" class="primary-btn" type="button" data-i18n="common.actions.gotIt">知道了</button>
       </div>
     </section>
   </div>
@@ -891,28 +925,28 @@
     <section class="overlay-card resizable-overlay-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工作台</p>
-          <h3 id="templatePickerTitle" class="card-title">选择提示词模板</h3>
+          <p class="card-kicker" data-i18n="workspace.templatePicker.kicker">工作台</p>
+          <h3 id="templatePickerTitle" class="card-title" data-i18n="workspace.templatePicker.title">选择提示词模板</h3>
         </div>
-        <button id="templatePickerModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="templatePickerModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="template-picker-topbar">
         <label class="field">
-          <span class="field-label">搜索模板</span>
-          <input id="templatePickerSearchInput" class="field-input" type="search" placeholder="输入标题或内容关键词筛选" />
+          <span class="field-label" data-i18n="workspace.templatePicker.searchLabel">搜索模板</span>
+          <input id="templatePickerSearchInput" class="field-input" type="search" placeholder="输入标题或内容关键词筛选" data-i18n-placeholder="workspace.templatePicker.searchPlaceholder" />
         </label>
         <div class="template-picker-category-block">
           <div id="templatePickerCategoryTabs" class="template-category-tabs template-picker-category-tabs"></div>
         </div>
       </div>
 
-      <div id="templatePickerStats" class="summary-strip template-picker-stats">默认分类 · 0 / 0 · 替换写入</div>
-      <div id="templatePickerSelectionInfo" class="summary-strip template-picker-selection-info">已选择 0 / 5</div>
+      <div id="templatePickerStats" class="summary-strip template-picker-stats" data-i18n="workspace.templatePicker.defaultStats">默认分类 · 0 / 0 · 替换写入</div>
+      <div id="templatePickerSelectionInfo" class="summary-strip template-picker-selection-info" data-i18n="workspace.templatePicker.defaultSelection">已选择 0 / 5</div>
       <div id="templatePickerList" class="picker-list template-preset-grid"></div>
 
       <div class="action-row">
-        <button id="btnApplyTemplateSelection" class="primary-btn" type="button">应用模板</button>
+        <button id="btnApplyTemplateSelection" class="primary-btn" type="button" data-i18n="workspace.templatePicker.apply">应用模板</button>
       </div>
     </section>
   </div>
@@ -922,16 +956,16 @@
     <section class="overlay-card template-form-card">
       <div class="card-head">
         <div>
-          <p id="templateFormKicker" class="card-kicker">提示词预设</p>
-          <h3 id="templateFormTitle" class="card-title">编辑预设</h3>
+          <p id="templateFormKicker" class="card-kicker" data-i18n="workspace.templatePicker.formKicker">提示词预设</p>
+          <h3 id="templateFormTitle" class="card-title" data-i18n="workspace.templatePicker.formTitle">编辑预设</h3>
         </div>
-        <button id="templateFormClose" class="mini-btn" type="button">关闭</button>
+        <button id="templateFormClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
       <div id="templateFormMessage" class="summary-strip template-form-message" hidden></div>
       <div id="templateFormBody" class="form-stack"></div>
       <div class="action-row template-form-actions">
-        <button id="templateFormCancel" class="secondary-btn" type="button">取消</button>
-        <button id="templateFormSubmit" class="primary-btn" type="button">保存</button>
+        <button id="templateFormCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="templateFormSubmit" class="primary-btn" type="button" data-i18n="common.actions.save">保存</button>
       </div>
     </section>
   </div>
@@ -941,64 +975,64 @@
     <section class="overlay-card ai-optimize-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工作台辅助工具</p>
-          <h3 class="card-title">AI优化提示词</h3>
+          <p class="card-kicker" data-i18n="workspace.aiOptimize.kicker">工作台辅助工具</p>
+          <h3 class="card-title" data-i18n="workspace.aiOptimize.title">AI优化提示词</h3>
         </div>
-        <button id="aiOptimizeModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="aiOptimizeModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
-      <div id="aiOptimizeGuide" class="summary-strip ai-optimize-guide">请先在当前应用中导入图片并填写主提示词，然后再使用 AI优化。</div>
+      <div id="aiOptimizeGuide" class="summary-strip ai-optimize-guide" data-i18n="workspace.aiOptimize.guide">请先在当前应用中导入图片并填写主提示词，然后再使用 AI优化。</div>
 
       <div class="ai-optimize-modal-grid">
         <section class="ai-optimize-block">
           <div class="ai-optimize-block-head">
-            <h4 class="card-title">当前内容</h4>
+            <h4 class="card-title" data-i18n="workspace.aiOptimize.currentContent">当前内容</h4>
           </div>
           <div class="ai-optimize-image-card">
-            <img id="aiOptimizeImagePreview" class="ai-optimize-image-preview" alt="当前图片预览" hidden />
-            <div id="aiOptimizeImageMeta" class="summary-strip">未检测到可用图片输入</div>
+            <img id="aiOptimizeImagePreview" class="ai-optimize-image-preview" alt="当前图片预览" data-i18n-alt="workspace.aiOptimize.imageAlt" hidden />
+            <div id="aiOptimizeImageMeta" class="summary-strip" data-i18n="workspace.aiOptimize.noImage">未检测到可用图片输入</div>
           </div>
           <div class="ai-optimize-image-picker-wrap">
             <div class="ai-optimize-block-head ai-optimize-subhead">
-              <h5 class="card-title">参考图片</h5>
+              <h5 class="card-title" data-i18n="workspace.aiOptimize.refImage">参考图片</h5>
               <div id="aiOptimizeImageMode" class="inline-actions ai-optimize-image-mode"></div>
             </div>
-            <div id="aiOptimizeImageModeHint" class="summary-strip">当前会使用你选中的这张图作为 AI优化参考图。</div>
+            <div id="aiOptimizeImageModeHint" class="summary-strip" data-i18n="workspace.aiOptimize.refImageHint">当前会使用你选中的这张图作为 AI优化参考图。</div>
             <div id="aiOptimizeImagePicker" class="picker-list ai-optimize-image-picker"></div>
           </div>
           <label class="field">
-            <span class="field-label">原始提示词</span>
-            <span class="field-hint ai-optimize-field-hint">这里会自动带入当前应用主 prompt。运行前可以微调，但不会自动覆盖原字段。</span>
-            <textarea id="aiOptimizePromptInput" class="field-input field-textarea" rows="5" placeholder="这里会自动带入当前主 prompt"></textarea>
+            <span class="field-label" data-i18n="workspace.aiOptimize.originalPrompt">原始提示词</span>
+            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.originalPromptHint">这里会自动带入当前应用主 prompt。运行前可以微调，但不会自动覆盖原字段。</span>
+            <textarea id="aiOptimizePromptInput" class="field-input field-textarea" rows="5" placeholder="这里会自动带入当前主 prompt" data-i18n-placeholder="workspace.aiOptimize.originalPromptPlaceholder"></textarea>
           </label>
           <label class="field">
-            <span class="field-label">附加优化要求</span>
-            <span class="field-hint ai-optimize-field-hint">这里用于补充你希望 AI 重点优化的方向，例如保留主体、强化光影、控制风格等。</span>
-            <textarea id="aiOptimizeExtraInput" class="field-input field-textarea" rows="3" placeholder="例如：保留主体姿态，强化 3D 效果，减少背景杂乱"></textarea>
+            <span class="field-label" data-i18n="workspace.aiOptimize.extraReq">附加优化要求</span>
+            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.extraReqHint">这里用于补充你希望 AI 重点优化的方向，例如保留主体、强化光影、控制风格等。</span>
+            <textarea id="aiOptimizeExtraInput" class="field-input field-textarea" rows="3" placeholder="例如：保留主体姿态，强化 3D 效果，减少背景杂乱" data-i18n-placeholder="workspace.aiOptimize.extraReqPlaceholder"></textarea>
           </label>
         </section>
 
         <section class="ai-optimize-block">
           <div class="ai-optimize-block-head">
-            <h4 class="card-title">运行状态</h4>
+            <h4 class="card-title" data-i18n="workspace.aiOptimize.runStatus">运行状态</h4>
           </div>
           <div class="action-row ai-optimize-modal-actions ai-optimize-run-actions">
-            <button id="btnStartAiOptimize" class="primary-btn" type="button">开始优化</button>
+            <button id="btnStartAiOptimize" class="primary-btn" type="button" data-i18n="workspace.aiOptimize.start">开始优化</button>
           </div>
           <div id="aiOptimizeTaskCard"></div>
-          <div id="aiOptimizeStatus" class="summary-strip">点击“开始优化”后，这里会显示 AI 返回的优化提示词。</div>
+          <div id="aiOptimizeStatus" class="summary-strip" data-i18n="workspace.aiOptimize.statusIdle">点击“开始优化”后，这里会显示 AI 返回的优化提示词。</div>
 
           <div class="ai-optimize-block-head">
-            <h4 class="card-title">优化结果</h4>
+            <h4 class="card-title" data-i18n="workspace.aiOptimize.resultTitle">优化结果</h4>
             <div class="inline-actions ai-optimize-result-actions">
-              <button id="btnAiOptimizeAppend" class="secondary-btn" type="button" disabled>追加到当前</button>
-              <button id="btnAiOptimizeReplace" class="secondary-btn" type="button" disabled>替换当前</button>
+              <button id="btnAiOptimizeAppend" class="secondary-btn" type="button" disabled data-i18n="workspace.aiOptimize.append">追加到当前</button>
+              <button id="btnAiOptimizeReplace" class="secondary-btn" type="button" disabled data-i18n="workspace.aiOptimize.replace">替换当前</button>
             </div>
           </div>
           <label class="field">
-            <span class="field-label">结果文本</span>
-            <span class="field-hint ai-optimize-field-hint">这里显示 RunningHub 返回的 `.txt` 内容。确认没问题后，再手动选择“替换当前”或“追加到当前”。</span>
-            <textarea id="aiOptimizeResultInput" class="field-input field-textarea ai-optimize-result-input" rows="10" placeholder="点击“开始优化”后，这里会显示 AI 返回的优化提示词。"></textarea>
+            <span class="field-label" data-i18n="workspace.aiOptimize.resultText">结果文本</span>
+            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.resultHint">这里显示 RunningHub 返回的 `.txt` 内容。确认没问题后，再手动选择“替换当前”或“追加到当前”。</span>
+            <textarea id="aiOptimizeResultInput" class="field-input field-textarea ai-optimize-result-input" rows="10" placeholder="点击“开始优化”后，这里会显示 AI 返回的优化提示词。" data-i18n-placeholder="workspace.aiOptimize.statusIdle"></textarea>
           </label>
         </section>
       </div>
@@ -1040,23 +1074,23 @@
 
   <div id="spaceFxModal" class="overlay-modal">
     <div id="spaceFxBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card space-fx-modal-card">
+    <section class="overlay-card studio-modal-card space-fx-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 class="card-title">空间特效</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 class="card-title" data-i18n="tools.cards.spaceFx.title">空间特效</h3>
         </div>
-        <button id="spaceFxModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="spaceFxModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="space-fx-modal-hero">
         <div class="space-fx-modal-badges">
-          <span id="spaceFxStateBadge" class="status-chip">等待捕获</span>
-          <span id="spaceFxTypeBadge" class="status-chip">热浪</span>
+          <span id="spaceFxStateBadge" class="status-chip" data-i18n="tools.preview.waitingCapture">等待捕获</span>
+          <span id="spaceFxTypeBadge" class="status-chip" data-i18n="tools.spaceFx.presets.heat">热浪</span>
           <span id="spaceFxIntensityBadge" class="status-chip">强度 34%</span>
           <span id="spaceFxGlowBadge" class="status-chip">光效 12%</span>
         </div>
-        <p class="subtle-note">可点击定位，也可以开启手绘路径，让刀光和气流沿着你画出的轨迹生成。</p>
+        <p class="subtle-note" data-i18n="tools.spaceFx.heroNote">可点击定位，也可以开启手绘路径，让刀光和气流沿着你画出的轨迹生成。</p>
       </div>
 
       <div class="space-fx-workbench">
@@ -1074,58 +1108,58 @@
                     <path id="spaceFxDrawPath" d=""></path>
                   </svg>
                 </div>
-                <div class="space-fx-preview-tools" aria-label="预览缩放控制">
-                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="out" title="缩小预览">−</button>
-                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="reset" title="重置预览">⟲</button>
-                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="in" title="放大预览">+</button>
+                <div class="space-fx-preview-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
                 </div>
               </div>
-              <figcaption>空间特效预览</figcaption>
+              <figcaption data-i18n="tools.spaceFx.previewCaption">空间特效预览</figcaption>
             </figure>
           </div>
-          <div id="spaceFxPreviewMeta" class="space-fx-preview-meta">打开面板后会捕获当前图像。</div>
+          <div id="spaceFxPreviewMeta" class="space-fx-preview-meta" data-i18n="tools.spaceFx.previewMeta">打开面板后会捕获当前图像。</div>
         </div>
 
         <div class="space-fx-controls-panel">
           <div class="space-fx-preset-row" aria-label="空间特效模板">
-            <button class="mini-btn space-fx-preset-btn is-selected" type="button" data-space-fx-preset="heat">热浪</button>
-            <button class="mini-btn space-fx-preset-btn" type="button" data-space-fx-preset="airflow">气流</button>
-            <button class="mini-btn space-fx-preset-btn" type="button" data-space-fx-preset="slash">刀光</button>
+            <button class="mini-btn space-fx-preset-btn is-selected" type="button" data-space-fx-preset="heat" data-i18n="tools.spaceFx.presets.heat">热浪</button>
+            <button class="mini-btn space-fx-preset-btn" type="button" data-space-fx-preset="airflow" data-i18n="tools.spaceFx.presets.airflow">气流</button>
+            <button class="mini-btn space-fx-preset-btn" type="button" data-space-fx-preset="slash" data-i18n="tools.spaceFx.presets.slash">刀光</button>
           </div>
 
           <div class="space-fx-draw-actions">
-            <button id="btnSpaceFxDraw" class="secondary-btn space-fx-draw-btn" type="button" aria-pressed="false">手绘路径</button>
-            <button id="btnSpaceFxClearPath" class="secondary-btn space-fx-draw-btn" type="button" disabled>清除路径</button>
+            <button id="btnSpaceFxDraw" class="secondary-btn space-fx-draw-btn" type="button" aria-pressed="false" data-i18n="tools.spaceFx.drawPath">手绘路径</button>
+            <button id="btnSpaceFxClearPath" class="secondary-btn space-fx-draw-btn" type="button" disabled data-i18n="tools.spaceFx.clearPath">清除路径</button>
           </div>
 
           <div class="space-fx-slider-stack">
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">效果强度</span><span id="spaceFxIntensityValue">34</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.intensity">效果强度</span><span id="spaceFxIntensityValue">34</span></span>
               <input id="spaceFxIntensityInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="34" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">影响范围</span><span id="spaceFxRangeValue">62</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.range">影响范围</span><span id="spaceFxRangeValue">62</span></span>
               <input id="spaceFxRangeInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="62" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">边缘柔和</span><span id="spaceFxFeatherValue">48</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.feather">边缘柔和</span><span id="spaceFxFeatherValue">48</span></span>
               <input id="spaceFxFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="48" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">方向</span><span id="spaceFxAngleValue">90°</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.angle">方向</span><span id="spaceFxAngleValue">90°</span></span>
               <input id="spaceFxAngleInput" class="field-input glow-strength-slider" type="range" min="-180" max="180" step="1" value="90" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">纹理细节</span><span id="spaceFxDetailValue">58</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.detail">纹理细节</span><span id="spaceFxDetailValue">58</span></span>
               <input id="spaceFxDetailInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="58" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">光效强度</span><span id="spaceFxGlowValue">12</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.glow">光效强度</span><span id="spaceFxGlowValue">12</span></span>
               <input id="spaceFxGlowInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="12" />
             </label>
             <label class="field space-fx-slider-field space-fx-color-field">
               <span class="glow-param-line">
-                <span class="field-label">光效颜色</span>
+                <span class="field-label" data-i18n="tools.spaceFx.glowColor">光效颜色</span>
                 <span class="glow-inline-control">
                   <input id="spaceFxGlowColorEnabledInput" type="checkbox" checked />
                   <input id="spaceFxGlowColorPickerInput" class="glow-color-picker" type="color" value="#7ddfff" />
@@ -1135,41 +1169,41 @@
               <input id="spaceFxGlowColorInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="64" />
             </label>
             <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label">画笔粗细</span><span id="spaceFxBrushValue">42</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.brush">画笔粗细</span><span id="spaceFxBrushValue">42</span></span>
               <input id="spaceFxBrushInput" class="field-input glow-strength-slider" type="range" min="8" max="120" step="1" value="42" />
             </label>
           </div>
 
           <div class="glow-control-grid space-fx-modal-actions">
-            <button id="btnSpaceFxRecapture" class="secondary-btn" type="button">重新捕获</button>
-            <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled>生成置换图</button>
-            <button id="btnSpaceFxApply" class="primary-btn" type="button" disabled>应用特效</button>
+            <button id="btnSpaceFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled data-i18n="tools.spaceFx.exportMap">生成置换图</button>
+            <button id="btnSpaceFxApply" class="primary-btn" type="button" disabled data-i18n="tools.spaceFx.apply">应用特效</button>
           </div>
         </div>
       </div>
 
-      <div id="spaceFxHint" class="summary-strip">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
+      <div id="spaceFxHint" class="summary-strip" data-i18n="tools.spaceFx.hint">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
     </section>
   </div>
 
   <div id="postFxModal" class="overlay-modal">
     <div id="postFxBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card post-fx-modal-card" aria-labelledby="postFxTitle">
+    <section class="overlay-card studio-modal-card post-fx-modal-card" aria-labelledby="postFxTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 id="postFxTitle" class="card-title">镜头与后期</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 id="postFxTitle" class="card-title" data-i18n="tools.cards.postFx.title">镜头与后期</h3>
         </div>
-        <button id="postFxModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="postFxModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="post-fx-modal-hero">
         <div class="post-fx-modal-badges">
-          <span id="postFxPreviewState" class="status-chip">等待捕获</span>
-          <span id="postFxPresetBadgeModal" class="status-chip">写实胶片</span>
-          <span class="status-chip">盖印当前可见内容</span>
+          <span id="postFxPreviewState" class="status-chip" data-i18n="tools.preview.waitingCapture">等待捕获</span>
+          <span id="postFxPresetBadgeModal" class="status-chip" data-i18n="tools.postFx.presetNatural">自然胶片</span>
+          <span class="status-chip" data-i18n="tools.postFx.stampedBadge">盖印当前可见内容</span>
         </div>
-          <p class="subtle-note">从效果目录选择一种全图后期；预览阶段使用最长边 4000px 的压缩图像，应用时会重新读取原始尺寸并生成新的结果层。</p>
+          <p class="subtle-note" data-i18n="tools.postFx.heroNote">从效果目录选择一种全图后期；预览阶段使用最长边 4000px 的压缩图像，应用时会重新读取原始尺寸并生成新的结果层。</p>
       </div>
 
       <div class="post-fx-workbench">
@@ -1179,133 +1213,133 @@
               <img id="postFxSourceImage" class="post-fx-base-image" alt="镜头与后期原图预览" />
               <canvas id="postFxResultCanvas" class="post-fx-result-canvas" aria-label="镜头与后期效果预览"></canvas>
               <img id="postFxResultImage" class="post-fx-result-image" alt="镜头与后期效果预览" />
-              <div class="post-fx-preview-zoom-tools" aria-label="预览缩放控制">
-                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="out" title="缩小预览">−</button>
-                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="reset" title="重置预览">⟲</button>
-                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="in" title="放大预览">+</button>
+              <div class="post-fx-preview-zoom-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
               </div>
               <div class="post-fx-preview-tools" aria-label="预览模式">
-                <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-post-fx-preview-mode="effect">效果</button>
-                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-post-fx-preview-mode="original">原图</button>
+                <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-post-fx-preview-mode="effect" data-i18n="tools.preview.modeEffect">效果</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-post-fx-preview-mode="original" data-i18n="tools.preview.modeOriginal">原图</button>
               </div>
             </div>
-            <figcaption>预览结果</figcaption>
+            <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
           </figure>
-          <div id="postFxPreviewMeta" class="post-fx-preview-meta">打开面板后会捕获当前可见内容。</div>
+          <div id="postFxPreviewMeta" class="post-fx-preview-meta" data-i18n="tools.postFx.previewMeta">打开面板后会捕获当前可见内容。</div>
         </div>
 
         <div class="post-fx-controls-panel">
           <input id="postFxEffectTypeInput" type="hidden" value="film" />
-          <div class="post-fx-section-title">效果目录</div>
+          <div class="post-fx-section-title" data-i18n="tools.postFx.catalogTitle">效果目录</div>
           <div class="post-fx-effect-catalog" role="listbox" aria-label="镜头与后期效果">
-            <button class="post-fx-effect-card active" type="button" data-post-fx-effect="film" aria-pressed="true"><strong>胶片质感</strong><span>自然、CCD、蓝调</span></button>
-            <button class="post-fx-effect-card" type="button" data-post-fx-effect="crt" aria-pressed="false"><strong>CRT 显像管</strong><span>扫描线与 RGB 荫罩</span></button>
-            <button class="post-fx-effect-card" type="button" data-post-fx-effect="pixelate" aria-pressed="false"><strong>像素化</strong><span>块状重采样与色阶</span></button>
-            <button class="post-fx-effect-card" type="button" data-post-fx-effect="wind" aria-pressed="false"><strong>风切拖影</strong><span>全图方向性拖曳</span></button>
-            <button class="post-fx-effect-card" type="button" data-post-fx-effect="shatter" aria-pressed="false"><strong>破碎</strong><span>碎片位移与裂缝</span></button>
+            <button class="post-fx-effect-card active" type="button" data-post-fx-effect="film" aria-pressed="true"><strong data-i18n="tools.postFx.catalog.filmTitle">胶片质感</strong><span data-i18n="tools.postFx.catalog.filmDesc">自然、CCD、蓝调</span></button>
+            <button class="post-fx-effect-card" type="button" data-post-fx-effect="crt" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.crtTitle">CRT 显像管</strong><span data-i18n="tools.postFx.catalog.crtDesc">扫描线与 RGB 荫罩</span></button>
+            <button class="post-fx-effect-card" type="button" data-post-fx-effect="pixelate" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.pixelateTitle">像素化</strong><span data-i18n="tools.postFx.catalog.pixelateDesc">块状重采样与色阶</span></button>
+            <button class="post-fx-effect-card" type="button" data-post-fx-effect="wind" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.windTitle">风切拖影</strong><span data-i18n="tools.postFx.catalog.windDesc">全图方向性拖曳</span></button>
+            <button class="post-fx-effect-card" type="button" data-post-fx-effect="shatter" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.shatterTitle">破碎</strong><span data-i18n="tools.postFx.catalog.shatterDesc">碎片位移与裂缝</span></button>
           </div>
-          <label class="freq-sep-check-field post-fx-check-field"><input id="postFxEffectEnabledInput" type="checkbox" checked /><span>启用主效果</span></label>
-          <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">主效果强度</span><span id="postFxEffectAmountValue">100%</span></span><input id="postFxEffectAmountInput" class="field-input" type="range" min="0" max="100" step="1" value="100" /></label>
+          <label class="freq-sep-check-field post-fx-check-field"><input id="postFxEffectEnabledInput" type="checkbox" checked /><span data-i18n="tools.postFx.enableMain">启用主效果</span></label>
+          <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.mainAmount">主效果强度</span><span id="postFxEffectAmountValue">100%</span></span><input id="postFxEffectAmountInput" class="field-input" type="range" min="0" max="100" step="1" value="100" /></label>
 
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="crt" hidden>
-            <div class="post-fx-section-title">CRT 显像管</div>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.crtTitle">CRT 显像管</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">强度</span><span id="postFxCrtStrengthValue">72%</span></span><input id="postFxCrtStrengthInput" class="field-input" type="range" min="0" max="100" value="72" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">像素格</span><span id="postFxCrtPixelGridValue">58%</span></span><input id="postFxCrtPixelGridInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">扫描线</span><span id="postFxCrtScanlinesValue">46%</span></span><input id="postFxCrtScanlinesInput" class="field-input" type="range" min="0" max="100" value="46" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">曲面</span><span id="postFxCrtCurvatureValue">34%</span></span><input id="postFxCrtCurvatureInput" class="field-input" type="range" min="0" max="100" value="34" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">会聚</span><span id="postFxCrtConvergenceValue">22%</span></span><input id="postFxCrtConvergenceInput" class="field-input" type="range" min="0" max="100" value="22" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.strength">强度</span><span id="postFxCrtStrengthValue">72%</span></span><input id="postFxCrtStrengthInput" class="field-input" type="range" min="0" max="100" value="72" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtPixelGrid">像素格</span><span id="postFxCrtPixelGridValue">58%</span></span><input id="postFxCrtPixelGridInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtScanlines">扫描线</span><span id="postFxCrtScanlinesValue">46%</span></span><input id="postFxCrtScanlinesInput" class="field-input" type="range" min="0" max="100" value="46" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtCurvature">曲面</span><span id="postFxCrtCurvatureValue">34%</span></span><input id="postFxCrtCurvatureInput" class="field-input" type="range" min="0" max="100" value="34" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtConvergence">会聚</span><span id="postFxCrtConvergenceValue">22%</span></span><input id="postFxCrtConvergenceInput" class="field-input" type="range" min="0" max="100" value="22" /></label>
             </div>
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="pixelate" hidden>
-            <div class="post-fx-section-title">像素化</div>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.pixelateTitle">像素化</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">块大小</span><span id="postFxPixelBlockSizeValue">6px</span></span><input id="postFxPixelBlockSizeInput" class="field-input" type="range" min="2" max="64" value="6" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">色阶</span><span id="postFxPixelLevelsValue">12</span></span><input id="postFxPixelLevelsInput" class="field-input" type="range" min="2" max="32" value="12" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">抖动</span><span id="postFxPixelDitherValue">22%</span></span><input id="postFxPixelDitherInput" class="field-input" type="range" min="0" max="100" value="22" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">边缘保留</span><span id="postFxPixelEdgePreserveValue">28%</span></span><input id="postFxPixelEdgePreserveInput" class="field-input" type="range" min="0" max="100" value="28" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.pixelBlockSize">块大小</span><span id="postFxPixelBlockSizeValue">6px</span></span><input id="postFxPixelBlockSizeInput" class="field-input" type="range" min="2" max="64" value="6" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.pixelLevels">色阶</span><span id="postFxPixelLevelsValue">12</span></span><input id="postFxPixelLevelsInput" class="field-input" type="range" min="2" max="32" value="12" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.pixelDither">抖动</span><span id="postFxPixelDitherValue">22%</span></span><input id="postFxPixelDitherInput" class="field-input" type="range" min="0" max="100" value="22" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.edgePreserve">边缘保留</span><span id="postFxPixelEdgePreserveValue">28%</span></span><input id="postFxPixelEdgePreserveInput" class="field-input" type="range" min="0" max="100" value="28" /></label>
             </div>
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="wind" hidden>
-            <div class="post-fx-section-title">风切拖影</div>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.windTitle">风切拖影</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">方向</span><span id="postFxWindDirectionValue">0°</span></span><input id="postFxWindDirectionInput" class="field-input" type="range" min="-180" max="180" value="0" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">长度</span><span id="postFxWindLengthValue">38%</span></span><input id="postFxWindLengthInput" class="field-input" type="range" min="0" max="100" value="38" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">断续</span><span id="postFxWindBreakupValue">42%</span></span><input id="postFxWindBreakupInput" class="field-input" type="range" min="0" max="100" value="42" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">边缘保留</span><span id="postFxWindEdgeProtectValue">32%</span></span><input id="postFxWindEdgeProtectInput" class="field-input" type="range" min="0" max="100" value="32" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.direction">方向</span><span id="postFxWindDirectionValue">0°</span></span><input id="postFxWindDirectionInput" class="field-input" type="range" min="-180" max="180" value="0" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.length">长度</span><span id="postFxWindLengthValue">38%</span></span><input id="postFxWindLengthInput" class="field-input" type="range" min="0" max="100" value="38" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.breakup">断续</span><span id="postFxWindBreakupValue">42%</span></span><input id="postFxWindBreakupInput" class="field-input" type="range" min="0" max="100" value="42" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.edgePreserve">边缘保留</span><span id="postFxWindEdgeProtectValue">32%</span></span><input id="postFxWindEdgeProtectInput" class="field-input" type="range" min="0" max="100" value="32" /></label>
             </div>
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="shatter" hidden>
-            <div class="post-fx-section-title">破碎</div>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.shatterTitle">破碎</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">碎片大小</span><span id="postFxShatterFragmentSizeValue">28px</span></span><input id="postFxShatterFragmentSizeInput" class="field-input" type="range" min="8" max="128" value="28" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">散开</span><span id="postFxShatterScatterValue">36%</span></span><input id="postFxShatterScatterInput" class="field-input" type="range" min="0" max="100" value="36" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">方向</span><span id="postFxShatterDirectionValue">18°</span></span><input id="postFxShatterDirectionInput" class="field-input" type="range" min="-180" max="180" value="18" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">裂缝</span><span id="postFxShatterCracksValue">28%</span></span><input id="postFxShatterCracksInput" class="field-input" type="range" min="0" max="100" value="28" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.fragmentSize">碎片大小</span><span id="postFxShatterFragmentSizeValue">28px</span></span><input id="postFxShatterFragmentSizeInput" class="field-input" type="range" min="8" max="128" value="28" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.scatter">散开</span><span id="postFxShatterScatterValue">36%</span></span><input id="postFxShatterScatterInput" class="field-input" type="range" min="0" max="100" value="36" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.direction">方向</span><span id="postFxShatterDirectionValue">18°</span></span><input id="postFxShatterDirectionInput" class="field-input" type="range" min="-180" max="180" value="18" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.cracks">裂缝</span><span id="postFxShatterCracksValue">28%</span></span><input id="postFxShatterCracksInput" class="field-input" type="range" min="0" max="100" value="28" /></label>
             </div>
           </div>
 
           <div id="postFxFinishOptions" class="post-fx-finish-options">
-            <div class="post-fx-section-title">质感收尾</div>
-            <label class="freq-sep-check-field post-fx-check-field"><input id="postFxFilmFinishInput" type="checkbox" checked /><span>叠加自然胶片质感</span></label>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.finishTitle">质感收尾</div>
+            <label class="freq-sep-check-field post-fx-check-field"><input id="postFxFilmFinishInput" type="checkbox" checked /><span data-i18n="tools.postFx.overlayFilm">叠加自然胶片质感</span></label>
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="film">
-            <div class="post-fx-section-title">胶片质感</div>
-            <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">预设</span></span><select id="postFxPresetInput" class="field-input" aria-label="胶片预设"><option value="natural" selected>自然胶片</option><option value="ccd">CCD 直闪</option><option value="blueHour">蓝调 Live</option></select></label>
-            <p id="postFxPresetDescription" class="post-fx-preset-description">均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。</p>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.filmTitle">胶片质感</div>
+            <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.presetLabel">预设</span></span><select id="postFxPresetInput" class="field-input" aria-label="胶片预设"><option value="natural" selected data-i18n="tools.postFx.presetNatural">自然胶片</option><option value="ccd" data-i18n="tools.postFx.presetCcd">CCD 直闪</option><option value="blueHour" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</option></select></label>
+            <p id="postFxPresetDescription" class="post-fx-preset-description" data-i18n="tools.postFx.presetNaturalDesc">均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。</p>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">胶片强度</span><span id="postFxAmountValue">68%</span></span><input id="postFxAmountInput" class="field-input" type="range" min="0" max="100" value="68" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">卤化</span><span id="postFxHalationValue">24%</span></span><input id="postFxHalationInput" class="field-input" type="range" min="0" max="100" value="24" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">颗粒</span><span id="postFxGrainValue">16%</span></span><input id="postFxGrainInput" class="field-input" type="range" min="0" max="100" value="16" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">暗角</span><span id="postFxVignetteValue">12%</span></span><input id="postFxVignetteInput" class="field-input" type="range" min="0" max="100" value="12" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.filmAmount">胶片强度</span><span id="postFxAmountValue">68%</span></span><input id="postFxAmountInput" class="field-input" type="range" min="0" max="100" value="68" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halation">卤化</span><span id="postFxHalationValue">24%</span></span><input id="postFxHalationInput" class="field-input" type="range" min="0" max="100" value="24" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grain">颗粒</span><span id="postFxGrainValue">16%</span></span><input id="postFxGrainInput" class="field-input" type="range" min="0" max="100" value="16" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.vignette">暗角</span><span id="postFxVignetteValue">12%</span></span><input id="postFxVignetteInput" class="field-input" type="range" min="0" max="100" value="12" /></label>
             </div>
             <details class="post-fx-advanced-details">
-              <summary>更多胶片细节</summary>
+              <summary data-i18n="tools.postFx.moreFilmDetails">更多胶片细节</summary>
               <div class="post-fx-slider-grid">
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">卤化阈值</span><span id="postFxHalationThresholdValue">68%</span></span><input id="postFxHalationThresholdInput" class="field-input" type="range" min="25" max="95" value="68" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">卤化半径</span><span id="postFxHalationRadiusValue">14px</span></span><input id="postFxHalationRadiusInput" class="field-input" type="range" min="1" max="50" value="14" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">颗粒尺寸</span><span id="postFxGrainSizeValue">2px</span></span><input id="postFxGrainSizeInput" class="field-input" type="range" min="1" max="8" value="2" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">彩色颗粒</span><span id="postFxGrainColorValue">18%</span></span><input id="postFxGrainColorInput" class="field-input" type="range" min="0" max="100" value="18" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">色散</span><span id="postFxDispersionValue">10%</span></span><input id="postFxDispersionInput" class="field-input" type="range" min="0" max="100" value="10" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label">色散范围</span><span id="postFxDispersionRadiusValue">58%</span></span><input id="postFxDispersionRadiusInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halationThreshold">卤化阈值</span><span id="postFxHalationThresholdValue">68%</span></span><input id="postFxHalationThresholdInput" class="field-input" type="range" min="25" max="95" value="68" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halationRadius">卤化半径</span><span id="postFxHalationRadiusValue">14px</span></span><input id="postFxHalationRadiusInput" class="field-input" type="range" min="1" max="50" value="14" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grainSize">颗粒尺寸</span><span id="postFxGrainSizeValue">2px</span></span><input id="postFxGrainSizeInput" class="field-input" type="range" min="1" max="8" value="2" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grainColor">彩色颗粒</span><span id="postFxGrainColorValue">18%</span></span><input id="postFxGrainColorInput" class="field-input" type="range" min="0" max="100" value="18" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.dispersion">色散</span><span id="postFxDispersionValue">10%</span></span><input id="postFxDispersionInput" class="field-input" type="range" min="0" max="100" value="10" /></label>
+                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.dispersionRadius">色散范围</span><span id="postFxDispersionRadiusValue">58%</span></span><input id="postFxDispersionRadiusInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
               </div>
-              <label class="freq-sep-check-field post-fx-check-field"><input id="postFxDispersionHighlightsInput" type="checkbox" /><span>色散仅作用于亮部</span></label>
+              <label class="freq-sep-check-field post-fx-check-field"><input id="postFxDispersionHighlightsInput" type="checkbox" /><span data-i18n="tools.postFx.dispersionHighlights">色散仅作用于亮部</span></label>
             </details>
           </div>
 
           <div class="post-fx-control-grid">
-            <button id="btnPostFxRecapture" class="secondary-btn" type="button">重新捕获</button>
-            <button id="btnPostFxReseed" class="secondary-btn" type="button">重掷颗粒</button>
-            <button id="btnPostFxCancel" class="secondary-btn" type="button">取消</button>
-            <button id="btnPostFxApply" class="primary-btn" type="button" disabled>应用到盖印图层</button>
+            <button id="btnPostFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="btnPostFxReseed" class="secondary-btn" type="button" data-i18n="tools.postFx.reseed">重掷颗粒</button>
+            <button id="btnPostFxCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+            <button id="btnPostFxApply" class="primary-btn" type="button" disabled data-i18n="tools.postFx.apply">应用到盖印图层</button>
           </div>
         </div>
       </div>
 
-      <div id="postFxHint" class="summary-strip" role="status" aria-live="polite">打开面板后会捕获当前可见内容，在插件内生成统一的全图后期预览。</div>
+      <div id="postFxHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.postFx.hint">打开面板后会捕获当前可见内容，在插件内生成统一的全图后期预览。</div>
     </section>
   </div>
 
   <div id="glowModal" class="overlay-modal">
     <div id="glowBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card glow-modal-card">
+    <section class="overlay-card studio-modal-card glow-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 class="card-title">辉光预览面板</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 class="card-title" data-i18n="tools.glow.modalTitle">辉光预览面板</h3>
         </div>
-        <button id="glowModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="glowModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="glow-modal-hero">
         <div class="glow-modal-hero-copy">
           <div class="glow-modal-badges">
-            <span id="glowPreviewState" class="status-chip">实时预览</span>
+            <span id="glowPreviewState" class="status-chip" data-i18n="tools.glow.livePreview">实时预览</span>
             <span id="glowStyleBadge" class="status-chip">风格 黑柔</span>
             <span id="glowRadiusValue" class="status-chip">扩散 20</span>
             <span id="glowThresholdValue" class="status-chip">阈值 0.20</span>
           </div>
-          <p class="subtle-note">拖动滑杆只更新插件内预览，确认应用时才写回 Photoshop，减少大图层来回交换。</p>
+          <p class="subtle-note" data-i18n="tools.glow.heroNote">拖动滑杆只更新插件内预览，确认应用时才写回 Photoshop，减少大图层来回交换。</p>
         </div>
       </div>
 
@@ -1318,50 +1352,50 @@
                 <img id="glowPreviewGlowImage" class="glow-overlay-image" alt="辉光测试台辉光层" />
                 <canvas id="glowPreviewResultCanvas" class="glow-lab-image" aria-label="辉光测试台结果图"></canvas>
                 <img id="glowPreviewResultImage" class="glow-lab-image" alt="辉光测试台结果图" />
-                <div class="glow-preview-tools" aria-label="预览缩放控制">
-                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="out" title="缩小预览">−</button>
-                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="reset" title="重置预览">⟲</button>
-                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="in" title="放大预览">+</button>
+                <div class="glow-preview-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
                 </div>
               </div>
-              <figcaption>预览结果</figcaption>
+              <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
             </figure>
           </div>
-          <div id="glowPreviewMeta" class="glow-preview-meta">Glow Lab 等待捕获图像</div>
+          <div id="glowPreviewMeta" class="glow-preview-meta" data-i18n="tools.glow.previewMeta">等待捕获图像</div>
         </div>
 
         <div class="glow-controls-panel">
           <div class="glow-slider-stack">
             <label class="field glow-slider-field glow-style-field">
-              <span class="glow-param-line"><span class="field-label">风格</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.styleLabel">风格</span></span>
               <select id="glowStyleInput" class="field-input">
-                <option value="none">无</option>
-                <option value="darkSoft">黑柔</option>
-                <option value="whiteSoft">白柔</option>
-                <option value="shine" selected>辉光</option>
-                <option value="starburst">星芒</option>
-                <option value="anamorphic">宽幕拉丝</option>
+                <option value="none" data-i18n="tools.glow.styles.none">无</option>
+                <option value="darkSoft" data-i18n="tools.glow.styles.darkSoft">黑柔</option>
+                <option value="whiteSoft" data-i18n="tools.glow.styles.whiteSoft">白柔</option>
+                <option value="shine" selected data-i18n="tools.glow.styles.shine">辉光</option>
+                <option value="starburst" data-i18n="tools.glow.styles.starburst">星芒</option>
+                <option value="anamorphic" data-i18n="tools.glow.styles.anamorphic">宽幕拉丝</option>
               </select>
             </label>
             <label class="field glow-slider-field glow-effect-control">
-              <span class="glow-param-line"><span class="field-label">强度</span><span id="glowStrengthParamValue">40</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.strength">强度</span><span id="glowStrengthParamValue">40</span></span>
               <input id="glowStrengthInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="40" />
             </label>
             <label class="field glow-slider-field glow-bloom-control">
-              <span class="glow-param-line"><span class="field-label">扩散</span><span id="glowRadiusParamValue">20</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.radius">扩散</span><span id="glowRadiusParamValue">20</span></span>
               <input id="glowRadiusInput" class="field-input glow-strength-slider" type="range" min="1" max="500" step="1" value="20" />
             </label>
             <label class="field glow-slider-field glow-threshold-field glow-effect-control">
-              <span class="glow-param-line"><span id="glowThresholdLabel" class="field-label">阈值</span><span id="glowThresholdParamValue">0.20</span></span>
+              <span class="glow-param-line"><span id="glowThresholdLabel" class="field-label" data-i18n="tools.glow.threshold">阈值</span><span id="glowThresholdParamValue">0.20</span></span>
               <input id="glowThresholdInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="20" />
             </label>
             <label class="field glow-slider-field glow-tone-control">
-              <span class="glow-param-line"><span class="field-label">曝光</span><span id="glowExposureParamValue">0</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.exposure">曝光</span><span id="glowExposureParamValue">0</span></span>
               <input id="glowBrightnessBiasInput" class="field-input glow-strength-slider" type="range" min="-100" max="100" step="1" value="0" />
             </label>
             <label class="field glow-slider-field glow-color-field glow-tone-control">
               <span class="glow-param-line">
-                <span class="field-label">高光颜色</span>
+                <span class="field-label" data-i18n="tools.glow.highlightColor">高光颜色</span>
                 <span class="glow-inline-control">
                   <input id="glowColorEnabledInput" type="checkbox" />
                   <input id="glowColorPickerInput" class="glow-color-picker" type="color" value="#ffd27a" />
@@ -1372,7 +1406,7 @@
             </label>
             <label class="field glow-slider-field glow-tone-control">
               <span class="glow-param-line">
-                <span class="field-label">色散</span>
+                <span class="field-label" data-i18n="tools.glow.chromatic">色散</span>
                 <span class="glow-inline-control">
                   <input id="glowChromaticEnabledInput" type="checkbox" />
                   <span id="glowChromaticParamValue">0</span>
@@ -1381,57 +1415,57 @@
               <input id="glowChromaticInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="0" />
             </label>
             <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label">星芒长度</span><span id="glowStarLengthParamValue">52</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starLength">星芒长度</span><span id="glowStarLengthParamValue">52</span></span>
               <input id="glowStarLengthInput" class="field-input glow-strength-slider" type="range" min="1" max="100" step="1" value="52" />
             </label>
             <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label">星芒旋转</span><span id="glowStarRotationParamValue">0°</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starRotation">星芒旋转</span><span id="glowStarRotationParamValue">0°</span></span>
               <input id="glowStarRotationInput" class="field-input glow-strength-slider" type="range" min="-45" max="45" step="1" value="0" />
             </label>
             <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label">显示数量</span><span id="glowStarVisibleParamValue">68</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStarVisibleParamValue">68</span></span>
               <input id="glowStarVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="68" />
             </label>
             <label class="field glow-slider-field glow-streak-control">
-              <span class="glow-param-line"><span class="field-label">拉丝长度</span><span id="glowStreakLengthParamValue">86</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.streakLength">拉丝长度</span><span id="glowStreakLengthParamValue">86</span></span>
               <input id="glowStreakLengthInput" class="field-input glow-strength-slider" type="range" min="16" max="300" step="1" value="86" />
             </label>
             <label class="field glow-slider-field glow-streak-control">
-              <span class="glow-param-line"><span class="field-label">显示数量</span><span id="glowStreakVisibleParamValue">62</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStreakVisibleParamValue">62</span></span>
               <input id="glowStreakVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="62" />
             </label>
           </div>
 
           <div class="glow-control-grid glow-modal-actions">
-            <button id="btnGlowPreviewCancel" class="secondary-btn glow-cancel-btn" type="button">取消预览</button>
-            <button id="btnGlowPreviewApply" class="primary-btn glow-run-btn" type="button">应用辉光</button>
+            <button id="btnGlowPreviewCancel" class="secondary-btn glow-cancel-btn" type="button" data-i18n="tools.glow.cancel">取消预览</button>
+            <button id="btnGlowPreviewApply" class="primary-btn glow-run-btn" type="button" data-i18n="tools.glow.apply">应用辉光</button>
           </div>
         </div>
       </div>
 
-      <div id="glowHint" class="summary-strip">打开面板后会捕获当前图像，在插件内生成 CPU 辉光预览。</div>
+      <div id="glowHint" class="summary-strip" data-i18n="tools.glow.hint">打开面板后会捕获当前图像，在插件内生成 CPU 辉光预览。</div>
     </section>
   </div>
 
   <div id="freqSepModal" class="overlay-modal">
     <div id="freqSepBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card freq-sep-modal-card">
+    <section class="overlay-card studio-modal-card freq-sep-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 class="card-title">高低频分离</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 class="card-title" data-i18n="tools.freqSep.title">高低频分离</h3>
         </div>
-        <button id="freqSepModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="freqSepModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="freq-sep-description">
-        <p class="subtle-note">将当前图层分离为低频（颜色/光影）和高频（纹理/细节），便于分别精修。</p>
+        <p class="subtle-note" data-i18n="tools.freqSep.desc">将当前图层分离为低频（颜色/光影）和高频（纹理/细节），便于分别精修。</p>
       </div>
 
       <div class="freq-sep-params">
         <label class="field freq-sep-slider-field">
           <span class="freq-sep-param-line">
-            <span class="field-label">分离半径</span>
+            <span class="field-label" data-i18n="tools.freqSep.radius">分离半径</span>
             <span id="freqSepRadiusValue" class="freq-sep-param-value">10</span>
             <span class="freq-sep-unit">px</span>
           </span>
@@ -1441,104 +1475,104 @@
 
       <div id="freqSepPreviewPanel" class="freq-sep-preview-panel">
         <div class="freq-sep-preview-toolbar">
-          <span id="freqSepPreviewState" class="status-chip">等待捕获</span>
+          <span id="freqSepPreviewState" class="status-chip" data-i18n="tools.preview.waitingCapture">等待捕获</span>
           <div class="freq-sep-preview-modes" aria-label="高低频预览模式">
-            <button class="mini-btn active" type="button" data-freq-sep-preview-mode="split">分离</button>
-            <button class="mini-btn" type="button" data-freq-sep-preview-mode="low">低频</button>
-            <button class="mini-btn" type="button" data-freq-sep-preview-mode="high">高频</button>
+            <button class="mini-btn active" type="button" data-freq-sep-preview-mode="split" data-i18n="tools.freqSep.modeSplit">分离</button>
+            <button class="mini-btn" type="button" data-freq-sep-preview-mode="low" data-i18n="tools.freqSep.modeLow">低频</button>
+            <button class="mini-btn" type="button" data-freq-sep-preview-mode="high" data-i18n="tools.freqSep.modeHigh">高频</button>
           </div>
         </div>
         <div class="freq-sep-preview-frame">
           <canvas id="freqSepPreviewCanvas" aria-label="高低频分离预览"></canvas>
-          <div id="freqSepPreviewEmpty" class="freq-sep-preview-empty">打开面板后会捕获当前图像</div>
+          <div id="freqSepPreviewEmpty" class="freq-sep-preview-empty" data-i18n="tools.freqSep.emptyPreview">打开面板后会捕获当前图像</div>
         </div>
         <div class="freq-sep-preview-footer">
-          <button id="btnFreqSepRefreshPreview" class="mini-btn" type="button">刷新预览</button>
+          <button id="btnFreqSepRefreshPreview" class="mini-btn" type="button" data-i18n="tools.preview.refreshPreview">刷新预览</button>
           <label class="freq-sep-check-field compact">
             <input id="freqSepVisualBoostToggle" type="checkbox" checked />
-            <span>视觉增强</span>
+            <span data-i18n="tools.freqSep.visualBoost">视觉增强</span>
           </label>
-          <span id="freqSepPreviewMeta" class="freq-sep-preview-meta">低频 &lt;- 预览 -&gt; 高频</span>
+          <span id="freqSepPreviewMeta" class="freq-sep-preview-meta" data-i18n="tools.freqSep.meta">低频 &lt;- 预览 -&gt; 高频</span>
         </div>
       </div>
 
       <div class="freq-sep-layer-options">
-        <span class="field-label">附加图层</span>
+        <span class="field-label" data-i18n="tools.freqSep.extraLayers">附加图层</span>
         <label class="freq-sep-check-field">
           <input id="freqSepColorAdjustToggle" type="checkbox" checked />
-          <span>创建颜色辅助层（颜色混合层 + 颜色覆盖层）</span>
+          <span data-i18n="tools.freqSep.colorAssist">创建颜色辅助层（颜色混合层 + 颜色覆盖层）</span>
         </label>
       </div>
 
       <div class="freq-sep-preview-hint">
-        <p class="subtle-note">半径越大，低频承接更宽的颜色/光影，高频只留下更粗的纹理边缘。建议值 5-15px。</p>
+        <p class="subtle-note" data-i18n="tools.freqSep.radiusHint">半径越大，低频承接更宽的颜色/光影，高频只留下更粗的纹理边缘。建议值 5-15px。</p>
       </div>
 
       <div class="action-row freq-sep-actions">
-        <button id="btnFreqSepCancel" class="secondary-btn" type="button">取消</button>
-        <button id="btnFreqSepApply" class="primary-btn" type="button">创建高低频</button>
+        <button id="btnFreqSepCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="btnFreqSepApply" class="primary-btn" type="button" data-i18n="tools.freqSep.apply">创建高低频</button>
       </div>
     </section>
   </div>
 
   <div id="blendMatchModal" class="overlay-modal">
     <div id="blendMatchBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card blend-match-modal-card">
+    <section class="overlay-card studio-modal-card blend-match-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 class="card-title">对齐与校色</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 class="card-title" data-i18n="tools.cards.blendMatch.title">对齐与校色</h3>
         </div>
-        <button id="blendMatchModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="blendMatchModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="blend-match-status-panel">
-        <span id="blendMatchPanelStatus" class="status-chip">当前图层：使用 Photoshop 当前活动图层</span>
-        <p class="subtle-note">执行时会临时隐藏当前图层采样参考画面，完成或失败都会恢复图层状态。</p>
+        <span id="blendMatchPanelStatus" class="status-chip" data-i18n="tools.blendMatch.currentLayer">当前图层：使用 Photoshop 当前活动图层</span>
+        <p class="subtle-note" data-i18n="tools.blendMatch.heroNote">执行时会临时隐藏当前图层采样参考画面，完成或失败都会恢复图层状态。</p>
       </div>
 
       <div class="blend-match-preview-panel">
         <div class="blend-match-preview-toolbar">
-          <span id="blendMatchPreviewState" class="status-chip" aria-live="polite">等待预览</span>
+          <span id="blendMatchPreviewState" class="status-chip" aria-live="polite" data-i18n="tools.preview.waitingPreview">等待预览</span>
           <div class="blend-match-preview-toolbar-actions">
-            <button id="btnBlendMatchRefreshPreview" class="mini-btn" type="button">刷新预览</button>
+            <button id="btnBlendMatchRefreshPreview" class="mini-btn" type="button" data-i18n="tools.preview.refreshPreview">刷新预览</button>
           </div>
         </div>
         <div id="blendMatchPreviewFrame" class="blend-match-preview-frame">
           <canvas id="blendMatchPreviewCanvas" aria-label="对齐与校色边界预览"></canvas>
           <input id="blendMatchPreviewSplitInput" class="blend-match-preview-split" type="range" min="0" max="100" step="1" value="50" aria-label="融合前后对比位置" />
-          <div class="blend-match-preview-tools" aria-label="预览缩放工具">
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="out" title="缩小预览">−</button>
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="reset" title="重置预览">⟲</button>
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="in" title="放大预览">+</button>
+          <div class="blend-match-preview-tools" aria-label="预览缩放工具" data-i18n-aria-label="tools.preview.zoomControls">
+            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
           </div>
           <div id="blendMatchPreviewOverlay" class="blend-match-preview-overlay" data-mode="idle" aria-live="polite" aria-hidden="true">
             <span class="blend-match-preview-overlay-spinner" aria-hidden="true"></span>
             <span class="blend-match-preview-overlay-copy">
-              <span id="blendMatchPreviewOverlayTitle" class="blend-match-preview-overlay-title">准备预览</span>
-              <span id="blendMatchPreviewOverlayDetail" class="blend-match-preview-overlay-detail">等待采样当前图层</span>
+              <span id="blendMatchPreviewOverlayTitle" class="blend-match-preview-overlay-title" data-i18n="tools.blendMatch.overlayTitle">准备预览</span>
+              <span id="blendMatchPreviewOverlayDetail" class="blend-match-preview-overlay-detail" data-i18n="tools.blendMatch.overlayDetail">等待采样当前图层</span>
             </span>
           </div>
-          <div id="blendMatchPreviewEmpty" class="blend-match-preview-empty" role="status" aria-live="polite">打开面板后刷新当前图层边界预览</div>
+          <div id="blendMatchPreviewEmpty" class="blend-match-preview-empty" role="status" aria-live="polite" data-i18n="tools.blendMatch.emptyPreview">打开面板后刷新当前图层边界预览</div>
         </div>
-        <div id="blendMatchPreviewMeta" class="blend-match-preview-meta">左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围</div>
+        <div id="blendMatchPreviewMeta" class="blend-match-preview-meta" data-i18n="tools.blendMatch.previewMeta">左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围</div>
       </div>
 
       <div class="blend-match-controls">
         <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label">模式</span></span>
+          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.modeLabel">模式</span></span>
           <select id="blendMatchModeInput" class="field-input">
-            <option value="natural">自然</option>
-            <option value="balanced" selected>均衡</option>
-            <option value="strong">强融合</option>
+            <option value="natural" data-i18n="tools.blendMatch.modeNatural">自然</option>
+            <option value="balanced" selected data-i18n="tools.blendMatch.modeBalanced">均衡</option>
+            <option value="strong" data-i18n="tools.blendMatch.modeStrong">强融合</option>
           </select>
         </label>
         <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label">总强度</span><span id="blendMatchTotalValue">100</span></span>
+          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.totalStrength">总强度</span><span id="blendMatchTotalValue">100</span></span>
           <input id="blendMatchTotalInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="100" />
         </label>
         <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label">羽化半径</span><span><span id="blendMatchFeatherValue">72</span> px</span></span>
+          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.featherRadius">羽化半径</span><span><span id="blendMatchFeatherValue">72</span> px</span></span>
           <input id="blendMatchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="128" step="1" value="72" />
         </label>
       </div>
@@ -1546,53 +1580,53 @@
       <div class="blend-match-options">
         <label class="freq-sep-check-field">
           <input id="blendMatchBackupToggle" type="checkbox" checked />
-          <span>保留原返图图层作为隐藏备份</span>
+          <span data-i18n="tools.blendMatch.keepBackup">保留原返图图层作为隐藏备份</span>
         </label>
         <label class="freq-sep-check-field">
           <input id="blendMatchAlignmentToggle" type="checkbox" checked />
-          <span>像素级精确对齐（处理较慢）</span>
+          <span data-i18n="tools.blendMatch.pixelAlign">像素级精确对齐（处理较慢）</span>
         </label>
       </div>
 
-      <div class="summary-strip">新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。</div>
+      <div class="summary-strip" data-i18n="tools.blendMatch.hint">新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。</div>
 
       <div class="action-row blend-match-actions">
-        <button id="btnBlendMatchReset" class="secondary-btn" type="button">重置</button>
-        <button id="btnBlendMatchCancel" class="secondary-btn" type="button">取消</button>
-        <button id="btnBlendMatchApply" class="primary-btn" type="button">分析并融合</button>
+        <button id="btnBlendMatchReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+        <button id="btnBlendMatchCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="btnBlendMatchApply" class="primary-btn" type="button" data-i18n="tools.blendMatch.apply">分析并融合</button>
       </div>
     </section>
   </div>
 
   <div id="imageSplitModal" class="overlay-modal">
     <div id="imageSplitBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card image-split-modal-card" aria-labelledby="imageSplitTitle">
+    <section class="overlay-card studio-modal-card image-split-modal-card" aria-labelledby="imageSplitTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker">工具箱</p>
-          <h3 id="imageSplitTitle" class="card-title">社交平台切图</h3>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 id="imageSplitTitle" class="card-title" data-i18n="tools.imageSplitter.title">社交平台切图</h3>
         </div>
-        <button id="imageSplitModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="imageSplitModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="image-split-source-row">
         <div class="image-split-source-control" role="group" aria-label="切图来源">
-          <button class="mini-btn active" type="button" data-image-split-source="local">本地图片</button>
-          <button class="mini-btn" type="button" data-image-split-source="document">当前 Photoshop 文档</button>
+          <button class="mini-btn active" type="button" data-image-split-source="local" data-i18n="tools.imageSplitter.sourceLocal">本地图片</button>
+          <button class="mini-btn" type="button" data-image-split-source="document" data-i18n="tools.imageSplitter.sourceDoc">当前 Photoshop 文档</button>
         </div>
-        <button id="btnImageSplitLoadSource" class="secondary-btn" type="button">选择本地图片</button>
+        <button id="btnImageSplitLoadSource" class="secondary-btn" type="button" data-i18n="tools.imageSplitter.chooseLocal">选择本地图片</button>
         <input id="imageSplitFileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
       </div>
-      <div id="imageSplitSourceStatus" class="image-split-source-status">尚未载入图片</div>
+      <div id="imageSplitSourceStatus" class="image-split-source-status" data-i18n="tools.imageSplitter.noImage">尚未载入图片</div>
 
       <div class="image-split-preview-frame">
         <canvas id="imageSplitPreviewCanvas" aria-label="切图布局预览" class="is-hidden"></canvas>
-        <div id="imageSplitPreviewEmpty" class="image-split-preview-empty">尚未载入图片</div>
+        <div id="imageSplitPreviewEmpty" class="image-split-preview-empty" data-i18n="tools.imageSplitter.noImage">尚未载入图片</div>
       </div>
 
       <div class="image-split-settings">
         <label class="field">
-          <span class="field-label">布局（列 × 行）</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.layoutLabel">布局（列 × 行）</span>
           <select id="imageSplitPresetInput" class="field-input">
             <option value="2x2" selected>2 × 2</option>
             <option value="1x2">1 × 2</option>
@@ -1600,42 +1634,42 @@
             <option value="2x1">2 × 1</option>
             <option value="3x1">3 × 1</option>
             <option value="3x3">3 × 3</option>
-            <option value="custom">自定义</option>
+            <option value="custom" data-i18n="tools.imageSplitter.layoutCustom">自定义</option>
           </select>
         </label>
         <label id="imageSplitColumnsField" class="field is-hidden">
-          <span class="field-label">列数</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.columns">列数</span>
           <input id="imageSplitColumnsInput" class="field-input" type="number" min="1" max="20" step="1" value="2" />
         </label>
         <label id="imageSplitRowsField" class="field is-hidden">
-          <span class="field-label">行数</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.rows">行数</span>
           <input id="imageSplitRowsInput" class="field-input" type="number" min="1" max="20" step="1" value="2" />
         </label>
         <label class="field">
-          <span class="field-label">文件名</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.baseName">文件名</span>
           <input id="imageSplitBaseNameInput" class="field-input" type="text" maxlength="100" value="image" />
         </label>
         <label class="field">
-          <span class="field-label">格式</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.format">格式</span>
           <select id="imageSplitFormatInput" class="field-input">
-            <option value="jpg" selected>JPG（透明区域白色）</option>
-            <option value="png">PNG</option>
+            <option value="jpg" selected data-i18n="tools.imageSplitter.formatJpg">JPG（透明区域白色）</option>
+            <option value="png" data-i18n="tools.imageSplitter.formatPng">PNG</option>
           </select>
         </label>
       </div>
 
       <div class="image-split-export-row">
         <div class="image-split-folder-info">
-          <span class="field-label">导出位置</span>
-          <span id="imageSplitFolderStatus" class="image-split-folder-status">尚未选择导出文件夹</span>
+          <span class="field-label" data-i18n="tools.imageSplitter.exportLocation">导出位置</span>
+          <span id="imageSplitFolderStatus" class="image-split-folder-status" data-i18n="tools.imageSplitter.noFolder">尚未选择导出文件夹</span>
         </div>
-        <button id="btnImageSplitChooseFolder" class="secondary-btn" type="button">选择导出文件夹</button>
+        <button id="btnImageSplitChooseFolder" class="secondary-btn" type="button" data-i18n="tools.imageSplitter.chooseFolder">选择导出文件夹</button>
       </div>
       <div class="image-split-footer">
-        <span id="imageSplitLayoutMeta" class="image-split-layout-meta">等待载入图片</span>
-        <button id="btnImageSplitExport" class="primary-btn" type="button" disabled>导出切片</button>
+        <span id="imageSplitLayoutMeta" class="image-split-layout-meta" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</span>
+        <button id="btnImageSplitExport" class="primary-btn" type="button" disabled data-i18n="tools.imageSplitter.export">导出切片</button>
       </div>
-      <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite">等待载入图片</div>
+      <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</div>
     </section>
   </div>
 

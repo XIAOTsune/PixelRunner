@@ -71,7 +71,13 @@ function initializePixelRunnerApp() {
       modules.templates.renderPromptBundleManager();
       modules.promptHistory.renderSettingsSummary();
       modules.workspace.renderWorkspace();
+      if (modules.i18n && typeof modules.i18n.translateDom === "function") {
+        modules.i18n.translateDom(document);
+      }
       modules.ui.setActiveView("tabWorkspace");
+      if (typeof modules.ui.refreshDynamicLabels === "function") {
+        modules.ui.refreshDynamicLabels();
+      }
       if (modules.runtime.isPluginRuntime()) {
         modules.workspace.refreshPhotoshopDocumentStatus({ quiet: true });
       }

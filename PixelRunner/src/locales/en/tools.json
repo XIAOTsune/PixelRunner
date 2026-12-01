@@ -1,0 +1,264 @@
+{
+  "eyebrow": "Utilities",
+  "title": "Toolbox",
+  "cards": {
+    "glow": {
+      "title": "Glow",
+      "defaultBadge": "Natural 47%",
+      "desc": "Preview soft bloom, mist, and starburst highlights live, then render a clean layer.",
+      "open": "Open Glow",
+      "hint": "Defaults are tuned for natural highlight roll-off."
+    },
+    "spaceFx": {
+      "title": "Space FX",
+      "defaultBadge": "Heatwave",
+      "desc": "Generate local heatwave, airflow, and slash distortions with live preview.",
+      "open": "Open Space FX",
+      "hint": "Click canvas to set center, scroll to zoom, drag to inspect."
+    },
+    "postFx": {
+      "title": "Lens & Post FX",
+      "defaultBadge": "Natural Film",
+      "desc": "Stylized full-frame finishes on a stamped layer: Film, CRT, Pixelate, Wind & Shatter.",
+      "open": "Open Post FX",
+      "hint": "Previews up to 4000px; applies at full resolution without altering existing layers."
+    },
+    "blendMatch": {
+      "title": "Align & Color Match",
+      "defaultBadge": "Auto",
+      "desc": "Sample the underlying image to match pixel alignment, tone, color, and soft seams.",
+      "open": "Open Align & Match",
+      "hint": "Strength 100% / Auto align & color match",
+      "autoAfterAi": "Auto-align & color match after AI return"
+    },
+    "imageSplitter": {
+      "title": "Social Grid Splitter",
+      "open": "Open Splitter",
+      "hint": "Local image or active Photoshop document · JPG / PNG"
+    }
+  },
+  "groups": {
+    "layerAssist": "Layer Helpers",
+    "layerAssistCount": "4 presets",
+    "filters": "Filters & Repair",
+    "filtersCount": "4 presets",
+    "merge": "Selection & Merge",
+    "mergeCount": "2 presets"
+  },
+  "items": {
+    "observer": {
+      "title": "B&W Check Layer",
+      "desc": "Inspect luminance and contrast quickly."
+    },
+    "neutralGray": {
+      "title": "Neutral Gray",
+      "desc": "50% gray Soft Light dodge & burn layer."
+    },
+    "freqSep": {
+      "title": "Frequency Separation",
+      "desc": "Split texture and color layers for retouching."
+    },
+    "saturationObserver": {
+      "title": "Saturation Check",
+      "desc": "Inspect color intensity and balance."
+    },
+    "gaussianBlur": {
+      "title": "Gaussian Blur",
+      "desc": "Open native Photoshop Gaussian Blur."
+    },
+    "sharpen": {
+      "title": "Sharpen",
+      "desc": "Run quick sharpening action."
+    },
+    "highPass": {
+      "title": "High Pass",
+      "desc": "Edge detail filter for retouching."
+    },
+    "contentAwareFill": {
+      "title": "Content-Aware Fill",
+      "desc": "Fill current selection using surrounding pixels."
+    },
+    "selectAndMask": {
+      "title": "Select and Mask",
+      "desc": "Open native workspace (selection required)."
+    },
+    "stamp": {
+      "title": "Stamp Visible",
+      "desc": "Merge all visible layers into a new top layer."
+    }
+  },
+  "preview": {
+    "zoomControls": "Preview zoom controls",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom",
+    "zoomIn": "Zoom in",
+    "waitingCapture": "Waiting",
+    "waitingPreview": "Waiting",
+    "resultCaption": "Preview",
+    "modeEffect": "Effect",
+    "modeOriginal": "Original",
+    "recapture": "Recapture",
+    "refreshPreview": "Refresh"
+  },
+  "spaceFx": {
+    "heroNote": "Click to place the origin, or enable Freehand Path to draw airflow and slash trails.",
+    "previewCaption": "Space FX Preview",
+    "previewMeta": "Captures active image when opened.",
+    "presets": {
+      "heat": "Heatwave",
+      "airflow": "Airflow",
+      "slash": "Slash"
+    },
+    "drawPath": "Draw Path",
+    "clearPath": "Clear Path",
+    "intensity": "Intensity",
+    "range": "Range",
+    "feather": "Softness",
+    "angle": "Direction",
+    "detail": "Detail",
+    "glow": "Glow",
+    "glowColor": "Glow Color",
+    "brush": "Brush Size",
+    "exportMap": "Export Map",
+    "apply": "Apply FX",
+    "hint": "Rendered locally on Canvas with no AI model or native Displace dialog needed."
+  },
+  "postFx": {
+    "stampedBadge": "Stamp Visible",
+    "heroNote": "Pick a full-frame finish. Preview scales to 4000px max; Apply renders at full resolution.",
+    "previewMeta": "Captures visible canvas when opened.",
+    "catalogTitle": "Effect Catalog",
+    "catalog": {
+      "filmTitle": "Film Look",
+      "filmDesc": "Natural, CCD, Blue Hour",
+      "crtTitle": "CRT Tube",
+      "crtDesc": "Scanlines & RGB mask",
+      "pixelateTitle": "Pixelate",
+      "pixelateDesc": "Block mosaic & levels",
+      "windTitle": "Wind Streak",
+      "windDesc": "Directional motion smear",
+      "shatterTitle": "Shatter",
+      "shatterDesc": "Fragments & cracks"
+    },
+    "enableMain": "Enable Main Effect",
+    "mainAmount": "Effect Amount",
+    "strength": "Strength",
+    "crtPixelGrid": "Phosphor Grid",
+    "crtScanlines": "Scanlines",
+    "crtCurvature": "Curvature",
+    "crtConvergence": "Convergence",
+    "pixelBlockSize": "Block Size",
+    "pixelLevels": "Color Levels",
+    "pixelDither": "Dither",
+    "edgePreserve": "Edge Preserve",
+    "direction": "Direction",
+    "length": "Length",
+    "breakup": "Breakup",
+    "fragmentSize": "Fragment Size",
+    "scatter": "Scatter",
+    "cracks": "Cracks",
+    "finishTitle": "Finishing Touch",
+    "overlayFilm": "Overlay Natural Film",
+    "presetLabel": "Preset",
+    "presetNatural": "Natural Film",
+    "presetCcd": "CCD Flash",
+    "presetBlueHour": "Blue Hour",
+    "presetNaturalDesc": "Balanced negative film with gentle halation, fine grain, and subtle vignette.",
+    "filmAmount": "Film Amount",
+    "halation": "Halation",
+    "grain": "Grain",
+    "vignette": "Vignette",
+    "moreFilmDetails": "More Film Details",
+    "halationThreshold": "Halation Threshold",
+    "halationRadius": "Halation Radius",
+    "grainSize": "Grain Size",
+    "grainColor": "Color Grain",
+    "dispersion": "Dispersion",
+    "dispersionRadius": "Dispersion Reach",
+    "dispersionHighlights": "Highlights Only",
+    "reseed": "Reseed Grain",
+    "apply": "Apply to Layer",
+    "hint": "Captures visible layers for unified live post-processing preview."
+  },
+  "glow": {
+    "modalTitle": "Glow Studio",
+    "livePreview": "Live Preview",
+    "heroNote": "Sliders update the live preview instantly; Apply commits the final layer to Photoshop.",
+    "previewMeta": "Waiting to capture image",
+    "styleLabel": "Style",
+    "styles": {
+      "none": "None",
+      "darkSoft": "Black Mist",
+      "whiteSoft": "White Mist",
+      "shine": "Glow",
+      "starburst": "Starburst",
+      "anamorphic": "Anamorphic"
+    },
+    "strength": "Strength",
+    "radius": "Spread",
+    "threshold": "Threshold",
+    "exposure": "Exposure",
+    "highlightColor": "Tint",
+    "chromatic": "Chromatic",
+    "starLength": "Star Length",
+    "starRotation": "Star Angle",
+    "visibleCount": "Density",
+    "streakLength": "Streak Length",
+    "cancel": "Cancel",
+    "apply": "Apply Glow",
+    "hint": "Captures current image and renders live Glow preview inside the panel."
+  },
+  "freqSep": {
+    "title": "Frequency Separation",
+    "desc": "Split the active layer into Low (color/tone) and High (texture/detail) layers.",
+    "radius": "Radius",
+    "modeSplit": "Split",
+    "modeLow": "Low",
+    "modeHigh": "High",
+    "emptyPreview": "Captures active image when opened",
+    "visualBoost": "Boost Contrast",
+    "meta": "Low <- Preview -> High",
+    "extraLayers": "Extra Layers",
+    "colorAssist": "Add color helper layers (Blend + Overlay)",
+    "radiusHint": "Larger radius pushes broader tone into Low and coarser edges into High. Recommended: 5–15px.",
+    "apply": "Create Layers"
+  },
+  "blendMatch": {
+    "currentLayer": "Active Layer: Using current Photoshop layer",
+    "heroNote": "Temporarily hides the active layer to sample the background reference, then always restores it.",
+    "overlayTitle": "Preparing Preview",
+    "overlayDetail": "Sampling active layer...",
+    "emptyPreview": "Refresh to inspect seam alignment preview",
+    "previewMeta": "Left: Before / Right: After / Cyan: Seam / Green: Feather",
+    "modeLabel": "Mode",
+    "modeNatural": "Natural",
+    "modeBalanced": "Balanced",
+    "modeStrong": "Strong",
+    "totalStrength": "Strength",
+    "featherRadius": "Feather",
+    "keepBackup": "Keep original layer as hidden backup",
+    "pixelAlign": "Pixel-precise alignment (slower)",
+    "hint": "Newly generated regions are automatically protected from skewing color inference.",
+    "apply": "Analyze & Blend"
+  },
+  "imageSplitter": {
+    "title": "Social Grid Splitter",
+    "sourceLocal": "Local File",
+    "sourceDoc": "Photoshop Document",
+    "chooseLocal": "Choose Image",
+    "noImage": "No image loaded",
+    "layoutLabel": "Grid (Cols × Rows)",
+    "layoutCustom": "Custom",
+    "columns": "Columns",
+    "rows": "Rows",
+    "baseName": "File Name",
+    "format": "Format",
+    "formatJpg": "JPG (White BG)",
+    "formatPng": "PNG",
+    "exportLocation": "Export Folder",
+    "noFolder": "No folder selected",
+    "chooseFolder": "Choose Folder",
+    "waitingImage": "Waiting for image",
+    "export": "Export Tiles"
+  }
+}

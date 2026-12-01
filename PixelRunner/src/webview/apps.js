@@ -123,12 +123,24 @@
     return getReusableFormValues(app, saved && typeof saved === "object" ? saved[String(app.id)] : null);
   }
 
+  function pickText(zh, en, params) {
+    return modules.i18n && typeof modules.i18n.pickLocaleText === "function"
+      ? modules.i18n.pickLocaleText(zh, en, params)
+      : zh;
+  }
+
   function getThirdPartyPickerButton() {
     const state = modules.state.state;
     const isActive = state.workspaceMode === "app" && modules.state.isThirdPartyApp(state.currentApp);
     const descriptor = modules.state.getThirdPartyProviderDescriptor();
     const configured = Boolean(String(descriptor.config.apiKey || "").trim());
-    return `<button class="picker-item picker-item-special app-picker-special-card third-party-picker-item ${isActive ? "active" : ""}" type="button" data-action="select-third-party-app" title="${configured ? `进入 ${modules.runtime.escapeHtml(descriptor.label)} 生图入口` : `请在第三方支持中配置 ${modules.runtime.escapeHtml(descriptor.label)} API Key`}"><span class="picker-item-title">第三方 API</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(descriptor.shortLabel)}</span><span>${modules.runtime.escapeHtml(configured ? String(descriptor.config.selectedModel || "未选择模型") : "待配置 API Key")}</span></span></button>`;
+    const titleText = configured
+      ? pickText("进入 {label} 生图入口", "Open {label} image generation", { label: descriptor.label })
+      : pickText("请在第三方支持中配置 {label} API Key", "Configure {label} API Key in Third-Party Settings", { label: descriptor.label });
+    const statusText = configured
+      ? String(descriptor.config.selectedModel || pickText("未选择模型", "No model"))
+      : pickText("待配置 API Key", "API Key required");
+    return `<button class="picker-item picker-item-special app-picker-special-card third-party-picker-item ${isActive ? "active" : ""}" type="button" data-action="select-third-party-app" title="${modules.runtime.escapeHtml(titleText)}"><span class="picker-item-title">${modules.runtime.escapeHtml(pickText("第三方 API", "Third-Party API"))}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(descriptor.shortLabel)}</span><span>${modules.runtime.escapeHtml(statusText)}</span></span></button>`;
   }
 
   function getGenerativeFillPickerButton() {
@@ -140,16 +152,22 @@
     const thirdPartyConfigured = Boolean(String(descriptor.config && descriptor.config.apiKey || "").trim());
     const available = useThirdParty ? thirdPartyConfigured : Boolean(appId);
     const isActive = state.workspaceMode === "generative-fill";
-    const sourceLabel = useThirdParty ? `第三方 · ${descriptor.shortLabel}` : "RunningHub 应用 ID";
+    const sourceLabel = useThirdParty
+      ? `${pickText("第三方", "3rd-Party")} · ${descriptor.shortLabel}`
+      : pickText("RunningHub 应用 ID", "RunningHub App ID");
     const meta = available
-      ? `上下文 ${modules.state.state.settings.generativeFillContextExpansion ?? 128}px`
+      ? pickText("上下文 {px}px", "Context {px}px", { px: modules.state.state.settings.generativeFillContextExpansion ?? 128 })
       : useThirdParty
-        ? `请配置 ${descriptor.label} API Key`
-        : "请先配置应用 ID";
+        ? pickText("请配置 {label} API Key", "Set {label} API Key", { label: descriptor.label })
+        : pickText("请先配置应用 ID", "Set App ID first");
     const unavailableTitle = useThirdParty
-      ? `请在第三方支持中配置 ${descriptor.label} API Key`
-      : "请在设置页的创成式填充设置中配置应用 ID";
-    return `<button class="picker-item picker-item-special app-picker-special-card generative-fill-picker-item ${isActive ? "active" : ""} ${available ? "" : "is-unavailable"}" type="button" data-action="select-generative-fill" title="${available ? "进入创成式填充模式" : modules.runtime.escapeHtml(unavailableTitle)}"><span class="picker-item-title">创成式填充</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(sourceLabel)}</span><span>${modules.runtime.escapeHtml(meta)}</span></span></button>`;
+      ? pickText("请在第三方支持中配置 {label} API Key", "Configure {label} API Key in Third-Party Settings", { label: descriptor.label })
+      : pickText("请在设置页的创成式填充设置中配置应用 ID", "Configure Generative Fill App ID in Settings");
+    return `<button class="picker-item picker-item-special app-picker-special-card generative-fill-picker-item ${isActive ? "active" : ""} ${available ? "" : "is-unavailable"}" type="button" data-action="select-generative-fill" title="${modules.runtime.escapeHtml(available ? pickText("进入创成式填充模式", "Open Generative Fill") : unavailableTitle)}"><span class="picker-item-title">${modules.runtime.escapeHtml(pickLocaleSafe("创成式填充", "Generative Fill"))}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(sourceLabel)}</span><span>${modules.runtime.escapeHtml(meta)}</span></span></button>`;
+  }
+
+  function pickLocaleSafe(zh, en) {
+    return pickText(zh, en);
   }
 
   function getAppPreviewImage(app) {

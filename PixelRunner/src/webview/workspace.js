@@ -3,6 +3,7 @@ import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runninghub-progress.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
+import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -568,22 +569,31 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
     const asset = state.formValues[key];
     const hasAssignedAsset = hasImageAsset(asset);
     const previewSrc = getImageAssetPreviewSrc(asset);
-    const captureLabel = hasAssignedAsset ? "重新捕获" : "捕获图像";
+    const captureLabel = hasAssignedAsset
+      ? pickLocaleText("重新捕获", "Recapture")
+      : pickLocaleText("捕获图像", "Capture");
     const captureSource = hasAssignedAsset
-      ? (asset.source === "local-file" ? "来源：本地文件" : asset.capturedFromSelection ? "来源：Photoshop 当前选区" : "来源：Photoshop 当前文档")
-      : "点击捕获 Photoshop 图像";
+      ? (asset.source === "local-file"
+          ? pickLocaleText("来源：本地文件", "Source: Local file")
+          : asset.capturedFromSelection
+            ? pickLocaleText("来源：Photoshop 当前选区", "Source: Active selection")
+            : pickLocaleText("来源：Photoshop 当前文档", "Source: Active document"))
+      : pickLocaleText("点击捕获 Photoshop 图像", "Click to capture from Photoshop");
     const captureMeta = hasAssignedAsset
       ? formatImageAssetMeta(asset)
       : "";
     const requiredMark = input.required ? '<span class="field-required">*</span>' : "";
+    const clearLabel = pickLocaleText("清空", "Clear");
+    const clickCaptureLabel = pickLocaleText("点击捕获", "Capture");
+    const localLabel = pickLocaleText("本地", "Local");
 
     return `
       <div class="field dynamic-field image-field">
-        <div class="image-binding-card image-capture-field-card" data-action="capture-field-image" data-form-key="${runtime.escapeHtml(key)}" tabindex="0" role="group" aria-label="${label}图像输入">
+        <div class="image-binding-card image-capture-field-card" data-action="capture-field-image" data-form-key="${runtime.escapeHtml(key)}" tabindex="0" role="group" aria-label="${label}">
           <div class="image-capture-stage ${hasAssignedAsset ? "image-capture-stage-filled" : "image-capture-stage-empty"}" data-image-drop-zone="true" data-form-key="${runtime.escapeHtml(key)}">
             <div class="image-capture-stage-corners">
               <span class="image-capture-corner-label">${label}${requiredMark}</span>
-              <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>清空</button>
+              <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
             </div>
             ${
               hasAssignedAsset && previewSrc
@@ -591,14 +601,14 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
                 : `
                   <div class="image-capture-stage-empty-inner">
                     <div class="image-capture-stage-icon">↑</div>
-                    <div class="image-capture-stage-text">点击捕获</div>
+                    <div class="image-capture-stage-text">${clickCaptureLabel}</div>
                   </div>
                 `
             }
             <div class="inline-actions image-capture-stage-actions">
               <button class="mini-btn image-capture-primary-btn" type="button" data-action="capture-field-image" data-form-key="${runtime.escapeHtml(key)}">${captureLabel}</button>
             </div>
-            <button class="mini-btn image-capture-local-btn" type="button" data-action="select-local-image" data-form-key="${runtime.escapeHtml(key)}">本地</button>
+            <button class="mini-btn image-capture-local-btn" type="button" data-action="select-local-image" data-form-key="${runtime.escapeHtml(key)}">${localLabel}</button>
             <input class="local-image-file-input" type="file" accept="image/*" data-local-image-key="${runtime.escapeHtml(key)}" hidden />
           </div>
           <div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>
@@ -611,7 +621,12 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
     const text = String(value || "");
     const length = modules.templates.getTextLength(text);
     const tail = modules.templates.getTailPreview(text, 24);
-    return `<div class="prompt-length-hint ${length >= modules.templates.PROMPT_WARN_CHARS ? "is-warning" : ""}">长度 ${modules.runtime.escapeHtml(String(length))} 字符 | 末尾预览 ${modules.runtime.escapeHtml(tail)}</div>`;
+    const hintText = pickLocaleText(
+      "长度 {length} 字符 | 末尾预览 {tail}",
+      "{length} chars | End: {tail}",
+      { length, tail }
+    );
+    return `<div class="prompt-length-hint ${length >= modules.templates.PROMPT_WARN_CHARS ? "is-warning" : ""}">${modules.runtime.escapeHtml(hintText)}</div>`;
   }
 
   function renderFieldHint(input) {
@@ -621,11 +636,15 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
 
   function renderAppMeta(app) {
     const runtime = modules.runtime;
-    if (!app) return '<div class="workspace-app-placeholder">请先点击右侧切换应用</div>';
+    if (!app) {
+      return `<div class="workspace-app-placeholder">${runtime.escapeHtml(pickLocaleText("请先点击右侧切换应用", "Click Switch to choose an app"))}</div>`;
+    }
     if (modules.state.isThirdPartyApp(app)) {
       const descriptor = modules.state.getThirdPartyProviderDescriptor();
-      const selectedModel = modules.state.state.formValues?.model || descriptor.config.selectedModel || "未选择模型";
-      return `<div class="workspace-app-summary workspace-third-party-summary"><div class="workspace-third-party-copy"><div class="workspace-app-name">第三方 API</div><span class="workspace-quick-count">${runtime.escapeHtml(descriptor.shortLabel)} · ${runtime.escapeHtml(String(selectedModel))}</span></div><button class="mini-btn workspace-third-party-settings-btn" type="button" data-action="open-third-party-settings" title="打开第三方设置" aria-label="打开第三方设置"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.55v-.1A1.7 1.7 0 0 0 8.4 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.55h.3A1.7 1.7 0 0 0 4 8.4a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.6l.06.06A1.7 1.7 0 0 0 8.4 4a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2.3V2h4.05v.3A1.7 1.7 0 0 0 15 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.4a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.3v4.05h-.3A1.7 1.7 0 0 0 19.4 15Z"></path></svg></button></div>`;
+      const selectedModel = modules.state.state.formValues?.model || descriptor.config.selectedModel || pickLocaleText("未选择模型", "No model");
+      const tpTitle = pickLocaleText("第三方 API", "Third-Party API");
+      const tpSettingsLabel = pickLocaleText("打开第三方设置", "Open Third-Party Settings");
+      return `<div class="workspace-app-summary workspace-third-party-summary"><div class="workspace-third-party-copy"><div class="workspace-app-name">${runtime.escapeHtml(tpTitle)}</div><span class="workspace-quick-count">${runtime.escapeHtml(descriptor.shortLabel)} · ${runtime.escapeHtml(String(selectedModel))}</span></div><button class="mini-btn workspace-third-party-settings-btn" type="button" data-action="open-third-party-settings" title="${runtime.escapeHtml(tpSettingsLabel)}" aria-label="${runtime.escapeHtml(tpSettingsLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.55v-.1A1.7 1.7 0 0 0 8.4 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.55h.3A1.7 1.7 0 0 0 4 8.4a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.6l.06.06A1.7 1.7 0 0 0 8.4 4a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2.3V2h4.05v.3A1.7 1.7 0 0 0 15 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.4a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.3v4.05h-.3A1.7 1.7 0 0 0 19.4 15Z"></path></svg></button></div>`;
     }
     return `<div class="workspace-app-summary"><div class="workspace-app-name">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</div></div>`;
   }
@@ -1072,20 +1091,20 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
 
   function getTaskStatusLabel(status) {
     const normalized = String(status || "").trim().toLowerCase();
-    if (!normalized) return "运行中";
-    if (normalized === "submitting") return "提交中";
-    if (normalized === "submitted") return "已提交";
-    if (normalized === "running") return "运行中";
-    if (normalized === "queued") return "排队中";
-    if (normalized === "tracking") return "追踪中";
-    if (normalized === "remote-running") return "云端运行中";
-    if (normalized === "downloading") return "下载中";
-    if (normalized === "placing") return "回贴中";
-    if (normalized === "placement-failed") return "回贴失败";
-    if (normalized === "timeout") return "等待超时";
-    if (normalized === "succeeded" || normalized === "success" || normalized === "done") return "已完成";
-    if (normalized === "failed" || normalized === "error") return "失败";
-    if (normalized === "cancelled" || normalized === "canceled") return "已取消";
+    if (!normalized) return pickLocaleText("运行中", "Running");
+    if (normalized === "submitting") return pickLocaleText("提交中", "Submitting");
+    if (normalized === "submitted") return pickLocaleText("已提交", "Submitted");
+    if (normalized === "running") return pickLocaleText("运行中", "Running");
+    if (normalized === "queued") return pickLocaleText("排队中", "Queued");
+    if (normalized === "tracking") return pickLocaleText("追踪中", "Tracking");
+    if (normalized === "remote-running") return pickLocaleText("云端运行中", "Cloud Running");
+    if (normalized === "downloading") return pickLocaleText("下载中", "Downloading");
+    if (normalized === "placing") return pickLocaleText("回贴中", "Placing");
+    if (normalized === "placement-failed") return pickLocaleText("回贴失败", "Place Failed");
+    if (normalized === "timeout") return pickLocaleText("等待超时", "Timed Out");
+    if (normalized === "succeeded" || normalized === "success" || normalized === "done") return pickLocaleText("已完成", "Done");
+    if (normalized === "failed" || normalized === "error") return pickLocaleText("失败", "Failed");
+    if (normalized === "cancelled" || normalized === "canceled") return pickLocaleText("已取消", "Cancelled");
     return status;
   }
 
@@ -1166,7 +1185,10 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
     if (isThirdPartyTaskRecord(task)) return explicit;
     const balanceCharge = normalizeTaskChargeValue(task.balanceCharge != null ? task.balanceCharge : task.charge);
     const pointsCharge = normalizeTaskChargeValue(task.pointsCharge);
-    if (pointsCharge !== null) return "-" + String(pointsCharge.toFixed(3)).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1") + " 积分";
+    if (pointsCharge !== null) {
+      const formatted = String(pointsCharge.toFixed(3)).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+      return pickLocaleText("-{value} 积分", "-{value} pts", { value: formatted });
+    }
     if (explicit) return explicit;
     const coinsCharge = normalizeTaskChargeValue(task.coinsCharge);
     const parts = [];
@@ -1179,27 +1201,35 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
 
   function getTaskDurationLabel(task) {
     const normalized = String(task && task.status || "").trim().toLowerCase();
-    if (isTaskTerminalStatus(normalized)) return "耗时";
-    if (normalized === "submitting") return "提交耗时";
-    if (normalized === "queued") return task && task.queueMode === "local" ? "排队等待" : "云端排队";
-    if (normalized === "submitted") return "等待执行";
-    if (normalized === "tracking") return "后台追踪";
-    if (normalized === "remote-running") return "云端运行";
-    if (normalized === "timeout") return "等待超时";
-    if (["downloading", "placing"].includes(normalized)) return "处理耗时";
-    return "已运行";
+    if (isTaskTerminalStatus(normalized)) return pickLocaleText("耗时", "Time");
+    if (normalized === "submitting") return pickLocaleText("提交耗时", "Submitting");
+    if (normalized === "queued") {
+      return task && task.queueMode === "local"
+        ? pickLocaleText("排队等待", "Queued")
+        : pickLocaleText("云端排队", "Cloud Queue");
+    }
+    if (normalized === "submitted") return pickLocaleText("等待执行", "Pending");
+    if (normalized === "tracking") return pickLocaleText("后台追踪", "Tracking");
+    if (normalized === "remote-running") return pickLocaleText("云端运行", "Cloud Run");
+    if (normalized === "timeout") return pickLocaleText("等待超时", "Timed Out");
+    if (["downloading", "placing"].includes(normalized)) return pickLocaleText("处理耗时", "Processing");
+    return pickLocaleText("已运行", "Running");
   }
 
   function getTaskCostLabel(task) {
     if (!isThirdPartyTaskRecord(task)) {
       const chargeDisplay = formatTaskChargeDisplay(task);
-      if (chargeDisplay) return task.chargeState === "estimated" ? `估算 ${chargeDisplay}` : chargeDisplay;
+      if (chargeDisplay) {
+        return task.chargeState === "estimated"
+          ? pickLocaleText("估算 {value}", "Est. {value}", { value: chargeDisplay })
+          : chargeDisplay;
+      }
       return task && task.chargePending === true ? getRunningHubChargeStatusLabel(task.chargeState) : "";
     }
     const chargeDisplay = formatTaskChargeDisplay(task);
-    if (chargeDisplay) return `扣费 ${chargeDisplay}`;
-    if (isTaskTerminalStatus(task && task.status)) return "扣费 待确认";
-    return "费用 待结算";
+    if (chargeDisplay) return pickLocaleText("扣费 {value}", "Cost {value}", { value: chargeDisplay });
+    if (isTaskTerminalStatus(task && task.status)) return pickLocaleText("扣费 待确认", "Charge pending");
+    return pickLocaleText("费用 待结算", "Cost pending");
   }
 
   function hasTaskChargeValue(task) {
@@ -1318,7 +1348,8 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
     if (isThirdPartyTaskRecord(task) || !task.remoteTaskId || !task.apiKey ||
         (!task.chargePending && task.chargeState !== "estimated")) return "";
     const taskId = modules.runtime.escapeHtml(task.taskId);
-    return `<button class="mini-btn running-task-inline-btn" type="button" data-action="recheck-runninghub-charge" data-task-id="${taskId}">查扣费</button>`;
+    const label = modules.runtime.escapeHtml(pickLocaleText("查扣费", "Recheck"));
+    return `<button class="mini-btn running-task-inline-btn" type="button" data-action="recheck-runninghub-charge" data-task-id="${taskId}">${label}</button>`;
   }
 
   function inferTaskFailureCode(task) {
@@ -1604,7 +1635,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
       .map((task, index) => {
         const appName = modules.runtime.escapeHtml(getTaskFallbackTitle(task, index));
         const taskId = String(task.remoteTaskId || task.taskId || "").trim();
-        const shortTaskId = taskId ? `#${taskId.slice(-8)}` : "等待分配任务 ID";
+        const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickLocaleText("等待分配任务 ID", "Assigning ID...");
         const statusLabel = getTaskStatusLabel(task.status || "running");
         const statusTone = getTaskStatusTone(task.status || "running");
         const statusStage = normalizeTaskStatusStage(task.status || "running");
@@ -1619,7 +1650,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
         const failureLabel = getTaskFailureLabel(task);
         const detailPrefix =
           failureLabel && ["failed", "error", "cancelled", "canceled", "timeout"].includes(String(task.status || "").trim().toLowerCase())
-            ? `失败原因：${failureLabel}${detail ? " · " : ""}`
+            ? `${pickLocaleText("失败原因：{reason}", "Reason: {reason}", { reason: failureLabel })}${detail ? " · " : ""}`
             : "";
         const canCancel = isTaskCancellable(task);
         const canDelete = isTaskDeletable(task);
@@ -1629,6 +1660,12 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
         const actionLabel = getTaskActionLabel(task);
         const actionTitle = getTaskActionTitle(task);
         const actionTaskId = modules.runtime.escapeHtml(String(task.taskId || "").trim());
+        const placeHereLabel = modules.runtime.escapeHtml(pickLocaleText("贴到当前文档", "Place Here"));
+        const placeHereTitle = modules.runtime.escapeHtml(pickLocaleText("明确将结果改贴到当前 Photoshop 文档", "Place result into active Photoshop document"));
+        const retryLabel = modules.runtime.escapeHtml(pickLocaleText("重试", "Retry"));
+        const retryTitle = modules.runtime.escapeHtml(pickLocaleText("重新将结果贴回 Photoshop", "Retry placing result into Photoshop"));
+        const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
+        const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
         return `
           <div class="running-task-item${isRunningHub ? " is-runninghub" : ""}" data-stage="${modules.runtime.escapeHtml(statusStage)}" data-active="${isActive ? "true" : "false"}" style="--task-progress: ${progressValue}">
             <div class="running-task-main">
@@ -1637,9 +1674,9 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
                 <div class="running-task-topline-actions">
                   ${
                     canReassignPlacement
-                      ? `<button class="mini-btn running-task-inline-btn running-task-reassign-btn" type="button" data-action="place-in-current-document" data-task-id="${actionTaskId}" title="明确将结果改贴到当前 Photoshop 文档" aria-label="将结果贴到当前 Photoshop 文档">贴到当前文档</button>`
+                      ? `<button class="mini-btn running-task-inline-btn running-task-reassign-btn" type="button" data-action="place-in-current-document" data-task-id="${actionTaskId}" title="${placeHereTitle}" aria-label="${placeHereTitle}">${placeHereLabel}</button>`
                       : canRetryPlacement
-                      ? `<button class="mini-btn running-task-inline-btn running-task-retry-btn" type="button" data-action="retry-auto-placement" data-task-id="${actionTaskId}" title="重新将结果贴回 Photoshop" aria-label="重试自动贴回 Photoshop">重试</button>`
+                      ? `<button class="mini-btn running-task-inline-btn running-task-retry-btn" type="button" data-action="retry-auto-placement" data-task-id="${actionTaskId}" title="${retryTitle}" aria-label="${retryTitle}">${retryLabel}</button>`
                       : `<span class="status-chip running-task-status-chip" data-status="${modules.runtime.escapeHtml(statusTone)}" data-stage="${modules.runtime.escapeHtml(statusStage)}">${modules.runtime.escapeHtml(statusLabel)}</span>`
                   }
                   ${
@@ -1650,9 +1687,9 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
                   ${renderTaskChargeRecheck(task)}
                   ${
                     canCancel
-                      ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="cancel-running-task" data-task-id="${actionTaskId}">取消</button>`
+                      ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="cancel-running-task" data-task-id="${actionTaskId}">${cancelLabel}</button>`
                       : canDelete
-                        ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="delete-running-task" data-task-id="${actionTaskId}">删除</button>`
+                        ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="delete-running-task" data-task-id="${actionTaskId}">${deleteLabel}</button>`
                         : ""
                   }
                 </div>
@@ -1692,21 +1729,22 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
       runButton.hidden = generativeFillMode;
       runButton.disabled = generativeFillMode || quickMode || !hasCurrentApp || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
-        runButton.textContent = "点击快捷入口运行";
+        runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
       } else if (!hasCurrentApp) {
-        runButton.textContent = "开始运行";
+        runButton.textContent = t("workspace.run.start", undefined, pickLocaleText("开始运行", "Run"));
       } else if (captureInProgress) {
-        runButton.textContent = "正在捕获图像...";
+        runButton.textContent = t("workspace.run.capturing", undefined, pickLocaleText("正在捕获图像...", "Capturing image..."));
       } else if (concurrencyReached && localQueueEnabled) {
-        runButton.textContent = `加入队列 ${queuedCount} 等待`;
+        runButton.textContent = t("workspace.run.joinQueue", { count: queuedCount }, pickLocaleText("加入队列 {count} 等待", "Queue ({count} waiting)", { count: queuedCount }));
       } else if (concurrencyReached) {
-        runButton.textContent = `并发已满 ${activeCount}/${maxConcurrentTasks}`;
+        runButton.textContent = t("workspace.run.concurrencyFull", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("并发已满 {active}/{max}", "Busy {active}/{max}", { active: activeCount, max: maxConcurrentTasks }));
       } else if (cooldownActive) {
-        runButton.textContent = `请稍候 ${cooldownSeconds}s`;
+        runButton.textContent = t("workspace.run.cooldown", { seconds: cooldownSeconds }, pickLocaleText("请稍候 {seconds}s", "Wait {seconds}s", { seconds: cooldownSeconds }));
       } else if (activeCount > 0) {
-        runButton.textContent = `运行新任务 ${activeCount}/${maxConcurrentTasks}`;
+        runButton.textContent = t("workspace.run.runNew", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("运行新任务 {active}/{max}", "Run New ({active}/{max})", { active: activeCount, max: maxConcurrentTasks }));
       } else {
-        runButton.textContent = `运行 ${modules.state.getAppDisplayName(state.currentApp)}`;
+        const displayName = modules.state.getAppDisplayName(state.currentApp);
+        runButton.textContent = t("workspace.run.runNamed", { name: displayName }, pickLocaleText("运行 {name}", "Run {name}", { name: displayName }));
       }
     }
 
@@ -1816,10 +1854,10 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
                 ? `
                   <span class="prompt-action-group">
                     ${modules.promptHistory && typeof modules.promptHistory.renderTrigger === "function" ? modules.promptHistory.renderTrigger(key) : ""}
-                    <button class="mini-btn template-trigger-btn" type="button" data-action="open-template-picker" data-form-key="${escapedKey}">预设</button>
+                    <button class="mini-btn template-trigger-btn" type="button" data-action="open-template-picker" data-form-key="${escapedKey}">${runtime.escapeHtml(pickLocaleText("预设", "Presets"))}</button>
                     ${
                       showAiOptimizeButton
-                        ? `<button class="mini-btn ai-optimize-trigger-btn" type="button" data-action="open-ai-optimize" data-form-key="${escapedKey}" ${aiOptimizeAvailability.available ? "" : "disabled"} title="${runtime.escapeHtml(aiOptimizeAvailability.available ? "基于当前图片和主 prompt 生成优化建议" : aiOptimizeAvailability.reason || "当前不可用")}">AI优化</button>`
+                        ? `<button class="mini-btn ai-optimize-trigger-btn" type="button" data-action="open-ai-optimize" data-form-key="${escapedKey}" ${aiOptimizeAvailability.available ? "" : "disabled"} title="${runtime.escapeHtml(aiOptimizeAvailability.available ? pickLocaleText("基于当前图片和主 prompt 生成优化建议", "Optimize prompt using current image and prompt") : aiOptimizeAvailability.reason || pickLocaleText("当前不可用", "Unavailable"))}">${runtime.escapeHtml(pickLocaleText("AI优化", "AI Polish"))}</button>`
                         : ""
                     }
                   </span>
@@ -1843,7 +1881,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
     }
 
     if (input.type === "boolean" || input.type === "switch" || input.type === "checkbox") {
-      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><label class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>启用</span></label></label>`;
+      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><label class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>${runtime.escapeHtml(pickLocaleText("启用", "Enable"))}</span></label></label>`;
     }
 
     if (input.type === "select" || input.type === "enum") {
@@ -1854,7 +1892,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
       const optionValues = options.map((option) => String((typeof option === "object" ? option.value : option) ?? ""));
       const isCustomSelected = Boolean(input.allowCustom && currentValue && !optionValues.includes(currentValue));
       const selectedValue = isCustomSelected ? "__custom__" : currentValue;
-      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}"><option value="">请选择</option>${options
+      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}"><option value="">${runtime.escapeHtml(pickLocaleText("请选择", "Select..."))}</option>${options
         .map((option) => {
           const optValue = typeof option === "object" ? option.value : option;
           const optLabel = typeof option === "object" ? option.label : option;
@@ -1862,7 +1900,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
         })
         .join("")}</select>${
         input.allowCustom
-          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="text" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || "输入自定义值")}" />`
+          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="text" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || pickLocaleText("输入自定义值", "Enter custom value"))}" />`
           : ""
       }${renderFieldHint(input)}</label>`;
     }

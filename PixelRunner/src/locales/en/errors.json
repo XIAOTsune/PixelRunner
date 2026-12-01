@@ -1,0 +1,41 @@
+{
+  "runninghub": {
+    "paramsInvalid": "Missing or invalid request parameters. Please check required fields and formatting.",
+    "appNotFound": "Workflow or AI App not found. Check the App ID or re-parse the app.",
+    "queueFull": "Cloud queue or concurrency is full. Please wait before submitting again.",
+    "walletEmpty": "Insufficient RunningHub balance or credits. Check your regional console.",
+    "invalidNode": "Workflow inputs or node parameters do not match. Re-parse the app and verify fields.",
+    "noPlusPermission": "Your account lacks access to Plus/Ultra instances. Use default mode or check your plan.",
+    "exclusiveExpired": "Exclusive resource plan may have expired. Please check your RunningHub subscription.",
+    "unsupportedFree": "Current account or API Key tier does not support API calls.",
+    "invalidApiKey": "Invalid API Key or mismatched permissions. Check your region and key type.",
+    "userNotFound": "No RunningHub account found for this API Key. Verify your key and service region.",
+    "taskRunning": "Task is still running. Keep tracking the existing task instead of resubmitting.",
+    "taskQueued": "Task is still queued. Keep tracking the existing task instead of resubmitting.",
+    "taskStatusError": "RunningHub could not confirm the final task status. Keep the Task ID and inspect details on the platform.",
+    "taskNotFoundShort": "Cloud task record not found. Keep the Task ID and inspect platform details.",
+    "taskNotFound": "Task not found on RunningHub. Keep the Task ID and verify the region and account.",
+    "uploadFailed": "Image upload failed. Check your network and try again.",
+    "fileTooLarge": "Image exceeds platform size limits. Compress the image and try again.",
+    "workflowNotSaved": "Save the workflow/app on RunningHub and run it once manually first.",
+    "corpInsufficientFunds": "Insufficient organization balance. Contact your team admin to top up.",
+    "contentPolicy": "Task was rejected by RunningHub safety moderation. Adjust your prompt or input image.",
+    "missingNode": "Workflow has missing or broken nodes. Fix the workflow on RunningHub and try again.",
+    "channelUnavailable": "Current RunningHub model channel is unavailable or misconfigured.",
+    "insufficientBalance": "Insufficient RunningHub balance or quota. Please top up and try again.",
+    "authFailed": "RunningHub authentication failed. Check API Key, permissions, and region.",
+    "forbidden": "Request denied by RunningHub. Check your account or app permissions.",
+    "rateLimited": "Too many requests to RunningHub. Please try again shortly.",
+    "serverError": "RunningHub service is temporarily unavailable. Please try again later.",
+    "timeout": "RunningHub polling timed out before completion. Continue tracking the existing task.",
+    "cancelled": "Task cancelled.",
+    "genericFailed": "RunningHub task failed (platform details hidden for privacy). Keep the Task ID to inspect on the platform.",
+    "codeSuffix": " (Code {code})"
+  },
+  "nativeCloud": {
+    "helperUnavailable": "PixelRunner Network Helper could not start. Check installation files and system permissions.",
+    "helperConnect": "PixelRunner Network Helper could not reach the server. Check URL, proxy, and firewall settings.",
+    "responseUnknown": "Request may have reached the server, but the response was not confirmed. Check cloud history before retrying.",
+    "responseInterrupted": "Network response was interrupted before completion."
+  }
+}

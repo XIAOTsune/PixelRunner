@@ -1,4 +1,5 @@
 import { createBridgeResponse, getById, registerListener, setHostStatus } from "./bridge.js";
+import { getLocale as getHostLocale, setLocale as setHostLocale } from "./i18n.js";
 import { readRunningHubProgress } from "./runninghub-progress.js";
 import {
   cancelRunningHubTask,
@@ -273,6 +274,12 @@ async function handleBridgeRequest(message, responseTarget) {
           runtime: "uxp-host",
           userAgent: typeof navigator !== "undefined" ? navigator.userAgent : ""
         };
+        break;
+      case "i18n.setLocale":
+        result = { locale: setHostLocale(message.args && message.args[0]) };
+        break;
+      case "i18n.getLocale":
+        result = { locale: getHostLocale() };
         break;
       case "storage.getItem":
         result = readHostStorage(message.args && message.args[0]);

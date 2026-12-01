@@ -1,0 +1,61 @@
+{
+  "brandName": "PixelRunner",
+  "skipToMain": "Skip to main content",
+  "nav": {
+    "workspace": "Workspace",
+    "tools": "Toolbox",
+    "settings": "Settings"
+  },
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "confirm": "Confirm",
+    "delete": "Delete",
+    "remove": "Remove",
+    "reset": "Reset",
+    "restoreDefault": "Restore Default",
+    "refresh": "Refresh",
+    "clear": "Clear",
+    "open": "Open",
+    "run": "Run",
+    "execute": "Run",
+    "create": "Create",
+    "apply": "Apply",
+    "retry": "Retry",
+    "switch": "Switch",
+    "add": "Add",
+    "parse": "Parse",
+    "gotIt": "Got it",
+    "supportAndGuide": "Support & Guide",
+    "recharge": "Top Up",
+    "getApiKey": "Get API Key",
+    "enable": "Enable",
+    "pleaseSelect": "Select...",
+    "expand": "Expand",
+    "collapse": "Collapse"
+  },
+  "status": {
+    "idle": "Idle",
+    "loading": "Loading...",
+    "waiting": "Waiting",
+    "ready": "Ready",
+    "locked": "Locked",
+    "unlocked": "Active",
+    "freeTool": "Free",
+    "on": "On",
+    "off": "Off",
+    "auto": "Auto"
+  },
+  "native": {
+    "connectedPs": "Connected to Photoshop",
+    "pin": "Pin Window",
+    "unpin": "Unpin Window",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "restore": "Restore Window",
+    "hideWindow": "Hide Window",
+    "loadingDesktop": "Loading PixelRunner Desktop...",
+    "loadingMacos": "Loading PixelRunner macOS Workspace..."
+  }
+}

@@ -54,6 +54,7 @@ import {
     SOUND_VOLUME: "pixelrunner.sound_volume",
     SOUND_MUTED: "pixelrunner.sound_muted",
     THEME: "pixelrunner.theme.v1",
+    LOCALE: "pixelrunner.locale.v1",
     BLEND_MATCH_SETTINGS: "pixelrunner.blendMatch.settings.v1",
     THIRD_PARTY_SETTINGS: "pixelrunner.thirdParty.settings.v1",
     THIRD_PARTY_GRS_API_KEY: "pixelrunner.thirdParty.grs.apiKey",
@@ -124,7 +125,8 @@ import {
     generativeFillColorCorrectionEnabled: true,
     ratioOffsetCorrectionEnabled: false,
     appPickerLayout: "visual",
-    plusModeEnabled: false
+    plusModeEnabled: false,
+    locale: "zh-CN"
   };
 
   const DEFAULT_THIRD_PARTY_SETTINGS = {
@@ -364,6 +366,7 @@ import {
       ratioOffsetCorrectionEnabled: source.ratioOffsetCorrectionEnabled === true,
       appPickerLayout: String(source.appPickerLayout || "") === "compact" ? "compact" : DEFAULT_SETTINGS.appPickerLayout,
       plusModeEnabled: source.plusModeEnabled === true,
+      locale: String(source.locale || "").trim().toLowerCase().startsWith("en") ? "en" : DEFAULT_SETTINGS.locale,
       activeApiProfileId: String(source.activeApiProfileId || "").trim()
     };
   }

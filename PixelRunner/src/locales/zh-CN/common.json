@@ -1,0 +1,61 @@
+{
+  "brandName": "像素起子",
+  "skipToMain": "跳到主要内容",
+  "nav": {
+    "workspace": "工作台",
+    "tools": "工具箱",
+    "settings": "设置"
+  },
+  "actions": {
+    "save": "保存",
+    "cancel": "取消",
+    "close": "关闭",
+    "confirm": "确认",
+    "delete": "删除",
+    "remove": "移除",
+    "reset": "重置",
+    "restoreDefault": "恢复默认",
+    "refresh": "刷新",
+    "clear": "清空",
+    "open": "打开",
+    "run": "运行",
+    "execute": "执行",
+    "create": "创建",
+    "apply": "应用",
+    "retry": "重试",
+    "switch": "切换",
+    "add": "新增",
+    "parse": "解析",
+    "gotIt": "知道了",
+    "supportAndGuide": "支持与教程",
+    "recharge": "充值",
+    "getApiKey": "获取 API Key",
+    "enable": "启用",
+    "pleaseSelect": "请选择",
+    "expand": "展开",
+    "collapse": "收起"
+  },
+  "status": {
+    "idle": "空闲",
+    "loading": "加载中...",
+    "waiting": "等待中",
+    "ready": "就绪",
+    "locked": "已锁定",
+    "unlocked": "已授权",
+    "freeTool": "免费工具",
+    "on": "开启",
+    "off": "关闭",
+    "auto": "自动"
+  },
+  "native": {
+    "connectedPs": "已连接 Photoshop",
+    "pin": "窗口置顶",
+    "unpin": "取消置顶",
+    "minimize": "最小化",
+    "maximize": "最大化",
+    "restore": "还原窗口",
+    "hideWindow": "隐藏窗口",
+    "loadingDesktop": "像素起子桌面版正在加载…",
+    "loadingMacos": "像素起子 macOS 工作台正在加载…"
+  }
+}

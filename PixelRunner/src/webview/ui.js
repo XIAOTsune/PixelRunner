@@ -42,6 +42,24 @@
     dreamy: "辉光"
   };
 
+  function pickText(zh, en, params) {
+    if (modules.i18n && typeof modules.i18n.pickLocaleText === "function") {
+      return modules.i18n.pickLocaleText(zh, en, params);
+    }
+    return zh;
+  }
+
+  function updateLogLatestPreview(text, type = "info") {
+    const preview = modules.runtime.getById("logLatestPreview");
+    if (!preview) return;
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    preview.textContent = clean || pickText("空闲", "Idle");
+    preview.dataset.level = String(type || "info");
+    preview.classList.remove("is-pulsing");
+    void preview.offsetWidth;
+    preview.classList.add("is-pulsing");
+  }
+
   function logToWorkspace(message, type = "info") {
     const runtime = modules.runtime;
     const logWindow = runtime.getById("logWindow");
@@ -51,12 +69,31 @@
     const text = `[${normalizedType}] ${String(message || "")}`;
     logWindow.value = logWindow.value ? `${logWindow.value}\n${text}` : text;
     logWindow.scrollTop = logWindow.scrollHeight;
+    updateLogLatestPreview(String(message || ""), type);
 
     runtime.postHostMessage({
       type: "pixelrunner.webview.log",
       level: String(type || "info"),
       message: String(message || "")
     });
+  }
+
+  function syncNavIndicator(activeTabId) {
+    const indicator = modules.runtime.getById("navActiveIndicator");
+    if (!indicator) return;
+    const nav = indicator.parentElement;
+    if (!nav) return;
+    const activeTab =
+      (activeTabId ? modules.runtime.getById(activeTabId) : null) ||
+      nav.querySelector(".nav-tab.active");
+    if (!activeTab) return;
+    const navRect = nav.getBoundingClientRect();
+    const tabRect = activeTab.getBoundingClientRect();
+    if (!navRect.width || !tabRect.width) return;
+    const left = Math.max(0, tabRect.left - navRect.left);
+    indicator.style.width = `${tabRect.width}px`;
+    indicator.style.transform = `translate3d(${left}px, 0, 0)`;
+    indicator.classList.add("is-ready");
   }
 
   function setActiveView(activeTabId) {
@@ -67,12 +104,16 @@
       const tab = modules.runtime.getById(tabId);
       const view = modules.runtime.getById(viewId);
       const isActive = tabId === activeTabId;
-      if (tab) tab.classList.toggle("active", isActive);
+      if (tab) {
+        tab.classList.toggle("active", isActive);
+        tab.setAttribute("aria-selected", String(isActive));
+      }
       if (view) {
         view.classList.toggle("active", isActive);
         view.classList.toggle("is-hidden", !isActive);
       }
     });
+    syncNavIndicator(activeTabId);
   }
 
   function bindTabs() {
@@ -81,35 +122,57 @@
       if (!tab) return;
       tab.addEventListener("click", () => setActiveView(tabId));
     });
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", () => syncNavIndicator());
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => syncNavIndicator());
+      }
+    }
+    const logCard = modules.runtime.getById("logCard");
+    const toggleLogBtn = modules.runtime.getById("btnToggleLog");
+    if (logCard && toggleLogBtn) {
+      toggleLogBtn.addEventListener("click", () => {
+        const collapsed = logCard.classList.toggle("is-collapsed");
+        toggleLogBtn.setAttribute("aria-expanded", String(!collapsed));
+      });
+    }
+    const logWindow = modules.runtime.getById("logWindow");
+    if (logWindow && logWindow.value) {
+      const lastLine = logWindow.value.split(/\r?\n/).filter(Boolean).pop() || "";
+      updateLogLatestPreview(lastLine.replace(/^\[[^\]]+\]\s*/, ""), "info");
+    }
   }
 
   function bindTactileFeedback() {
-    document.querySelectorAll(".ghost-btn, .mini-btn, .secondary-btn, .primary-btn, .nav-tab, .donation-card").forEach((element) => {
-      let releaseTimer = null;
-      const clearPressed = () => {
-        if (releaseTimer) clearTimeout(releaseTimer);
-        releaseTimer = null;
-        element.classList.remove("is-pressed");
-      };
-      const setPressed = () => {
-        if (releaseTimer) clearTimeout(releaseTimer);
-        releaseTimer = null;
-        element.classList.add("is-pressed");
-      };
-      const releasePressed = () => {
-        if (releaseTimer) clearTimeout(releaseTimer);
-        releaseTimer = setTimeout(() => {
-          element.classList.remove("is-pressed");
-          releaseTimer = null;
-        }, 120);
-      };
-      element.addEventListener("pointerdown", setPressed);
-      element.addEventListener("pointerup", releasePressed);
-      element.addEventListener("pointercancel", clearPressed);
-      element.addEventListener("pointerleave", clearPressed);
-      element.addEventListener("mouseleave", clearPressed);
-      element.addEventListener("blur", clearPressed);
+    const TACTILE_SELECTOR = ".ghost-btn, .mini-btn, .secondary-btn, .primary-btn, .nav-tab, .donation-card, .region-segmented-btn, .theme-swatch, .post-fx-effect-card";
+    let activeEl = null;
+    let releaseTimer = null;
+    const clearActive = () => {
+      if (releaseTimer) clearTimeout(releaseTimer);
+      releaseTimer = null;
+      if (activeEl) activeEl.classList.remove("is-pressed");
+      activeEl = null;
+    };
+    document.addEventListener("pointerdown", (event) => {
+      const target = event.target && event.target.closest ? event.target.closest(TACTILE_SELECTOR) : null;
+      if (!target || target.disabled) return;
+      clearActive();
+      activeEl = target;
+      target.classList.add("is-pressed");
     });
+    const handleRelease = () => {
+      if (!activeEl) return;
+      const el = activeEl;
+      if (releaseTimer) clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        el.classList.remove("is-pressed");
+        if (activeEl === el) activeEl = null;
+        releaseTimer = null;
+      }, 115);
+    };
+    document.addEventListener("pointerup", handleRelease);
+    document.addEventListener("pointercancel", clearActive);
+    window.addEventListener("blur", clearActive);
   }
 
   function bindPlaceholderActions() {
@@ -1528,9 +1591,28 @@
     });
   }
 
+  function refreshDynamicLabels() {
+    syncNavIndicator();
+    const logWindow = modules.runtime.getById("logWindow");
+    if (logWindow && logWindow.value) {
+      const lines = logWindow.value.split(/\r?\n/).filter(Boolean);
+      if (lines.length === 1 && /已启动|ready\. Select an app/i.test(lines[0])) {
+        const versionEl = document.querySelector(".version-text");
+        const ver = (versionEl ? versionEl.textContent : "3.0.0").replace(/^v/i, "");
+        const boot = modules.i18n
+          ? modules.i18n.t("workspace.log.bootMessage", { version: ver })
+          : lines[0];
+        logWindow.value = boot;
+        updateLogLatestPreview(boot.replace(/^\[[^\]]+\]\s*/, ""), "info");
+      }
+    }
+  }
+
   modules.ui = {
     logToWorkspace,
     setActiveView,
+    syncNavIndicator,
+    refreshDynamicLabels,
     bindTabs,
     bindTactileFeedback,
     bindPlaceholderActions,

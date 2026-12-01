@@ -5,6 +5,7 @@ import {
   runMenuCommandByKey,
   runSingleCommandWithDialog
 } from "./commands.js";
+import { pickLocaleText, t } from "../../shared/i18n.js";
 
 const GLOW_PREVIEW_LAYER_NAME = "PixelRunner Glow Preview";
 const GLOW_PREVIEW_MAX_EDGE = 1800;
@@ -1526,21 +1527,22 @@ async function runSelectionBasedToolAction(actionName, core, action, app, docume
 async function runModalToolAction(actionName, payload, app, document, action, constants) {
   switch (actionName) {
     case "observerLayer": {
+      const observerLayerName = String(payload.layerName || t("host.layers.observerBw", undefined, pickLocaleText("黑白观察层", "B&W Check")));
       const result = await action.batchPlay([{
         _obj: "make",
         _target: [{ _ref: "adjustmentLayer" }],
-        using: { _obj: "adjustmentLayer", name: String(payload.layerName || "Black & White Observer"), type: { _obj: "blackAndWhite" } }
+        using: { _obj: "adjustmentLayer", name: observerLayerName, type: { _obj: "blackAndWhite" } }
       }], {});
       const activeLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-      return buildToolCommandResponse(actionName, app, "Created observer layer.", {
+      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建黑白观察层。", "Created B&W check layer."), {
         result,
-        layerName: String((activeLayer && activeLayer.name) || payload.layerName || "Black & White Observer")
+        layerName: String((activeLayer && activeLayer.name) || observerLayerName)
       });
     }
     case "saturationObserverLayer": {
-      const groupName = String(payload.layerName || "饱和度观察层");
-      const selectiveName = "选区颜色 - 饱和度观察";
-      const curvesName = "曲线 - 饱和度观察";
+      const groupName = String(payload.layerName || t("host.layers.saturationGroup", undefined, pickLocaleText("饱和度观察层", "Saturation Check")));
+      const selectiveName = t("host.layers.saturationSelective", undefined, pickLocaleText("选区颜色 - 饱和度观察", "Saturation Check - Selective Color"));
+      const curvesName = t("host.layers.saturationCurves", undefined, pickLocaleText("曲线 - 饱和度观察", "Saturation Check - Curves"));
       const colorRanges = [
         ["reds", -100], ["yellows", -100], ["greens", -100],
         ["cyans", -100], ["blues", -100], ["magentas", -100],
@@ -1671,7 +1673,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           await moveLayerRelative(topLayer, bottomLayer, constants, "PLACEBEFORE");
         }
       }
-      return buildToolCommandResponse(actionName, app, "Created saturation observer layer group.", {
+      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建饱和度观察层组。", "Created saturation check layer group."), {
         result: [makeSelectiveResult, selectiveSetResult, makeCurvesResult, curvesResult],
         selectiveVerification,
         groupId,
@@ -1680,33 +1682,35 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       });
     }
     case "neutralGrayLayer": {
+      const neutralLayerName = t("host.layers.neutralGray", undefined, pickLocaleText("中性灰", "Neutral Gray"));
       const layer = await document.createLayer({
-        name: "Neutral Gray Layer",
+        name: neutralLayerName,
         blendMode: constants.BlendMode ? constants.BlendMode.SOFTLIGHT : undefined,
         fillNeutral: true,
         opacity: 100
       });
-      return buildToolCommandResponse(actionName, app, "Created neutral gray layer.", {
-        layerName: String((layer && layer.name) || "Neutral Gray Layer")
+      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建中性灰图层。", "Created neutral gray layer."), {
+        layerName: String((layer && layer.name) || neutralLayerName)
       });
     }
     case "stampVisible": {
+      const stampLayerName = String(payload.layerName || t("host.layers.stamp", undefined, pickLocaleText("盖印图层", "Stamp Visible")));
       const saveOptions = constants.SaveOptions || {};
       const tempDoc = await document.duplicate("PixelRunner Stamp Temp", true);
       try {
         const tempLayer = tempDoc && tempDoc.activeLayers && tempDoc.activeLayers[0];
-        if (!tempLayer) throw new Error("Stamp visible temp layer is unavailable");
+        if (!tempLayer) throw new Error(pickLocaleText("盖印临时图层不可用", "Stamp visible temp layer is unavailable"));
 
         const duplicatedLayer = await tempLayer.duplicate(document);
         if (duplicatedLayer) {
           try {
-            duplicatedLayer.name = String(payload.layerName || "Stamp Visible");
+            duplicatedLayer.name = stampLayerName;
           } catch (_) {}
         }
 
         app.activeDocument = document;
-        return buildToolCommandResponse(actionName, app, "Created stamp visible layer.", {
-          layerName: String((duplicatedLayer && duplicatedLayer.name) || payload.layerName || "Stamp Visible")
+        return buildToolCommandResponse(actionName, app, pickLocaleText("已创建盖印图层。", "Created stamp visible layer."), {
+          layerName: String((duplicatedLayer && duplicatedLayer.name) || stampLayerName)
         });
       } finally {
         try {
@@ -1735,17 +1739,23 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       //
       // 都在"高低频磨皮"图层组内
 
+      const freqLowName = t("host.layers.freqSepLow", undefined, pickLocaleText("低频处理层", "Low Frequency (Color/Tone)"));
+      const freqHighName = t("host.layers.freqSepHigh", undefined, pickLocaleText("高频层", "High Frequency (Texture)"));
+      const freqColorBlendName = t("host.layers.freqSepColorBlend", undefined, pickLocaleText("颜色混合层", "Color Blend Helper"));
+      const freqColorOverlayName = t("host.layers.freqSepColorOverlay", undefined, pickLocaleText("颜色覆盖层", "Color Overlay Helper"));
+      const freqGroupName = t("host.layers.freqSepGroup", undefined, pickLocaleText("高低频分离", "Frequency Separation"));
+
       // 第1步：复制原图层作为低频处理层
       await selectLayerById(action, sourceLayerId);
-      await duplicateActiveLayer(action, "低频处理层");
+      await duplicateActiveLayer(action, freqLowName);
       const lowLayerId = getActiveLayerId(app);
-      if (!(lowLayerId > 0)) throw new Error("低频处理层创建失败。");
+      if (!(lowLayerId > 0)) throw new Error(pickLocaleText("低频处理层创建失败。", "Failed to create low-frequency layer."));
 
       // 第2步：复制原图层作为高频层
       await selectLayerById(action, sourceLayerId);
-      await duplicateActiveLayer(action, "高频层");
+      await duplicateActiveLayer(action, freqHighName);
       const highLayerId = getActiveLayerId(app);
-      if (!(highLayerId > 0)) throw new Error("高频层创建失败。");
+      if (!(highLayerId > 0)) throw new Error(pickLocaleText("高频层创建失败。", "Failed to create high-frequency layer."));
 
       // 此时顺序（从下到上）：原图层 → 高频层 → 低频处理层
       // 因为 duplicate 把复制出的图层放在原图层上方，第二次复制也在原图层上方（在第一次下方）
@@ -1765,7 +1775,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       if (createColorAdjust) {
         // 选中低频处理层 → 新建图层在其上方
         await selectLayerById(action, lowLayerId);
-        await makeEmptyPixelLayer(action, "颜色混合层");
+        await makeEmptyPixelLayer(action, freqColorBlendName);
         colorMixLayerId = getActiveLayerId(app);
         if (colorMixLayerId > 0) {
           await setActiveLayerStyle(action, 100, "color");
@@ -1776,7 +1786,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         }
 
         // 再新建一个，在颜色混合层上方
-        await makeEmptyPixelLayer(action, "颜色覆盖层");
+        await makeEmptyPixelLayer(action, freqColorOverlayName);
         colorOverlayLayerId = getActiveLayerId(app);
         if (colorOverlayLayerId > 0) {
           await setActiveLayerStyle(action, 100, "normal");
@@ -1802,12 +1812,12 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       await selectLayerById(action, lowLayerId);
       await setActiveLayerLocked(action, false);
 
-      const groupLayer = await createLayerGroupFromLayerIds(document, groupLayerIds, "高低频磨皮");
+      const groupLayer = await createLayerGroupFromLayerIds(document, groupLayerIds, freqGroupName);
       const groupId = Number(groupLayer && groupLayer.id) || 0;
       if (groupId > 0) createdLayerIds.push(groupId);
 
       // 第7步：原图层不入组，保持在组下方作为原始备份。
-      const sourceLayer = requireDocumentLayerById(document, sourceLayerId, "原图层");
+      const sourceLayer = requireDocumentLayerById(document, sourceLayerId, pickLocaleText("原图层", "Source Layer"));
       await moveLayerRelative(groupLayer, sourceLayer, constants, "PLACEBEFORE");
 
       // 第8步：组内最终顺序（从下到上）：
@@ -1829,7 +1839,15 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         await selectLayerById(action, groupId);
       }
 
-      return buildToolCommandResponse(actionName, app, `已创建高低频磨皮：低频处理层 + 高频层 + 颜色辅助层，半径 ${blurRadius}px。`, {
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText(
+          "已创建高低频分离：低频 + 高频 + 颜色辅助层，半径 {radius}px。",
+          "Created Frequency Separation layers (radius {radius}px).",
+          { radius: blurRadius }
+        ),
+        {
         blurRadius,
         sourceLayerId,
         lowLayerId,

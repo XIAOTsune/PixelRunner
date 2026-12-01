@@ -1,0 +1,34 @@
+{
+  "layers": {
+    "observerGroup": "B&W Check Group",
+    "observerBw": "B&W Check",
+    "observerCurves": "Contrast Check Curves",
+    "neutralGray": "Neutral Gray",
+    "saturationGroup": "Saturation Check",
+    "saturationSelective": "Saturation Check - Selective Color",
+    "saturationCurves": "Saturation Check - Curves",
+    "freqSepGroup": "Frequency Separation",
+    "freqSepLow": "Low Frequency (Color/Tone)",
+    "freqSepHigh": "High Frequency (Texture)",
+    "freqSepColorBlend": "Color Blend Helper",
+    "freqSepColorOverlay": "Color Overlay Helper",
+    "stamp": "Stamp Visible",
+    "glowResult": "PixelRunner Glow",
+    "spaceFxResult": "PixelRunner Space FX",
+    "spaceFxMap": "PixelRunner Displacement Map",
+    "postFxResult": "PixelRunner Post FX",
+    "blendMatchAlign": "PixelRunner Align - {source}",
+    "blendMatchResult": "PixelRunner {op} - {source}",
+    "blendMatchDefault": "PixelRunner Align & Color Match",
+    "blendMatchOpAlignColor": "Align & Match",
+    "blendMatchOpColorOnly": "Color Match",
+    "aiResult": "PixelRunner AI Result",
+    "genFillResult": "PixelRunner Generative Fill"
+  },
+  "messages": {
+    "noDocument": "Please open a document in Photoshop first.",
+    "needSelection": "Please create a selection in Photoshop first.",
+    "blendMatchDone": "{op} complete: {source} -> {result}",
+    "alignDone": "Pixel alignment complete: {source} -> {result}"
+  }
+}

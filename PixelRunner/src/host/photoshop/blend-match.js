@@ -12,6 +12,7 @@ import {
   applyBlendMatchColorToRgba,
   summarizeBlendMatchToneCurve
 } from "../../shared/blend-match-color.js";
+import { pickLocaleText, t } from "../../shared/i18n.js";
 
 const DEFAULT_BLEND_MATCH_CONFIG = {
   mode: "balanced",
@@ -6078,7 +6079,11 @@ async function runPixelAlignmentV2Flow({
   sourceWasVisible,
   config
 }) {
-  const resultLayerName = `像素起子 像素对齐 - ${sourceLayerName}`.slice(0, 240);
+  const resultLayerName = t(
+    "host.layers.blendMatchAlign",
+    { source: sourceLayerName },
+    pickLocaleText("像素起子 像素对齐 - {source}", "PixelRunner Align - {source}", { source: sourceLayerName })
+  ).slice(0, 240);
   const maxEdge = Math.max(512, Math.min(2048, Number(config.localMeshMaxEdge) || DEFAULT_BLEND_MATCH_CONFIG.localMeshMaxEdge));
   let sourceSample = null;
   let referenceSample = null;
@@ -6291,7 +6296,9 @@ export async function blendMatchActiveLayer(payload = {}, context) {
   }
 
   const colorCorrectionOnly = payload.colorCorrectionOnly === true;
-  const operationLabel = colorCorrectionOnly ? "创成式填充校色" : "对齐与校色";
+  const operationLabel = colorCorrectionOnly
+    ? t("host.layers.blendMatchOpColorOnly", undefined, pickLocaleText("创成式填充校色", "Color Match"))
+    : t("host.layers.blendMatchOpAlignColor", undefined, pickLocaleText("对齐与校色", "Align & Match"));
   const config = getBlendMatchConfig(payload);
 
   return core.executeAsModal(async () => {
@@ -6313,7 +6320,11 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
     const previewCacheKey = buildBlendMatchPreviewCacheKey(document.id, sourceLayerId, sourceBounds, config, docInfo);
     const fullDocumentTarget = isFullDocumentBounds(sourceBounds, docInfo);
-    const resultLayerName = `像素起子 ${operationLabel} - ${sourceLayerName}`.slice(0, 240);
+    const resultLayerName = t(
+      "host.layers.blendMatchResult",
+      { op: operationLabel, source: sourceLayerName },
+      pickLocaleText("像素起子 {op} - {source}", "PixelRunner {op} - {source}", { op: operationLabel, source: sourceLayerName })
+    ).slice(0, 240);
     logs.push(`[${operationLabel}] 开始分析图层：${sourceLayerName}。`);
     logs.push(`[${operationLabel}] 区域 ${sourceBounds.left},${sourceBounds.top} - ${sourceBounds.right},${sourceBounds.bottom}；${colorCorrectionOnly ? "仅执行明度与色彩校正，不执行像素对齐。" : "内部颜色匹配与像素级精确对齐。"}`);
 

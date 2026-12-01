@@ -1,0 +1,34 @@
+{
+  "layers": {
+    "observerGroup": "黑白观察层",
+    "observerBw": "黑白观察层",
+    "observerCurves": "明暗反差曲线",
+    "neutralGray": "中性灰",
+    "saturationGroup": "饱和度观察层",
+    "saturationSelective": "饱和度观察-可选颜色",
+    "saturationCurves": "饱和度观察-曲线",
+    "freqSepGroup": "高低频分离",
+    "freqSepLow": "低频（颜色/光影）",
+    "freqSepHigh": "高频（纹理/细节）",
+    "freqSepColorBlend": "颜色混合层",
+    "freqSepColorOverlay": "颜色覆盖层",
+    "stamp": "盖印图层",
+    "glowResult": "像素起子 辉光",
+    "spaceFxResult": "像素起子 空间特效",
+    "spaceFxMap": "像素起子 空间置换图",
+    "postFxResult": "像素起子 镜头与后期",
+    "blendMatchAlign": "像素起子 像素对齐 - {source}",
+    "blendMatchResult": "像素起子 {op} - {source}",
+    "blendMatchDefault": "像素起子 对齐与校色",
+    "blendMatchOpAlignColor": "对齐与校色",
+    "blendMatchOpColorOnly": "校色融合",
+    "aiResult": "像素起子 AI 返图",
+    "genFillResult": "像素起子 创成式填充"
+  },
+  "messages": {
+    "noDocument": "请先在 Photoshop 中打开一个文档。",
+    "needSelection": "请先在 Photoshop 中建立选区。",
+    "blendMatchDone": "{op}完成：{source} -> {result}",
+    "alignDone": "像素对齐完成：{source} -> {result}"
+  }
+}

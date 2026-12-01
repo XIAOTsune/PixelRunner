@@ -27,10 +27,16 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     return modules.runtime.getById(id);
   }
 
+  function pickText(zh, en) {
+    return modules.i18n && typeof modules.i18n.pickLocaleText === "function"
+      ? modules.i18n.pickLocaleText(zh, en)
+      : zh;
+  }
+
   function getStatusLabel() {
-    if (state.storageError) return "授权无效";
-    if (state.verification.active) return "已激活（此设备）";
-    return state.activationCode ? "授权无效" : "未激活";
+    if (state.storageError) return pickText("授权无效", "Invalid");
+    if (state.verification.active) return pickText("已激活（此设备）", "Active");
+    return state.activationCode ? pickText("授权无效", "Invalid") : pickText("未激活", "Inactive");
   }
 
   function getStatusType() {
@@ -81,7 +87,7 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     document.querySelectorAll("[data-license-status-for]").forEach((chip) => {
       const feature = String(chip.getAttribute("data-license-status-for") || "");
       const unlocked = isFeatureUnlocked(state.verification, feature);
-      chip.textContent = unlocked ? "已解锁" : "已锁定";
+      chip.textContent = unlocked ? pickText("已解锁", "Active") : pickText("已锁定", "Locked");
       chip.dataset.status = unlocked ? "success" : "warn";
     });
   }
@@ -290,6 +296,7 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     state,
     initialize,
     bindActions,
+    renderStatus: render,
     requireFeature,
     openFeaturePrompt,
     openLicenseSettings,

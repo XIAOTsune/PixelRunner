@@ -1,3 +1,5 @@
+import { pickLocaleText } from "../shared/i18n.js";
+
 (function initGenerativeFillModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const DEFAULT_CONTEXT_EXPANSION = 128;
@@ -854,7 +856,7 @@
 
     const tasks = getGenerativeFillTasks();
     const busy = submissionInFlight || ["capturing", "schema", "submitting"].includes(state.status);
-    const statusText = state.statusMessage || "运行时自动读取当前 Photoshop 选区。";
+    const statusText = state.statusMessage || pickLocaleText("运行时自动读取当前 Photoshop 选区。", "Automatically captures the active Photoshop selection on run.");
     const source = getConfiguredSource();
     const thirdPartyAvailability = getThirdPartyAvailability();
     const sourceIsThirdParty = source === modules.state.GENERATIVE_FILL_SOURCES.THIRD_PARTY;
@@ -862,27 +864,27 @@
       ? thirdPartyAvailability.available
         ? `${thirdPartyAvailability.descriptor.shortLabel} · ${thirdPartyAvailability.descriptor.config.selectedModel}`
         : thirdPartyAvailability.message
-      : `应用 ID ${getConfiguredAppId() || "未配置"}`;
+      : pickLocaleText("应用 ID {id}", "App ID {id}", { id: getConfiguredAppId() || pickLocaleText("未配置", "Not set") });
     const submitDisabled = busy || (sourceIsThirdParty && !thirdPartyAvailability.available);
 
     surface.innerHTML = `
-      <div class="generative-fill-toolbar" role="region" aria-label="创成式填充操作栏">
+      <div class="generative-fill-toolbar" role="region" aria-label="${modules.runtime.escapeHtml(pickLocaleText("创成式填充操作栏", "Generative Fill Toolbar"))}">
         <div class="generative-fill-toolbar-head">
           <div class="generative-fill-title-group">
             <span class="generative-fill-mark" aria-hidden="true">GF</span>
             <div>
-              <p class="generative-fill-kicker">Photoshop 工作区</p>
-              <h2 class="generative-fill-title">创成式填充</h2>
+              <p class="generative-fill-kicker">${modules.runtime.escapeHtml(pickLocaleText("Photoshop 工作区", "Photoshop Workspace"))}</p>
+              <h2 class="generative-fill-title">${modules.runtime.escapeHtml(pickLocaleText("创成式填充", "Generative Fill"))}</h2>
             </div>
           </div>
-          <button id="btnExitGenerativeFill" class="generative-fill-exit-btn" type="button" data-action="exit-generative-fill" title="退出创成式填充模式">退出</button>
+          <button id="btnExitGenerativeFill" class="generative-fill-exit-btn" type="button" data-action="exit-generative-fill" title="${modules.runtime.escapeHtml(pickLocaleText("退出创成式填充模式", "Exit Generative Fill"))}">${modules.runtime.escapeHtml(pickLocaleText("退出", "Exit"))}</button>
         </div>
 
         <div class="generative-fill-source-row">
-          <span class="generative-fill-source-label">运行来源</span>
-          <div class="region-segmented generative-fill-source-control" role="group" aria-label="创成式填充运行来源">
-            <button class="region-segmented-btn ${sourceIsThirdParty ? "" : "is-active"}" type="button" data-action="select-generative-fill-source" data-generative-fill-source="runninghub" aria-pressed="${sourceIsThirdParty ? "false" : "true"}" ${busy ? "disabled" : ""}><span>RunningHub</span><small>应用 ID</small></button>
-            <button class="region-segmented-btn ${sourceIsThirdParty ? "is-active" : ""}" type="button" data-action="select-generative-fill-source" data-generative-fill-source="third-party" aria-pressed="${sourceIsThirdParty ? "true" : "false"}" ${busy ? "disabled" : ""}><span>第三方 API</span><small>兼容模式</small></button>
+          <span class="generative-fill-source-label">${modules.runtime.escapeHtml(pickLocaleText("运行来源", "Provider"))}</span>
+          <div class="region-segmented generative-fill-source-control" role="group" aria-label="${modules.runtime.escapeHtml(pickLocaleText("创成式填充运行来源", "Generative Fill Provider"))}">
+            <button class="region-segmented-btn ${sourceIsThirdParty ? "" : "is-active"}" type="button" data-action="select-generative-fill-source" data-generative-fill-source="runninghub" aria-pressed="${sourceIsThirdParty ? "false" : "true"}" ${busy ? "disabled" : ""}><span>RunningHub</span><small>${modules.runtime.escapeHtml(pickLocaleText("应用 ID", "App ID"))}</small></button>
+            <button class="region-segmented-btn ${sourceIsThirdParty ? "is-active" : ""}" type="button" data-action="select-generative-fill-source" data-generative-fill-source="third-party" aria-pressed="${sourceIsThirdParty ? "true" : "false"}" ${busy ? "disabled" : ""}><span>${modules.runtime.escapeHtml(pickLocaleText("第三方 API", "Third-Party"))}</span><small>${modules.runtime.escapeHtml(pickLocaleText("兼容模式", "Compat"))}</small></button>
           </div>
           <span class="generative-fill-source-meta ${sourceIsThirdParty && !thirdPartyAvailability.available ? "is-error" : ""}">${modules.runtime.escapeHtml(sourceMeta)}</span>
         </div>
@@ -890,22 +892,22 @@
         <div class="generative-fill-selection-row">
           <div class="generative-fill-selection-status is-auto">
             <span class="generative-fill-status-dot" aria-hidden="true"></span>
-            <span>运行时自动读取当前 Photoshop 选区</span>
+            <span>${modules.runtime.escapeHtml(pickLocaleText("运行时自动读取当前 Photoshop 选区", "Reads active Photoshop selection automatically"))}</span>
           </div>
         </div>
 
         <label class="generative-fill-prompt-field">
-          <span class="generative-fill-prompt-label">描述你希望填充的内容</span>
-          <textarea id="generativeFillPromptInput" class="generative-fill-prompt-input" rows="3" placeholder="例如：在选区内补充自然的窗户和室内光线">${modules.runtime.escapeHtml(state.prompt || "")}</textarea>
+          <span class="generative-fill-prompt-label">${modules.runtime.escapeHtml(pickLocaleText("描述你希望填充的内容", "Describe what to generate"))}</span>
+          <textarea id="generativeFillPromptInput" class="generative-fill-prompt-input" rows="3" placeholder="${modules.runtime.escapeHtml(pickLocaleText("例如：在选区内补充自然的窗户和室内光线", "e.g. Add natural window light and soft indoor shadows"))}">${modules.runtime.escapeHtml(state.prompt || "")}</textarea>
         </label>
 
         <div class="generative-fill-footer">
-          <div class="generative-fill-status" aria-live="polite">${modules.runtime.escapeHtml(statusText)}<small>${sourceIsThirdParty ? "蒙版作为第二张图交给模型解释，回贴仍按原选区裁切" : "每次生成都会读取最新选区，并保留不规则蒙版"}</small></div>
-          <button class="primary-btn generative-fill-submit-btn" type="button" data-action="submit-generative-fill" ${submitDisabled ? "disabled" : ""}>${busy ? "读取中" : "生成"}</button>
+          <div class="generative-fill-status" aria-live="polite">${modules.runtime.escapeHtml(statusText)}<small>${modules.runtime.escapeHtml(sourceIsThirdParty ? pickLocaleText("蒙版作为第二张图交给模型解释，回贴仍按原选区裁切", "Mask is sent as a second image; result is still cropped to your selection.") : pickLocaleText("每次生成都会读取最新选区，并保留不规则蒙版", "Captures the latest selection and preserves irregular masks on each run."))}</small></div>
+          <button class="primary-btn generative-fill-submit-btn" type="button" data-action="submit-generative-fill" ${submitDisabled ? "disabled" : ""}>${modules.runtime.escapeHtml(busy ? pickLocaleText("读取中", "Working...") : pickLocaleText("生成", "Generate"))}</button>
         </div>
 
-        <section class="generative-fill-tasks" aria-label="创成式填充任务">
-          <div class="generative-fill-tasks-head"><strong>任务</strong><span>${tasks.length} 项</span></div>
+        <section class="generative-fill-tasks" aria-label="${modules.runtime.escapeHtml(pickLocaleText("创成式填充任务", "Generative Fill Tasks"))}">
+          <div class="generative-fill-tasks-head"><strong>${modules.runtime.escapeHtml(pickLocaleText("任务", "Tasks"))}</strong><span>${modules.runtime.escapeHtml(pickLocaleText("{count} 项", "{count} items", { count: tasks.length }))}</span></div>
           <div class="generative-fill-task-list">${renderTaskList(tasks)}</div>
         </section>
       </div>

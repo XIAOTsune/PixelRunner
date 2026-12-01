@@ -1,3 +1,5 @@
+import { pickLocaleText } from "../shared/i18n.js";
+
 const CHARGE_RECHECK_DELAYS_MS = [2000, 5000, 15000, 30000, 60000, 120000];
 
 export async function recheckRunningHubTaskCharge(runtime, { apiKey, taskId, region }, isPending, { manual = false } = {}) {
@@ -25,8 +27,8 @@ export async function recheckRunningHubTaskCharge(runtime, { apiKey, taskId, reg
 }
 
 export function getRunningHubChargeStatusLabel(chargeState) {
-  if (chargeState === "unreported") return "平台未返回扣费";
-  if (chargeState === "unavailable") return "扣费查询失败";
-  if (chargeState === "waiting") return "等待并发任务结算";
-  return "扣费 待确认";
+  if (chargeState === "unreported") return pickLocaleText("平台未返回扣费", "Cost unreported");
+  if (chargeState === "unavailable") return pickLocaleText("扣费查询失败", "Cost lookup failed");
+  if (chargeState === "waiting") return pickLocaleText("等待并发任务结算", "Awaiting settlement");
+  return pickLocaleText("扣费 待确认", "Charge pending");
 }

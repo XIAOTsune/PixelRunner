@@ -1,0 +1,264 @@
+{
+  "eyebrow": "常用工具",
+  "title": "工具箱",
+  "cards": {
+    "glow": {
+      "title": "辉光",
+      "defaultBadge": "自然 47%",
+      "desc": "实时调节高光辉光、柔焦与星芒，确认后输出独立结果层。",
+      "open": "打开辉光面板",
+      "hint": "默认参数已切换为更自然的高光辉光手感。"
+    },
+    "spaceFx": {
+      "title": "空间特效",
+      "defaultBadge": "热浪",
+      "desc": "生成热浪、气流、刀光等本地空间扭曲效果，实时预览并输出可编辑图层。",
+      "open": "打开空间特效",
+      "hint": "点击预览图放置特效中心，滚轮缩放，拖动查看局部。"
+    },
+    "postFx": {
+      "title": "镜头与后期",
+      "defaultBadge": "自然胶片",
+      "desc": "对盖印图层施加统一成像与风格化后期：胶片、CRT、像素化、风切拖影与破碎。",
+      "open": "打开镜头与后期",
+      "hint": "最长边 4000px 预览，应用时按原尺寸输出，不破坏现有图层。"
+    },
+    "blendMatch": {
+      "title": "对齐与校色",
+      "defaultBadge": "自动",
+      "desc": "采样原图参考，自动匹配 AI 返图的像素对齐、明度色彩与边缘过渡。",
+      "open": "打开对齐与校色",
+      "hint": "强度 100% / 自动对齐与校色",
+      "autoAfterAi": "AI 返图后立即对齐与校色"
+    },
+    "imageSplitter": {
+      "title": "社交平台切图",
+      "open": "打开切图",
+      "hint": "本地图片或当前 Photoshop 文档 · JPG / PNG"
+    }
+  },
+  "groups": {
+    "layerAssist": "图层辅助",
+    "layerAssistCount": "4 项预置",
+    "filters": "滤镜与修复",
+    "filtersCount": "4 项预置",
+    "merge": "合并操作",
+    "mergeCount": "2 项预置"
+  },
+  "items": {
+    "observer": {
+      "title": "黑白观察层",
+      "desc": "快速检查画面明暗和反差。"
+    },
+    "neutralGray": {
+      "title": "中性灰图层",
+      "desc": "50% 灰柔光修图辅助层。"
+    },
+    "freqSep": {
+      "title": "高低频",
+      "desc": "分离纹理层和颜色层，便于精修。"
+    },
+    "saturationObserver": {
+      "title": "饱和度观察层",
+      "desc": "快速检查颜色分布和饱和度。"
+    },
+    "gaussianBlur": {
+      "title": "高斯模糊",
+      "desc": "打开 Photoshop 高斯模糊滤镜。"
+    },
+    "sharpen": {
+      "title": "锐化",
+      "desc": "快速执行常用锐化动作。"
+    },
+    "highPass": {
+      "title": "高反差保留",
+      "desc": "精修常用的边缘锐化入口。"
+    },
+    "contentAwareFill": {
+      "title": "内容识别填充",
+      "desc": "基于当前选区快速修复画面。"
+    },
+    "selectAndMask": {
+      "title": "选择并遮住",
+      "desc": "打开原生面板，需先存在选区。"
+    },
+    "stamp": {
+      "title": "盖印图层",
+      "desc": "快速盖印当前所有可见图层。"
+    }
+  },
+  "preview": {
+    "zoomControls": "预览缩放控制",
+    "zoomOut": "缩小预览",
+    "zoomReset": "重置预览",
+    "zoomIn": "放大预览",
+    "waitingCapture": "等待捕获",
+    "waitingPreview": "等待预览",
+    "resultCaption": "预览结果",
+    "modeEffect": "效果",
+    "modeOriginal": "原图",
+    "recapture": "重新捕获",
+    "refreshPreview": "刷新预览"
+  },
+  "spaceFx": {
+    "heroNote": "点击画布定位中心，或开启手绘路径，让刀光与气流沿着你的轨迹生成。",
+    "previewCaption": "空间特效预览",
+    "previewMeta": "打开面板后会捕获当前图像。",
+    "presets": {
+      "heat": "热浪",
+      "airflow": "气流",
+      "slash": "刀光"
+    },
+    "drawPath": "手绘路径",
+    "clearPath": "清除路径",
+    "intensity": "效果强度",
+    "range": "影响范围",
+    "feather": "边缘柔和",
+    "angle": "方向",
+    "detail": "纹理细节",
+    "glow": "光效强度",
+    "glowColor": "光效颜色",
+    "brush": "画笔粗细",
+    "exportMap": "生成置换图",
+    "apply": "应用特效",
+    "hint": "本地实时位移计算，无需依赖 AI 模型或原生置换对话框。"
+  },
+  "postFx": {
+    "stampedBadge": "盖印当前可见内容",
+    "heroNote": "从效果目录选择一种全图后期；预览使用最长边 4000px，应用时按原尺寸输出新图层。",
+    "previewMeta": "打开面板后会捕获当前可见内容。",
+    "catalogTitle": "效果目录",
+    "catalog": {
+      "filmTitle": "胶片质感",
+      "filmDesc": "自然、CCD、蓝调",
+      "crtTitle": "CRT 显像管",
+      "crtDesc": "扫描线与 RGB 荫罩",
+      "pixelateTitle": "像素化",
+      "pixelateDesc": "块状重采样与色阶",
+      "windTitle": "风切拖影",
+      "windDesc": "全图方向性拖曳",
+      "shatterTitle": "破碎",
+      "shatterDesc": "碎片位移与裂缝"
+    },
+    "enableMain": "启用主效果",
+    "mainAmount": "主效果强度",
+    "strength": "强度",
+    "crtPixelGrid": "像素格",
+    "crtScanlines": "扫描线",
+    "crtCurvature": "曲面",
+    "crtConvergence": "会聚",
+    "pixelBlockSize": "块大小",
+    "pixelLevels": "色阶",
+    "pixelDither": "抖动",
+    "edgePreserve": "边缘保留",
+    "direction": "方向",
+    "length": "长度",
+    "breakup": "断续",
+    "fragmentSize": "碎片大小",
+    "scatter": "散开",
+    "cracks": "裂缝",
+    "finishTitle": "质感收尾",
+    "overlayFilm": "叠加自然胶片质感",
+    "presetLabel": "预设",
+    "presetNatural": "自然胶片",
+    "presetCcd": "CCD 直闪",
+    "presetBlueHour": "蓝调 Live",
+    "presetNaturalDesc": "均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。",
+    "filmAmount": "胶片强度",
+    "halation": "卤化",
+    "grain": "颗粒",
+    "vignette": "暗角",
+    "moreFilmDetails": "更多胶片细节",
+    "halationThreshold": "卤化阈值",
+    "halationRadius": "卤化半径",
+    "grainSize": "颗粒尺寸",
+    "grainColor": "彩色颗粒",
+    "dispersion": "色散",
+    "dispersionRadius": "色散范围",
+    "dispersionHighlights": "色散仅作用于亮部",
+    "reseed": "重掷颗粒",
+    "apply": "应用到盖印图层",
+    "hint": "打开面板后会捕获当前可见内容，在插件内生成统一的全图后期预览。"
+  },
+  "glow": {
+    "modalTitle": "辉光预览面板",
+    "livePreview": "实时预览",
+    "heroNote": "拖动滑杆实时更新插件内预览，确认应用时才写回 Photoshop。",
+    "previewMeta": "等待捕获图像",
+    "styleLabel": "风格",
+    "styles": {
+      "none": "无",
+      "darkSoft": "黑柔",
+      "whiteSoft": "白柔",
+      "shine": "辉光",
+      "starburst": "星芒",
+      "anamorphic": "宽幕拉丝"
+    },
+    "strength": "强度",
+    "radius": "扩散",
+    "threshold": "阈值",
+    "exposure": "曝光",
+    "highlightColor": "高光颜色",
+    "chromatic": "色散",
+    "starLength": "星芒长度",
+    "starRotation": "星芒旋转",
+    "visibleCount": "显示数量",
+    "streakLength": "拉丝长度",
+    "cancel": "取消预览",
+    "apply": "应用辉光",
+    "hint": "打开面板后会捕获当前图像，在插件内生成实时辉光预览。"
+  },
+  "freqSep": {
+    "title": "高低频分离",
+    "desc": "将当前图层分离为低频（颜色/光影）和高频（纹理/细节），便于分别精修。",
+    "radius": "分离半径",
+    "modeSplit": "分离",
+    "modeLow": "低频",
+    "modeHigh": "高频",
+    "emptyPreview": "打开面板后会捕获当前图像",
+    "visualBoost": "视觉增强",
+    "meta": "低频 <- 预览 -> 高频",
+    "extraLayers": "附加图层",
+    "colorAssist": "创建颜色辅助层（颜色混合层 + 颜色覆盖层）",
+    "radiusHint": "半径越大，低频承接更宽的颜色/光影，高频留下更粗的纹理边缘。建议值 5-15px。",
+    "apply": "创建高低频"
+  },
+  "blendMatch": {
+    "currentLayer": "当前图层：使用 Photoshop 当前活动图层",
+    "heroNote": "执行时会临时隐藏当前图层采样参考画面，完成或失败都会恢复图层状态。",
+    "overlayTitle": "准备预览",
+    "overlayDetail": "等待采样当前图层",
+    "emptyPreview": "打开面板后刷新当前图层边界预览",
+    "previewMeta": "左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围",
+    "modeLabel": "模式",
+    "modeNatural": "自然",
+    "modeBalanced": "均衡",
+    "modeStrong": "强融合",
+    "totalStrength": "总强度",
+    "featherRadius": "羽化半径",
+    "keepBackup": "保留原返图图层作为隐藏备份",
+    "pixelAlign": "像素级精确对齐（处理较慢）",
+    "hint": "新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。",
+    "apply": "分析并融合"
+  },
+  "imageSplitter": {
+    "title": "社交平台切图",
+    "sourceLocal": "本地图片",
+    "sourceDoc": "当前 Photoshop 文档",
+    "chooseLocal": "选择本地图片",
+    "noImage": "尚未载入图片",
+    "layoutLabel": "布局（列 × 行）",
+    "layoutCustom": "自定义",
+    "columns": "列数",
+    "rows": "行数",
+    "baseName": "文件名",
+    "format": "格式",
+    "formatJpg": "JPG（透明区域白色）",
+    "formatPng": "PNG",
+    "exportLocation": "导出位置",
+    "noFolder": "尚未选择导出文件夹",
+    "chooseFolder": "选择导出文件夹",
+    "waitingImage": "等待载入图片",
+    "export": "导出切片"
+  }
+}

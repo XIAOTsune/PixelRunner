@@ -1,7 +1,7 @@
 {
   "id": "com.tsune.pixelrunner",
   "name": "像素起子",
-  "version": "2.9.6",
+  "version": "3.0.0",
   "main": "index.html",
   "manifestVersion": 5,
   "entrypoints": [
@@ -9,7 +9,9 @@
       "type": "panel",
       "id": "mainPanel",
       "label": {
-        "default": "像素起子"
+        "default": "像素起子",
+        "zh": "像素起子",
+        "en": "PixelRunner"
       },
       "minimumSize": {
         "width": 280,
