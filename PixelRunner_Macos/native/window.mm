@@ -188,11 +188,20 @@ bool showWindow(const std::string& pluginRoot){
   if(!failure.empty())throw std::runtime_error(failure);return true;
 }
 bool closeWindow(){onMain(^{[workspace.window orderOut:nil];[workspace updateState];});return true;}
+bool openLocalFolder(const std::string& folderPath){
+  if(folderPath.empty())throw std::runtime_error("Folder path is empty");
+  NSString* path=ns(folderPath);
+  BOOL isDirectory=NO;
+  if(![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory]||!isDirectory)throw std::runtime_error("Folder does not exist");
+  __block BOOL opened=NO;
+  onMain(^{opened=[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path isDirectory:YES]];});
+  return opened!=NO;
+}
 bool postWindowMessage(const std::string& message){
   {std::lock_guard<std::mutex> lock(stateMutex);if(!windowOpen)throw std::runtime_error("Native window is not open");}
   onMain(^{if(waitingBytes+message.size()>queueLimit){fail("Window output queue is full");return;}waiting.push_back(message);waitingBytes+=message.size();[workspace flush];});return true;
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
 std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);return Json{{"open",windowOpen.load()},{"visible",windowVisible.load()},{"topmost",windowPinned.load()},{"maximized",windowMaximized.load()},{"frameless",true},{"ready",windowReady.load()},{"running",windowOpen.load()},{"error",lastError}}.dump();}
-void stopRuntime(){stopSockets();stopHelperHttp();stopHttp();onMain(^{[workspace stop];workspace=nil;});std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
+void stopRuntime(){stopHelperSockets();stopSockets();stopHelperHttp();stopHttp();onMain(^{[workspace stop];workspace=nil;});std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
 }

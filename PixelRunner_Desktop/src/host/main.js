@@ -7,7 +7,6 @@ import {initializeDesktopStorage} from "./persistent-storage.js";
 
 const {entrypoints,storage}=require("uxp");
 let addon=null,network=null,sockets=null,timer=null,draining=false,disposed=false,lastNativeError="",dataNotice="";
-let reportedHelper=false;
 const responseTarget={postMessage(message){if(disposed)return;addon.postWindowMessage(JSON.stringify(message));}};
 function status(message){const element=document.getElementById("nativeStatus");if(element)element.textContent=message;}
 function dispatchRequest(message){
@@ -25,13 +24,10 @@ async function ensureAddon() {
   if(!native||!["showWindow","postWindowMessage","takeWindowMessages","getWindowStatus","startHttp","startHelperHttp","cancelHttp","openSocket","closeSocket","readUserData","writeUserData","readPhotoshopData"].every((name)=>typeof native[name]==="function"))throw new Error("原生窗口组件不完整，请重新安装像素起子桌面版");
   dataNotice=initializeDesktopStorage(native,{legacy:globalThis.localStorage,photoshopMajor:Number(String(require("photoshop").app.version).split(".")[0])||0}).migrationWarning;
   addon=native;
-  network=installNativeNetwork(addon,{
-    onHelperUsed(){
-      if(reportedHelper)return;
-      reportedHelper=true;
-      responseTarget.postMessage({type:"pixelrunner.native.notice",message:"Photoshop 内直连失败，云端请求已通过像素起子联网助手接续。"});
-    }
-  });
+  if(typeof addon.openFolder==="function"){
+    globalThis.__pixelrunnerOpenLocalPath=(targetPath)=>addon.openFolder(String(targetPath||""));
+  }
+  network=installNativeNetwork(addon,{preferHelper:true});
   sockets=createNativeWebSocket(addon);globalThis.WebSocket=sockets.WebSocket;
   timer=setInterval(()=>void drain(),40);
   return addon;
@@ -46,7 +42,7 @@ async function drain(){
       else if(message.type==="pixelrunner.native.socket")sockets.receive(message);
       else if(message.type==="pixelrunner.webview.ready"){status("工作台已打开");if(dataNotice)responseTarget.postMessage({type:"pixelrunner.native.notice",message:dataNotice});}
       else if(typeof message.method==="string"&&message.id){
-        if(message.method==="native.ping")responseTarget.postMessage({id:message.id,result:{runtime:"uxp-hybrid",network:"winhttp",window:"webview2"},error:null});
+        if(message.method==="native.ping")responseTarget.postMessage({id:message.id,result:{runtime:"uxp-hybrid",network:"winhttp",networkMode:"helper",window:"webview2"},error:null});
         else void dispatchRequest(message);
       }
     }
@@ -66,6 +62,6 @@ async function openWorkspace(){
   catch(error){status(error.message);try{await require("photoshop").app.showAlert(`像素起子桌面版无法打开：\n${error.message}\n\n请查看安装包中的使用说明。如提示资料读取失败，请保留原资料文件并联系支持。`);}catch(_){}throw error;}
 }
 entrypoints.setup({
-  plugin:{create(){status("像素起子桌面版已加载，可从插件菜单打开工作台。");},destroy(){disposed=true;clearInterval(timer);sockets?.dispose();network?.dispose();try{addon?.closeWindow();}catch(_){}}},
+  plugin:{create(){status("像素起子桌面版已加载，可从插件菜单打开工作台。");},destroy(){disposed=true;clearInterval(timer);delete globalThis.__pixelrunnerOpenLocalPath;sockets?.dispose();network?.dispose();try{addon?.closeWindow();}catch(_){}}},
   commands:{openWorkspace}
 });

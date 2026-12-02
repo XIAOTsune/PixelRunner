@@ -65,29 +65,6 @@
               <span class="version-text">v3.0.0</span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
-            <div id="soundVolumePopover" class="sound-volume-popover" role="dialog" aria-label="提示音设置" data-i18n-aria-label="workspace.sound.volumeTitle" hidden>
-              <div class="sound-volume-head">
-                <p class="sound-volume-title" data-i18n="workspace.sound.volumeTitle">提示音设置</p>
-                <output id="soundVolumeValue" class="sound-volume-value" for="soundVolumeSlider">80%</output>
-              </div>
-              <input id="soundVolumeSlider" class="sound-volume-slider" type="range" min="0" max="100" step="1" value="80" aria-label="提示音音量" data-i18n-aria-label="workspace.sound.volumeSliderAria" />
-              <div class="sound-volume-actions">
-                <button id="btnSoundMute" class="mini-btn" type="button" aria-pressed="false" title="静音或取消静音" data-i18n="workspace.sound.mute" data-i18n-title="workspace.sound.muteTitle">静音</button>
-                <button id="btnSoundPreview" class="mini-btn" type="button" title="试听当前提示音" data-i18n="workspace.sound.preview" data-i18n-title="workspace.sound.previewTitle">试听</button>
-              </div>
-              <div class="sound-preset-section">
-                <div class="sound-preset-head">
-                  <label class="sound-preset-label" for="soundEffectSelect" data-i18n="workspace.sound.effectLabel">提示音效</label>
-                  <button id="btnSoundRefreshCustom" class="sound-inline-refresh" type="button" title="重新扫描音效文件夹" data-i18n="common.actions.refresh" data-i18n-title="workspace.sound.refreshTitle">刷新</button>
-                </div>
-                <select id="soundEffectSelect" class="field-input sound-effect-select" aria-label="选择提示音效" data-i18n-aria-label="workspace.sound.effectLabel">
-                  <option value="builtin:ding">提示音 - 叮（默认）</option>
-                  <option value="builtin:classic">经典提示音</option>
-                </select>
-                <button id="btnSoundOpenFolder" class="secondary-btn sound-custom-folder-btn" type="button" title="打开自定义音效文件夹以添加个人音频" data-i18n="workspace.sound.customFolderBtn" data-i18n-title="workspace.sound.customFolderTitle">自定义音效 · 打开文件夹</button>
-                <p id="soundCustomHint" class="sound-custom-hint" data-i18n="workspace.sound.customFolderHint">支持放入 mp3 / wav / ogg / m4a，添加后点刷新或重开弹窗即可选用。</p>
-              </div>
-            </div>
           </div>
         </div>
 
@@ -101,7 +78,7 @@
                 <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口" data-i18n="workspace.app.quickBtn" data-i18n-title="workspace.app.quickBtnTitle">快捷</button>
               </div>
             </div>
-            <div id="appPickerMeta" class="selection-meta workspace-app-meta" data-i18n="workspace.app.noneSelected">暂未选择应用</div>
+            <div id="appPickerMeta" class="selection-meta workspace-app-meta">暂未选择应用</div>
           </section>
 
           <section id="workspaceInputArea" class="surface-card workspace-input-card">
@@ -1896,6 +1873,30 @@
       </div>
       <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</div>
     </section>
+  </div>
+
+  <div id="soundVolumePopover" class="sound-volume-popover" role="dialog" aria-label="提示音设置" data-i18n-aria-label="workspace.sound.volumeTitle" hidden>
+    <div class="sound-volume-head">
+      <p class="sound-volume-title" data-i18n="workspace.sound.volumeTitle">提示音设置</p>
+      <output id="soundVolumeValue" class="sound-volume-value" for="soundVolumeSlider">80%</output>
+    </div>
+    <input id="soundVolumeSlider" class="sound-volume-slider" type="range" min="0" max="100" step="1" value="80" aria-label="提示音音量" data-i18n-aria-label="workspace.sound.volumeSliderAria" />
+    <div class="sound-volume-actions">
+      <button id="btnSoundMute" class="mini-btn" type="button" aria-pressed="false" title="静音或取消静音" data-i18n="workspace.sound.mute" data-i18n-title="workspace.sound.muteTitle">静音</button>
+      <button id="btnSoundPreview" class="mini-btn" type="button" title="试听当前提示音" data-i18n="workspace.sound.preview" data-i18n-title="workspace.sound.previewTitle">试听</button>
+    </div>
+    <div class="sound-preset-section">
+      <div class="sound-preset-head">
+        <label class="sound-preset-label" for="soundEffectSelect" data-i18n="workspace.sound.effectLabel">提示音效</label>
+        <button id="btnSoundRefreshCustom" class="sound-inline-refresh" type="button" title="重新扫描音效文件夹" data-i18n="common.actions.refresh" data-i18n-title="workspace.sound.refreshTitle">刷新</button>
+      </div>
+      <select id="soundEffectSelect" class="field-input sound-effect-select" aria-label="选择提示音效" data-i18n-aria-label="workspace.sound.effectLabel">
+        <option value="builtin:ding">提示音 - 叮（默认）</option>
+        <option value="builtin:classic">经典提示音</option>
+      </select>
+      <button id="btnSoundOpenFolder" class="secondary-btn sound-custom-folder-btn" type="button" title="打开自定义音效文件夹以添加个人音频" data-i18n="workspace.sound.customFolderBtn" data-i18n-title="workspace.sound.customFolderTitle">自定义音效 · 打开文件夹</button>
+      <p id="soundCustomHint" class="sound-custom-hint" data-i18n="workspace.sound.customFolderHint">支持放入 mp3 / wav / ogg / m4a，添加后点刷新或重开弹窗即可选用。</p>
+    </div>
   </div>
 
   <iframe

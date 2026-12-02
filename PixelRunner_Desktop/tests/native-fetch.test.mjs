@@ -100,6 +100,24 @@ test("uncertain POST delivery and cancellation never replay the request through 
   await assert.rejects(network.fetch("https://api.example.test/submit",{method:"POST"}),/请求可能已送达/);
   await assert.rejects(network.fetch("https://api.example.test/cancel",{method:"POST",signal:controller.signal}),/cancelled/);
 });
+test("preferHelper routes every request directly through the network helper without touching Photoshop direct HTTP",async()=>{
+  const helperCalls=[];
+  const network=createNativeFetch({
+    startHttp(){assert.fail("Photoshop in-process HTTP must never be called when preferHelper is enabled");},
+    startHelperHttp(text){
+      const request=JSON.parse(text);helperCalls.push(request);
+      queueMicrotask(()=>network.receive({id:request.id,result:{status:200,headers:[["content-type","application/json"]],bodyBase64:Buffer.from('{"ok":true}').toString("base64")}}));
+    },
+    cancelHttp(){}
+  },{preferHelper:true});
+  const first=await network.fetch("https://api.example.test/first",{method:"POST",body:"{}"});
+  const second=await network.fetch("https://other.example.test/second");
+  assert.deepEqual(await first.json(),{ok:true});
+  assert.equal(second.status,200);
+  assert.equal(helperCalls.length,2);
+  assert.equal(helperCalls[0].connectTimeoutMs,undefined);
+});
+
 test("host dispatcher does not mount a UXP webview, and manifest enables native addon",async()=>{
   const fs=await import("node:fs/promises");
   const manifest=JSON.parse(await fs.readFile(new URL("../plugin/manifest.json",import.meta.url),"utf8"));

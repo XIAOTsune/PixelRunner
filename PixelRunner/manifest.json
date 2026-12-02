@@ -133,7 +133,7 @@
     "localFileSystem": "fullAccess",
     "launchProcess": {
       "schemes": ["https", "file"],
-      "extensions": [".html", ".htm"]
+      "extensions": ["", ".html", ".htm"]
     },
     "webview": {
       "allow": "yes",

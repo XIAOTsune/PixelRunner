@@ -65,7 +65,8 @@ bool connectionFailure(NSError* error) {
   if (![error.domain isEqualToString:NSURLErrorDomain]) return false;
   const auto code = error.code;
   return code == NSURLErrorCannotFindHost || code == NSURLErrorDNSLookupFailed ||
-    code == NSURLErrorCannotConnectToHost || code == NSURLErrorNotConnectedToInternet;
+    code == NSURLErrorCannotConnectToHost || code == NSURLErrorNotConnectedToInternet ||
+    code == NSURLErrorTimedOut;
 }
 void socketEvent(const std::string& id,const char* event,const std::string& data={}){
   try{
@@ -155,7 +156,10 @@ void socketEvent(const std::string& id,const char* event,const std::string& data
   const auto method=input.value("method",std::string("GET"));
   if(!headerName(method))throw std::runtime_error("Invalid HTTP method");
   request.HTTPMethod=ns(method);
-  request.timeoutInterval=std::clamp(input.value("timeoutMs",120000),1000,600000)/1000.0;
+  const int requestTimeoutMs = input.contains("connectTimeoutMs")
+    ? std::min(std::clamp(input.value("timeoutMs", 120000), 1000, 600000), std::clamp(input.value("connectTimeoutMs", 30000), 1000, 30000))
+    : std::clamp(input.value("timeoutMs", 120000), 1000, 600000);
+  request.timeoutInterval = requestTimeoutMs / 1000.0;
   request.HTTPShouldHandleCookies=NO;
   for(const auto& header:input.value("headers",Json::array())){
     const auto name=header.at(0).get<std::string>(),value=header.at(1).get<std::string>();

@@ -94,30 +94,79 @@ export async function openLocalPath(args = []) {
   const targetPath = String(nativePath || "").trim();
   if (!targetPath) throw new Error("Missing path");
 
+  const fileUrl = createFileUrlFromPath(targetPath);
+
+  if (typeof globalThis.__pixelrunnerOpenLocalPath === "function") {
+    try {
+      const nativeOpened = await globalThis.__pixelrunnerOpenLocalPath(targetPath, String(developerText || ""));
+      if (nativeOpened === true) {
+        return {
+          ok: true,
+          result: "",
+          path: targetPath,
+          url: fileUrl,
+          via: "native"
+        };
+      }
+    } catch (_) {
+      // Fall through to UXP shell below.
+    }
+  }
+
   const { shell } = getUxpModule();
-  if (!shell || typeof shell.openPath !== "function") {
+  if (!shell || (typeof shell.openPath !== "function" && typeof shell.openExternal !== "function")) {
     throw new Error("UXP shell.openPath is unavailable");
   }
 
-  const result = await shell.openPath(targetPath, String(developerText || ""));
-  if (!isShellSuccess(result)) {
-    const fileUrl = createFileUrlFromPath(targetPath);
-    if (fileUrl && typeof shell.openExternal === "function") {
+  let openPathError = null;
+  let result = null;
+  if (typeof shell.openPath === "function") {
+    try {
+      result = await shell.openPath(targetPath, String(developerText || ""));
+      if (isShellSuccess(result)) {
+        return {
+          ok: true,
+          result: result == null ? "" : String(result),
+          path: targetPath,
+          url: fileUrl,
+          via: "openPath"
+        };
+      }
+    } catch (error) {
+      openPathError = error;
+    }
+  }
+
+  if (fileUrl && typeof shell.openExternal === "function") {
+    try {
       const fallbackResult = await shell.openExternal(fileUrl, String(developerText || ""));
+      if (isShellSuccess(fallbackResult)) {
+        return {
+          ok: true,
+          result: fallbackResult == null ? "" : String(fallbackResult),
+          path: targetPath,
+          url: fileUrl,
+          via: "openExternal"
+        };
+      }
       return {
-        ok: isShellSuccess(fallbackResult),
+        ok: false,
         result: fallbackResult == null ? "" : String(fallbackResult),
         path: targetPath,
         url: fileUrl,
         via: "openExternal"
       };
+    } catch (fallbackError) {
+      if (!openPathError) openPathError = fallbackError;
     }
   }
+
+  if (openPathError) throw openPathError;
   return {
-    ok: isShellSuccess(result),
+    ok: false,
     result: result == null ? "" : String(result),
     path: targetPath,
-    url: createFileUrlFromPath(targetPath),
+    url: fileUrl,
     via: "openPath"
   };
 }

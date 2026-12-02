@@ -38,7 +38,7 @@ const instructions=`像素起子 Windows 桌面版 ${displayVersion}
 环境要求：
 Windows 10/11 x64、Photoshop 26.0 或以上、Microsoft Edge WebView2 Runtime。
 如果提示缺少 WebView2，请打开 files 文件夹中的「WebView2运行时下载.url」，安装微软 Evergreen Standalone Installer（x64），再重新打开 Photoshop。
-如果防火墙禁止 Photoshop 出站，云端任务会在确认直连未发送时尝试安装目录中 win/x64/PixelRunnerNetworkHelper.exe。需要时，请由管理员单独放行这个程序访问所用云服务。上传、任务查询和下载可能使用不同域名。安装程序不会修改防火墙规则。
+桌面版所有云端请求与实时进度连接默认直接通过安装目录中的独立联网助手 win/x64/PixelRunnerNetworkHelper.exe 发出，不经过 Photoshop 进程，即使防火墙禁止 Photoshop 出站也可正常联网。如本机有严格出站防火墙，仅需放行 PixelRunnerNetworkHelper.exe。上传、任务查询和下载可能使用不同域名。安装程序不会修改防火墙规则。
 `;
 await fs.writeFile(path.join(destination,"先看这里－安装说明.txt"),"\uFEFF"+instructions.replace(/\n/g,"\r\n"));
 await fs.writeFile(path.join(files,"WebView2运行时下载.url"),'[InternetShortcut]\r\nURL=https://developer.microsoft.com/microsoft-edge/webview2/#download-section\r\n');

@@ -17,7 +17,8 @@ public:
 
 bool connectionFailure(DWORD code) {
   return code == ERROR_WINHTTP_CANNOT_CONNECT || code == ERROR_WINHTTP_NAME_NOT_RESOLVED ||
-    code == ERROR_WINHTTP_TIMEOUT || code == ERROR_ACCESS_DENIED || code == WSAEACCES;
+    code == ERROR_WINHTTP_TIMEOUT || code == ERROR_WINHTTP_CONNECTION_ERROR ||
+    code == ERROR_ACCESS_DENIED || code == WSAEACCES;
 }
 
 void CALLBACK trackSend(HINTERNET, DWORD_PTR context, DWORD, void*, DWORD) {

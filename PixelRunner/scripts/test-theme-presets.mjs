@@ -74,5 +74,9 @@ for (const token of [
   assert.match(css, new RegExp(`var\\(${token.replace("--", "--")}\\)`), `${token} is consumed by the stylesheet`);
 }
 assert.match(html, /id="themeImageOpacityInput"/, "settings UI exposes custom background opacity slider");
+assert.ok(
+  !/#btnOpenGlowPanel\s*,\s*#btnGlowPreviewApply\s*\{[^}]*linear-gradient/s.test(css),
+  "glow primary buttons must not use legacy ID linear-gradient override that breaks under flat theme"
+);
 
 console.log("Theme preset checks passed.");

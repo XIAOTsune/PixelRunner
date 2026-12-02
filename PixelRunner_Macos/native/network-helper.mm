@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #include "network-pipe.h"
 #include "network.h"
+#include "websocket.h"
 #include <json.hpp>
 #include <unistd.h>
 #include <mutex>
@@ -8,9 +9,28 @@
 #include <thread>
 
 namespace pixelrunner {
-// The helper only runs HTTP. The shared NSURLSession implementation also
-// defines the WebSocket delegates used by the addon, with no host queue here.
-void queueHostMessage(std::string) {}
+namespace {
+std::mutex socketChannelMutex;
+std::condition_variable socketClosedSignal;
+int socketChannelFd = -1;
+bool socketClosed = false;
+}
+
+void queueHostMessage(std::string message) {
+  std::lock_guard<std::mutex> lock(socketChannelMutex);
+  if (socketChannelFd < 0) return;
+  try {
+    writeHttpFrame(socketChannelFd, message);
+    const auto parsed = nlohmann::json::parse(message);
+    if (parsed.value("event", "") == "close") {
+      socketClosed = true;
+      socketClosedSignal.notify_one();
+    }
+  } catch (...) {
+    socketClosed = true;
+    socketClosedSignal.notify_one();
+  }
+}
 }
 
 int main() {
@@ -27,6 +47,28 @@ int main() {
         while (recv(socket, &byte, 1, 0) < 0 && errno == EINTR) {}
         _exit(1);
       }).detach();
+
+      const auto parsed = nlohmann::json::parse(request);
+      if (parsed.value("kind", "") == "websocket") {
+        {
+          std::lock_guard<std::mutex> lock(socketChannelMutex);
+          socketChannelFd = socket;
+          socketClosed = false;
+        }
+        try {
+          openSocket(request);
+        } catch (...) {
+          const auto id = parsed.value("id", std::string());
+          queueHostMessage(nlohmann::json{{"type", "pixelrunner.native.socket"}, {"id", id}, {"event", "error"}}.dump());
+          queueHostMessage(nlohmann::json{{"type", "pixelrunner.native.socket"}, {"id", id}, {"event", "close"}}.dump());
+        }
+        {
+          std::unique_lock<std::mutex> lock(socketChannelMutex);
+          socketClosedSignal.wait(lock, [] { return socketClosed; });
+        }
+        stopSockets();
+        _exit(0);
+      }
 
       std::mutex mutex;
       std::condition_variable ready;

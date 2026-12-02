@@ -1,5 +1,9 @@
 #include "network-http.h"
 #include "network-pipe.h"
+#include "websocket-core.h"
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 int main() {
   using namespace pixelrunner;
@@ -7,9 +11,39 @@ int main() {
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return 1;
 
-  // One bounded request per child. The parent owns the job and cancels it if needed.
+  // One bounded network session (HTTP or WebSocket) per child.
+  // The parent owns the Job Object and cancels it if needed.
   try {
     const auto request = nlohmann::json::parse(readHttpFrame(input));
+    if (request.value("kind", "") == "websocket") {
+      std::atomic<bool> closed{false};
+      std::mutex handleMutex;
+      std::mutex outputMutex;
+      HINTERNET activeHandle = nullptr;
+      std::thread([input, &closed, &handleMutex, &activeHandle] {
+        char byte = 0;
+        DWORD read = 0;
+        while (ReadFile(input, &byte, 1, &read, nullptr) && read > 0) {}
+        closed = true;
+        std::lock_guard<std::mutex> lock(handleMutex);
+        if (activeHandle) {
+          WinHttpCloseHandle(activeHandle);
+          activeHandle = nullptr;
+        }
+      }).detach();
+      runWebSocketSession(
+        request,
+        [output, &outputMutex](std::string message) {
+          std::lock_guard<std::mutex> lock(outputMutex);
+          writeHttpFrame(output, message);
+        },
+        closed,
+        handleMutex,
+        activeHandle
+      );
+      return 0;
+    }
+
     nlohmann::json response;
     HttpRequest state;
     runHttpRequest(request, state, response);

@@ -725,6 +725,7 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
 }
 
 .sound-toggle-icon svg {
@@ -754,12 +755,13 @@ button {
 
 .sound-volume-popover {
   position: fixed;
-  z-index: 60;
+  z-index: 2000;
   width: min(260px, calc(100vw - 18px));
   padding: 10px;
   border-radius: 12px;
   border: 2px solid var(--control-edge);
-  background: linear-gradient(180deg, rgba(var(--surface-rgb), 0.98), rgba(var(--surface-soft-rgb), 0.96));
+  background-color: rgb(var(--surface-rgb));
+  background-image: linear-gradient(180deg, rgba(var(--surface-rgb), 0.98), rgba(var(--surface-soft-rgb), 0.96));
   color: var(--text);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
   opacity: 0;
@@ -6387,8 +6389,6 @@ button.prompt-history-item:focus-visible {
   box-shadow: 0 2px 0 var(--cta-strong);
 }
 
-#btnOpenGlowPanel,
-#btnGlowPreviewApply,
 #btnGlowPreviewCancel,
 #btnStamp,
 #btnSelectAndMask,
@@ -6404,8 +6404,6 @@ button.prompt-history-item:focus-visible {
   background: rgb(var(--control-rgb));
 }
 
-#btnOpenGlowPanel:hover,
-#btnGlowPreviewApply:hover,
 #btnGlowPreviewCancel:hover,
 #btnStamp:hover,
 #btnSelectAndMask:hover,
@@ -6419,8 +6417,6 @@ button.prompt-history-item:focus-visible {
   box-shadow: 0 5px 0 var(--control-edge);
 }
 
-#btnOpenGlowPanel:active,
-#btnGlowPreviewApply:active,
 #btnGlowPreviewCancel:active,
 #btnStamp:active,
 #btnSelectAndMask:active,
@@ -6430,10 +6426,7 @@ button.prompt-history-item:focus-visible {
 #btnSharpen:active,
 #btnHighPass:active,
 #btnContentAwareFill:active,
-#btnGlowPreviewApply:active,
 #btnStamp.is-pressed,
-#btnOpenGlowPanel.is-pressed,
-#btnGlowPreviewApply.is-pressed,
 #btnGlowPreviewCancel.is-pressed,
 #btnSelectAndMask.is-pressed,
 #btnObserver.is-pressed,
@@ -6441,24 +6434,8 @@ button.prompt-history-item:focus-visible {
 #btnGaussianBlur.is-pressed,
 #btnSharpen.is-pressed,
 #btnHighPass.is-pressed,
-#btnContentAwareFill.is-pressed,
-#btnGlowPreviewApply.is-pressed {
+#btnContentAwareFill.is-pressed {
   box-shadow: 0 2px 0 var(--control-edge);
-}
-
-#btnOpenGlowPanel,
-#btnGlowPreviewApply {
-  --btn-edge: var(--accent-strong);
-  background: linear-gradient(180deg, var(--accent), var(--accent-strong));
-  color: #2b1f07;
-  border-color: var(--accent-strong);
-  box-shadow: 3px 4px 0 var(--accent-strong);
-}
-
-#btnOpenGlowPanel:hover,
-#btnGlowPreviewApply:hover {
-  border-color: var(--accent-strong);
-  box-shadow: 0 5px 0 var(--accent-strong);
 }
 
 #btnGlowPreviewCancel {

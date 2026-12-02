@@ -530,6 +530,9 @@
   function openPopover() {
     const popover = getPopover();
     if (!popover) return;
+    if (document && document.body && popover.parentNode !== document.body && typeof document.body.appendChild === "function") {
+      document.body.appendChild(popover);
+    }
     if (localState.popoverCloseTimer) {
       global.clearTimeout(localState.popoverCloseTimer);
       localState.popoverCloseTimer = 0;

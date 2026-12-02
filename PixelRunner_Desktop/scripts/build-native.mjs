@@ -20,7 +20,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   await syncVersionMetadata();
   const output=path.join(root,"out/plugin/win/x64");await fs.mkdir(output,{recursive:true});
   await compile(["native/addon.cpp","native/window.cpp","native/network.cpp","native/network-http.cpp","native/websocket.cpp","native/user-data.cpp","native/legacy-storage.cpp","-shared","-O2","-o",path.join(output,"pixelrunner-window.uxpaddon")]);
-  await compile(["native/network-helper.cpp","native/network-http.cpp","-O2","-o",path.join(output,"PixelRunnerNetworkHelper.exe")]);
+  await compile(["native/network-helper.cpp","native/network-http.cpp","native/websocket-core.cpp","-O2","-o",path.join(output,"PixelRunnerNetworkHelper.exe")]);
   await fs.copyFile(path.join(root,".tools/webview2/build/native/x64/WebView2Loader.dll"),path.join(output,"WebView2Loader.dll"));
   const notices=path.join(root,"out/plugin/third-party");await fs.mkdir(notices,{recursive:true});
   for(const [source,target]of [[".tools/webview2/LICENSE.txt","WebView2-LICENSE.txt"],[".tools/json/LICENSE.MIT","nlohmann-json-LICENSE.txt"]])await fs.copyFile(path.join(root,source),path.join(notices,target));

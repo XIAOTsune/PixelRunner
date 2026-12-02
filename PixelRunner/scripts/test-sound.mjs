@@ -197,13 +197,35 @@ listeners.get("btnSoundOpenFolder").emit("click");
 await new Promise((r) => setTimeout(r, 10));
 assert.ok(hostCalls.some((c) => c.method === "file.openCustomSoundsFolder"), "opens custom sounds folder via host");
 
-// Static checks: no remaining right-click wording in app.html or sound-player.html structure
-const [appHtml, soundPlayerHtml] = await Promise.all([
+// Static checks: no remaining right-click wording in app.html, popover lives outside clipped header, manifest allows folder openPath, and startup render is not clobbered by translateDom
+const [appHtml, appCss, soundPlayerHtml, manifestJson, mainJs] = await Promise.all([
   readFile(path.join(rootDir, "app.html"), "utf8"),
-  readFile(path.join(rootDir, "sound-player.html"), "utf8")
+  readFile(path.join(rootDir, "app.css"), "utf8"),
+  readFile(path.join(rootDir, "sound-player.html"), "utf8"),
+  readFile(path.join(rootDir, "manifest.json"), "utf8"),
+  readFile(path.join(rootDir, "src", "webview", "main.js"), "utf8")
 ]);
+const manifest = JSON.parse(manifestJson);
+assert.ok(
+  Array.isArray(manifest?.requiredPermissions?.launchProcess?.extensions) &&
+  manifest.requiredPermissions.launchProcess.extensions.includes(""),
+  "manifest.json includes empty extension '' so UXP shell.openPath can open folders"
+);
 assert.ok(!appHtml.includes("右键"), "app.html has no right-click sound hint left");
+assert.ok(
+  !/id="appPickerMeta"[^>]*data-i18n=/.test(appHtml),
+  "appPickerMeta must not carry static data-i18n that clobbers the selected app on translateDom"
+);
+assert.ok(
+  !/renderWorkspace\(\);\s*[\r\n]+\s*if\s*\([^)]*translateDom/.test(mainJs),
+  "main.js must not invoke translateDom(document) after renderWorkspace() on startup"
+);
+assert.ok(
+  appHtml.indexOf('id="soundVolumePopover"') > appHtml.indexOf("</main>"),
+  "soundVolumePopover is mounted at top level outside overflow-hidden/backdrop-filter header strip"
+);
+assert.match(appCss, /\.sound-volume-popover\s*\{[^}]*z-index:\s*2000;/s, "soundVolumePopover floats above all panels");
 assert.match(soundPlayerHtml, /提示音--叮\.mp3/, "sound-player.html defaults to 提示音--叮.mp3");
 assert.match(soundPlayerHtml, /<script>[\s\S]*<\/script>/, "sound-player.html preserves inline script structure for desktop builds");
 
-console.log("Sound popover, default ding chime, and custom sounds folder checks passed.");
+console.log("Sound popover, default ding chime, folder permissions, and startup render checks passed.");

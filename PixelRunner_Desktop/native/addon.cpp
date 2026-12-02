@@ -47,6 +47,7 @@ template <Value (*Function)(Env, CallbackInfo)> static Value safe(Env env, Callb
 }
 static Value show(Env env, CallbackInfo info) { return boolean(env, showWindow(wide(argument(env, info)))); }
 static Value close(Env env, CallbackInfo) { return boolean(env, closeWindow()); }
+static Value folderOpen(Env env, CallbackInfo info) { return boolean(env, openLocalFolder(wide(argument(env, info)))); }
 static Value post(Env env, CallbackInfo info) { return boolean(env, postWindowMessage(argument(env, info))); }
 static Value take(Env env, CallbackInfo) { return text(env, takeWindowMessages()); }
 static Value status(Env env, CallbackInfo) { return text(env, getWindowStatus()); }
@@ -70,7 +71,7 @@ extern "C" __declspec(dllexport) pixelrunner::Value __stdcall uxp_addon_init(
   api = table;
   try {
     struct Binding { const char* name; Callback callback; };
-    const Binding methods[]={{"showWindow",safe<show>},{"closeWindow",safe<close>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"startHelperHttp",safe<helperHttp>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>},{"readUserData",safe<dataRead>},{"writeUserData",safe<dataWrite>},{"readPhotoshopData",safe<originalRead>}};
+    const Binding methods[]={{"showWindow",safe<show>},{"closeWindow",safe<close>},{"openFolder",safe<folderOpen>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"startHelperHttp",safe<helperHttp>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>},{"readUserData",safe<dataRead>},{"writeUserData",safe<dataWrite>},{"readPhotoshopData",safe<originalRead>}};
     for(const auto& method:methods) {
       Value function=nullptr;
       check(api.createFunction(env, method.name, std::strlen(method.name), method.callback, nullptr, &function));

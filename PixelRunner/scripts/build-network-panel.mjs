@@ -17,7 +17,7 @@ export async function buildPanelNative(packageDir) {
     await fs.mkdir(platformDir, { recursive: true });
     const sources = ["native/network.cpp", "native/network-http.cpp"];
     await compile([entry, "-I", path.join(project, "native"), ...sources, "-shared", "-O2", "-o", path.join(platformDir, addonName)]);
-    await compile(["native/network-helper.cpp", "native/network-http.cpp", "-O2", "-o", path.join(platformDir, "PixelRunnerNetworkHelper.exe")]);
+    await compile(["native/network-helper.cpp", "native/network-http.cpp", "native/websocket-core.cpp", "-O2", "-o", path.join(platformDir, "PixelRunnerNetworkHelper.exe")]);
     await fs.copyFile(path.join(project, ".tools/json/LICENSE.MIT"), path.join(notices, "nlohmann-json-LICENSE.txt"));
   } else if (process.platform === "darwin") {
     const project = path.join(workspace, "PixelRunner_Macos");

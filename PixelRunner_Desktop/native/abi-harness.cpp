@@ -64,7 +64,7 @@ int main(){
       terminate(nullptr);
       throw std::runtime_error("Panel addon HTTP timed out");
     }
-    if(properties.size()!=13)throw std::runtime_error("Desktop addon registration mismatch");
+    if(properties.size()!=14)throw std::runtime_error("Desktop addon registration mismatch");
     std::fprintf(stderr,"ABI test: inspect initial state\n");
     if(cast(invoke("takeWindowMessages")).text!="[]")throw std::runtime_error("Message queue was not empty");
     if(cast(invoke("getWindowStatus")).text.find("\"open\":false")==std::string::npos)throw std::runtime_error("Initial window state mismatch");

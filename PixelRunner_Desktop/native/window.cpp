@@ -3,6 +3,7 @@
 #include "network.h"
 #include "websocket.h"
 #include <WebView2.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <json.hpp>
 #include <atomic>
@@ -222,6 +223,13 @@ bool showWindow(const std::wstring& pluginRoot){
   if(result!=WAIT_OBJECT_0||!hwnd)throw std::runtime_error("Native window initialization failed");return true;
 }
 bool closeWindow(){if(hwnd)ShowWindow(hwnd,SW_HIDE);return true;}
+bool openLocalFolder(const std::wstring& folderPath){
+  if(folderPath.empty())throw std::runtime_error("Folder path is empty");
+  const DWORD attrs=GetFileAttributesW(folderPath.c_str());
+  if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_DIRECTORY)==0)throw std::runtime_error("Folder does not exist");
+  const HINSTANCE launched=ShellExecuteW(nullptr,L"open",folderPath.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+  return reinterpret_cast<INT_PTR>(launched)>32;
+}
 bool postWindowMessage(const std::string& message){
   if(stopping||!hwnd)throw std::runtime_error("Native window is not open");
   auto text=std::make_unique<std::string>(message);if(!PostMessageW(hwnd,sendMessage,0,reinterpret_cast<LPARAM>(text.get())))throw std::runtime_error("Unable to queue native response");text.release();return true;
