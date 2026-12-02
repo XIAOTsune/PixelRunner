@@ -7825,18 +7825,10 @@ html[lang="en"] #btnOpenImageSplitter {
   box-shadow: var(--workspace-card-shadow);
 }
 
-/* Sticky Run Action Dock on narrow Photoshop panels (< 900px) */
-@media (max-width: 899px) {
-  .workspace-run-card {
-    position: sticky;
-    bottom: 2px;
-    z-index: 6;
-    backdrop-filter: blur(14px) saturate(1.15);
-    -webkit-backdrop-filter: blur(14px) saturate(1.15);
-    box-shadow:
-      0 -6px 18px rgba(0, 0, 0, 0.24),
-      var(--workspace-card-shadow);
-  }
+/* Keep run action & task list in normal document flow (matches 2.9.x) so
+   growing task cards never cover parameter/image inputs on narrow panels. */
+.workspace-run-card {
+  position: static;
 }
 
 .workspace-run-btn {
