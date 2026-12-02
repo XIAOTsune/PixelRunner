@@ -30,6 +30,7 @@ function initializePixelRunnerApp() {
   modules.aiOptimize.bindModalEvents();
   modules.ui.bindPlaceholderActions();
   modules.templates.bindTemplateActions();
+  modules.thirdPartyEffects?.bindActions();
   modules.promptHistory.bindActions();
   modules.settings.bindSettingsActions();
   modules.license.bindActions();
@@ -37,6 +38,7 @@ function initializePixelRunnerApp() {
 
   modules.settings.initializeSettings()
     .then(() => modules.promptHistory.initialize())
+    .then(() => modules.thirdPartyEffects?.initialize())
     .then(() => modules.license.initialize())
     .then(async () => {
       await modules.apps.refreshWorkspaceApps({ quiet: true });

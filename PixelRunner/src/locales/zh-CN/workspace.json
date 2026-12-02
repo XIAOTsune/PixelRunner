@@ -163,5 +163,10 @@
     "title": "该功能需要授权",
     "hint": "请前往授权与设备，复制设备代码后联系开发者激活。",
     "openSettings": "前往授权与设备"
+  },
+  "effectLibrary": {
+    "kicker": "第三方 API · 图形化效果",
+    "title": "效果预设库",
+    "searchPlaceholder": "搜索效果名称、标签或拼音首字母（如 mbjx / hs / lg）"
   }
 }

@@ -62,6 +62,8 @@ import {
     THIRD_PARTY_GRS_API_KEY: "pixelrunner.thirdParty.grs.apiKey",
     THIRD_PARTY_GEMINI_API_KEYS: "pixelrunner.thirdParty.gemini.apiKeys.v1",
     THIRD_PARTY_LAST_SELECTION: "pixelrunner.thirdParty.lastSelection.v1",
+    THIRD_PARTY_EFFECT_FAVORITES: "pixelrunner.thirdParty.effectFavorites.v1",
+    THIRD_PARTY_EFFECT_MEMORY: "pixelrunner.thirdParty.effectMemory.v1",
     DISCOVERY_LIST_CACHE: "pixelrunner.runninghub.discoveryListCache.v1",
     DISCOVERY_IO_CACHE: "pixelrunner.runninghub.discoveryIoCache.v1"
   };
@@ -211,6 +213,21 @@ import {
       mode: "multiple",
       maxSelection: 5,
       applyMode: "replace"
+    },
+    thirdPartyEffect: {
+      presetId: "",
+      values: {},
+      extraNote: "",
+      lastCompiledPrompt: "",
+      viewMode: "controls",
+      manualOverride: false,
+      modalOpen: false,
+      modalView: "home",
+      categoryId: "",
+      keyword: "",
+      favoritesOnly: false,
+      favoriteIds: [],
+      paramMemory: {}
     },
     imageCapture: {
       asset: null,

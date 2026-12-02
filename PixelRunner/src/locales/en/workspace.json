@@ -163,5 +163,10 @@
     "title": "License Required",
     "hint": "Open License & Device in Settings to copy your Device Code and activate.",
     "openSettings": "Go to License & Device"
+  },
+  "effectLibrary": {
+    "kicker": "Third-Party API · Visual Effects",
+    "title": "Effect Presets",
+    "searchPlaceholder": "Search effects by name, tag, or pinyin initials (e.g. bokeh, hs, lg)"
   }
 }

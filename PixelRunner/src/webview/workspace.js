@@ -640,7 +640,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     `;
   }
 
-  function renderPromptHint(value) {
+  function formatPromptLengthHint(value) {
     const text = String(value || "");
     const length = modules.templates.getTextLength(text);
     const tail = modules.templates.getTailPreview(text, 24);
@@ -649,7 +649,15 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       "{length} chars | End: {tail}",
       { length, tail }
     );
-    return `<div class="prompt-length-hint ${length >= modules.templates.PROMPT_WARN_CHARS ? "is-warning" : ""}">${modules.runtime.escapeHtml(hintText)}</div>`;
+    return {
+      text: hintText,
+      warning: length >= modules.templates.PROMPT_WARN_CHARS
+    };
+  }
+
+  function renderPromptHint(value, options = {}) {
+    const info = formatPromptLengthHint(value);
+    return `<div class="prompt-length-hint ${info.warning ? "is-warning" : ""}" ${options.hidden ? "hidden" : ""}>${modules.runtime.escapeHtml(info.text)}</div>`;
   }
 
   function renderFieldHint(input) {
@@ -1863,13 +1871,22 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (input.type === "textarea" || input.type === "multiline" || isPromptField(input)) {
       const currentValue = String(value ?? "");
       const showAiOptimizeButton = isPrimaryPromptField(input);
+      const isThirdPartyPrimaryPrompt =
+        modules.state.isThirdPartyApp(state.currentApp) &&
+        showAiOptimizeButton &&
+        modules.thirdPartyEffects &&
+        typeof modules.thirdPartyEffects.renderInlinePromptDeck === "function";
+      const effectDeck = isThirdPartyPrimaryPrompt
+        ? modules.thirdPartyEffects.renderInlinePromptDeck()
+        : { html: "", hideTextarea: false };
+      const syncedValue = isThirdPartyPrimaryPrompt ? String(state.formValues[key] ?? currentValue) : currentValue;
       const fieldId = `dynamic-field-${key.replace(/[^a-zA-Z0-9_-]/g, "-") || "input"}`;
       const aiOptimizeAvailability =
         showAiOptimizeButton && modules.aiOptimize && typeof modules.aiOptimize.getAvailability === "function"
           ? modules.aiOptimize.getAvailability(key)
           : { available: false, reason: "" };
       return `
-        <div class="field dynamic-field ${isPromptField(input) ? "prompt-field" : ""}">
+        <div class="field dynamic-field ${isPromptField(input) ? "prompt-field" : ""} ${isThirdPartyPrimaryPrompt ? "is-third-party-prompt" : ""}">
           <span class="field-label">
             <label for="${runtime.escapeHtml(fieldId)}">${label}${requiredMark}</label>
             ${
@@ -1877,6 +1894,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
                 ? `
                   <span class="prompt-action-group">
                     ${modules.promptHistory && typeof modules.promptHistory.renderTrigger === "function" ? modules.promptHistory.renderTrigger(key) : ""}
+                    ${isThirdPartyPrimaryPrompt ? modules.thirdPartyEffects.renderPromptToolbarButton() : ""}
                     <button class="mini-btn template-trigger-btn" type="button" data-action="open-template-picker" data-form-key="${escapedKey}">${runtime.escapeHtml(pickLocaleText("预设", "Presets"))}</button>
                     ${
                       showAiOptimizeButton
@@ -1889,8 +1907,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
             }
           </span>
           ${isPromptField(input) && modules.promptHistory ? modules.promptHistory.renderPanel(key) : ""}
-          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}">${runtime.escapeHtml(currentValue)}</textarea>
-          ${isPromptField(input) ? renderPromptHint(currentValue) : ""}
+          ${effectDeck.html}
+          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}" ${effectDeck.hideTextarea ? "hidden" : ""}>${runtime.escapeHtml(syncedValue)}</textarea>
+          ${isPromptField(input) ? renderPromptHint(syncedValue, { hidden: effectDeck.hideTextarea }) : ""}
           ${renderFieldHint(input)}
         </div>
       `;
@@ -4828,6 +4847,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
           modules.aiOptimize.handleWorkspacePromptChange(key, nextValue);
         }
+        if (
+          key === "prompt" &&
+          modules.state.isThirdPartyApp(modules.state.state.currentApp) &&
+          modules.thirdPartyEffects &&
+          typeof modules.thirdPartyEffects.markRawPromptEdited === "function"
+        ) {
+          modules.thirdPartyEffects.markRawPromptEdited(nextValue);
+        }
       });
 
       dynamicInputContainer.addEventListener("change", (event) => {
@@ -4861,6 +4888,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         }
         if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
           modules.aiOptimize.handleWorkspacePromptChange(key, nextValue);
+        }
+        if (
+          key === "prompt" &&
+          modules.state.isThirdPartyApp(modules.state.state.currentApp) &&
+          modules.thirdPartyEffects &&
+          typeof modules.thirdPartyEffects.markRawPromptEdited === "function"
+        ) {
+          modules.thirdPartyEffects.markRawPromptEdited(nextValue);
         }
         if (isNumericInput(inputMeta) && element.matches('input[type="number"]')) {
           element.value = formatNumericInputValue(inputMeta, nextValue);
@@ -5211,6 +5246,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   modules.workspace = {
     setModalOpen,
     updateRunButtonState,
+    formatPromptLengthHint,
     flushQueuedTasks,
     updateThirdPartyDynamicOptions,
     renderWorkspace,

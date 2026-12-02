@@ -9,6 +9,7 @@ import "./webview/quick-entries.js";
 import "./webview/apps.js";
 import "./webview/app-discovery.js";
 import "./webview/templates.js";
+import "./webview/third-party-effects.js";
 import "./webview/prompt-history.js";
 import "./webview/settings.js";
 import "./webview/main.js";

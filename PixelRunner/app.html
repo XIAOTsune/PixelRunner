@@ -1070,6 +1070,27 @@
     </section>
   </div>
 
+  <div id="effectPresetModal" class="overlay-modal">
+    <div id="effectPresetBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card resizable-overlay-card effect-preset-modal-card">
+      <div class="card-head">
+        <div>
+          <p class="card-kicker" data-i18n="workspace.effectLibrary.kicker">第三方 API · 图形化效果</p>
+          <h3 id="effectPresetModalTitle" class="card-title" data-i18n="workspace.effectLibrary.title">效果预设库</h3>
+        </div>
+        <button id="effectPresetModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+
+      <div id="effectPresetToolbar" class="effect-modal-toolbar"></div>
+
+      <label class="field effect-modal-search-field">
+        <input id="effectPresetSearchInput" class="field-input" type="search" placeholder="搜索效果名称、标签或拼音首字母（如 mbjx / hs / lg）" data-i18n-placeholder="workspace.effectLibrary.searchPlaceholder" />
+      </label>
+
+      <div id="effectPresetBody" class="effect-modal-body"></div>
+    </section>
+  </div>
+
   <div id="templateFormModal" class="overlay-modal">
     <div id="templateFormBackdrop" class="overlay-backdrop"></div>
     <section class="overlay-card template-form-card">
