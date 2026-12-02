@@ -230,21 +230,38 @@
   function showAppPickerView(view) {
     const runtime = modules.runtime;
     const state = modules.state.state;
-    const nextView = ["picker", "editor", "confirm"].includes(String(view || "")) ? String(view) : "picker";
+    const nextView = ["picker", "discover", "editor", "confirm"].includes(String(view || "")) ? String(view) : "picker";
     state.appPickerView = nextView;
     const pickerView = runtime.getById("appPickerListView");
+    const discoverView = runtime.getById("appPickerDiscoverView");
     const editorView = runtime.getById("appPickerEditorView");
     const confirmView = runtime.getById("appPickerConfirmView");
+    const modeTabs = runtime.getById("appPickerModeTabs");
     const titleEl = runtime.getById("appPickerTitle");
     if (pickerView) pickerView.hidden = nextView !== "picker";
+    if (discoverView) discoverView.hidden = nextView !== "discover";
     if (editorView) editorView.hidden = nextView !== "editor";
     if (confirmView) confirmView.hidden = nextView !== "confirm";
+    if (modeTabs) {
+      modeTabs.hidden = nextView === "confirm";
+      modeTabs.querySelectorAll("[data-picker-tab]").forEach((btn) => {
+        const tab = btn.getAttribute("data-picker-tab");
+        const active = tab === nextView;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      });
+    }
     if (titleEl) {
       titleEl.textContent = nextView === "editor"
-        ? (state.appPickerEditingAppId ? "编辑应用" : "添加应用")
-        : nextView === "confirm"
-          ? "确认操作"
-          : "选择与管理应用";
+        ? (state.appPickerEditingAppId ? pickText("编辑应用", "Edit App") : pickText("手动导入应用", "Manual Import"))
+        : nextView === "discover"
+          ? pickText("发现 RunningHub 应用", "Discover RunningHub Apps")
+          : nextView === "confirm"
+            ? pickText("确认操作", "Confirm Action")
+            : pickText("选择与管理应用", "Select & Manage Apps");
+    }
+    if (nextView === "discover" && modules.appDiscovery && typeof modules.appDiscovery.onViewShown === "function") {
+      modules.appDiscovery.onViewShown();
     }
   }
 
@@ -515,8 +532,8 @@
     if (visibleApps.length === 0) {
       listEl.innerHTML =
         regionApps.length === 0
-          ? `${specialApps}<div class="picker-empty"><strong>还没有已保存应用</strong><p>点击上方“添加应用”创建一个。</p></div>`
-          : `${specialApps}<div class="picker-empty"><strong>没有匹配结果</strong><p>换个关键词再试试。</p></div>`;
+          ? `${specialApps}<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("还没有已保存应用", "No saved apps yet"))}</strong><p>${runtime.escapeHtml(pickText("可以逛逛作者主页精选应用，或点击“手动导入”粘贴应用 ID。", "Browse featured creator apps or switch to Manual Import."))}</p><div class="picker-empty-actions"><button class="primary-btn" type="button" data-action="open-discover-apps">${runtime.escapeHtml(pickText("发现作者精选应用", "Browse Creator Apps"))}</button></div></div>`
+          : `${specialApps}<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("没有匹配结果", "No matching results"))}</strong><p>${runtime.escapeHtml(pickText("换个关键词再试试。", "Try a different keyword."))}</p></div>`;
       return;
     }
 
@@ -958,6 +975,35 @@
     }
 
     if (addButton) addButton.addEventListener("click", () => openPickerEditor(null));
+    const modeTabs = runtime.getById("appPickerModeTabs");
+    if (modeTabs) {
+      modeTabs.addEventListener("click", (event) => {
+        const tabBtn = event.target && event.target.closest("[data-picker-tab]");
+        if (!tabBtn) return;
+        const targetTab = tabBtn.getAttribute("data-picker-tab");
+        if (!targetTab || targetTab === state.appPickerView) return;
+        const switchTo = () => {
+          if (targetTab === "editor") {
+            openPickerEditor(null, { force: true });
+          } else {
+            showAppPickerView(targetTab);
+            if (targetTab === "picker") renderAppPickerList();
+          }
+        };
+        if (state.appPickerView === "editor" && isPickerEditorDirty()) {
+          requestDiscardPickerEditorChanges(switchTo);
+          return;
+        }
+        switchTo();
+      });
+    }
+    if (listEl) {
+      listEl.addEventListener("click", (event) => {
+        const openDiscoverBtn = event.target && event.target.closest("[data-action='open-discover-apps']");
+        if (!openDiscoverBtn) return;
+        showAppPickerView("discover");
+      });
+    }
     if (editorCancelButton) editorCancelButton.addEventListener("click", () => closePickerEditor());
     if (editorParseButton) {
       editorParseButton.addEventListener("click", async () => {
@@ -1279,6 +1325,9 @@
     getAppPreviewImage,
     renderPickerAppInputsSummary,
     openPickerConfirm,
-    hydrateMissingAppPreviews
+    hydrateMissingAppPreviews,
+    saveAppRecord,
+    showAppPickerView,
+    normalizeAppId
   };
 })(window);

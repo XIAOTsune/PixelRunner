@@ -25,6 +25,7 @@ function initializePixelRunnerApp() {
   modules.spaceFx.bindSpaceFxActions();
   modules.postFx.bindActions();
   modules.apps.bindAppPicker();
+  modules.appDiscovery?.bindActions();
   modules.workspace.bindWorkspaceActions();
   modules.aiOptimize.bindModalEvents();
   modules.ui.bindPlaceholderActions();

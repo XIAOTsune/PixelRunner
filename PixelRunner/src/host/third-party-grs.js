@@ -965,11 +965,17 @@ const GRS_MODEL_LIST_PATHS = Object.freeze([
 function getGrsModelListRows(json) {
   const candidates = [
     json && json.data && Array.isArray(json.data.list) ? json.data.list : null,
+    json && json.data && Array.isArray(json.data.models) ? json.data.models : null,
+    json && json.data && Array.isArray(json.data.records) ? json.data.records : null,
     json && Array.isArray(json.list) ? json.list : null,
+    json && Array.isArray(json.models) ? json.models : null,
     json && Array.isArray(json.data) ? json.data : null
   ];
   return candidates.find((value) => Array.isArray(value)) || [];
 }
+
+const GRS_IMAGE_MODEL_HINT_PATTERN = /(?:image|banana|midjourney|flux|seedream|imagen|dall-?e|ideogram|recraft|kolors|qwen-image|z-image|gpt-image|生图|绘图|画图)/i;
+const GRS_CHAT_MODEL_HINT_PATTERN = /(?:gpt-|gemini-|claude-|deepseek|qwen|llama|mistral|grok|o1|o3|o4|chat|text)/i;
 
 function normalizeGrsModelListItem(value) {
   if (!value || typeof value !== "object") return null;
@@ -977,24 +983,32 @@ function normalizeGrsModelListItem(value) {
   const id = normalizeGrsOutboundModel(value.name || value.model || value.id);
   if (!id) return null;
   const type = String(value.type || "").trim().toLowerCase();
-  const costType = Number(value.costType ?? value.cost_type);
+  const hasCostType = value.costType !== undefined && value.costType !== null && value.costType !== ""
+    || value.cost_type !== undefined && value.cost_type !== null && value.cost_type !== "";
+  const costType = hasCostType ? Number(value.costType ?? value.cost_type) : Number.NaN;
   const description = String(value.desc || value.description || "").trim();
   const marker = `${id} ${description}`.toLowerCase();
-  const isVideo = type === "video" || /(?:video|veo|sora|kling|seedance|minimax|hailuo)/i.test(marker);
-  const isText = type === "text" || costType === 1;
-  const kind = type === "image"
+  const isImageType = ["image", "img", "draw", "image-generation", "picture"].includes(type);
+  const isTextType = ["text", "chat", "llm", "completion"].includes(type);
+  const isVideoType = ["video", "vid"].includes(type);
+  const isVideo = isVideoType || (!isImageType && !isTextType && /(?:video|veo|sora|kling|seedance|minimax|hailuo)/i.test(marker));
+  const isImageHint = GRS_IMAGE_MODEL_HINT_PATTERN.test(id);
+  const isTextHint = !isImageHint && GRS_CHAT_MODEL_HINT_PATTERN.test(id);
+  const kind = isImageType
     ? "image"
-    : type === "text"
+    : isTextType
       ? "chat"
-      : type === "video"
+      : isVideo
         ? "video"
-        : isText
+        : costType === 1
           ? "chat"
-          : isVideo
-            ? "video"
+          : isImageHint
+            ? "image"
             : costType === 0
               ? "image"
-              : "";
+              : isTextHint
+                ? "chat"
+                : "";
   return {
     id,
     kind,

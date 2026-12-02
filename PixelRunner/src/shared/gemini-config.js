@@ -101,9 +101,43 @@ const MOMO_CHAT_MODEL_IDS = Object.freeze([
   "tsc1-gpt-5.6-terra"
 ]);
 
+const MAIGUANG_IMAGE_MODEL_IDS = Object.freeze([
+  "AS原生-gemini-3-pro-image-preview",
+  "AS原生-gemini-3.1-flash-image-preview",
+  "AS原生-gemini-nano-banana-2.1",
+  "M-gemini-3-pro-image-preview",
+  "M-nano-banana-2.1",
+  "H原生-nano-banana-pro",
+  "H原生-nano-banana-2.1",
+  "低价AS原生-gemini-3-pro-image-preview",
+  "低价AS原生-gemini-3.1-flash-image-preview",
+  "低价AS原生-gemini-nano-banana-2.1",
+  "gpt-image-2.6",
+  "gpt-image-2.6-sunburst",
+  "gpt-image-2.6-flare",
+  "gpt-image-2.5",
+  "gpt-image-2.5-sunburst",
+  "gpt-image-2.5-flare",
+  "gpt-image-2",
+  "原生-gpt-image-2.6",
+  "原生-gpt-image-2.5",
+  "SM-Midjourney v8.2",
+  "SM-Midjourney v8.2-2K"
+]);
+
+const MAIGUANG_CHAT_MODEL_IDS = Object.freeze([
+  "低价-gemini-3.8-flash",
+  "gpt-5.6-terra",
+  "gpt-6-sol",
+  "claude-sonnet-4-5",
+  "claude-opus-5",
+  "deepseek-v4.1-flash"
+]);
+
 export const GEMINI_CHANNEL_MODEL_DEFAULTS = Object.freeze({
   aji: Object.freeze({ imageModels: AJI_IMAGE_MODEL_IDS, chatModels: AJI_CHAT_MODEL_IDS }),
   momo: Object.freeze({ imageModels: MOMO_IMAGE_MODEL_IDS, chatModels: MOMO_CHAT_MODEL_IDS }),
+  maiguang: Object.freeze({ imageModels: MAIGUANG_IMAGE_MODEL_IDS, chatModels: MAIGUANG_CHAT_MODEL_IDS }),
   custom: Object.freeze({ imageModels: Object.freeze([]), chatModels: Object.freeze([]) })
 });
 
@@ -126,26 +160,40 @@ export const GEMINI_CHANNEL_PRESETS = Object.freeze({
     id: "aji",
     label: "阿吉 Aji",
     apiUrl: "https://ai.ajiai.top",
-    keyUrl: "https://ai.ajiai.top"
+    keyUrl: "https://ai.ajiai.top",
+    apiKeyPageUrl: "https://ai.ajiai.top/console/token",
+    rechargePageUrl: "https://ai.ajiai.top/console/topup"
   }),
   momo: Object.freeze({
     id: "momo",
     label: "墨墨 Momo",
     apiUrl: MOMO_DEFAULT_API_URL,
-    keyUrl: MOMO_DEFAULT_API_URL
+    keyUrl: MOMO_DEFAULT_API_URL,
+    apiKeyPageUrl: `${MOMO_DEFAULT_API_URL}/console/token`,
+    rechargePageUrl: `${MOMO_DEFAULT_API_URL}/console/topup`
+  }),
+  maiguang: Object.freeze({
+    id: "maiguang",
+    label: "麦光 Maiguang",
+    apiUrl: "https://maiguang.top",
+    keyUrl: "https://maiguang.top",
+    apiKeyPageUrl: "https://maiguang.top/keys",
+    rechargePageUrl: "https://maiguang.top/wallet"
   }),
   custom: Object.freeze({
     id: "custom",
     label: "自定义 NewAPI",
     apiUrl: "",
-    keyUrl: ""
+    keyUrl: "",
+    apiKeyPageUrl: "",
+    rechargePageUrl: ""
   })
 });
 
-export const GEMINI_IMAGE_MODEL_IDS = Object.freeze([...new Set([...AJI_IMAGE_MODEL_IDS, ...MOMO_IMAGE_MODEL_IDS])]
+export const GEMINI_IMAGE_MODEL_IDS = Object.freeze([...new Set([...AJI_IMAGE_MODEL_IDS, ...MOMO_IMAGE_MODEL_IDS, ...MAIGUANG_IMAGE_MODEL_IDS])]
   .filter((model) => !isMomoMidjourneyModel(model)));
 
-export const GEMINI_CHAT_MODEL_IDS = Object.freeze([...new Set([...AJI_CHAT_MODEL_IDS, ...MOMO_CHAT_MODEL_IDS])]);
+export const GEMINI_CHAT_MODEL_IDS = Object.freeze([...new Set([...AJI_CHAT_MODEL_IDS, ...MOMO_CHAT_MODEL_IDS, ...MAIGUANG_CHAT_MODEL_IDS])]);
 
 export const GEMINI_ASPECT_RATIOS = Object.freeze([
   "auto",
@@ -229,7 +277,13 @@ function createDefaultChannelSettings(channelId) {
     imageModels: [...modelDefaults.imageModels],
     chatModels: [...modelDefaults.chatModels],
     chatModel: modelDefaults.chatModels[0],
-    selectedModel: channelId === "custom" ? "" : channelId === "momo" ? MOMO_IMAGE_MODEL_IDS[0] : "gemini-3-pro-image-preview",
+    selectedModel: channelId === "custom"
+      ? ""
+      : channelId === "momo"
+        ? MOMO_IMAGE_MODEL_IDS[0]
+        : channelId === "maiguang"
+          ? MAIGUANG_IMAGE_MODEL_IDS[0]
+          : "gemini-3-pro-image-preview",
     aspectRatio: "auto",
     resolution: "1K"
   };
@@ -241,6 +295,7 @@ export const DEFAULT_GEMINI_SETTINGS = Object.freeze({
   channels: Object.freeze({
     aji: Object.freeze(createDefaultChannelSettings("aji")),
     momo: Object.freeze(createDefaultChannelSettings("momo")),
+    maiguang: Object.freeze(createDefaultChannelSettings("maiguang")),
     custom: Object.freeze(createDefaultChannelSettings("custom"))
   })
 });
@@ -260,7 +315,7 @@ function normalizeChannelSettings(value, channelId) {
   const fallback = createDefaultChannelSettings(channelId);
   const shouldUpgradeCatalog = Number(source.modelCatalogVersion || 0) < GEMINI_MODEL_CATALOG_VERSION;
   const storedModel = normalizeGeminiModelId(source.selectedModel);
-  const unsupportedChannelModel = channelId !== "momo" && isMomoMidjourneyModel(storedModel);
+  const unsupportedChannelModel = channelId !== "momo" && channelId !== "custom" && isMomoMidjourneyModel(storedModel);
   const requestedModel = unsupportedChannelModel || shouldUpgradeCatalog && LEGACY_IMAGE_MODEL_IDS.includes(storedModel) && !fallback.imageModels.includes(storedModel)
     ? fallback.selectedModel
     : (storedModel || fallback.selectedModel);
@@ -271,7 +326,7 @@ function normalizeChannelSettings(value, channelId) {
     [
       ...(shouldUpgradeCatalog ? fallback.imageModels : []),
       ...(rawImageModels.some((item) => String(item || "").trim()) ? rawImageModels : fallback.imageModels)
-        .filter((item) => channelId === "momo" || !isMomoMidjourneyModel(item)),
+        .filter((item) => channelId === "momo" || channelId === "custom" || !isMomoMidjourneyModel(item)),
       requestedModel
     ],
     fallback.imageModels
@@ -328,13 +383,23 @@ function getGeminiEndpoint(apiUrl, model = "") {
   return `${host}/v1beta/models/${encodeURIComponent(normalizeGeminiModelId(model))}:generateContent`;
 }
 
-function getNewApiEndpoint(apiUrl, path) {
+export function getNewApiEndpoint(apiUrl, path) {
   return `${normalizeGeminiBaseUrl(apiUrl)}${path}`;
 }
 
 function buildGeminiHeaders(apiKey) {
+  const token = String(apiKey || "").trim();
   return {
-    Authorization: `Bearer ${String(apiKey || "").trim()}`,
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json"
+  };
+}
+
+function buildGeminiNativeHeaders(apiKey) {
+  const token = String(apiKey || "").trim();
+  return {
+    Authorization: `Bearer ${token}`,
+    "x-goog-api-key": token,
     "Content-Type": "application/json"
   };
 }
@@ -344,7 +409,7 @@ export function buildGeminiModelsRequest(config = {}) {
     url: getGeminiEndpoint(config.apiUrl),
     options: {
       method: "GET",
-      headers: buildGeminiHeaders(config.apiKey)
+      headers: buildGeminiNativeHeaders(config.apiKey)
     }
   };
 }
@@ -429,7 +494,7 @@ export function buildGeminiGenerateRequest(config = {}) {
     url: getGeminiEndpoint(config.apiUrl, model),
     options: {
       method: "POST",
-      headers: buildGeminiHeaders(config.apiKey),
+      headers: buildGeminiNativeHeaders(config.apiKey),
       body: JSON.stringify(body)
     },
     body
@@ -454,11 +519,21 @@ export function parseGeminiModelsResponse(value) {
 }
 
 export function parseNewApiModelsResponse(value) {
-  const models = value && Array.isArray(value.data) ? value.data : [];
+  const models = Array.isArray(value)
+    ? value
+    : value && Array.isArray(value.data)
+      ? value.data
+      : value && Array.isArray(value.models)
+        ? value.models
+        : value && value.data && Array.isArray(value.data.data)
+          ? value.data.data
+          : value && value.data && Array.isArray(value.data.list)
+            ? value.data.list
+            : [];
   const seen = new Set();
   return models
     .map((item) => ({
-      id: normalizeGeminiModelId(item && (item.id || item.name)),
+      id: normalizeGeminiModelId(item && (item.id || item.name || item.model_name || item.modelName) || item),
       ownedBy: String(item && (item.owned_by || item.ownedBy) || "").trim()
     }))
     .filter((item) => {
@@ -469,7 +544,15 @@ export function parseNewApiModelsResponse(value) {
 }
 
 export function parseNewApiPricingResponse(value) {
-  const models = value && Array.isArray(value.data) ? value.data : [];
+  const models = Array.isArray(value)
+    ? value
+    : value && Array.isArray(value.data)
+      ? value.data
+      : value && value.data && Array.isArray(value.data.data)
+        ? value.data.data
+        : value && value.data && Array.isArray(value.data.list)
+          ? value.data.list
+          : [];
   const seen = new Set();
   return models
     .map((item) => ({
@@ -486,19 +569,166 @@ export function parseNewApiPricingResponse(value) {
     });
 }
 
+const NON_IMAGE_OR_VIDEO_MODEL_PATTERN = /(?:video|veo|sora|seedance|kling|hailuo|runway|luma|vidu|whisper|audio|speech|tts|asr|embedding|embed|rerank|moderation|realtime)/i;
+const IMAGE_MODEL_HINT_PATTERN = /(?:image|banana|midjourney|\bmj[\s_-]*(?:v?\d|imagine)|flux|seedream|imagen|dall-?e|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|gpt-image|qwen-image|z-image|grok-imagine|生图|绘图|画图|出图|即梦|香蕉)/i;
+const OPENAI_IMAGE_PROTOCOL_PATTERN = /(?:gpt-image|dall-?e|seedream|flux|imagen|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|qwen-image|z-image|grok-imagine)/i;
+const GEMINI_NATIVE_IMAGE_PATTERN = /(?:gemini|banana)/i;
+const MAIGUANG_MIDJOURNEY_MODEL_PATTERN = /(?:midjourney|\bmj[\s_-]*v?\d)/i;
+const MIDJOURNEY_PROXY_MODEL_PATTERN = /^(?:mj[_-]?(?:imagine|fast|relax|turbo)|midjourney(?:[_-]?(?:imagine|fast|relax|turbo|v?\d+(?:\.\d+)?))?)$/i;
+export const MAIGUANG_MJ_QUALITY_OPTIONS = Object.freeze(["0.25", "0.5", "1", "2"]);
+const MAIGUANG_MJ_ASPECT_RATIOS = new Set(["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]);
+const OPENAI_RATIO_TO_SIZE = Object.freeze({
+  "1:1": "1024x1024",
+  "16:9": "1536x1024",
+  "9:16": "1024x1536",
+  "3:2": "1536x1024",
+  "2:3": "1024x1536",
+  "4:3": "1408x1120",
+  "3:4": "1120x1408",
+  "5:4": "1280x1024",
+  "4:5": "1024x1280",
+  "21:9": "1792x896"
+});
+
+export function getOpenAiImageSize(aspectRatio) {
+  const ratio = String(aspectRatio || "").trim();
+  return OPENAI_RATIO_TO_SIZE[ratio] || "";
+}
+
 export function isLikelyGeminiImageModel(value) {
   const model = normalizeGeminiModelId(value);
-  return model.toLowerCase() === MOMO_MIDJOURNEY_MODEL_ID || /(?:image|banana)/i.test(model);
+  if (!model) return false;
+  if (model.toLowerCase() === MOMO_MIDJOURNEY_MODEL_ID) return true;
+  if (NON_IMAGE_OR_VIDEO_MODEL_PATTERN.test(model)) return false;
+  return IMAGE_MODEL_HINT_PATTERN.test(model);
+}
+
+export function isMaiguangMidjourneyModel(model, channelId = "", apiUrl = "") {
+  const normalizedModel = normalizeGeminiModelId(model);
+  if (!normalizedModel || isMomoMidjourneyModel(normalizedModel)) return false;
+  const isMaiguang = String(channelId || "").trim().toLowerCase() === "maiguang" ||
+    /(^|\.)maiguang\.top(?::\d+)?(?:\/|$)/i.test(String(apiUrl || "").trim().replace(/^https?:\/\//i, ""));
+  return isMaiguang && MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel);
+}
+
+export function isMidjourneyProxyModel(model, channelId = "", apiUrl = "") {
+  const normalizedModel = normalizeGeminiModelId(model);
+  if (!normalizedModel) return false;
+  if (isMaiguangMidjourneyModel(normalizedModel, channelId, apiUrl)) return false;
+  if (isMomoMidjourneyModel(normalizedModel)) return true;
+  const normalizedChannel = String(channelId || "").trim().toLowerCase();
+  const isMomoEndpoint = /(^|\.)momoapi\.icu(?::\d+)?(?:\/|$)/i.test(String(apiUrl || "").trim().replace(/^https?:\/\//i, ""));
+  if (normalizedChannel === "momo" || isMomoEndpoint) {
+    return MIDJOURNEY_PROXY_MODEL_PATTERN.test(normalizedModel) || MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel);
+  }
+  return MIDJOURNEY_PROXY_MODEL_PATTERN.test(normalizedModel);
+}
+
+export function getMidjourneyProtocol(model, channelId = "", apiUrl = "") {
+  if (isMaiguangMidjourneyModel(model, channelId, apiUrl)) return "maiguang-mj";
+  if (isMidjourneyProxyModel(model, channelId, apiUrl)) return "mj-proxy";
+  return "";
+}
+
+export function isMidjourneyModel(model, channelId = "", apiUrl = "") {
+  return Boolean(getMidjourneyProtocol(model, channelId, apiUrl));
+}
+
+export function isOpenAiImageProtocolModel(model, channelId = "", apiUrl = "") {
+  const normalizedModel = normalizeGeminiModelId(model);
+  if (!normalizedModel || isMidjourneyProxyModel(normalizedModel, channelId, apiUrl)) return false;
+  if (isMaiguangMidjourneyModel(normalizedModel, channelId, apiUrl)) return true;
+  if (OPENAI_IMAGE_PROTOCOL_PATTERN.test(normalizedModel)) return true;
+  if (MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel)) return true;
+  return !GEMINI_NATIVE_IMAGE_PATTERN.test(normalizedModel);
+}
+
+export function buildOpenAiImageGenerateRequest(config = {}) {
+  const model = normalizeGeminiModelId(config.model);
+  const prompt = String(config.prompt || "").trim();
+  const aspectRatio = String(config.aspectRatio || "").trim();
+  const resolution = String(config.resolution || "").trim().toUpperCase();
+  const isMaiguangMj = isMaiguangMidjourneyModel(model, config.channelId, config.apiUrl);
+
+  const body = {
+    model,
+    prompt,
+    n: 1
+  };
+
+  if (isMaiguangMj) {
+    if (MAIGUANG_MJ_ASPECT_RATIOS.has(aspectRatio)) body.size = aspectRatio;
+    const rawQuality = String(config.quality || "").trim();
+    body.quality = MAIGUANG_MJ_QUALITY_OPTIONS.includes(rawQuality) ? rawQuality : "1";
+    const explicitHd = config.hd;
+    if (explicitHd === true || String(explicitHd || "").trim().toLowerCase() === "true") {
+      body.hd = true;
+    } else if (explicitHd === false || String(explicitHd || "").trim().toLowerCase() === "false") {
+      body.hd = false;
+    } else {
+      body.hd = /2k|4k|hd/i.test(model) || resolution === "2K" || resolution === "4K";
+    }
+    const refImage = String(config.referenceImage || "").trim();
+    if (refImage) body.image = refImage;
+  } else {
+    const mappedSize = OPENAI_RATIO_TO_SIZE[aspectRatio] || "";
+    if (mappedSize) body.size = mappedSize;
+  }
+
+  return {
+    url: getNewApiEndpoint(config.apiUrl, "/v1/images/generations"),
+    options: {
+      method: "POST",
+      headers: buildGeminiHeaders(config.apiKey),
+      body: JSON.stringify(body)
+    },
+    body
+  };
+}
+
+export function parseOpenAiImageResponse(value) {
+  const rows = Array.isArray(value && value.data)
+    ? value.data
+    : Array.isArray(value && value.result && value.result.data)
+      ? value.result.data
+      : [];
+  const images = [];
+  rows.forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const b64 = String(item.b64_json || item.b64Json || "").trim();
+    if (b64) {
+      const mimeType = String(item.mime_type || item.mimeType || "image/png").trim() || "image/png";
+      images.push({ mimeType, data: b64, dataUrl: `data:${mimeType};base64,${b64}`, url: "" });
+      return;
+    }
+    const url = String(item.url || "").trim();
+    if (/^https?:\/\//i.test(url)) {
+      images.push({ mimeType: "", data: "", dataUrl: "", url });
+    }
+  });
+  return { image: images[0] || null, images };
 }
 
 export function buildMomoMidjourneyImagineRequest(config = {}) {
-  const body = { prompt: String(config.prompt || "").trim() };
+  let prompt = String(config.prompt || "").trim();
+  const aspectRatio = String(config.aspectRatio || "").trim();
+  if (aspectRatio && aspectRatio !== "auto" && /^\d+:\d+$/.test(aspectRatio) && !/(?:^|\s)--(?:ar|aspect)\b/i.test(prompt)) {
+    prompt = prompt ? `${prompt} --ar ${aspectRatio}` : `--ar ${aspectRatio}`;
+  }
+  const body = { prompt };
   const mode = String(config.mode || "").trim().toLowerCase();
-  if (mode === "fast" || mode === "relax") body.mode = mode;
+  if (mode === "fast" || mode === "relax" || mode === "turbo") body.mode = mode;
+  const botType = String(config.botType || "").trim().toUpperCase();
+  if (botType === "NIJI_JOURNEY") body.botType = botType;
+  const base64Array = Array.isArray(config.base64Array)
+    ? config.base64Array.map((item) => String(item || "").trim()).filter((item) => /^data:image\/[^;,]+;base64,/i.test(item))
+    : [];
+  if (base64Array.length) body.base64Array = base64Array;
   const state = String(config.state || "").trim();
   if (state) body.state = state;
+  const channelId = String(config.channelId || "momo").trim() || "momo";
   return {
-    url: `${normalizeGeminiBaseUrl(config.apiUrl, "momo")}/mj/submit/imagine`,
+    url: `${normalizeGeminiBaseUrl(config.apiUrl, channelId)}/mj/submit/imagine`,
     options: {
       method: "POST",
       headers: buildGeminiHeaders(config.apiKey),
@@ -510,8 +740,9 @@ export function buildMomoMidjourneyImagineRequest(config = {}) {
 
 export function buildMomoMidjourneyTaskRequest(config = {}) {
   const taskId = encodeURIComponent(String(config.taskId || "").trim());
+  const channelId = String(config.channelId || "momo").trim() || "momo";
   return {
-    url: `${normalizeGeminiBaseUrl(config.apiUrl, "momo")}/mj/task/${taskId}/fetch`,
+    url: `${normalizeGeminiBaseUrl(config.apiUrl, channelId)}/mj/task/${taskId}/fetch`,
     options: {
       method: "GET",
       headers: buildGeminiHeaders(config.apiKey)
@@ -521,8 +752,9 @@ export function buildMomoMidjourneyTaskRequest(config = {}) {
 
 export function buildMomoMidjourneyImageRequest(config = {}) {
   const taskId = encodeURIComponent(String(config.taskId || "").trim());
+  const channelId = String(config.channelId || "momo").trim() || "momo";
   return {
-    url: `${normalizeGeminiBaseUrl(config.apiUrl, "momo")}/mj/image/${taskId}`,
+    url: `${normalizeGeminiBaseUrl(config.apiUrl, channelId)}/mj/image/${taskId}`,
     options: {
       method: "GET",
       headers: buildGeminiHeaders(config.apiKey)
@@ -533,7 +765,7 @@ export function buildMomoMidjourneyImageRequest(config = {}) {
 export function isLikelyTextGenerationModel(value) {
   const model = normalizeGeminiModelId(value);
   if (!model || isLikelyGeminiImageModel(model)) return false;
-  return !/(?:video|veo|sora|seedance|kling|hailuo|whisper|audio|speech|tts|embedding|embed|rerank|moderation)/i.test(model);
+  return !NON_IMAGE_OR_VIDEO_MODEL_PATTERN.test(model);
 }
 
 export function classifyNewApiModels({ openAiModels = [], geminiModels = [], pricingModels = [] } = {}) {
@@ -576,18 +808,19 @@ export function classifyNewApiModels({ openAiModels = [], geminiModels = [], pri
   });
 
   const details = [...records.values()];
+  const hasImageEndpoint = (item) =>
+    item.supportedEndpointTypes.some((type) => ["image-generation", "images", "image", "midjourney", "dall-e"].includes(type));
   const imageModels = details
     .filter((item) => {
-      const supportsGemini = item.sources.includes("gemini") || item.supportedEndpointTypes.includes("gemini");
-      return supportsGemini && isLikelyGeminiImageModel(item.id);
+      if (NON_IMAGE_OR_VIDEO_MODEL_PATTERN.test(item.id) && !hasImageEndpoint(item)) return false;
+      return hasImageEndpoint(item) || isLikelyGeminiImageModel(item.id);
     })
     .map((item) => item.id);
   const chatModels = details
     .filter((item) => {
-      const supportsOpenAi = item.sources.includes("openai") && (
-        !item.supportedEndpointTypes.length || item.supportedEndpointTypes.includes("openai")
-      );
-      return supportsOpenAi && isLikelyTextGenerationModel(item.id);
+      if (hasImageEndpoint(item)) return false;
+      const hasSupportedChatSource = item.sources.includes("openai") || item.sources.includes("gemini");
+      return hasSupportedChatSource && isLikelyTextGenerationModel(item.id);
     })
     .map((item) => item.id);
   return { models: details.map((item) => item.id), imageModels, chatModels, details };

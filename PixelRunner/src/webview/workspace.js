@@ -1507,7 +1507,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (!taskModel && String(payload.provider || "").trim() === "gemini" && String(payload.channelId || "").trim() === "momo") {
         const activeDescriptor = modules.state.getThirdPartyProviderDescriptor();
         const activeModel = String(activeDescriptor && activeDescriptor.config && activeDescriptor.config.selectedModel || "").trim();
-        if (String(activeDescriptor && activeDescriptor.channelId || "").trim() === "momo" && /^mj_imagine$/i.test(activeModel)) {
+        const isMjModel = typeof modules.state.isMidjourneyModel === "function"
+          ? modules.state.isMidjourneyModel(activeModel, "momo", activeDescriptor && activeDescriptor.apiUrl)
+          : /^(?:mj_imagine|midjourney)$/i.test(activeModel);
+        if (String(activeDescriptor && activeDescriptor.channelId || "").trim() === "momo" && isMjModel) {
           taskModel = activeModel;
         }
       }
@@ -2108,7 +2111,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const state = modules.state.state;
     if (!modules.state.isThirdPartyApp(state.currentApp)) return false;
     const model = String(modelValue || state.formValues.model || "").trim();
-    const selectedMode = String(state.formValues.mode || "relax").trim().toLowerCase() === "fast" ? "fast" : "relax";
+    const rawMode = String(state.formValues.mode || "relax").trim().toLowerCase();
+    const selectedMode = ["fast", "relax", "turbo"].includes(rawMode) ? rawMode : "relax";
     const capabilities = modules.state.getThirdPartyModelCapabilities(model);
     const currentApp = modules.state.getThirdPartyApp({ model });
     const currentKeys = (state.currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
@@ -2119,7 +2123,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         ...modules.state.buildDefaultFormValues(currentApp),
         ...state.formValues,
         model,
-        mode: selectedMode
+        mode: selectedMode,
+        ...(capabilities.midjourneyProtocol === "maiguang-mj" ? { hd: capabilities.defaultHd || "false" } : {})
       };
       return true;
     }
@@ -2137,6 +2142,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (resolutionInput) {
       resolutionInput.options = capabilities.resolutions;
     }
+    if (capabilities.midjourneyProtocol === "maiguang-mj") {
+      state.formValues.hd = capabilities.defaultHd || "false";
+    }
 
     const currentRatio = String(state.formValues.aspectRatio || "").trim();
     if (!currentRatio || (!capabilities.aspectRatios.includes(currentRatio) && !capabilities.allowCustomAspectRatio)) {
@@ -2146,7 +2154,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     const currentResolution = String(state.formValues.resolution || "").trim();
-    if (!currentResolution || !capabilities.resolutions.includes(currentResolution)) {
+    if (resolutionInput && (!currentResolution || !capabilities.resolutions.includes(currentResolution))) {
       state.formValues.resolution = capabilities.defaultResolution;
     }
     return true;
@@ -2618,15 +2626,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
       try {
-        const placementResponse = await autoPlaceResult({
+        const placementResponse = await autoPlaceTaskOutputs({
           appName: payload.appName,
           sourceDocument,
           outputUrl,
           dataUrl,
           filePath,
+          outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
           resultImage: statusResult.resultImage,
           taskId: remoteTaskId
-        });
+        }, payload);
         if (placementResponse && placementResponse.queued) {
           upsertRunningTask({
             taskId: remoteTaskId,
@@ -3257,8 +3266,115 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       selectionMaskFeather: generativeFill ? Number(generativeFill.feather) || 0 : 0,
       requirePlacementMask: Boolean(generativeFill),
       maskFallbackBounds: generativeFill ? null : selectionBounds,
-      layerName: getResultDefaultLayerName()
+      layerName: `${getResultDefaultLayerName()}${result && result.layerNameSuffix ? ` ${String(result.layerNameSuffix).trim()}` : ""}`
     };
+  }
+
+  async function splitMidjourneyFourGridDataUrl(dataUrl) {
+    const src = String(dataUrl || "").trim();
+    if (!src || typeof Image === "undefined" || typeof document === "undefined" || typeof document.createElement !== "function") {
+      return [];
+    }
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => {
+        try {
+          const width = Number(image.naturalWidth || image.width || 0);
+          const height = Number(image.naturalHeight || image.height || 0);
+          const halfW = Math.floor(width / 2);
+          const halfH = Math.floor(height / 2);
+          if (halfW < 16 || halfH < 16) {
+            resolve([]);
+            return;
+          }
+          const quadrants = [
+            { sx: 0, sy: 0, label: "#1 左上" },
+            { sx: halfW, sy: 0, label: "#2 右上" },
+            { sx: 0, sy: halfH, label: "#3 左下" },
+            { sx: halfW, sy: halfH, label: "#4 右下" }
+          ];
+          const results = [];
+          for (const quad of quadrants) {
+            const canvas = document.createElement("canvas");
+            canvas.width = halfW;
+            canvas.height = halfH;
+            const ctx = canvas.getContext && canvas.getContext("2d");
+            if (!ctx || typeof canvas.toDataURL !== "function") {
+              resolve([]);
+              return;
+            }
+            ctx.drawImage(image, quad.sx, quad.sy, halfW, halfH, 0, 0, halfW, halfH);
+            const sliceDataUrl = canvas.toDataURL("image/png");
+            if (!sliceDataUrl || !sliceDataUrl.startsWith("data:image/")) {
+              resolve([]);
+              return;
+            }
+            results.push({ dataUrl: sliceDataUrl, layerNameSuffix: quad.label });
+          }
+          resolve(results);
+        } catch (_) {
+          resolve([]);
+        }
+      };
+      image.onerror = () => resolve([]);
+      image.src = src;
+    });
+  }
+
+  async function autoPlaceTaskOutputs(result, payload) {
+    const multiOutputs = Array.isArray(result && result.outputs)
+      ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      : [];
+    if (multiOutputs.length > 1) {
+      let lastResponse = null;
+      let placedCount = 0;
+      for (let index = 0; index < multiOutputs.length; index += 1) {
+        const item = multiOutputs[index];
+        const response = await autoPlaceResult({
+          ...result,
+          outputUrl: String(item.outputUrl || "").trim(),
+          dataUrl: String(item.dataUrl || "").trim(),
+          filePath: String(item.filePath || "").trim(),
+          resultImage: item.resultImage || null,
+          layerNameSuffix: `#${index + 1}`
+        });
+        if (response && response.queued) return response;
+        if (response && response.placed) placedCount += 1;
+        lastResponse = response;
+      }
+      if (placedCount > 1) {
+        modules.ui.logToWorkspace(`Midjourney 返回了 ${multiOutputs.length} 张单图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
+      }
+      return lastResponse ? { ...lastResponse, placedCount } : lastResponse;
+    }
+
+    const shouldSplitGrid = String(payload && payload.inputs && payload.inputs.splitGrid || "").trim().toLowerCase() === "split";
+    if (shouldSplitGrid && String(result && result.dataUrl || "").trim()) {
+      const slices = await splitMidjourneyFourGridDataUrl(result.dataUrl);
+      if (slices.length === 4) {
+        let lastResponse = null;
+        let placedCount = 0;
+        for (const slice of slices) {
+          const response = await autoPlaceResult({
+            ...result,
+            outputUrl: "",
+            filePath: "",
+            dataUrl: slice.dataUrl,
+            resultImage: null,
+            layerNameSuffix: slice.layerNameSuffix
+          });
+          if (response && response.queued) return response;
+          if (response && response.placed) placedCount += 1;
+          lastResponse = response;
+        }
+        if (placedCount > 0) {
+          modules.ui.logToWorkspace(`已将 Midjourney 四宫格自动拆分为 ${placedCount} 个独立图层并贴回 Photoshop。`, "success");
+        }
+        return lastResponse ? { ...lastResponse, placedCount } : lastResponse;
+      }
+    }
+
+    return autoPlaceResult(result);
   }
 
   function buildAutoPlacementHostRequest(result) {
@@ -4358,15 +4474,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       }
       let placementResponse = null;
       try {
-        placementResponse = await autoPlaceResult({
+        placementResponse = await autoPlaceTaskOutputs({
           appName: payload.appName,
           sourceDocument,
           outputUrl: pollResult.outputUrl,
           dataUrl: pollResult.dataUrl,
           filePath: pollResult.filePath,
+          outputs: Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [],
           resultImage: pollResult.resultImage,
           taskId: remoteTaskId
-        });
+        }, payload);
         if (placementResponse && placementResponse.queued) {
           upsertRunningTask({
             taskId: remoteTaskId,

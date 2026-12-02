@@ -121,7 +121,10 @@ globalThis.fetch = async (url, options = {}) => {
       data: {
         list: [
           { name: "new-image-model", type: "image", desc: "new image" },
+          { name: "flux-pro-1.1", type: "draw", desc: "draw alias" },
+          { name: "gpt-image-2.6", desc: "missing type and costType" },
           { name: "new-text-model", type: "text", costType: 1, desc: "new text" },
+          { name: "deepseek-r1", type: "chat", desc: "chat alias" },
           { name: "new-video-model", type: "video", desc: "new video" }
         ]
       }
@@ -135,9 +138,9 @@ try {
     timeoutMs: 1000
   }]);
   assert.equal(scannedModels.source, "grs-api");
-  assert.deepEqual(scannedModels.imageModels, ["new-image-model"]);
-  assert.deepEqual(scannedModels.chatModels, ["new-text-model"]);
-  assert.deepEqual(scannedModels.models, ["new-image-model", "new-text-model"]);
+  assert.deepEqual(scannedModels.imageModels, ["new-image-model", "flux-pro-1.1", "gpt-image-2.6"]);
+  assert.deepEqual(scannedModels.chatModels, ["new-text-model", "deepseek-r1"]);
+  assert.deepEqual(scannedModels.models, ["new-image-model", "flux-pro-1.1", "gpt-image-2.6", "new-text-model", "deepseek-r1"]);
   assert.equal(scannedModels.details[0].kind, "image");
 } finally {
   globalThis.fetch = originalFetch;

@@ -704,7 +704,7 @@
                     <span>GRS</span><small data-i18n="settings.thirdParty.grsDesc">原有渠道</small>
                   </button>
                   <button class="region-segmented-btn" type="button" data-third-party-provider="gemini" aria-pressed="false">
-                    <span>NewAPI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 自定义</small>
+                    <span>NewAPI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 麦光 / 自定义</small>
                   </button>
                 </div>
               </div>
@@ -766,6 +766,9 @@
                     </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="momo" aria-pressed="false">
                       <span data-i18n="settings.thirdParty.channelMomo">墨墨 Momo</span>
+                    </button>
+                    <button class="region-segmented-btn" type="button" data-gemini-channel="maiguang" aria-pressed="false">
+                      <span data-i18n="settings.thirdParty.channelMaiguang">麦光 Maiguang</span>
                     </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="custom" aria-pressed="false">
                       <span data-i18n="settings.thirdParty.channelCustom">自定义 NewAPI</span>
@@ -858,6 +861,12 @@
         <button id="appPickerModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
+      <div id="appPickerModeTabs" class="app-picker-mode-tabs" role="tablist" aria-label="应用面板切换">
+        <button class="app-picker-mode-tab is-active" type="button" role="tab" aria-selected="true" data-picker-tab="picker" data-i18n="workspace.appPicker.tabMyApps">我的应用</button>
+        <button class="app-picker-mode-tab" type="button" role="tab" aria-selected="false" data-picker-tab="discover" data-i18n="workspace.appPicker.tabDiscover">发现应用</button>
+        <button class="app-picker-mode-tab" type="button" role="tab" aria-selected="false" data-picker-tab="editor" data-i18n="workspace.appPicker.tabManual">手动导入</button>
+      </div>
+
       <div id="appPickerListView" class="app-picker-view">
         <div class="picker-topbar">
           <label class="field app-picker-search-field">
@@ -873,6 +882,58 @@
         </div>
 
         <div id="appPickerList" class="picker-list"></div>
+      </div>
+
+      <div id="appPickerDiscoverView" class="app-picker-view app-picker-discover-view" hidden>
+        <div class="discover-subbar">
+          <div class="discover-source-tabs" role="group" aria-label="发现来源">
+            <button class="discover-source-btn is-active" type="button" aria-pressed="true" data-discover-source="creator" data-i18n="workspace.appPicker.discoverCreator">作者主页（TSUNE）</button>
+            <button class="discover-source-btn" type="button" aria-pressed="false" data-discover-source="square" data-i18n="workspace.appPicker.discoverSquare">AI 应用广场</button>
+          </div>
+          <div class="discover-subbar-right">
+            <span id="appDiscoverRegionBadge" class="status-chip">国内版 · runninghub.cn</span>
+            <button id="btnDiscoverRefresh" class="mini-btn" type="button" data-i18n="common.actions.refresh">刷新</button>
+            <button id="btnDiscoverOpenExternal" class="mini-btn" type="button">作者主页 ↗</button>
+          </div>
+        </div>
+
+        <div class="discover-search-row">
+          <input id="appDiscoverSearchInput" class="field-input discover-search-input" type="search" placeholder="筛选作者应用名称、标签或 ID" />
+          <select id="appDiscoverSortInput" class="field-input discover-sort-select" aria-label="排序方式" hidden>
+            <option value="RECOMMEND" data-i18n="workspace.appPicker.discoverSortRecommend">默认推荐</option>
+            <option value="HOT" data-i18n="workspace.appPicker.discoverSortHot">热门使用</option>
+            <option value="NEW" data-i18n="workspace.appPicker.discoverSortNew">最新发布</option>
+          </select>
+        </div>
+
+        <div class="discover-filter-row">
+          <div class="discover-io-pills" role="group" aria-label="输入类型筛选">
+            <button class="mini-btn discover-io-pill is-active" type="button" aria-pressed="true" data-discover-io="all" data-i18n="workspace.appPicker.discoverFilterAll">全部</button>
+            <button class="mini-btn discover-io-pill" type="button" aria-pressed="false" data-discover-io="img2img" data-i18n="workspace.appPicker.discoverFilterImg2Img">图生图</button>
+            <button class="mini-btn discover-io-pill" type="button" aria-pressed="false" data-discover-io="text2img" data-i18n="workspace.appPicker.discoverFilterText2Img">文生图</button>
+            <button class="mini-btn discover-io-pill" type="button" aria-pressed="false" data-discover-io="multi-img" data-i18n="workspace.appPicker.discoverFilterMulti">多图参考</button>
+          </div>
+          <label class="discover-hide-video-toggle">
+            <input id="appDiscoverHideVideoInput" type="checkbox" checked />
+            <span data-i18n="workspace.appPicker.discoverHideVideo">隐藏视频类</span>
+          </label>
+        </div>
+
+        <div id="appDiscoverStatus" class="summary-strip discover-status-strip" role="status" aria-live="polite" data-i18n="workspace.appPicker.discoverReady">从 RunningHub 实时获取应用列表，点击一键添加即可使用。</div>
+
+        <div id="appDiscoverFallback" class="discover-fallback-bar" hidden>
+          <span id="appDiscoverFallbackMsg" class="discover-fallback-msg"></span>
+          <div class="inline-actions">
+            <button id="btnDiscoverFallbackOpen" class="secondary-btn" type="button" data-i18n="workspace.appPicker.discoverFallbackOpen">浏览器打开 ↗</button>
+            <button id="btnDiscoverFallbackManual" class="primary-btn" type="button" data-i18n="workspace.appPicker.discoverFallbackManual">去手动导入</button>
+          </div>
+        </div>
+
+        <div id="appDiscoverList" class="discover-grid"></div>
+
+        <div id="appDiscoverLoadMoreWrap" class="discover-load-more-wrap" hidden>
+          <button id="btnDiscoverLoadMore" class="secondary-btn" type="button" data-i18n="workspace.appPicker.discoverLoadMore">加载更多应用</button>
+        </div>
       </div>
 
       <div id="appPickerEditorView" class="app-picker-view app-picker-editor-view" hidden>

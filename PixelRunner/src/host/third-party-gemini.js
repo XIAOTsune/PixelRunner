@@ -7,7 +7,13 @@ import {
   buildNewApiChatRequest,
   buildNewApiModelsRequest,
   buildNewApiPricingRequest,
+  buildOpenAiImageGenerateRequest,
   classifyNewApiModels,
+  getNewApiEndpoint,
+  getOpenAiImageSize,
+  isMaiguangMidjourneyModel,
+  isMidjourneyProxyModel,
+  isOpenAiImageProtocolModel,
   normalizeGeminiFailure,
   normalizeGeminiModelId,
   isMomoMidjourneyModel,
@@ -17,7 +23,8 @@ import {
   parseGeminiTextResponse,
   parseNewApiChatResponse,
   parseNewApiModelsResponse,
-  parseNewApiPricingResponse
+  parseNewApiPricingResponse,
+  parseOpenAiImageResponse
 } from "../shared/gemini-config.js";
 import { ensureDeps } from "./photoshop/deps.js";
 
@@ -120,7 +127,8 @@ async function fetchGeminiJson(request, options = {}) {
     const rawText = await response.text().catch(() => "");
     const json = parseJsonSafe(rawText);
     if (!response.ok) {
-      const apiKey = String(request.options && request.options.headers && request.options.headers.Authorization || "").replace(/^Bearer\s+/i, "");
+      const headers = request.options && request.options.headers || {};
+      const apiKey = String(headers.Authorization || headers["x-goog-api-key"] || "").replace(/^Bearer\s+/i, "");
       const failure = normalizeGeminiFailure({ status: response.status, json, rawText, apiKey });
       const error = new Error(failure.message);
       error.code = failure.code;
@@ -214,7 +222,8 @@ async function fetchGeminiBinary(request, options = {}) {
     if (!response.ok) {
       const rawText = await response.text().catch(() => "");
       const json = parseJsonSafe(rawText);
-      const apiKey = String(request.options && request.options.headers && request.options.headers.Authorization || "").replace(/^Bearer\s+/i, "");
+      const headers = request.options && request.options.headers || {};
+      const apiKey = String(headers.Authorization || headers["x-goog-api-key"] || "").replace(/^Bearer\s+/i, "");
       const failure = normalizeGeminiFailure({ status: response.status, json, rawText, apiKey });
       const error = new Error(failure.message);
       error.code = failure.code;
@@ -240,14 +249,17 @@ async function fetchGeminiBinary(request, options = {}) {
   }
 }
 
+const MJ_RUNNING_STATUSES = new Set(["NOT_START", "SUBMITTED", "IN_PROGRESS", "RUNNING", "QUEUED", "PENDING", "MODAL", "PROCESSING"]);
+const MJ_SUCCESS_STATUSES = new Set(["SUCCESS", "SUCCEEDED", "COMPLETED", "COMPLETE", "DONE", "FINISHED"]);
+const MJ_FAILED_STATUSES = new Set(["FAILURE", "FAILED", "ERROR", "CANCELLED", "CANCELED", "REJECTED", "TIMEOUT", "TIMED_OUT"]);
+
 function getMidjourneyModel(payload) {
   const inputs = payload && payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
   const config = getConfig(payload);
   const channelId = String(config.channelId || payload && payload.channelId || "").trim().toLowerCase();
   const apiUrl = String(config.apiUrl || payload && payload.apiUrl || "").trim();
-  const isMomoEndpoint = /(^|\.)momoapi\.icu(?::\d+)?(?:\/|$)/i.test(apiUrl.replace(/^https?:\/\//i, ""));
-  const model = inputs.model || config.selectedModel;
-  return (channelId === "momo" || isMomoEndpoint) && isMomoMidjourneyModel(model) ? MOMO_MIDJOURNEY_MODEL_ID : "";
+  const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
+  return isMidjourneyProxyModel(model, channelId, apiUrl) ? model : "";
 }
 
 function getMidjourneyTaskId(value) {
@@ -256,16 +268,20 @@ function getMidjourneyTaskId(value) {
   return String(value.result || value.taskId || value.task_id || value.id || data.result || data.taskId || data.task_id || data.id || "").trim();
 }
 
-function getMidjourneyImageUrl(value) {
-  if (!value || typeof value !== "object") return "";
+function getMidjourneyImageUrls(value) {
+  if (!value || typeof value !== "object") return [];
   const data = value.data && typeof value.data === "object" ? value.data : {};
   const properties = value.properties && typeof value.properties === "object" ? value.properties : {};
   const propertyImages = Array.isArray(properties.images) ? properties.images : [];
   const dataProperties = data.properties && typeof data.properties === "object" ? data.properties : {};
   const dataImages = Array.isArray(dataProperties.images) ? dataProperties.images : [];
+  const topImageUrls = Array.isArray(value.imageUrls) ? value.imageUrls : [];
+  const dataImageUrls = Array.isArray(data.imageUrls) ? data.imageUrls : [];
   const candidates = [
     ...propertyImages,
     ...dataImages,
+    ...topImageUrls,
+    ...dataImageUrls,
     value.imageUrl,
     value.image_url,
     value.url,
@@ -281,27 +297,40 @@ function getMidjourneyImageUrl(value) {
     dataProperties.imageUrl,
     dataProperties.image_url
   ];
-  return candidates
-    .map((item) => {
-      if (!item || typeof item !== "object") return String(item || "").trim();
-      return String(item.url || item.imageUrl || item.image_url || item.outputUrl || item.output_url || "").trim();
-    })
-    .find((item) => /^https?:\/\//i.test(item)) || "";
+  const seen = new Set();
+  const urls = [];
+  candidates.forEach((item) => {
+    const resolved = (!item || typeof item !== "object")
+      ? String(item || "").trim()
+      : String(item.url || item.imageUrl || item.image_url || item.outputUrl || item.output_url || "").trim();
+    if (!/^https?:\/\//i.test(resolved) || seen.has(resolved)) return;
+    seen.add(resolved);
+    urls.push(resolved);
+  });
+  return urls;
 }
 
 function normalizeMidjourneyStatus(value, taskId) {
   const data = value && value.data && typeof value.data === "object" ? value.data : {};
   const status = String(value && (value.status || value.state || value.data && (value.data.status || value.data.state)) || "").trim().toUpperCase();
-  const outputUrl = getMidjourneyImageUrl(value);
-  const completed = value && (value.isCompleted === true || value.completed === true || data.isCompleted === true || data.completed === true) || Boolean(outputUrl) || ["SUCCESS", "SUCCEEDED", "COMPLETED", "COMPLETE", "DONE", "FINISHED"].includes(status);
-  const failed = ["FAILURE", "FAILED", "ERROR", "CANCELLED", "CANCELED", "REJECTED", "TIMEOUT", "TIMED_OUT"].includes(status);
+  const outputUrls = getMidjourneyImageUrls(value);
+  const outputUrl = outputUrls[0] || "";
+  const progress = String(value && (value.progress || data.progress) || "").trim();
+  const explicitCompletedFlag = Boolean(value && (value.isCompleted === true || value.completed === true || data.isCompleted === true || data.completed === true));
+  const isExplicitRunning = MJ_RUNNING_STATUSES.has(status);
+  const failed = MJ_FAILED_STATUSES.has(status);
+  // Midjourney proxies often populate a blurry preview imageUrl while status is still IN_PROGRESS.
+  // Never mark a task completed while its status explicitly indicates it is still running.
+  const completed = !isExplicitRunning && !failed && (explicitCompletedFlag || MJ_SUCCESS_STATUSES.has(status) || (!status && Boolean(outputUrl)));
   const stillRunning = !completed && !failed;
   const message = String(value && (value.failReason || value.error || value.message || value.description || value.data && (value.data.failReason || value.data.message)) || "").trim();
   return {
-    ok: Boolean(outputUrl && !failed),
+    ok: Boolean(completed && outputUrl && !failed),
     taskId,
     status: status || (completed ? "SUCCESS" : failed ? "FAILED" : "IN_PROGRESS"),
-    outputUrl,
+    progress,
+    outputUrl: completed ? outputUrl : "",
+    outputUrls: completed ? outputUrls : [],
     failed: failed || (completed && !outputUrl),
     stillRunning,
     message: message || (completed && !outputUrl ? "Midjourney 任务已完成，但未返回图片地址" : ""),
@@ -314,27 +343,52 @@ function isMidjourneyTaskPayload(payload) {
 }
 
 async function submitMomoMidjourneyTask(payload, config, inputs, apiKey) {
+  const channelId = String(config.channelId || payload.channelId || "momo").trim().toLowerCase() || "momo";
+  const base64Array = [];
+  for (const value of [inputs.mainImage, inputs.referenceImage]) {
+    const image = await imageValueToInlineData(value);
+    if (image && image.data) {
+      base64Array.push(`data:${image.mimeType || "image/png"};base64,${image.data}`);
+    }
+  }
   const request = buildMomoMidjourneyImagineRequest({
     apiUrl: config.apiUrl,
     apiKey,
+    channelId,
     prompt: inputs.prompt,
     mode: inputs.mode,
+    botType: inputs.botType,
+    aspectRatio: inputs.aspectRatio,
+    base64Array,
     state: inputs.state || payload.requestId
   });
   const { json } = await fetchGeminiJson(request, { timeoutMs: getTimeoutMs(payload) });
   const taskId = getMidjourneyTaskId(json);
-  if (!taskId) throw new Error("Midjourney 未返回可识别的任务 ID");
-  return { ok: true, taskId, status: "RUNNING", stillRunning: true, immediate: false, model: MOMO_MIDJOURNEY_MODEL_ID };
+  const businessCode = json && json.code !== undefined && json.code !== null && json.code !== "" ? Number(json.code) : null;
+  if (businessCode !== null && Number.isFinite(businessCode) && ![0, 1, 21, 22, 200].includes(businessCode) && !taskId) {
+    const detail = String(json.description || json.message || json.msg || "").trim();
+    throw new Error(`Midjourney 提交被拒绝（code ${businessCode}）${detail ? `：${detail}` : ""}`);
+  }
+  if (!taskId) {
+    const detail = String(json && (json.description || json.message || json.msg) || "").trim();
+    throw new Error(detail ? `Midjourney 未返回可识别的任务 ID：${detail}` : "Midjourney 未返回可识别的任务 ID");
+  }
+  const model = normalizeGeminiModelId(inputs.model || config.selectedModel) || MOMO_MIDJOURNEY_MODEL_ID;
+  return { ok: true, taskId, status: "RUNNING", stillRunning: true, immediate: false, model };
 }
 
-function isTrustedMidjourneyImageUrl(value) {
+function isSafeExternalHttpsUrl(value) {
   try {
     const url = new URL(String(value || "").trim());
-    const hostname = url.hostname.toLowerCase();
-    const trustedHost = hostname === "midjourney.com" || hostname.endsWith(".midjourney.com") ||
-      hostname === "discordapp.com" || hostname.endsWith(".discordapp.com") ||
-      hostname === "discordapp.net" || hostname.endsWith(".discordapp.net");
-    return url.protocol === "https:" && trustedHost;
+    if (url.protocol !== "https:") return false;
+    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!hostname || hostname === "localhost" || hostname.endsWith(".local") || hostname.endsWith(".localhost")) return false;
+    if (hostname === "::1" || /^127\./.test(hostname) || /^10\./.test(hostname) || /^192\.168\./.test(hostname) || /^169\.254\./.test(hostname)) {
+      return false;
+    }
+    const match172 = hostname.match(/^172\.(\d+)\./);
+    if (match172 && Number(match172[1]) >= 16 && Number(match172[1]) <= 31) return false;
+    return true;
   } catch (_) {
     return false;
   }
@@ -344,21 +398,22 @@ function getMomoMidjourneyImageFailure(error) {
   const status = Number(error && error.status) || 0;
   const code = String(error && error.code || "").trim();
   if (status === 401 || status === 403 || code === "auth") {
-    return `Momo Midjourney 取图鉴权失败${status ? `（HTTP ${status}）` : ""}。任务已完成，请检查 API Key 的 /mj/image 权限，或联系中转站处理`;
+    return `Midjourney 取图鉴权失败${status ? `（HTTP ${status}）` : ""}。任务已完成，请检查 API Key 的 /mj/image 权限，或联系中转站处理`;
   }
-  if (code === "timeout") return "Momo Midjourney 取图超时，请确认已开启梯子后重试";
+  if (code === "timeout") return "Midjourney 取图超时，请检查网络或代理后重试";
   const detail = String(error && error.message || error || "未知错误")
     .replace(/^Gemini\s*/i, "")
     .trim();
-  return `Momo Midjourney 取图失败${status ? `（HTTP ${status}）` : ""}${detail ? `：${detail}` : ""}`;
+  return `Midjourney 取图失败${status ? `（HTTP ${status}）` : ""}${detail ? `：${detail}` : ""}`;
 }
 
-async function createMomoMidjourneyDelivery(buffer, mimeType, taskId) {
+async function createMomoMidjourneyDelivery(buffer, mimeType, taskId, suffix = "", options = {}) {
   const data = arrayBufferToBase64(buffer);
   const image = { mimeType, data, dataUrl: `data:${mimeType};base64,${data}` };
-  const delivery = await createGeminiDelivery(image, `momo-mj-${taskId}`);
+  const delivery = await createGeminiDelivery(image, `momo-mj-${taskId}${suffix}`);
+  const keepInlineDataUrl = options.keepInlineDataUrl === true && image.dataUrl.length <= MAX_DATA_URL_FALLBACK_LENGTH;
   return {
-    dataUrl: delivery.dataUrl,
+    dataUrl: delivery.dataUrl || (keepInlineDataUrl ? image.dataUrl : ""),
     filePath: delivery.filePath,
     mimeType: delivery.mimeType,
     byteLength: delivery.byteLength,
@@ -366,27 +421,63 @@ async function createMomoMidjourneyDelivery(buffer, mimeType, taskId) {
   };
 }
 
-async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "") {
+async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFallbackUrls = []) {
   const config = getConfig(payload);
+  const inputs = payload && payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
+  const keepInlineDataUrl = String(inputs.splitGrid || "").trim().toLowerCase() === "split";
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
-  const request = buildMomoMidjourneyImageRequest({ apiUrl: getApiBaseUrl(payload), apiKey, taskId });
+  const channelId = String(config.channelId || payload.channelId || "momo").trim().toLowerCase() || "momo";
+  const request = buildMomoMidjourneyImageRequest({ apiUrl: getApiBaseUrl(payload), apiKey, channelId, taskId });
   const timeoutMs = getTimeoutMs(payload, 30000);
+  const safeUrls = (Array.isArray(allFallbackUrls) ? allFallbackUrls : [])
+    .map((item) => String(item || "").trim())
+    .filter((item) => item && item !== request.url && isSafeExternalHttpsUrl(item));
+
+  // If the proxy returned multiple distinct final image URLs (e.g. 4 separate images), fetch them all without leaking auth.
+  if (safeUrls.length > 1) {
+    const outputs = [];
+    for (let index = 0; index < safeUrls.length; index += 1) {
+      const url = safeUrls[index];
+      try {
+        const image = await fetchGeminiBinary({
+          url,
+          options: { method: "GET", headers: { Accept: "image/*" } }
+        }, { timeoutMs });
+        const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`);
+        outputs.push({ index: index + 1, ...delivered, outputUrl: url });
+      } catch (_) {
+        outputs.push({ index: index + 1, dataUrl: "", filePath: "", mimeType: "", byteLength: 0, delivery: "url", outputUrl: url });
+      }
+    }
+    const primary = outputs[0];
+    return {
+      dataUrl: primary.dataUrl,
+      filePath: primary.filePath,
+      mimeType: primary.mimeType,
+      byteLength: primary.byteLength,
+      delivery: primary.delivery,
+      outputUrl: primary.outputUrl,
+      outputUrls: safeUrls,
+      outputs
+    };
+  }
+
   let proxyError = null;
   try {
     const image = await fetchGeminiBinary(request, { timeoutMs });
-    return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId);
+    return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, "", { keepInlineDataUrl });
   } catch (error) {
     proxyError = error;
   }
 
-  const directUrl = String(fallbackUrl || "").trim();
-  if (directUrl !== request.url && isTrustedMidjourneyImageUrl(directUrl)) {
+  const directUrl = String(fallbackUrl || safeUrls[0] || "").trim();
+  if (directUrl && directUrl !== request.url && isSafeExternalHttpsUrl(directUrl)) {
     try {
       const image = await fetchGeminiBinary({
         url: directUrl,
         options: { method: "GET", headers: { Accept: "image/*" } }
       }, { timeoutMs });
-      return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId);
+      return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, "", { keepInlineDataUrl });
     } catch (directError) {
       const proxyMessage = getMomoMidjourneyImageFailure(proxyError);
       const directMessage = getMomoMidjourneyImageFailure(directError);
@@ -400,22 +491,25 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "") {
 async function fetchMomoMidjourneyTaskStatus(payload, taskId) {
   const config = getConfig(payload);
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
+  const channelId = String(config.channelId || payload.channelId || "momo").trim().toLowerCase() || "momo";
   if (!apiKey) throw new Error("请先配置当前第三方渠道的 API Key");
-  const request = buildMomoMidjourneyTaskRequest({ apiUrl: getApiBaseUrl(payload), apiKey, taskId });
+  const request = buildMomoMidjourneyTaskRequest({ apiUrl: getApiBaseUrl(payload), apiKey, channelId, taskId });
   const { json } = await fetchGeminiJson(request, { timeoutMs: getTimeoutMs(payload, 30000) });
   const result = normalizeMidjourneyStatus(json, taskId);
-  const explicitFailure = ["FAILURE", "FAILED", "ERROR", "CANCELLED", "CANCELED", "REJECTED", "TIMEOUT", "TIMED_OUT"].includes(result.status);
-  // Prefer Momo's authenticated grid proxy. If that endpoint is unavailable,
-  // use the trusted Midjourney CDN URL returned by the completed task.
+  const explicitFailure = MJ_FAILED_STATUSES.has(result.status);
+  // Prefer the relay's authenticated grid proxy. If that endpoint is unavailable,
+  // fall back to the public HTTPS image URL(s) returned by the completed task without leaking API keys.
   if (result.stillRunning || explicitFailure) return result;
   try {
+    const delivered = await fetchMomoMidjourneyImage(payload, taskId, result.outputUrl, result.outputUrls);
     return {
       ...result,
       ok: true,
       failed: false,
       stillRunning: false,
-      ...(await fetchMomoMidjourneyImage(payload, taskId, result.outputUrl)),
-      outputUrl: result.outputUrl
+      ...delivered,
+      outputUrl: delivered.outputUrl || result.outputUrl,
+      outputUrls: delivered.outputUrls || result.outputUrls
     };
   } catch (error) {
     return {
@@ -605,6 +699,95 @@ async function decorateGeminiResultWithCharge(result, payload) {
   return result;
 }
 
+function buildOpenAiImageEditFormRequest({ apiUrl, apiKey, model, prompt, images = [], aspectRatio = "" }) {
+  const formData = new FormData();
+  formData.append("model", normalizeGeminiModelId(model));
+  formData.append("prompt", String(prompt || "").trim());
+  formData.append("n", "1");
+  const mappedSize = getOpenAiImageSize(aspectRatio);
+  if (mappedSize) formData.append("size", mappedSize);
+  images.forEach((image, index) => {
+    const mimeType = String(image && image.mimeType || "image/png").trim() || "image/png";
+    const extension = getImageFileExtension(mimeType);
+    const blob = new Blob([base64ToArrayBuffer(image.data)], { type: mimeType });
+    formData.append("image", blob, `reference-${index + 1}.${extension}`);
+  });
+  return {
+    url: getNewApiEndpoint(apiUrl, "/v1/images/edits"),
+    options: {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${String(apiKey || "").trim()}`
+      },
+      body: formData
+    }
+  };
+}
+
+async function deliverSingleOpenAiImage(item, taskId, suffix = "", options = {}) {
+  if (!item || typeof item !== "object") return null;
+  if (item.data) {
+    const delivery = await createGeminiDelivery(item, `${taskId}${suffix}`);
+    return {
+      ...delivery,
+      outputUrl: item.url || ""
+    };
+  }
+  const externalUrl = String(item.url || "").trim();
+  if (!externalUrl) return null;
+  try {
+    // External image URLs may point to third-party object storage / CDN;
+    // never attach the relay's Authorization header when fetching them.
+    const downloaded = await fetchGeminiBinary(
+      { url: externalUrl, options: { method: "GET", headers: { Accept: "image/*" } } },
+      { controller: options.controller, timeoutMs: options.timeoutMs }
+    );
+    const base64 = arrayBufferToBase64(downloaded.buffer);
+    const delivery = await createGeminiDelivery(
+      { mimeType: downloaded.mimeType, data: base64, dataUrl: `data:${downloaded.mimeType};base64,${base64}` },
+      `${taskId}${suffix}`
+    );
+    return {
+      ...delivery,
+      outputUrl: externalUrl
+    };
+  } catch (error) {
+    if (options.controller && options.controller.signal && options.controller.signal.aborted) throw error;
+    return {
+      filePath: "",
+      dataUrl: "",
+      mimeType: "",
+      byteLength: 0,
+      delivery: "url",
+      outputUrl: externalUrl
+    };
+  }
+}
+
+async function deliverOpenAiImageResult(parsed, taskId, options = {}) {
+  const rows = Array.isArray(parsed && parsed.images) && parsed.images.length
+    ? parsed.images
+    : parsed && parsed.image
+      ? [parsed.image]
+      : [];
+  if (!rows.length) throw new Error("图片模型未返回图片结果");
+  const outputUrls = rows.map((item) => String(item && item.url || "").trim()).filter(Boolean);
+  const outputs = [];
+  for (let index = 0; index < rows.length; index += 1) {
+    const suffix = rows.length > 1 ? `-${index + 1}` : "";
+    const delivered = await deliverSingleOpenAiImage(rows[index], taskId, suffix, options);
+    if (delivered) outputs.push({ index: index + 1, ...delivered });
+  }
+  if (!outputs.length) throw new Error("图片模型未返回可用的图片数据或地址");
+  const primary = outputs[0];
+  return {
+    ...primary,
+    outputUrl: primary.outputUrl || "",
+    outputUrls,
+    outputs
+  };
+}
+
 export async function submitThirdPartyGeminiTask(args = []) {
   cleanupExpiredResults();
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
@@ -612,6 +795,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
   const inputs = payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
   const apiUrl = String(config.apiUrl || payload.apiUrl || "").trim();
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
+  const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
   const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
   const prompt = String(inputs.prompt || "").trim();
   if (!apiUrl) throw new Error("请先在第三方支持中配置 NewAPI 服务地址");
@@ -619,8 +803,20 @@ export async function submitThirdPartyGeminiTask(args = []) {
   if (!model) throw new Error("请先选择 Gemini 生图模型");
   if (!prompt) throw new Error("请先填写提示词");
 
+  let forceOpenAiFallback = false;
   if (isMidjourneyTaskPayload(payload)) {
-    return submitMomoMidjourneyTask(payload, { ...config, apiUrl }, inputs, apiKey);
+    try {
+      return await submitMomoMidjourneyTask(payload, { ...config, apiUrl }, inputs, apiKey);
+    } catch (error) {
+      const status = Number(error && error.status) || 0;
+      const isMomoChannel = channelId === "momo" || /(^|\.)momoapi\.icu(?::\d+)?(?:\/|$)/i.test(apiUrl.replace(/^https?:\/\//i, ""));
+      // Only fall back to OpenAI /v1/images/generations on non-Momo custom relays when /mj/submit/imagine is not mounted (404/405).
+      if (!isMomoChannel && (status === 404 || status === 405)) {
+        forceOpenAiFallback = true;
+      } else {
+        throw error;
+      }
+    }
   }
 
   const taskId = `gemini-job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -636,6 +832,69 @@ export async function submitThirdPartyGeminiTask(args = []) {
         const image = await imageValueToInlineData(value);
         if (image) images.push(image);
       }
+      const timeoutMs = getTimeoutMs(payload);
+      const isMaiguangMj = isMaiguangMidjourneyModel(model, channelId, apiUrl);
+      const useOpenAiImage = forceOpenAiFallback || isOpenAiImageProtocolModel(model, channelId, apiUrl);
+
+      if (useOpenAiImage) {
+        const request = isMaiguangMj
+          ? buildOpenAiImageGenerateRequest({
+              apiUrl,
+              apiKey,
+              channelId,
+              model,
+              prompt,
+              aspectRatio: inputs.aspectRatio,
+              resolution: inputs.resolution,
+              quality: inputs.quality,
+              hd: inputs.hd,
+              referenceImage: images[0] ? `data:${images[0].mimeType};base64,${images[0].data}` : ""
+            })
+          : images.length > 0 && !forceOpenAiFallback
+            ? buildOpenAiImageEditFormRequest({
+                apiUrl,
+                apiKey,
+                model,
+                prompt,
+                images,
+                aspectRatio: inputs.aspectRatio
+              })
+            : buildOpenAiImageGenerateRequest({
+                apiUrl,
+                apiKey,
+                channelId,
+                model,
+                prompt,
+                aspectRatio: inputs.aspectRatio,
+                resolution: inputs.resolution
+              });
+        const { json, requestId } = await fetchGeminiJson(request, { controller, timeoutMs });
+        const parsed = parseOpenAiImageResponse(json);
+        if (!parsed.image) {
+          throw new Error("图片模型未返回图片结果");
+        }
+        const delivery = await deliverOpenAiImageResult(parsed, taskId, { controller, timeoutMs });
+        geminiTaskResults.set(taskId, {
+          ok: true,
+          taskId,
+          status: "SUCCEEDED",
+          stillRunning: false,
+          outputUrl: delivery.outputUrl || "",
+          outputUrls: delivery.outputUrls || [],
+          outputs: delivery.outputs || [],
+          dataUrl: delivery.dataUrl,
+          filePath: delivery.filePath,
+          mimeType: delivery.mimeType,
+          byteLength: delivery.byteLength,
+          delivery: delivery.delivery,
+          providerRequestId: requestId,
+          model,
+          createdAt,
+          finishedAt: Date.now()
+        });
+        return;
+      }
+
       const request = buildGeminiGenerateRequest({
         apiUrl,
         apiKey,
@@ -646,7 +905,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
         resolution: inputs.resolution,
         responseModalities: ["TEXT", "IMAGE"]
       });
-      const { json, requestId } = await fetchGeminiJson(request, { controller, timeoutMs: getTimeoutMs(payload) });
+      const { json, requestId } = await fetchGeminiJson(request, { controller, timeoutMs });
       const parsed = parseGeminiImageResponse(json);
       if (!parsed.image) {
         const failure = normalizeGeminiFailure({ json });
@@ -702,7 +961,7 @@ export async function pollThirdPartyGeminiTask(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const taskId = String(payload.taskId || "").trim();
   if (!taskId) throw new Error("Gemini taskId is missing");
-  if (isMidjourneyTaskPayload(payload)) return pollMomoMidjourneyTask(payload);
+  if (isMidjourneyTaskPayload(payload) && !taskId.startsWith("gemini-job-")) return pollMomoMidjourneyTask(payload);
   const timeoutMs = getTimeoutMs(payload);
   const pollIntervalMs = Math.max(250, Number(payload.settings && payload.settings.pollInterval || 2) * 1000);
   const startedAt = Date.now();
@@ -721,7 +980,7 @@ export async function fetchThirdPartyGeminiTaskStatus(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const taskId = String(payload.taskId || "").trim();
   if (!taskId) throw new Error("Gemini taskId is missing");
-  if (isMidjourneyTaskPayload(payload)) return fetchMomoMidjourneyTaskStatus(payload, taskId);
+  if (isMidjourneyTaskPayload(payload) && !taskId.startsWith("gemini-job-")) return fetchMomoMidjourneyTaskStatus(payload, taskId);
   const result = getGeminiTaskResult(taskId);
   if (!result) return { ok: false, taskId, status: "NOT_FOUND", failed: true, stillRunning: false, message: "Gemini 本地任务已过期或不存在" };
   return result.stillRunning ? result : decorateGeminiResultWithCharge(result, payload);
@@ -731,7 +990,7 @@ export async function cancelThirdPartyGeminiTask(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const taskId = String(payload.taskId || payload.requestId || "").trim();
   if (!taskId) throw new Error("Gemini taskId is missing");
-  if (isMidjourneyTaskPayload(payload)) {
+  if (isMidjourneyTaskPayload(payload) && !taskId.startsWith("gemini-job-")) {
     return { ok: true, taskId, localRequestCancelled: false, removedImmediateResult: false, remoteCancelled: false };
   }
   const controller = geminiTaskControllers.get(taskId);
@@ -796,7 +1055,10 @@ export async function listThirdPartyGeminiModels(args = []) {
   const openAiModels = byId.openai.ok ? parseNewApiModelsResponse(byId.openai.json) : [];
   const geminiModels = (byId.gemini.ok ? parseGeminiModelsResponse(byId.gemini.json) : []).filter((item) => {
     const methods = item.supportedGenerationMethods;
-    return !methods.length || methods.some((method) => String(method).toLowerCase() === "generatecontent");
+    return !methods.length || methods.some((method) => {
+      const normalizedMethod = String(method || "").toLowerCase();
+      return ["generatecontent", "predict", "generateimages", "imagegeneration"].includes(normalizedMethod);
+    });
   });
   const pricingModels = byId.pricing.ok ? parseNewApiPricingResponse(byId.pricing.json) : [];
   const classified = classifyNewApiModels({ openAiModels, geminiModels, pricingModels });

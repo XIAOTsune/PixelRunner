@@ -7,6 +7,7 @@ import "./webview/image-splitter.js";
 import "./webview/sound.js";
 import "./webview/quick-entries.js";
 import "./webview/apps.js";
+import "./webview/app-discovery.js";
 import "./webview/templates.js";
 import "./webview/prompt-history.js";
 import "./webview/settings.js";

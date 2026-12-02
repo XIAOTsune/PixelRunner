@@ -23,6 +23,8 @@ import {
   MOMO_DEFAULT_API_URL,
   getGeminiChannelModelDefaults,
   getGeminiChannelPreset,
+  getMidjourneyProtocol,
+  isMidjourneyModel,
   isMomoMidjourneyModel,
   normalizeGeminiChannelId,
   normalizeGeminiSettings,
@@ -59,7 +61,9 @@ import {
     THIRD_PARTY_SETTINGS: "pixelrunner.thirdParty.settings.v1",
     THIRD_PARTY_GRS_API_KEY: "pixelrunner.thirdParty.grs.apiKey",
     THIRD_PARTY_GEMINI_API_KEYS: "pixelrunner.thirdParty.gemini.apiKeys.v1",
-    THIRD_PARTY_LAST_SELECTION: "pixelrunner.thirdParty.lastSelection.v1"
+    THIRD_PARTY_LAST_SELECTION: "pixelrunner.thirdParty.lastSelection.v1",
+    DISCOVERY_LIST_CACHE: "pixelrunner.runninghub.discoveryListCache.v1",
+    DISCOVERY_IO_CACHE: "pixelrunner.runninghub.discoveryIoCache.v1"
   };
 
   const DEFAULT_AI_OPTIMIZE_APP_ID = "2042544874578251778";
@@ -539,19 +543,29 @@ import {
     };
   }
 
-  function getThirdPartyModelCapabilities(model, provider = state.thirdPartySettings && state.thirdPartySettings.provider) {
+  function getThirdPartyModelCapabilities(
+    model,
+    provider = state.thirdPartySettings && state.thirdPartySettings.provider,
+    options = {}
+  ) {
     if (String(provider || "").trim().toLowerCase() === "gemini") {
       const normalizedModel = String(model || "").trim();
-      const midjourney = isMomoMidjourneyModel(normalizedModel);
+      const geminiSettings = state.thirdPartySettings && state.thirdPartySettings.gemini;
+      const channelId = String(options && options.channelId || (geminiSettings && geminiSettings.channelId) || "").trim();
+      const apiUrl = String(options && options.apiUrl || (geminiSettings && geminiSettings.apiUrl) || "").trim();
+      const midjourneyProtocol = getMidjourneyProtocol(normalizedModel, channelId, apiUrl);
+      const midjourney = Boolean(midjourneyProtocol);
       return {
         model: normalizedModel,
         family: "gemini",
         midjourney,
-        aspectRatios: midjourney ? [] : [...GEMINI_ASPECT_RATIOS],
+        midjourneyProtocol,
+        aspectRatios: [...GEMINI_ASPECT_RATIOS],
         resolutions: midjourney ? [] : [...GEMINI_RESOLUTIONS],
         allowCustomAspectRatio: false,
         defaultAspectRatio: "auto",
         defaultResolution: "1K",
+        defaultHd: /2k|4k|hd/i.test(normalizedModel) ? "true" : "false",
         supportsImageSize: !midjourney,
         experimental: false
       };
@@ -570,13 +584,20 @@ import {
     const modelOptionsSource = selectedModel && !imageModels.includes(selectedModel)
       ? [selectedModel, ...imageModels]
       : imageModels;
-    const capabilities = getThirdPartyModelCapabilities(selectedModel, descriptor.id);
-    const isMidjourney = descriptor.id === "gemini" && capabilities.midjourney;
+    const capabilities = getThirdPartyModelCapabilities(selectedModel, descriptor.id, {
+      channelId: descriptor.channelId,
+      apiUrl: descriptor.apiUrl || config.apiUrl || ""
+    });
+    const mjProtocol = descriptor.id === "gemini" ? String(capabilities.midjourneyProtocol || "") : "";
+    const isMjProxy = mjProtocol === "mj-proxy";
+    const isMaiguangMj = mjProtocol === "maiguang-mj";
+    const promptHint = isMjProxy
+      ? "支持直接捕获画布/参考图垫图；下方选择比例后自动附带 --ar，也可在提示词末尾附带 --v、--stylize、--chaos、--cref 等 MJ 原生参数。"
+      : isMaiguangMj
+        ? "单次提交最多返回 4 张独立成图并全部自动贴回；比例、画质与 2K 高清可在下方直接选择。"
+        : "";
     const inputs = [
-      { key: "prompt", label: "提示词", name: "提示词", type: "textarea", required: true,
-        hint: isMidjourney
-          ? "Midjourney 需要梯子或代理才能访问。参考图 URL 放在开头，版本、画幅、风格、--hd 等参数直接写在末尾。"
-          : "" },
+      { key: "prompt", label: "提示词", name: "提示词", type: "textarea", required: true, hint: promptHint },
       {
         key: "model",
         label: "模型",
@@ -589,27 +610,110 @@ import {
         }))
       }
     ];
-    if (!isMidjourney) {
+    if (isMaiguangMj) {
+      inputs.unshift(
+        { key: "mainImage", label: "参考图（最多 1 张）", name: "参考图", type: "image", required: false }
+      );
+    } else if (isMjProxy) {
+      inputs.unshift(
+        { key: "mainImage", label: "主图 / 垫图", name: "主图", type: "image", required: false },
+        { key: "referenceImage", label: "参考图", name: "参考图", type: "image", required: false }
+      );
+    } else {
       inputs.unshift(
         { key: "mainImage", label: "主图", name: "主图", type: "image", required: false },
         { key: "referenceImage", label: "参考图", name: "参考图", type: "image", required: false }
       );
-    } else {
-      inputs.push({
-        key: "mode",
-        label: "队列模式",
-        name: "队列模式",
-        type: "select",
-        required: true,
-        default: "relax",
-        options: [
-          { value: "relax", label: "Relax（默认）" },
-          { value: "fast", label: "Fast" }
-        ],
-        hint: "mode 是请求字段，不要写成 --fast 或 --relax；默认 Relax。"
-      });
     }
-    if (!isMidjourney) {
+    if (isMjProxy) {
+      inputs.push(
+        {
+          key: "mode",
+          label: "队列模式",
+          name: "队列模式",
+          type: "select",
+          required: true,
+          default: "relax",
+          options: [
+            { value: "relax", label: "Relax（慢速·默认）" },
+            { value: "fast", label: "Fast（快速）" },
+            { value: "turbo", label: "Turbo（极速）" }
+          ],
+          hint: "队列模式由接口字段传递，无需在提示词中写 --fast / --relax。"
+        },
+        {
+          key: "botType",
+          label: "风格引擎",
+          name: "风格引擎",
+          type: "select",
+          required: true,
+          default: "MID_JOURNEY",
+          options: [
+            { value: "MID_JOURNEY", label: "Midjourney（通用/写实）" },
+            { value: "NIJI_JOURNEY", label: "Niji Journey（二次元/动漫）" }
+          ]
+        },
+        {
+          key: "aspectRatio",
+          label: "比例",
+          name: "比例",
+          type: "select",
+          required: true,
+          default: "auto",
+          options: capabilities.aspectRatios
+        },
+        {
+          key: "splitGrid",
+          label: "四宫格处理",
+          name: "四宫格处理",
+          type: "select",
+          required: true,
+          default: "keep",
+          options: [
+            { value: "keep", label: "保留四宫格原图" },
+            { value: "split", label: "自动拆分为 4 个独立图层" }
+          ]
+        }
+      );
+    } else if (isMaiguangMj) {
+      inputs.push(
+        {
+          key: "aspectRatio",
+          label: "比例",
+          name: "比例",
+          type: "select",
+          required: true,
+          default: "auto",
+          options: capabilities.aspectRatios
+        },
+        {
+          key: "quality",
+          label: "画质",
+          name: "画质",
+          type: "select",
+          required: true,
+          default: "1",
+          options: [
+            { value: "1", label: "标准 (1 · 默认)" },
+            { value: "0.5", label: "经济 (0.5)" },
+            { value: "0.25", label: "草图 (0.25)" },
+            { value: "2", label: "精细 (2)" }
+          ]
+        },
+        {
+          key: "hd",
+          label: "高清模式",
+          name: "高清模式",
+          type: "select",
+          required: true,
+          default: capabilities.defaultHd,
+          options: [
+            { value: "false", label: "标准分辨率" },
+            { value: "true", label: "2K 高清 (hd)" }
+          ]
+        }
+      );
+    } else {
       inputs.push({
         key: "aspectRatio",
         label: "比例",
@@ -893,6 +997,8 @@ import {
     normalizeMomoEndpoint,
     getGeminiChannelModelDefaults,
     getGeminiChannelPreset,
+    getMidjourneyProtocol,
+    isMidjourneyModel,
     getGrsRegionConfig,
     getGrsApiUrl,
     getGrsImageModelLabel,

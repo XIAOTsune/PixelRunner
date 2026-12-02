@@ -111,11 +111,11 @@
       };
     }
     const channel = modules.state.getGeminiChannelPreset(providerId);
-    if (!channel.keyUrl) return null;
+    if (!channel.keyUrl && !channel.apiKeyPageUrl && !channel.rechargePageUrl) return null;
     return {
       label: channel.label,
-      apiKey: `${channel.keyUrl}/console/token`,
-      recharge: `${channel.keyUrl}/console/topup`
+      apiKey: channel.apiKeyPageUrl || `${channel.keyUrl}/console/token`,
+      recharge: channel.rechargePageUrl || `${channel.keyUrl}/console/topup`
     };
   }
 
@@ -635,7 +635,7 @@
     const options = list.includes(value) || !value ? list : [value, ...list];
     select.innerHTML = options
       .map((model) => {
-        const label = String(model) === modules.state.MOMO_MIDJOURNEY_MODEL_ID ? "Midjourney Imagine（需梯子/代理）" : String(model);
+        const label = String(model) === modules.state.MOMO_MIDJOURNEY_MODEL_ID ? "Midjourney Imagine (mj_imagine)" : String(model);
         return `<option value="${modules.runtime.escapeHtml(String(model))}" ${String(model) === value ? "selected" : ""}>${modules.runtime.escapeHtml(label)}</option>`;
       })
       .join("");
@@ -2403,15 +2403,15 @@ if (customNewApiUrlInput) {
           }
           const effectiveImageModels = imageModels.length ? imageModels : grs.imageModels;
           const effectiveChatModels = chatModels.length ? chatModels : grs.chatModels;
-          if (!effectiveImageModels.length || !effectiveChatModels.length) {
-            throw new Error("GRS 没有返回完整的生图和文字模型分类");
+          if (!effectiveImageModels.length && !effectiveChatModels.length) {
+            throw new Error("GRS 未返回可用的生图或文字模型");
           }
           const nextGrs = {
             ...grs,
             imageModels: effectiveImageModels,
             chatModels: effectiveChatModels,
-            selectedModel: effectiveImageModels.includes(grs.selectedModel) ? grs.selectedModel : effectiveImageModels[0],
-            chatModel: effectiveChatModels.includes(grs.chatModel) ? grs.chatModel : effectiveChatModels[0]
+            selectedModel: effectiveImageModels.includes(grs.selectedModel) ? grs.selectedModel : (effectiveImageModels[0] || ""),
+            chatModel: effectiveChatModels.includes(grs.chatModel) ? grs.chatModel : (effectiveChatModels[0] || "")
           };
           modules.state.state.thirdPartySettings = modules.state.normalizeThirdPartySettings({
             ...snapshot,
@@ -2470,16 +2470,15 @@ if (customNewApiUrlInput) {
             .filter((model, index, models) => model && models.indexOf(model) === index);
           const effectiveImageModels = imageModels.length ? imageModels : active.imageModels;
           const effectiveChatModels = textModels.length ? textModels : active.chatModels;
-          const mayOmitChatModels = gemini.channelId === "custom";
-          if (!effectiveImageModels.length || (!effectiveChatModels.length && !mayOmitChatModels)) {
-            throw new Error(mayOmitChatModels ? "NewAPI 未返回可用的生图模型" : "渠道没有返回完整的生图和文字模型分类");
+          if (!effectiveImageModels.length && !effectiveChatModels.length) {
+            throw new Error("当前渠道未返回可用的生图或文字模型");
           }
           const nextChannel = {
             ...active,
             imageModels: effectiveImageModels,
             chatModels: effectiveChatModels,
-            selectedModel: effectiveImageModels.includes(active.selectedModel) ? active.selectedModel : effectiveImageModels[0],
-            chatModel: effectiveChatModels.includes(active.chatModel) ? active.chatModel : effectiveChatModels[0]
+            selectedModel: effectiveImageModels.includes(active.selectedModel) ? active.selectedModel : (effectiveImageModels[0] || ""),
+            chatModel: effectiveChatModels.includes(active.chatModel) ? active.chatModel : (effectiveChatModels[0] || "")
           };
           modules.state.state.thirdPartySettings = modules.state.normalizeThirdPartySettings({
             ...snapshot,

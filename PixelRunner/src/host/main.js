@@ -32,6 +32,11 @@ import {
 } from "./third-party-gemini.js";
 import { fetchRunningHubAppPreview, parseRunningHubApp } from "./runninghub-parser.js";
 import {
+  inspectRunningHubWebapp,
+  listRunningHubCreatorApps,
+  searchRunningHubAiApps
+} from "./runninghub-discovery.js";
+import {
   chooseImageTileExportFolder,
   openImageFile,
   openTextFile,
@@ -339,6 +344,15 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "runninghub.fetchAppPreview":
         result = await fetchRunningHubAppPreview(message.args);
+        break;
+      case "runninghub.listCreatorApps":
+        result = await listRunningHubCreatorApps(message.args);
+        break;
+      case "runninghub.searchAiApps":
+        result = await searchRunningHubAiApps(message.args);
+        break;
+      case "runninghub.inspectWebapp":
+        result = await inspectRunningHubWebapp(message.args);
         break;
       case "thirdParty.grs.submitTask":
         result = await submitThirdPartyGrsTask(message.args);
