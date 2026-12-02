@@ -7,14 +7,20 @@
     "globalRegion": "国际版"
   },
   "sound": {
-    "toggleTitle": "左键开关提示音，右键或长按调节音量",
-    "toggleAria": "切换任务完成提示音，右键或长按调节音量",
-    "volumeTitle": "提示音音量",
+    "toggleTitle": "提示音设置（音量、静音与音效）",
+    "toggleAria": "打开提示音设置（音量、静音与音效）",
+    "volumeTitle": "提示音设置",
+    "volumeSliderAria": "提示音音量",
     "mute": "静音",
     "unmute": "取消静音",
     "muteTitle": "静音或取消静音",
     "preview": "试听",
-    "previewTitle": "试听提示音"
+    "previewTitle": "试听当前提示音",
+    "effectLabel": "提示音效",
+    "refreshTitle": "重新扫描自定义音效文件夹",
+    "customFolderBtn": "自定义音效 · 打开文件夹",
+    "customFolderTitle": "打开自定义音效文件夹以添加个人音频",
+    "customFolderHint": "支持放入 mp3 / wav / ogg / m4a，添加后点刷新或重开弹窗即可选用。"
   },
   "app": {
     "selectTitle": "选择应用",

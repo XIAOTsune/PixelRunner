@@ -55,6 +55,7 @@ import {
     SOUND_ENABLED: "pixelrunner.sound_enabled",
     SOUND_VOLUME: "pixelrunner.sound_volume",
     SOUND_MUTED: "pixelrunner.sound_muted",
+    SOUND_PRESET: "pixelrunner.sound_preset.v1",
     THEME: "pixelrunner.theme.v1",
     LOCALE: "pixelrunner.locale.v1",
     BLEND_MATCH_SETTINGS: "pixelrunner.blendMatch.settings.v1",
@@ -258,6 +259,8 @@ import {
       enabled: true,
       volume: 80,
       muted: false,
+      presetId: "builtin:ding",
+      customSounds: [],
       playerReady: false
     },
     theme: { ...DEFAULT_THEME }

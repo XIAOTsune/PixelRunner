@@ -6,18 +6,29 @@
   <title>PixelRunner Sound Player</title>
 </head>
 <body>
-  <audio id="completionSound" preload="auto" playsinline>
-    <source src="./video/提示音.MP3" type="audio/mpeg" />
-  </audio>
+  <audio id="completionSound" preload="auto" playsinline src="./video/提示音--叮.mp3"></audio>
   <script>
     (function initSoundPlayer() {
+      const DEFAULT_SRC = "./video/提示音--叮.mp3";
       const audio = document.getElementById("completionSound");
-      const state = { enabled: true, volume: 0.8, muted: false };
+      const state = { enabled: true, volume: 0.8, muted: false, src: DEFAULT_SRC };
 
       function clampVolume(value) {
         const numeric = Number(value);
         if (!Number.isFinite(numeric)) return 0.8;
         return Math.max(0, Math.min(1, numeric));
+      }
+
+      function applyAudioSrc(nextSrc) {
+        if (!audio) return;
+        const targetSrc = String(nextSrc || "").trim() || DEFAULT_SRC;
+        if (state.src !== targetSrc || !audio.getAttribute("src")) {
+          state.src = targetSrc;
+          audio.src = targetSrc;
+          try {
+            audio.load();
+          } catch (_) {}
+        }
       }
 
       function syncAudioConfig() {
@@ -32,11 +43,18 @@
         } catch (_) {}
       }
 
-      async function playSound(reason) {
-        if (!state.enabled || state.muted || state.volume <= 0 || !audio) return;
+      async function playSound(reason, options = {}) {
+        const forcePreview = Boolean(options.forcePreview);
+        const effectiveVolume = forcePreview
+          ? (state.volume > 0 ? clampVolume(state.volume) : 0.5)
+          : clampVolume(state.volume);
+        if (!forcePreview && (!state.enabled || state.muted || effectiveVolume <= 0)) return;
+        if (!audio) return;
         try {
           audio.pause();
-          syncAudioConfig();
+          if (options.src) applyAudioSrc(options.src);
+          audio.volume = effectiveVolume;
+          audio.muted = forcePreview ? false : Boolean(state.muted);
           audio.currentTime = 0;
           await audio.play();
           post({ type: "pixelrunner.sound.playback", ok: true, reason: String(reason || "queue-empty") });
@@ -57,8 +75,9 @@
           state.enabled = payload.enabled !== false;
           state.volume = clampVolume(payload.volume);
           state.muted = payload.muted === true;
+          if (payload.src) applyAudioSrc(payload.src);
           syncAudioConfig();
-          if (!state.enabled && audio) {
+          if ((!state.enabled || state.muted) && audio) {
             try {
               audio.pause();
               audio.currentTime = 0;
@@ -69,8 +88,12 @@
         if (payload.type === "pixelrunner.sound.play") {
           if (payload.volume != null) state.volume = clampVolume(payload.volume);
           state.muted = payload.muted === true;
+          if (payload.src) applyAudioSrc(payload.src);
           syncAudioConfig();
-          void playSound(payload.reason);
+          void playSound(payload.reason, {
+            src: payload.src,
+            forcePreview: payload.forcePreview === true
+          });
         }
       });
 

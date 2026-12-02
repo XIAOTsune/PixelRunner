@@ -1956,6 +1956,9 @@
 
   function refreshDynamicLabels() {
     syncNavIndicator();
+    if (modules.sound && typeof modules.sound.refreshUi === "function") {
+      modules.sound.refreshUi();
+    }
     const logWindow = modules.runtime.getById("logWindow");
     if (logWindow && logWindow.value) {
       const lines = logWindow.value.split(/\r?\n/).filter(Boolean);

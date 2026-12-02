@@ -1,3 +1,17 @@
+import { openLocalPath } from "./shell.js";
+
+const CUSTOM_SOUNDS_FOLDER_NAME = "custom-sounds";
+const MAX_CUSTOM_SOUND_BYTES = 15 * 1024 * 1024;
+const AUDIO_MIME_TYPES = Object.freeze({
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  flac: "audio/flac",
+  webm: "audio/webm"
+});
+
 function getUxpStorage() {
   if (typeof require !== "function") {
     throw new Error("UXP 文件系统不可用");
@@ -251,4 +265,146 @@ export function chooseImageTileExportFolder(args = []) {
 
 export function writeImageTile(args = []) {
   return writeImageTileWithStorage(normalizeRequest(args), getUxpStorage());
+}
+
+function getAudioMimeType(filename) {
+  const ext = String(filename || "").split(".").pop().toLowerCase();
+  return AUDIO_MIME_TYPES[ext] || "";
+}
+
+function assertSafeSoundFilename(filename) {
+  const clean = String(filename || "").trim();
+  if (!clean || clean === "." || clean === ".." || /[\\/:*?"<>|\u0000-\u001f]/.test(clean)) {
+    throw new Error("无效的音效文件名");
+  }
+  if (!getAudioMimeType(clean)) {
+    throw new Error("仅支持 mp3、wav、ogg、m4a、aac、flac、webm 格式的音效文件");
+  }
+  return clean;
+}
+
+function stripFileExtension(filename) {
+  return String(filename || "").replace(/\.[^.]+$/, "").trim() || String(filename || "");
+}
+
+export async function ensureCustomSoundsFolderWithStorage(storage) {
+  const fileSystem = storage && storage.localFileSystem;
+  if (!fileSystem || typeof fileSystem.getDataFolder !== "function") {
+    throw new Error("UXP 数据目录接口不可用");
+  }
+  const dataFolder = await fileSystem.getDataFolder();
+  if (!dataFolder) throw new Error("无法获取插件数据目录");
+
+  if (typeof dataFolder.getEntry === "function") {
+    try {
+      const existing = await dataFolder.getEntry(CUSTOM_SOUNDS_FOLDER_NAME);
+      if (existing) return existing;
+    } catch (_) {
+      // Folder does not exist yet; create it below.
+    }
+  }
+
+  if (typeof dataFolder.createFolder === "function") {
+    return dataFolder.createFolder(CUSTOM_SOUNDS_FOLDER_NAME);
+  }
+  if (typeof dataFolder.createEntry === "function") {
+    const folderType = storage && storage.types && storage.types.folder;
+    return dataFolder.createEntry(CUSTOM_SOUNDS_FOLDER_NAME, folderType ? { type: folderType } : {});
+  }
+  throw new Error("当前 UXP 版本不支持创建自定义音效文件夹");
+}
+
+export async function listCustomSoundsWithStorage(storage) {
+  const folder = await ensureCustomSoundsFolderWithStorage(storage);
+  const rawEntries = typeof folder.getEntries === "function" ? await folder.getEntries() : [];
+  const items = (Array.isArray(rawEntries) ? rawEntries : [])
+    .filter((entry) => {
+      if (!entry || entry.isFolder === true) return false;
+      const name = String(entry.name || "").trim();
+      if (!name || name.startsWith(".")) return false;
+      return Boolean(getAudioMimeType(name));
+    })
+    .map((entry) => {
+      const name = String(entry.name || "").trim();
+      const ext = name.split(".").pop().toLowerCase();
+      return {
+        id: `custom:${name}`,
+        name,
+        label: stripFileExtension(name),
+        ext,
+        nativePath: String(entry.nativePath || "")
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+
+  return {
+    ok: true,
+    folderPath: String(folder.nativePath || ""),
+    items
+  };
+}
+
+export async function readCustomSoundWithStorage(request, storage) {
+  const source = request && typeof request === "object" ? request : {};
+  const name = assertSafeSoundFilename(source.name || String(source.id || "").replace(/^custom:/, ""));
+  const mimeType = getAudioMimeType(name);
+  const folder = await ensureCustomSoundsFolderWithStorage(storage);
+  let entry = null;
+  if (typeof folder.getEntry === "function") {
+    try {
+      entry = await folder.getEntry(name);
+    } catch (_) {
+      entry = null;
+    }
+  }
+  if (!entry && typeof folder.getEntries === "function") {
+    const entries = await folder.getEntries();
+    entry = (Array.isArray(entries) ? entries : []).find((item) => String(item && item.name || "") === name) || null;
+  }
+  if (!entry || typeof entry.read !== "function") {
+    throw new Error(`未找到自定义音效文件：${name}`);
+  }
+  const binary = storage && storage.formats && storage.formats.binary;
+  if (!binary) throw new Error("当前 UXP 版本未提供二进制文件读取格式");
+  const bytes = await entry.read({ format: binary });
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  if (view.byteLength <= 0) throw new Error(`音效文件为空：${name}`);
+  if (view.byteLength > MAX_CUSTOM_SOUND_BYTES) {
+    throw new Error(`音效文件过大（超过 15MB）：${name}`);
+  }
+  return {
+    ok: true,
+    name,
+    mimeType,
+    byteLength: view.byteLength,
+    dataUrl: `data:${mimeType};base64,${arrayBufferToBase64(view)}`
+  };
+}
+
+export async function openCustomSoundsFolderWithStorage(storage, openPathImpl = openLocalPath) {
+  const listing = await listCustomSoundsWithStorage(storage);
+  if (!listing.folderPath) {
+    throw new Error("无法解析自定义音效文件夹路径");
+  }
+  const openResult = await openPathImpl([
+    listing.folderPath,
+    "将打开自定义提示音文件夹，把 mp3 / wav / ogg / m4a 文件放入后即可在插件内选用。"
+  ]);
+  return {
+    ok: Boolean(openResult && openResult.ok),
+    path: listing.folderPath,
+    items: listing.items
+  };
+}
+
+export function listCustomSounds() {
+  return listCustomSoundsWithStorage(getUxpStorage());
+}
+
+export function readCustomSound(args = []) {
+  return readCustomSoundWithStorage(normalizeRequest(args), getUxpStorage());
+}
+
+export function openCustomSoundsFolder() {
+  return openCustomSoundsFolderWithStorage(getUxpStorage());
 }

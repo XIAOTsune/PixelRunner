@@ -38,8 +38,11 @@ import {
 } from "./runninghub-discovery.js";
 import {
   chooseImageTileExportFolder,
+  listCustomSounds,
+  openCustomSoundsFolder,
   openImageFile,
   openTextFile,
+  readCustomSound,
   releaseImageTileExportFolder,
   saveTextFile,
   writeImageTile
@@ -308,6 +311,15 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "file.releaseImageTileExportFolder":
         result = releaseImageTileExportFolder(message.args && message.args[0]);
+        break;
+      case "file.listCustomSounds":
+        result = await listCustomSounds();
+        break;
+      case "file.readCustomSound":
+        result = await readCustomSound(message.args);
+        break;
+      case "file.openCustomSoundsFolder":
+        result = await openCustomSoundsFolder();
         break;
       case "runninghub.submitTask":
         result = await submitRunningHubTask(message.args);

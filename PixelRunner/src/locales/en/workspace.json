@@ -7,14 +7,20 @@
     "globalRegion": "Global"
   },
   "sound": {
-    "toggleTitle": "Click to toggle sound, right-click or hold for volume",
-    "toggleAria": "Toggle completion sound, right-click or hold for volume",
-    "volumeTitle": "Notification Volume",
+    "toggleTitle": "Notification sound (volume, mute & chime)",
+    "toggleAria": "Open notification sound settings",
+    "volumeTitle": "Notification Sound",
+    "volumeSliderAria": "Notification volume",
     "mute": "Mute",
     "unmute": "Unmute",
     "muteTitle": "Mute or unmute sound",
-    "preview": "Test",
-    "previewTitle": "Preview notification sound"
+    "preview": "Preview",
+    "previewTitle": "Preview selected notification sound",
+    "effectLabel": "Sound Effect",
+    "refreshTitle": "Rescan custom sounds folder",
+    "customFolderBtn": "Custom Sounds · Open Folder",
+    "customFolderTitle": "Open custom sounds folder to add your own audio files",
+    "customFolderHint": "Drop mp3 / wav / ogg / m4a files here, then click Refresh or reopen this panel."
   },
   "app": {
     "selectTitle": "Active App",
