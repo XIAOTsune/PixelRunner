@@ -12174,3 +12174,208 @@ body[data-theme-style="cream"] .comfy-gallery-card {
 body[data-theme-style="cream"] .comfy-node-header {
   background: #efe3cf;
 }
+
+
+/* ============================================================
+ *  RunningHub Invite Guidance (Settings & Support Modal)
+ * ============================================================ */
+
+.rh-invite-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-soft);
+  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.62));
+}
+
+.rh-invite-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rh-invite-head,
+.donation-invite-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rh-invite-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-strong);
+  background: var(--accent-soft);
+  border: 1px solid rgba(99, 214, 123, 0.3);
+}
+
+.rh-invite-code-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(var(--surface-rgb), 0.72);
+  border: 1px solid var(--border);
+}
+
+.rh-invite-desc,
+.donation-invite-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--text);
+}
+
+.rh-invite-guide {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.rh-invite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.rh-invite-primary-btn,
+.rh-invite-secondary-btn {
+  flex: 1 1 118px;
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+.rh-invite-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.rh-invite-link-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: 10px;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rh-invite-link-btn:hover {
+  color: var(--text-strong);
+}
+
+.rh-invite-collapsed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rh-invite-collapsed-text {
+  font-size: 10px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Support / Donation Modal Invite Box */
+.donation-invite-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-soft);
+  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.56));
+}
+
+.donation-invite-window {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--sun);
+}
+
+.donation-invite-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.donation-invite-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(var(--surface-rgb), 0.68);
+}
+
+.donation-invite-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.donation-invite-region {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.donation-invite-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.03em;
+}
+
+.donation-invite-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.donation-invite-primary {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+body[data-theme-style="pixel"] .rh-invite-card,
+body[data-theme-style="pixel"] .donation-invite-box,
+body[data-theme-style="pixel"] .donation-invite-row {
+  border-radius: 3px;
+}
+
+body[data-theme-style="cream"] .rh-invite-card,
+body[data-theme-style="cream"] .donation-invite-box {
+  background: #f7efe2;
+  border-color: #dfd0ba;
+}
+
+body[data-theme-style="cream"] .donation-invite-row,
+body[data-theme-style="cream"] .rh-invite-code-pill {
+  background: #efe3cf;
+}
