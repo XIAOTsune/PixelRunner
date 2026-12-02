@@ -24,7 +24,15 @@
     "showKey": "显示 API Key",
     "hideKey": "隐藏 API Key",
     "saveSettings": "保存设置",
-    "notLoaded": "设置尚未加载"
+    "notLoaded": "设置尚未加载",
+    "inviteBadge": "新手福利 · 支持作者",
+    "inviteDesc": "注册 RunningHub 不超过 7 天？填写作者邀请码可额外领官方新手算力，也是零成本支持像素起子持续免费更新 ♥",
+    "inviteGuide": "打开填写页后，点击卡片下方「已有邀请码？填写邀请码」粘贴即可（注册超 7 天会变灰不可填）。",
+    "inviteCopyAndOpen": "复制邀请码并去填写",
+    "inviteRegister": "还没账号？带码注册",
+    "inviteMarkFilled": "我已填写 ♥",
+    "inviteDismiss": "注册超 7 天 · 收起",
+    "inviteExpand": "展开"
   },
   "license": {
     "title": "授权与设备",

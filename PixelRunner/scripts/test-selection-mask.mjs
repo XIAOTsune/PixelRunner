@@ -452,15 +452,18 @@ assert.equal(unlicensedFusion, null, "unlicensed user gets no auto color correct
 assert.equal(hostCalls.length, 0);
 blendMatchUnlocked = true;
 
-// 9. ComfyUI placeholder & workspaceMode legacy fallback
+// 9. ComfyUI active bridge card & workspaceMode legacy fallback
 const pickerList = { dataset: {}, innerHTML: "" };
 elements.set("appPickerList", pickerList);
 apps.renderAppPickerList();
-assert.match(pickerList.innerHTML, /data-action="comfyui-coming-soon"/);
+assert.match(pickerList.innerHTML, /data-action="select-comfyui-mode"/);
 assert.match(pickerList.innerHTML, /ComfyUI 桥接/);
-assert.match(pickerList.innerHTML, /敬请期待/);
-assert.match(pickerList.innerHTML, /is-unavailable/);
+assert.doesNotMatch(pickerList.innerHTML, /is-unavailable/);
 assert.doesNotMatch(pickerList.innerHTML, /select-generative-fill/);
+
+storage.set(modules.state.STORAGE_KEYS.WORKSPACE_MODE, "comfyui");
+const restoredComfyMode = await quickEntries.loadWorkspaceModeFromStorage();
+assert.equal(restoredComfyMode, "comfyui", "comfyui workspaceMode persists and restores cleanly");
 
 storage.set(modules.state.STORAGE_KEYS.WORKSPACE_MODE, "generative-fill");
 const restoredMode = await quickEntries.loadWorkspaceModeFromStorage();

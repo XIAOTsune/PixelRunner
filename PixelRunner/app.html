@@ -388,6 +388,29 @@
                 <input id="settingsApiKeyInput" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
                 <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
               </div>
+              <div id="runningHubInviteCard" class="rh-invite-card">
+                <div id="runningHubInviteExpanded" class="rh-invite-expanded">
+                  <div class="rh-invite-head">
+                    <span class="rh-invite-badge" data-i18n="settings.api.inviteBadge">新手福利 · 支持作者</span>
+                    <span id="runningHubInviteCodePill" class="rh-invite-code-pill">国内版 · eervi6km</span>
+                  </div>
+                  <p class="rh-invite-desc" data-i18n="settings.api.inviteDesc">注册 RunningHub 不超过 7 天？填写作者邀请码可额外领官方新手算力，也是零成本支持像素起子持续免费更新 ♥</p>
+                  <p class="rh-invite-guide" data-i18n="settings.api.inviteGuide">打开填写页后，点击卡片下方「已有邀请码？填写邀请码」粘贴即可（注册超 7 天会变灰不可填）。</p>
+                  <div class="rh-invite-actions">
+                    <button id="btnCopyAndOpenRunningHubInvite" class="primary-btn rh-invite-primary-btn" type="button" data-i18n="settings.api.inviteCopyAndOpen">复制邀请码并去填写</button>
+                    <button id="btnOpenRunningHubInviteRegister" class="secondary-btn rh-invite-secondary-btn" type="button" data-i18n="settings.api.inviteRegister">还没账号？带码注册</button>
+                  </div>
+                  <div class="rh-invite-footer">
+                    <button id="btnMarkRunningHubInviteFilled" class="rh-invite-link-btn" type="button" data-i18n="settings.api.inviteMarkFilled">我已填写 ♥</button>
+                    <button id="btnDismissRunningHubInvite" class="rh-invite-link-btn" type="button" data-i18n="settings.api.inviteDismiss">注册超 7 天 · 收起</button>
+                  </div>
+                </div>
+                <div id="runningHubInviteCollapsed" class="rh-invite-collapsed" hidden>
+                  <span id="runningHubInviteCollapsedText" class="rh-invite-collapsed-text">RunningHub 邀请码：eervi6km</span>
+                  <button id="btnExpandRunningHubInvite" class="mini-btn" type="button" data-i18n="settings.api.inviteExpand">展开</button>
+                </div>
+                <div id="runningHubInviteStatus" class="summary-strip" role="status" hidden></div>
+              </div>
               <label class="field">
                 <span class="field-label" data-i18n="settings.api.profileNameLabel">API 档案名称</span>
                 <input id="settingsApiProfileNameInput" class="field-input" type="text" placeholder="例如：主账号、客户项目 A" data-i18n-placeholder="settings.api.profileNamePlaceholder" />
@@ -1183,6 +1206,38 @@
         <button id="btnOpenRunningHubGlobalSite" class="secondary-btn" type="button">打开国际站</button>
         <button id="btnOpenTutorialSite" class="secondary-btn donation-tutorial-shortcut" type="button">打开教程</button>
       </div>
+
+      <section class="donation-invite-box" aria-label="RunningHub 邀请码支持">
+        <div class="donation-invite-head">
+          <span class="rh-invite-badge">零成本支持 · RunningHub 邀请码</span>
+          <span class="donation-invite-window">仅限注册 ≤ 7 天</span>
+        </div>
+        <p class="donation-invite-note">
+          注册 RunningHub 不满 7 天填写邀请码，双方都能额外获赠官方算力；打开填写页后点击底部<strong>「已有邀请码？填写邀请码」</strong>粘贴即可（超 7 天会变灰）。
+        </p>
+        <div class="donation-invite-list">
+          <div class="donation-invite-row">
+            <div class="donation-invite-meta">
+              <span class="donation-invite-region">国内版 (.cn)</span>
+              <code class="donation-invite-code">eervi6km</code>
+            </div>
+            <div class="inline-actions donation-invite-btns">
+              <button class="mini-btn donation-invite-primary" type="button" data-donation-invite-action="copy-open" data-donation-invite-region="cn">复制并填写</button>
+              <button class="mini-btn" type="button" data-donation-invite-action="register" data-donation-invite-region="cn">带码注册</button>
+            </div>
+          </div>
+          <div class="donation-invite-row">
+            <div class="donation-invite-meta">
+              <span class="donation-invite-region">国际版 (.ai)</span>
+              <code class="donation-invite-code">qs9zvbim</code>
+            </div>
+            <div class="inline-actions donation-invite-btns">
+              <button class="mini-btn donation-invite-primary" type="button" data-donation-invite-action="copy-open" data-donation-invite-region="global">复制并填写</button>
+              <button class="mini-btn" type="button" data-donation-invite-action="register" data-donation-invite-region="global">带码注册</button>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div class="donation-grid">
         <button id="donationWxCard" class="donation-card" type="button" data-donation-url="wxp://f2f0xp-V9KpvqacwxxGZ3zXDCGI_z11NO-xT2ukCb4JHZyI">

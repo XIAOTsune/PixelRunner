@@ -144,9 +144,23 @@
   }
 
   function getComfyUiPickerButton() {
+    const state = modules.state.state;
+    const comfy = state.comfyui || {};
+    const isActive = state.workspaceMode === "comfyui";
     const titleText = pickText("ComfyUI 桥接", "ComfyUI Bridge");
-    const comingSoonText = pickText("敬请期待", "Coming Soon");
-    return `<button class="picker-item picker-item-special app-picker-special-card comfyui-picker-item is-unavailable" type="button" data-action="comfyui-coming-soon" title="${modules.runtime.escapeHtml(comingSoonText)}"><span class="picker-item-title">${modules.runtime.escapeHtml(titleText)}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(comingSoonText)}</span></span></button>`;
+    const hostLabel =
+      modules.comfyui && typeof modules.comfyui.getServerHostLabel === "function"
+        ? modules.comfyui.getServerHostLabel(comfy.url)
+        : String(comfy.url || "127.0.0.1:8188").replace(/^https?:\/\//i, "");
+    const statusText = comfy.connected
+      ? comfy.currentWorkflowName
+        ? String(comfy.currentWorkflowName)
+        : pickText("已连接 · {count} 工作流", "Connected · {count} WFs", { count: (comfy.workflows || []).length })
+      : pickText("本地 / 局域网工作流", "Local / LAN workflows");
+    const tooltipText = comfy.connected
+      ? pickText("进入 ComfyUI 桥接（已连接 {host}）", "Open ComfyUI Bridge (connected to {host})", { host: hostLabel })
+      : pickText("进入 ComfyUI 桥接，连接本地或局域网 ComfyUI 工作流", "Open ComfyUI Bridge for local or LAN ComfyUI workflows");
+    return `<button class="picker-item picker-item-special app-picker-special-card comfyui-picker-item ${isActive ? "active" : ""}" type="button" data-action="select-comfyui-mode" title="${modules.runtime.escapeHtml(tooltipText)}"><span class="picker-item-title">${modules.runtime.escapeHtml(titleText)}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(hostLabel)}</span><span>${modules.runtime.escapeHtml(statusText)}</span></span></button>`;
   }
 
   function getAppPreviewImage(app) {
@@ -734,6 +748,10 @@
 
   async function refreshCurrentWorkspaceApp(options = {}) {
     const state = modules.state.state;
+    if (state.workspaceMode === "comfyui" && modules.comfyui) {
+      await modules.comfyui.connectServer({ forceRefresh: true, autoFetchWorkflows: true, quiet: Boolean(options.quiet) });
+      return true;
+    }
     const currentApp = state.currentApp;
     if (!currentApp) {
       await refreshWorkspaceApps(options);
@@ -945,8 +963,14 @@
         return;
       }
 
-      if (item.getAttribute("data-action") === "comfyui-coming-soon") {
-        modules.ui.logToWorkspace(pickText("ComfyUI 桥接即将推出", "ComfyUI Bridge is coming soon"), "info");
+      if (item.getAttribute("data-action") === "select-comfyui-mode") {
+        await modules.quickEntries.setWorkspaceMode("comfyui");
+        renderAppPickerList();
+        closePickerModal();
+        modules.ui.logToWorkspace(pickText("已切换到 ComfyUI 桥接模式。", "Switched to ComfyUI Bridge mode."), "info");
+        if (modules.comfyui && typeof modules.comfyui.ensureInitialHydration === "function") {
+          void modules.comfyui.ensureInitialHydration();
+        }
         return;
       }
 

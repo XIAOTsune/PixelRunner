@@ -24,7 +24,15 @@
     "showKey": "Show API Key",
     "hideKey": "Hide API Key",
     "saveSettings": "Save Settings",
-    "notLoaded": "Settings not loaded yet"
+    "notLoaded": "Settings not loaded yet",
+    "inviteBadge": "New User Bonus · Support Author",
+    "inviteDesc": "Registered on RunningHub within 7 days? Enter the author's invite code for bonus starter credits — a zero-cost way to support PixelRunner updates ♥",
+    "inviteGuide": "On the invite page, click \"Enter Invite Code\" at the bottom of the card and paste (grayed out after 7 days).",
+    "inviteCopyAndOpen": "Copy Code & Open Page",
+    "inviteRegister": "Sign Up with Code",
+    "inviteMarkFilled": "Already Entered ♥",
+    "inviteDismiss": "Over 7 Days · Fold",
+    "inviteExpand": "Expand"
   },
   "license": {
     "title": "License & Device",

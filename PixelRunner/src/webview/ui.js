@@ -4,8 +4,12 @@
     wx: "wxp://f2f0xp-V9KpvqacwxxGZ3zXDCGI_z11NO-xT2ukCb4JHZyI",
     zfb: "https://qr.alipay.com/fkx12142r0sdwj4kizujk2f",
     runninghub: {
-      cn: "https://www.runninghub.cn",
-      global: "https://www.runninghub.ai"
+      cn: "https://www.runninghub.cn/?inviteCode=eervi6km",
+      global: "https://www.runninghub.ai/?inviteCode=qs9zvbim"
+    },
+    runninghubInvite: {
+      cn: { code: "eervi6km", inviteUrl: "https://www.runninghub.cn/invite", registerUrl: "https://www.runninghub.cn/?inviteCode=eervi6km", label: "国内版" },
+      global: { code: "qs9zvbim", inviteUrl: "https://www.runninghub.ai/invite", registerUrl: "https://www.runninghub.ai/?inviteCode=qs9zvbim", label: "国际版" }
     },
     tutorial: "./pages/runninghub-guide.html"
   };
@@ -541,6 +545,64 @@
           label,
           `将使用系统默认浏览器打开 ${label}。`
         );
+      });
+    });
+
+    const copyDonationText = async (text) => {
+      const value = String(text || "");
+      if (!value) return false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(value);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const helper = document.createElement("textarea");
+        helper.value = value;
+        helper.setAttribute("readonly", "readonly");
+        helper.style.position = "fixed";
+        helper.style.opacity = "0";
+        document.body.appendChild(helper);
+        helper.focus();
+        helper.select();
+        const copied = Boolean(document.execCommand && document.execCommand("copy"));
+        document.body.removeChild(helper);
+        return copied;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    document.querySelectorAll("[data-donation-invite-action]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const action = button.getAttribute("data-donation-invite-action");
+        const region = button.getAttribute("data-donation-invite-region") === "global" ? "global" : "cn";
+        const info = DONATION_LINKS.runninghubInvite[region];
+        if (!info) return;
+        if (action === "copy-open") {
+          const copied = await copyDonationText(info.code);
+          await openExternalLink(
+            info.inviteUrl,
+            `RunningHub ${info.label}邀请填写页`,
+            `将使用系统默认浏览器打开 RunningHub ${info.label}邀请填写页。`
+          );
+          setDonationStatus(
+            copied
+              ? `已复制${info.label}邀请码 ${info.code}，打开网页后点击底部「填写邀请码」粘贴即可（仅限注册 ≤ 7 天）。`
+              : `已打开${info.label}邀请填写页，请手动输入邀请码：${info.code}。`,
+            "success"
+          );
+          return;
+        }
+        if (action === "register") {
+          await openExternalLink(
+            info.registerUrl,
+            `RunningHub ${info.label}邀请注册页`,
+            `将使用系统默认浏览器打开 RunningHub ${info.label}邀请注册页。`
+          );
+          setDonationStatus(`已打开 RunningHub ${info.label}专属邀请注册页（自动关联 ${info.code}）。`, "success");
+        }
       });
     });
 

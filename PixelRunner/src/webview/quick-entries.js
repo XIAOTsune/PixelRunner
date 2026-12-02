@@ -146,14 +146,20 @@
     return normalized;
   }
 
+  function normalizeWorkspaceMode(mode) {
+    const value = String(mode || "").trim();
+    if (value === "quick" || value === "comfyui") return value;
+    return "app";
+  }
+
   async function loadWorkspaceModeFromStorage() {
-    const mode = String(await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.WORKSPACE_MODE) || "").trim();
-    modules.state.state.workspaceMode = mode === "quick" ? "quick" : "app";
+    const mode = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.WORKSPACE_MODE);
+    modules.state.state.workspaceMode = normalizeWorkspaceMode(mode);
     return modules.state.state.workspaceMode;
   }
 
   async function setWorkspaceMode(mode, options = {}) {
-    modules.state.state.workspaceMode = mode === "quick" ? "quick" : "app";
+    modules.state.state.workspaceMode = normalizeWorkspaceMode(mode);
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.WORKSPACE_MODE, modules.state.state.workspaceMode);
     if (!options.skipRender && modules.workspace && typeof modules.workspace.renderWorkspace === "function") {
       modules.workspace.renderWorkspace();

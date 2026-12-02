@@ -30,6 +30,18 @@ import {
   runThirdPartyGeminiPromptOptimize,
   submitThirdPartyGeminiTask
 } from "./third-party-gemini.js";
+import {
+  cancelComfyUiTask,
+  connectComfyUi,
+  fetchComfyUiTaskStatus,
+  importComfyUiWorkflowFile,
+  listComfyUiWorkflows,
+  loadComfyUiWorkflow,
+  pollComfyUiTask,
+  readComfyUiProgress,
+  saveComfyUiImage,
+  submitComfyUiTask
+} from "./comfyui.js";
 import { fetchRunningHubAppPreview, parseRunningHubApp } from "./runninghub-parser.js";
 import {
   inspectRunningHubWebapp,
@@ -410,6 +422,36 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "thirdParty.gemini.checkEndpoint":
         result = await checkThirdPartyGeminiEndpoint(message.args);
+        break;
+      case "comfyui.connect":
+        result = await connectComfyUi(message.args);
+        break;
+      case "comfyui.listWorkflows":
+        result = await listComfyUiWorkflows(message.args);
+        break;
+      case "comfyui.loadWorkflow":
+        result = await loadComfyUiWorkflow(message.args);
+        break;
+      case "comfyui.submitTask":
+        result = await submitComfyUiTask(message.args);
+        break;
+      case "comfyui.readProgress":
+        result = readComfyUiProgress(message.args);
+        break;
+      case "comfyui.pollTask":
+        result = await pollComfyUiTask(message.args);
+        break;
+      case "comfyui.fetchTaskStatus":
+        result = await fetchComfyUiTaskStatus(message.args);
+        break;
+      case "comfyui.cancelTask":
+        result = await cancelComfyUiTask(message.args);
+        break;
+      case "comfyui.importWorkflowFile":
+        result = await importComfyUiWorkflowFile();
+        break;
+      case "comfyui.saveImage":
+        result = await saveComfyUiImage(message.args);
         break;
       case "photoshop.getActiveDocumentInfo":
         result = await enqueuePhotoshopBridgeOperation(message, () => getPhotoshopDocumentInfo(), {

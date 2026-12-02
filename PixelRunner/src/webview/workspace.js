@@ -567,7 +567,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
     const imageInputs = findImageInputs(state.currentApp);
     imageInputContainer.hidden = true;
-    if (state.workspaceMode === "quick" || !state.currentApp) {
+    if (state.workspaceMode === "quick" || state.workspaceMode === "comfyui" || !state.currentApp) {
       imageInputContainer.innerHTML = "";
       return;
     }
@@ -1032,6 +1032,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (!task || typeof task !== "object") return "";
     const explicitUrl = String(task.detailUrl || task.taskDetailUrl || task.recordUrl || "").trim();
     if (/^https?:\/\//i.test(explicitUrl)) return explicitUrl;
+    if (String(task.provider || "").trim() === "comfyui") return "";
     if (String(task.provider || "").trim() === "gemini") return "";
     if (isThirdPartyTaskRecord(task)) return GRS_CONSUMPTION_LOG_URL;
     const region = modules.state.normalizeRunningHubRegion(task.region);
@@ -1061,6 +1062,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function isThirdPartyTaskRecord(task) {
     return Boolean(task && (["grs", "gemini"].includes(String(task.provider || "").trim()) || String(task.appName || "").trim() === "第三方 API"));
+  }
+
+  function isComfyTaskRecord(task) {
+    return Boolean(task && String(task.provider || "").trim() === "comfyui");
   }
 
   function getActiveRunningTasks() {
@@ -1248,6 +1253,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   }
 
   function getTaskCostLabel(task) {
+    if (isComfyTaskRecord(task)) return "";
     if (!isThirdPartyTaskRecord(task)) {
       const chargeDisplay = formatTaskChargeDisplay(task);
       if (chargeDisplay) {
@@ -1376,7 +1382,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   }
 
   function renderTaskChargeRecheck(task) {
-    if (isThirdPartyTaskRecord(task) || !task.remoteTaskId || !task.apiKey ||
+    if (isComfyTaskRecord(task) || isThirdPartyTaskRecord(task) || !task.remoteTaskId || !task.apiKey ||
         (!task.chargePending && task.chargeState !== "estimated")) return "";
     const taskId = modules.runtime.escapeHtml(task.taskId);
     const label = modules.runtime.escapeHtml(pickLocaleText("查扣费", "Recheck"));
@@ -1489,7 +1495,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return Boolean(payload && ["grs", "gemini"].includes(String(payload.provider || "").trim()));
   }
 
+  function isComfyRunPayload(payload) {
+    return Boolean(payload && String(payload.provider || "").trim() === "comfyui");
+  }
+
   function getTaskProviderLabel(payload) {
+    if (isComfyRunPayload(payload)) return "ComfyUI";
     if (String(payload && payload.provider || "").trim() === "gemini") {
       return String(payload && payload.providerLabel || "Gemini").trim() || "Gemini";
     }
@@ -1503,6 +1514,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function buildTaskStatusRequest(taskId, payload) {
     const remoteTaskId = String(taskId || "").trim();
+    if (isComfyRunPayload(payload)) {
+      return {
+        method: "comfyui.fetchTaskStatus",
+        args: [{
+          url: payload.url || "",
+          taskId: remoteTaskId,
+          includeTempOutputs: payload.includeTempOutputs === true
+        }]
+      };
+    }
     if (isThirdPartyRunPayload(payload)) {
       const sourceInputs = payload && payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
       const sourceConfig = payload && payload.config && typeof payload.config === "object" ? payload.config : {};
@@ -1571,57 +1592,102 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   async function refreshRunningHubProgress() {
     if (progressReadPending || !modules.runtime.isPluginRuntime()) return;
-    const tasks = getActiveRunningTasks().filter(task => !isThirdPartyTaskRecord(task) && !isLocalQueuedTask(task) &&
+    const allActive = getActiveRunningTasks().filter(task => !isThirdPartyTaskRecord(task) && !isLocalQueuedTask(task) &&
       !isTaskRemoteCompleteStatus(task.status) && !["submitting", "timeout"].includes(task.status));
-    if (!tasks.length) return;
+    const rhTasks = allActive.filter(task => !isComfyTaskRecord(task));
+    const comfyTasks = allActive.filter(isComfyTaskRecord);
+    if (!rhTasks.length && !comfyTasks.length) return;
     progressReadPending = true;
     try {
-      const snapshots = await modules.runtime.callHost("runninghub.readProgress", [tasks.map(task => ({
-        taskId: String(task.remoteTaskId || task.taskId), region: task.region || "cn"
-      }))], { timeoutMs: 3000 });
-      for (const snapshot of Array.isArray(snapshots) ? snapshots : []) {
-        const task = tasks.find(item => String(item.remoteTaskId || item.taskId) === snapshot.taskId &&
-          (item.region || "cn") === snapshot.region);
-        const current = getRunningTasks().find(item => item.taskId === task?.taskId);
-        if (!current || isTaskTerminalStatus(current.status) || isTaskRemoteCompleteStatus(current.status)) continue;
-        const phase = snapshot.phase === "queued" ? "queued" : snapshot.phase === "running" ? "remote-running" : current.status;
-        upsertRunningTask({ taskId: current.taskId, status: phase,
-          detail: phase === "queued" ? "云端排队中，等待平台安排执行。" : phase === "remote-running" ? "云端运行中，最终状态由平台查询确认。" : current.detail,
-          stepProgress: phase === "remote-running" ? snapshot.step : null,
-          progressChannel: snapshot.channel });
-      }
-    } catch (_) {
-      // Optional display channel must never interrupt the independent REST poll.
-      for (const task of tasks) {
-        const current = getRunningTasks().find(item => item.taskId === task.taskId);
-        if (current && !isTaskTerminalStatus(current.status) && !isTaskRemoteCompleteStatus(current.status)) {
-          upsertRunningTask({ taskId: task.taskId, stepProgress: null, progressChannel: "unavailable" });
+      if (rhTasks.length) {
+        try {
+          const snapshots = await modules.runtime.callHost("runninghub.readProgress", [rhTasks.map(task => ({
+            taskId: String(task.remoteTaskId || task.taskId), region: task.region || "cn"
+          }))], { timeoutMs: 3000 });
+          for (const snapshot of Array.isArray(snapshots) ? snapshots : []) {
+            const task = rhTasks.find(item => String(item.remoteTaskId || item.taskId) === snapshot.taskId &&
+              (item.region || "cn") === snapshot.region);
+            const current = getRunningTasks().find(item => item.taskId === task?.taskId);
+            if (!current || isTaskTerminalStatus(current.status) || isTaskRemoteCompleteStatus(current.status)) continue;
+            const phase = snapshot.phase === "queued" ? "queued" : snapshot.phase === "running" ? "remote-running" : current.status;
+            upsertRunningTask({ taskId: current.taskId, status: phase,
+              detail: phase === "queued" ? "云端排队中，等待平台安排执行。" : phase === "remote-running" ? "云端运行中，最终状态由平台查询确认。" : current.detail,
+              stepProgress: phase === "remote-running" ? snapshot.step : null,
+              progressChannel: snapshot.channel });
+          }
+        } catch (_) {
+          // Optional display channel must never interrupt the independent REST poll.
+          for (const task of rhTasks) {
+            const current = getRunningTasks().find(item => item.taskId === task.taskId);
+            if (current && !isTaskTerminalStatus(current.status) && !isTaskRemoteCompleteStatus(current.status)) {
+              upsertRunningTask({ taskId: task.taskId, stepProgress: null, progressChannel: "unavailable" });
+            }
+          }
         }
+      }
+
+      if (comfyTasks.length) {
+        try {
+          const comfySnapshots = await modules.runtime.callHost("comfyui.readProgress", [comfyTasks.map(task => ({
+            taskId: String(task.remoteTaskId || task.taskId)
+          }))], { timeoutMs: 2500 });
+          for (const snapshot of Array.isArray(comfySnapshots) ? comfySnapshots : []) {
+            const task = comfyTasks.find(item => String(item.remoteTaskId || item.taskId) === snapshot.taskId);
+            const current = getRunningTasks().find(item => item.taskId === task?.taskId);
+            if (!current || isTaskTerminalStatus(current.status) || isTaskRemoteCompleteStatus(current.status)) continue;
+            const phase = snapshot.phase === "running" ? "remote-running" : snapshot.phase === "queued" ? "queued" : current.status;
+            const nodeTitle = String(snapshot.currentNodeTitle || "").trim();
+            const stepText = snapshot.step && snapshot.step.max > 0
+              ? `${snapshot.step.value}/${snapshot.step.max}`
+              : "";
+            const comfyDetail = phase === "remote-running"
+              ? nodeTitle
+                ? `ComfyUI 执行中：${nodeTitle}${stepText ? ` (${stepText})` : ""}`
+                : `ComfyUI 执行中${stepText ? ` (${stepText})` : ""}...`
+              : "ComfyUI 队列等待中...";
+            upsertRunningTask({
+              taskId: current.taskId,
+              status: phase,
+              detail: comfyDetail,
+              stepProgress: phase === "remote-running" ? snapshot.step : null,
+              currentNodeTitle: nodeTitle,
+              progressChannel: snapshot.channel
+            });
+          }
+        } catch (_) {}
       }
     } finally { progressReadPending = false; }
   }
 
   function getRunningHubProgressMarkup(task) {
     if (isThirdPartyTaskRecord(task) || isTaskTerminalStatus(task.status)) return "";
+    const isComfy = isComfyTaskRecord(task);
     const running = ["running", "remote-running"].includes(task.status);
     const step = running ? normalizeRunningHubStep(task.stepProgress?.value, task.stepProgress?.max) : null;
     const percent = step ? Number((step.value / step.max * 100).toFixed(1)) : null;
-    const label = step ? `当前步骤进度 ${percent}%（非任务总进度）`
-      : task.status === "queued" ? (isLocalQueuedTask(task) ? "本地排队中" : "云端排队中")
-      : task.status === "submitting" ? "正在提交任务"
+    const nodePrefix = isComfy && task.currentNodeTitle ? `${task.currentNodeTitle} · ` : "";
+    const label = step
+      ? isComfy
+        ? `${nodePrefix}采样进度 ${step.value}/${step.max} (${percent}%)`
+        : `当前步骤进度 ${percent}%（非任务总进度）`
+      : task.status === "queued" ? (isLocalQueuedTask(task) ? "本地排队中" : isComfy ? "ComfyUI 队列等待中" : "云端排队中")
+      : task.status === "submitting" ? (isComfy ? "正在上传并提交工作流" : "正在提交任务")
       : task.status === "downloading" ? "生成完成 · 正在下载结果"
       : task.status === "placing" ? "生成完成 · 正在贴回 Photoshop"
-      : running ? ""
-      : "正在确认云端状态";
+      : running ? (isComfy && task.currentNodeTitle ? `正在执行：${task.currentNodeTitle}` : "")
+      : isComfy ? "正在确认 ComfyUI 状态" : "正在确认云端状态";
     const labelMarkup = label ? `<div class="running-task-progress-label">${modules.runtime.escapeHtml(label)}</div>` : "";
-    const accessibleLabel = label || "云端任务执行中";
+    const accessibleLabel = label || (isComfy ? "ComfyUI 任务执行中" : "云端任务执行中");
     return `${labelMarkup}<div class="running-task-progress${step ? "" : " is-indeterminate"}" role="progressbar" aria-label="${modules.runtime.escapeHtml(accessibleLabel)}"${step ? ` aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"` : ""}><span${step ? ` style="width: ${percent}%"` : ""}></span></div>`;
   }
 
   function getTaskPlatformDurationLabel(task) {
     if (isThirdPartyTaskRecord(task) || !(isTaskRemoteCompleteStatus(task.status) || ["succeeded", "success", "done", "placement-failed"].includes(task.status))) return "";
     const seconds = parseRunningHubNumber(task.taskCostTime);
-    return seconds === null ? "" : `平台生成耗时 ${formatTaskDuration(seconds * 1000)}`;
+    if (seconds === null) return "";
+    return isComfyTaskRecord(task)
+      ? `ComfyUI 耗时 ${formatTaskDuration(seconds * 1000)}`
+      : `平台生成耗时 ${formatTaskDuration(seconds * 1000)}`;
   }
 
   function ensureTaskTickerState() {
@@ -1641,6 +1707,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function getTaskPlatformErrorDetails(task) {
     if (!task || typeof task !== "object") return "";
+    if (isComfyTaskRecord(task)) {
+      const msg = String(task.platformErrorMessage || "").trim();
+      return msg ? `<details class="running-task-platform-error"><summary>ComfyUI 详情</summary><div>${modules.runtime.escapeHtml(msg)}</div></details>` : "";
+    }
     if (!isThirdPartyTaskRecord(task)) {
       if (task.errorCode == null && !task.platformErrorMessage && !task.platformErrorRaw) return "";
       const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode);
@@ -1757,12 +1827,30 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const cooldownActive = isRunCooldownActive();
     const cooldownSeconds = Math.max(1, Math.ceil((runButtonCooldownUntil - Date.now()) / 1000));
     const quickMode = state.workspaceMode === "quick";
+    const comfyMode = state.workspaceMode === "comfyui";
+    const comfyState = state.comfyui || {};
+    const hasComfyWorkflow = Boolean(comfyState.currentWorkflow);
 
     if (runButton) {
       runButton.hidden = false;
-      runButton.disabled = quickMode || !hasCurrentApp || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runButton.disabled = quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
         runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
+      } else if (comfyMode) {
+        if (!hasComfyWorkflow) {
+          runButton.textContent = pickLocaleText("请先选择 ComfyUI 工作流", "Select a ComfyUI Workflow");
+        } else if (captureInProgress) {
+          runButton.textContent = t("workspace.run.capturing", undefined, pickLocaleText("正在捕获图像...", "Capturing image..."));
+        } else if (concurrencyReached && localQueueEnabled) {
+          runButton.textContent = t("workspace.run.joinQueue", { count: queuedCount }, pickLocaleText("加入队列 {count} 等待", "Queue ({count} waiting)", { count: queuedCount }));
+        } else if (concurrencyReached) {
+          runButton.textContent = t("workspace.run.concurrencyFull", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("并发已满 {active}/{max}", "Busy {active}/{max}", { active: activeCount, max: maxConcurrentTasks }));
+        } else if (cooldownActive) {
+          runButton.textContent = t("workspace.run.cooldown", { seconds: cooldownSeconds }, pickLocaleText("请稍候 {seconds}s", "Wait {seconds}s", { seconds: cooldownSeconds }));
+        } else {
+          const wfName = String(comfyState.currentWorkflowName || "ComfyUI").trim();
+          runButton.textContent = t("workspace.run.runNamed", { name: wfName }, pickLocaleText("运行 {name}", "Run {name}", { name: wfName }));
+        }
       } else if (!hasCurrentApp) {
         runButton.textContent = t("workspace.run.start", undefined, pickLocaleText("开始运行", "Run"));
       } else if (captureInProgress) {
@@ -1784,8 +1872,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (runPlusButton) {
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
       const plusModeEnabled = state.settings && state.settings.plusModeEnabled === true;
-      runPlusButton.hidden = !plusModeEnabled;
-      runPlusButton.disabled = quickMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runPlusButton.hidden = !plusModeEnabled || comfyMode;
+      runPlusButton.disabled = quickMode || comfyMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       runPlusButton.title = isThirdPartyApp ? "Plus 模式仅适用于 RunningHub 应用" : "使用 Plus 模式运行（48G 显存）";
       runPlusButton.setAttribute(
         "aria-label",
@@ -1799,6 +1887,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           activeCount > 0
             ? `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}。`
             : "后台任务：选择一个快捷入口即可直接运行。";
+      } else if (comfyMode) {
+        taskStatusSummary.textContent =
+          activeCount > 0
+            ? `ComfyUI 任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}。`
+            : hasComfyWorkflow
+              ? `ComfyUI 已就绪：${String(comfyState.currentWorkflowName || "工作流")}。`
+              : "ComfyUI：请先连接服务器并选择或导入工作流。";
       } else if (!hasCurrentApp) {
         taskStatusSummary.textContent = "后台任务：无，请先选择应用。";
       } else if (captureInProgress) {
@@ -2021,19 +2116,28 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const workspaceInputArea = runtime.getById("workspaceInputArea");
     const createQuickEntryButton = runtime.getById("btnCreateQuickEntry");
     const quickMode = state.workspaceMode === "quick";
+    const comfyMode = state.workspaceMode === "comfyui";
 
     if (appPickerMeta) {
-      appPickerMeta.innerHTML = quickMode ? renderQuickModeMeta() : renderAppMeta(state.currentApp);
+      appPickerMeta.innerHTML = quickMode
+        ? renderQuickModeMeta()
+        : comfyMode && modules.comfyui
+          ? modules.comfyui.renderMeta()
+          : renderAppMeta(state.currentApp);
     }
     renderWorkspaceAccountSummary();
-    if (!quickMode && modules.state.isThirdPartyApp(state.currentApp)) {
+    if (!quickMode && !comfyMode && modules.state.isThirdPartyApp(state.currentApp)) {
       void refreshThirdPartyAccountSummary(getCurrentThirdPartyAccountPayload(), { quiet: true });
     }
 
     document.body.classList.toggle("workspace-mode-quick", quickMode);
-    if (workspaceInputArea) workspaceInputArea.classList.toggle("workspace-quick-card", quickMode);
+    document.body.classList.toggle("workspace-mode-comfyui", comfyMode);
+    if (workspaceInputArea) {
+      workspaceInputArea.classList.toggle("workspace-quick-card", quickMode);
+      workspaceInputArea.classList.toggle("workspace-comfy-card", comfyMode);
+    }
     if (createQuickEntryButton) {
-      createQuickEntryButton.hidden = quickMode;
+      createQuickEntryButton.hidden = quickMode || comfyMode;
       createQuickEntryButton.disabled = !state.currentApp;
     }
 
@@ -2042,6 +2146,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (dynamicInputContainer) {
       if (quickMode) {
         dynamicInputContainer.innerHTML = renderQuickEntriesPanel();
+      } else if (comfyMode && modules.comfyui) {
+        dynamicInputContainer.innerHTML = modules.comfyui.renderPanel();
       } else if (!state.currentApp) {
         dynamicInputContainer.innerHTML =
           '<div class="empty-panel"><h4>动态表单区</h4><p>请先选择一个已保存应用，后续这里会根据输入结构动态渲染表单。</p></div>';
@@ -3362,7 +3468,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         lastResponse = response;
       }
       if (placedCount > 1) {
-        modules.ui.logToWorkspace(`Midjourney 返回了 ${multiOutputs.length} 张单图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
+        const sourceName = isComfyRunPayload(payload) ? "ComfyUI" : "Midjourney";
+        modules.ui.logToWorkspace(`${sourceName} 返回了 ${multiOutputs.length} 张单图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
       }
       return lastResponse ? { ...lastResponse, placedCount } : lastResponse;
     }
@@ -4299,6 +4406,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   async function startRunTaskFlow(payload, sourceDocument, options = {}) {
     const isThirdPartyTask = isThirdPartyRunPayload(payload);
+    const isComfyTask = isComfyRunPayload(payload);
     const statusLabel = getTaskProviderLabel(payload);
     const tempTaskId = String(options.localTaskId || "").trim() || createLocalTaskId();
     let activeTaskId = tempTaskId;
@@ -4311,16 +4419,18 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       channelId: payload.channelId || "",
       model: payload && payload.inputs && payload.inputs.model || payload && payload.config && payload.config.selectedModel || "",
       region: payload.region,
-      apiUrl: payload.apiUrl || (payload.config && payload.config.apiUrl) || "",
+      apiUrl: payload.url || payload.apiUrl || (payload.config && payload.config.apiUrl) || "",
       apiKey: payload.apiKey,
       queueMode: "",
       appName: payload.appName,
       status: "submitting",
-      detail: isThirdPartyTask
-        ? `正在提交到 ${statusLabel}...`
-        : payload.instanceType === "plus"
-          ? "正在提交到 RunningHub Plus 模式..."
-          : "正在提交到 RunningHub...",
+      detail: isComfyTask
+        ? "正在上传图片并提交到 ComfyUI..."
+        : isThirdPartyTask
+          ? `正在提交到 ${statusLabel}...`
+          : payload.instanceType === "plus"
+            ? "正在提交到 RunningHub Plus 模式..."
+            : "正在提交到 RunningHub...",
       accountSnapshot: submissionAccountSnapshot,
       sourceDocument,
       createdAt: Date.now(),
@@ -4332,7 +4442,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     try {
-      if (payload && payload.settings && payload.settings.ratioOffsetCorrectionEnabled === true) {
+      if (!isComfyTask && payload && payload.settings && payload.settings.ratioOffsetCorrectionEnabled === true) {
         if (!modules.ratioOffsetCorrection || typeof modules.ratioOffsetCorrection.prepareRunPayload !== "function") {
           throw new Error("比例偏移修正模块未加载，请重启插件后重试");
         }
@@ -4363,12 +4473,24 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         "info"
       );
 
-      const submitMethod = isThirdPartyTask ? getThirdPartyHostMethod(payload, "submitTask") : "runninghub.submitTask";
-      const pollMethod = isThirdPartyTask ? getThirdPartyHostMethod(payload, "pollTask") : "runninghub.pollTask";
+      const submitMethod = isComfyTask
+        ? "comfyui.submitTask"
+        : isThirdPartyTask
+          ? getThirdPartyHostMethod(payload, "submitTask")
+          : "runninghub.submitTask";
+      const pollMethod = isComfyTask
+        ? "comfyui.pollTask"
+        : isThirdPartyTask
+          ? getThirdPartyHostMethod(payload, "pollTask")
+          : "runninghub.pollTask";
       const submitPayload = isThirdPartyTask ? { ...payload, requestId: tempTaskId } : payload;
       const submitResult = await modules.runtime.callHost(submitMethod, [submitPayload], {
         timeoutMs: Math.max(10000, Number(payload.settings.timeout || 180) * 1000 + 5000)
       });
+
+      if (isComfyTask && submitResult && submitResult.seedUpdates && modules.comfyui) {
+        modules.comfyui.applySeedUpdates(submitResult.seedUpdates);
+      }
 
       const remoteTaskId = String(submitResult.taskId || "").trim();
       activeTaskId = remoteTaskId || tempTaskId;
@@ -4387,9 +4509,18 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       activeRunSubmissions.delete(tempTaskId);
       scheduleRunSubmissionFlush();
 
+      const pollArgs = isComfyTask
+        ? [{
+            url: payload.url,
+            taskId: remoteTaskId,
+            includeTempOutputs: payload.includeTempOutputs === true,
+            timeout: Number(payload.settings && payload.settings.timeout) || 600
+          }]
+        : [isThirdPartyTask ? { ...payload, taskId: remoteTaskId } : { apiKey: payload.apiKey, taskId: remoteTaskId, region: payload.region, settings: payload.settings }];
+
       const pollResult = await modules.runtime.callHost(
         pollMethod,
-        [isThirdPartyTask ? { ...payload, taskId: remoteTaskId } : { apiKey: payload.apiKey, taskId: remoteTaskId, region: payload.region, settings: payload.settings }],
+        pollArgs,
         { timeoutMs: Math.max(15000, Number(payload.settings.timeout || 180) * 1000 + 15000) }
       );
 
@@ -4428,7 +4559,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         });
         if (isThirdPartyTask) {
           await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
-        } else {
+        } else if (!isComfyTask) {
           scheduleAccountSummaryRefresh();
         }
         modules.ui.logToWorkspace(`任务失败：${failureLabel || failedMessage}`, "error");
@@ -4475,7 +4606,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       });
       if (isThirdPartyTask) {
         await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
-      } else {
+      } else if (!isComfyTask) {
         scheduleAccountSummaryRefresh();
       }
       setLastResult({
@@ -4487,9 +4618,26 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         resultImage: pollResult.resultImage,
         taskId: remoteTaskId
       });
+      if (isComfyTask && modules.comfyui && typeof modules.comfyui.recordTaskResults === "function") {
+        modules.comfyui.recordTaskResults(remoteTaskId, pollResult.outputs || [], sourceDocument, { returned: false });
+      }
       modules.ui.logToWorkspace(`任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
-      if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
+      if (!isComfyTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         await modules.promptHistory.recordSuccessfulRun(payload);
+      }
+      if (isComfyTask && payload.autoReturnToPhotoshop === false) {
+        upsertRunningTask({
+          taskId: remoteTaskId,
+          remoteTaskId,
+          appName: payload.appName,
+          status: "succeeded",
+          detail: `ComfyUI 生成完成（共 ${(pollResult.outputs || []).length || 1} 张），已存入结果图库，可手动贴回 Photoshop。`,
+          placementRetryable: false,
+          placementErrorType: "",
+          placementRetryAt: 0,
+          placementRetryCount: 0
+        });
+        return;
       }
       let placementResponse = null;
       try {
@@ -4523,6 +4671,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         markAutoPlacementFailed(remoteTaskId, placementError, { appName: payload.appName });
         return;
       }
+      if (isComfyTask && modules.comfyui && typeof modules.comfyui.markTaskResultsReturned === "function") {
+        modules.comfyui.markTaskResultsReturned(remoteTaskId);
+      }
       upsertRunningTask({
         taskId: remoteTaskId,
         remoteTaskId,
@@ -4550,8 +4701,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         errorCode: error && error.errorCode,
         platformErrorMessage: error && error.errorMessage
       });
-      const cancelled = /cancel/i.test(rawMessage);
-      if (activeRemoteTaskId && !cancelled && isTransientTaskErrorMessage(rawMessage)) {
+      const cancelled = /cancel|中断|取消/i.test(rawMessage);
+      if (activeRemoteTaskId && !cancelled && !isComfyTask && isTransientTaskErrorMessage(rawMessage)) {
         const retryDetail = `网络波动或状态查询暂不可用：${normalizedMessage}。已保留 taskId，并切换为后台追踪继续确认 ${statusLabel} 结果。`;
         upsertRunningTask({
           taskId: activeTaskId,
@@ -4591,7 +4742,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       });
       if (isThirdPartyTask) {
         void refreshThirdPartyAccountSummary(payload, { quiet: true, force: true });
-      } else {
+      } else if (!isComfyTask) {
         scheduleAccountSummaryRefresh();
       }
       modules.ui.logToWorkspace(normalizedMessage, cancelled ? "warn" : "error");
@@ -4600,6 +4751,22 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   async function runCurrentWorkspaceTask(options = {}) {
     if (captureInProgress) throw new Error("正在捕获图像，请等待图像完成后再运行。");
+    if (modules.state.state.workspaceMode === "comfyui") {
+      if (!modules.comfyui || typeof modules.comfyui.buildComfyRunPayload !== "function") {
+        throw new Error("ComfyUI 桥接模块未加载");
+      }
+      if (!canAcceptQueuedSubmission()) {
+        throw new Error(`已达到最大并发数 ${getMaxConcurrentTasks()}，请等待部分任务完成后再继续发送。`);
+      }
+      if (isRunCooldownActive()) {
+        throw new Error("请不要短时间连续点击运行按钮，稍后再试。");
+      }
+      clearLastResult();
+      const { payload, sourceDocument } = await modules.comfyui.buildComfyRunPayload();
+      markRunCooldown();
+      enqueueRunTaskFlow(payload, sourceDocument);
+      return;
+    }
     validateRunPayload();
     clearLastResult();
     const payload = buildRunPayload(options);
@@ -5152,11 +5319,21 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           return;
         }
         const taskProvider = String(currentTask && currentTask.provider || "").trim();
+        const isComfyTask = taskProvider === "comfyui";
         const isThirdPartyTask = ["grs", "gemini"].includes(taskProvider) || currentTask && String(currentTask.appName || "") === "第三方 API";
         const effectiveThirdPartyProvider = taskProvider === "gemini" ? "gemini" : "grs";
         const activeThirdPartyConfig = modules.state.getThirdPartyProviderDescriptor().config;
-        const cancelMethod = isThirdPartyTask ? `thirdParty.${effectiveThirdPartyProvider}.cancelTask` : "runninghub.cancelTask";
-        const cancelPayload = isThirdPartyTask
+        const cancelMethod = isComfyTask
+          ? "comfyui.cancelTask"
+          : isThirdPartyTask
+            ? `thirdParty.${effectiveThirdPartyProvider}.cancelTask`
+            : "runninghub.cancelTask";
+        const cancelPayload = isComfyTask
+          ? {
+              url: String((currentTask && currentTask.apiUrl) || (modules.state.state.comfyui && modules.state.state.comfyui.url) || ""),
+              taskId: remoteTaskId
+            }
+          : isThirdPartyTask
           ? {
               provider: effectiveThirdPartyProvider,
               channelId: String(currentTask && currentTask.channelId || ""),
@@ -5192,7 +5369,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           });
           if (isThirdPartyTask) {
             void refreshThirdPartyAccountSummary(cancelPayload, { quiet: true, force: true });
-          } else {
+          } else if (!isComfyTask) {
             scheduleAccountSummaryRefresh();
           }
           modules.ui.logToWorkspace(`任务已取消：${remoteTaskId}`, "warn");

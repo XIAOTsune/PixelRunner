@@ -32,6 +32,7 @@
       modules.i18n.translateDom(document);
     }
     renderAccountRechargeActions();
+    renderRunningHubInviteCard();
     renderLocaleControl(modules.state.state.settings.locale);
     if (modules.workspace && typeof modules.workspace.renderWorkspace === "function") {
       modules.workspace.renderWorkspace();
@@ -418,6 +419,112 @@
       const status = modules.runtime.getById("runningHubAccountLinkStatus");
       if (status && apiKeyButton.title !== title) status.hidden = true;
       apiKeyButton.title = title;
+    }
+    renderRunningHubInviteCard(normalized);
+  }
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || "");
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const helper = document.createElement("textarea");
+      helper.value = value;
+      helper.setAttribute("readonly", "readonly");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      helper.style.pointerEvents = "none";
+      document.body.appendChild(helper);
+      helper.focus();
+      helper.select();
+      const copied = Boolean(document.execCommand && document.execCommand("copy"));
+      document.body.removeChild(helper);
+      return copied;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function renderRunningHubInviteCard(region = getCurrentRunningHubRegion()) {
+    const runtime = modules.runtime;
+    const normalized = modules.state.normalizeRunningHubRegion(region);
+    const invite = modules.state.getRunningHubInviteConfig(normalized);
+    const isGlobal = normalized === modules.state.RUNNINGHUB_REGIONS.GLOBAL;
+    const regionLabel = isGlobal ? pickText("国际版", "Global") : pickText("国内版", "CN");
+    const statusMode = String(modules.state.state.runningHubInviteStatus || "").trim();
+    const collapsed = statusMode === "filled" || statusMode === "dismissed";
+
+    const expandedEl = runtime.getById("runningHubInviteExpanded");
+    const collapsedEl = runtime.getById("runningHubInviteCollapsed");
+    const codePill = runtime.getById("runningHubInviteCodePill");
+    const collapsedText = runtime.getById("runningHubInviteCollapsedText");
+
+    if (codePill) codePill.textContent = `${regionLabel} · ${invite.code}`;
+    if (expandedEl) expandedEl.hidden = collapsed;
+    if (collapsedEl) collapsedEl.hidden = !collapsed;
+    if (collapsedText) {
+      collapsedText.textContent =
+        statusMode === "filled"
+          ? pickText(
+              "感谢填写 {region}邀请码 {code}，支持像素起子持续更新 ♥",
+              "Thanks for using {region} invite code {code} ♥",
+              { region: regionLabel, code: invite.code }
+            )
+          : pickText(
+              "RunningHub {region}邀请码：{code}（注册 ≤ 7 天可填）",
+              "RunningHub {region} invite code: {code} (≤ 7 days)",
+              { region: regionLabel, code: invite.code }
+            );
+    }
+  }
+
+  async function setRunningHubInviteStatus(nextStatus, feedbackMessage = "") {
+    const statusValue = ["filled", "dismissed"].includes(String(nextStatus || "")) ? String(nextStatus) : "";
+    modules.state.state.runningHubInviteStatus = statusValue;
+    await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.RUNNINGHUB_INVITE_STATUS, statusValue);
+    renderRunningHubInviteCard();
+    const statusEl = modules.runtime.getById("runningHubInviteStatus");
+    if (statusEl) {
+      if (feedbackMessage) {
+        statusEl.hidden = false;
+        modules.runtime.setSummaryStatus(statusEl, feedbackMessage, "success");
+      } else {
+        statusEl.hidden = true;
+      }
+    }
+  }
+
+  async function openRunningHubInviteUrl(url, label, statusEl, preMessage = "") {
+    const runtime = modules.runtime;
+    try {
+      if (runtime.isPluginRuntime()) {
+        const result = await runtime.callHost(
+          "shell.openExternal",
+          [url, `将使用系统默认浏览器打开 ${label}。`],
+          { timeoutMs: 15000 }
+        );
+        if (!result?.ok) throw new Error("请检查系统默认浏览器设置");
+      } else {
+        global.open(url, "_blank", "noopener");
+      }
+      if (statusEl && preMessage) {
+        statusEl.hidden = false;
+        runtime.setSummaryStatus(statusEl, preMessage, "success");
+      }
+    } catch (error) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        runtime.setSummaryStatus(
+          statusEl,
+          `${preMessage ? `${preMessage} ` : ""}${pickText("打开网页失败：", "Failed to open page: ")}${error.message}`,
+          "warn"
+        );
+      }
     }
   }
 
@@ -1845,10 +1952,17 @@
 
     const snapshot = await loadSettingsSnapshot();
     const theme = await loadThemeSnapshot();
+    const savedInviteStatus = String(
+      (await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.RUNNINGHUB_INVITE_STATUS)) || ""
+    ).trim();
+    modules.state.state.runningHubInviteStatus = ["filled", "dismissed"].includes(savedInviteStatus)
+      ? savedInviteStatus
+      : "";
     modules.state.state.settings = snapshot;
     modules.state.state.settingsLoaded = true;
     await applyLocaleSetting(snapshot.locale, { persist: false, rerender: false });
     fillSettingsForm(snapshot);
+    renderRunningHubInviteCard(snapshot.runningHubRegion);
     applyTheme(theme);
     setApiKeyVisibility(false);
     renderSettingsStatus(pickText("设置已加载，可以直接修改并保存。", "Settings loaded and ready."), "success");
@@ -2117,6 +2231,54 @@
         renderSettingsStatus("检测到未保存的供应商切换。", "pending");
       });
     });
+    runtime.getById("btnCopyAndOpenRunningHubInvite")?.addEventListener("click", async () => {
+      const region = getCurrentRunningHubRegion();
+      const invite = modules.state.getRunningHubInviteConfig(region);
+      const regionLabel = region === modules.state.RUNNINGHUB_REGIONS.GLOBAL ? pickText("国际版", "Global") : pickText("国内版", "CN");
+      const copied = await copyTextToClipboard(invite.code);
+      const statusEl = runtime.getById("runningHubInviteStatus");
+      const msg = copied
+        ? pickText(
+            "已复制{region}邀请码 {code}，正在打开填写页（请点页面底部「填写邀请码」粘贴）。",
+            "Copied {region} code {code}. Opening invite page — click \"Enter Invite Code\" at the bottom to paste.",
+            { region: regionLabel, code: invite.code }
+          )
+        : pickText(
+            "请手动输入{region}邀请码 {code}，正在打开填写页。",
+            "Opening invite page. Please enter {region} code: {code}.",
+            { region: regionLabel, code: invite.code }
+          );
+      await openRunningHubInviteUrl(invite.inviteUrl, `RunningHub ${regionLabel} 邀请填写页`, statusEl, msg);
+    });
+
+    runtime.getById("btnOpenRunningHubInviteRegister")?.addEventListener("click", async () => {
+      const region = getCurrentRunningHubRegion();
+      const invite = modules.state.getRunningHubInviteConfig(region);
+      const regionLabel = region === modules.state.RUNNINGHUB_REGIONS.GLOBAL ? pickText("国际版", "Global") : pickText("国内版", "CN");
+      const statusEl = runtime.getById("runningHubInviteStatus");
+      const msg = pickText(
+        "已打开 RunningHub {region}专属邀请注册页（注册后自动关联 {code}）。",
+        "Opened RunningHub {region} invite sign-up page (auto-binds {code}).",
+        { region: regionLabel, code: invite.code }
+      );
+      await openRunningHubInviteUrl(invite.registerUrl, `RunningHub ${regionLabel} 邀请注册页`, statusEl, msg);
+    });
+
+    runtime.getById("btnMarkRunningHubInviteFilled")?.addEventListener("click", () => {
+      void setRunningHubInviteStatus(
+        "filled",
+        pickText("太感谢啦！你的支持就是像素起子持续免费更新的最大动力 ♥", "Thank you so much for supporting PixelRunner ♥")
+      );
+    });
+
+    runtime.getById("btnDismissRunningHubInvite")?.addEventListener("click", () => {
+      void setRunningHubInviteStatus("dismissed", "");
+    });
+
+    runtime.getById("btnExpandRunningHubInvite")?.addEventListener("click", () => {
+      void setRunningHubInviteStatus("", "");
+    });
+
     [
       ["btnRunningHubApiKeyPage", getRunningHubAccountPages, "apiKey", "runningHubAccountLinkStatus"],
       ["btnGrsApiKeyPage", () => getThirdPartyAccountPages("grs"), "apiKey", "grsAccountLinkStatus"],

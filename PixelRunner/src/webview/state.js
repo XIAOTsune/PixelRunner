@@ -66,7 +66,11 @@ import {
     THIRD_PARTY_EFFECT_FAVORITES: "pixelrunner.thirdParty.effectFavorites.v1",
     THIRD_PARTY_EFFECT_MEMORY: "pixelrunner.thirdParty.effectMemory.v1",
     DISCOVERY_LIST_CACHE: "pixelrunner.runninghub.discoveryListCache.v1",
-    DISCOVERY_IO_CACHE: "pixelrunner.runninghub.discoveryIoCache.v1"
+    DISCOVERY_IO_CACHE: "pixelrunner.runninghub.discoveryIoCache.v1",
+    COMFYUI_CONFIG: "pixelrunner.comfyui.config.v1",
+    COMFYUI_WORKFLOW_PREFS: "pixelrunner.comfyui.workflowPrefs.v1",
+    COMFYUI_LOCAL_WORKFLOWS: "pixelrunner.comfyui.localWorkflows.v1",
+    RUNNINGHUB_INVITE_STATUS: "pixelrunner.runninghub.inviteStatus.v1"
   };
 
   const DEFAULT_AI_OPTIMIZE_APP_ID = "2042544874578251778";
@@ -75,6 +79,27 @@ import {
     CN: "cn",
     GLOBAL: "global"
   };
+
+  const RUNNINGHUB_INVITE_CONFIG = Object.freeze({
+    cn: Object.freeze({
+      region: "cn",
+      code: "eervi6km",
+      registerUrl: "https://www.runninghub.cn/?inviteCode=eervi6km",
+      inviteUrl: "https://www.runninghub.cn/invite"
+    }),
+    global: Object.freeze({
+      region: "global",
+      code: "qs9zvbim",
+      registerUrl: "https://www.runninghub.ai/?inviteCode=qs9zvbim",
+      inviteUrl: "https://www.runninghub.ai/invite"
+    })
+  });
+
+  function getRunningHubInviteConfig(region) {
+    return normalizeRunningHubRegion(region) === RUNNINGHUB_REGIONS.GLOBAL
+      ? RUNNINGHUB_INVITE_CONFIG.global
+      : RUNNINGHUB_INVITE_CONFIG.cn;
+  }
 
   function normalizeRunningHubRegion(value) {
     const marker = String(value || "").trim().toLowerCase();
@@ -188,6 +213,7 @@ import {
     settings: { ...DEFAULT_SETTINGS },
     apiProfiles: [],
     activeApiProfileId: "",
+    runningHubInviteStatus: "",
     thirdPartySettings: normalizeThirdPartySettings(DEFAULT_THIRD_PARTY_SETTINGS),
     settingsLoaded: false,
     accountSummary: {
@@ -262,6 +288,39 @@ import {
       presetId: "builtin:ding",
       customSounds: [],
       playerReady: false
+    },
+    comfyui: {
+      url: "http://127.0.0.1:8188",
+      recentUrls: ["http://127.0.0.1:8188"],
+      connected: false,
+      connecting: false,
+      loadingWorkflows: false,
+      loadingWorkflow: false,
+      lastError: "",
+      systemStats: null,
+      workflows: [],
+      localWorkflows: [],
+      lastWorkflowKey: "",
+      currentWorkflowKey: "",
+      currentWorkflowName: "",
+      currentWorkflow: null,
+      currentNodes: [],
+      nodeValues: {},
+      imageAssets: {},
+      autoCaptureSelection: true,
+      autoReturnToPhotoshop: true,
+      includeTempOutputs: false,
+      showAllNodes: false,
+      nodeSearch: "",
+      workflowSearch: "",
+      keyNodeOrder: {},
+      collapsedByWorkflow: {},
+      savedValuesByWorkflow: {},
+      results: [],
+      resultIndex: 0,
+      galleryExpanded: false,
+      lastResultTaskId: "",
+      lastResultSourceDocument: null
     },
     theme: { ...DEFAULT_THEME }
   };
@@ -990,6 +1049,8 @@ import {
     DEFAULT_AI_OPTIMIZE_APP_ID,
     DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID,
     RUNNINGHUB_REGIONS,
+    RUNNINGHUB_INVITE_CONFIG,
+    getRunningHubInviteConfig,
     GRS_REGIONS,
     GRS_CHAT_MODEL_IDS,
     GRS_IMAGE_MODEL_IDS,
