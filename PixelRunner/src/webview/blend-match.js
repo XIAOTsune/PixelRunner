@@ -56,6 +56,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
   const localState = {
     settings: { ...DEFAULT_SETTINGS },
+    open: false,
+    compareSavedSplit: null,
     busy: false,
     previewBusy: false,
     preview: null,
@@ -218,10 +220,19 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     setChecked("blendMatchBackupToggle", settings.createBackupLayer);
     setChecked("blendMatchAlignmentToggle", settings.alignmentEnabled);
     setChecked("blendMatchAutoToggle", settings.autoEnabled);
+    setChecked("blendMatchModalAutoToggle", settings.autoEnabled);
+    document.querySelectorAll("[data-blend-match-mode]").forEach((button) => {
+      const active = button.getAttribute("data-blend-match-mode") === settings.mode;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    if (modules.ui && typeof modules.ui.syncAllSliderFills === "function") {
+      modules.ui.syncAllSliderFills(getById("blendMatchModal") || document);
+    }
     updatePreviewControls();
   }
 
-  function readSettingsFromInputs() {
+  function readSettingsFromInputs(event) {
     const modeInput = getById("blendMatchModeInput");
     const totalInput = getById("blendMatchTotalInput");
     const toneInput = getById("blendMatchToneInput");
@@ -232,6 +243,13 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const backupToggle = getById("blendMatchBackupToggle");
     const alignmentToggle = getById("blendMatchAlignmentToggle");
     const autoToggle = getById("blendMatchAutoToggle");
+    const modalAutoToggle = getById("blendMatchModalAutoToggle");
+    const targetId = event && event.target ? String(event.target.id || "") : "";
+    const nextAutoEnabled = targetId === "blendMatchModalAutoToggle" && modalAutoToggle
+      ? modalAutoToggle.checked
+      : autoToggle
+        ? autoToggle.checked
+        : localState.settings.autoEnabled;
     localState.settings = normalizeSettings({
       ...localState.settings,
       mode: modeInput ? String(modeInput.value || localState.settings.mode) : localState.settings.mode,
@@ -244,7 +262,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       createBackupLayer: backupToggle ? backupToggle.checked : true,
       pixelPipelineEnabled: true,
       alignmentEnabled: alignmentToggle ? alignmentToggle.checked : true,
-      autoEnabled: autoToggle ? autoToggle.checked : localState.settings.autoEnabled
+      autoEnabled: nextAutoEnabled
     });
     renderSettings();
     void persistSettings();
@@ -253,6 +271,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
   function openPanel() {
     if (modules.license && !modules.license.requireFeature("blendMatch")) return;
+    localState.open = true;
+    localState.compareSavedSplit = null;
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
       modules.workspace.setModalOpen("blendMatchModal", true);
     } else {
@@ -269,6 +289,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   }
 
   function closePanel() {
+    localState.open = false;
+    setCompareOriginal(false);
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
       modules.workspace.setModalOpen("blendMatchModal", false);
     } else {
@@ -279,10 +301,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   }
 
   function resetSettings() {
-    localState.settings = { ...DEFAULT_SETTINGS };
+    localState.settings = { ...DEFAULT_SETTINGS, autoEnabled: localState.settings.autoEnabled };
     localState.previewCache = null;
     renderSettings();
     void persistSettings();
+    schedulePreviewRender({ immediate: true });
     if (modules.ui && modules.ui.logToWorkspace) {
       modules.ui.logToWorkspace("对齐与校色已重置为自动默认值。", "info");
     }
@@ -1648,11 +1671,42 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     }
   }
 
+  function setCompareOriginal(active) {
+    const frame = getById("blendMatchPreviewFrame");
+    const compareButton = getById("btnBlendMatchCompare");
+    const wantOriginal = Boolean(active) && Boolean(localState.previewAssets);
+    if (wantOriginal) {
+      if (localState.compareSavedSplit == null) {
+        localState.compareSavedSplit = localState.previewView.split;
+      }
+      localState.previewView.split = 1;
+      if (frame) frame.classList.add("is-comparing-original");
+      if (compareButton) {
+        compareButton.classList.add("is-active");
+        compareButton.setAttribute("aria-pressed", "true");
+      }
+      schedulePreviewRender({ immediate: true });
+      return;
+    }
+    if (localState.compareSavedSplit != null) {
+      localState.previewView.split = localState.compareSavedSplit;
+      localState.compareSavedSplit = null;
+      schedulePreviewRender({ immediate: true });
+    }
+    if (frame) frame.classList.remove("is-comparing-original");
+    if (compareButton) {
+      compareButton.classList.remove("is-active");
+      compareButton.setAttribute("aria-pressed", "false");
+    }
+  }
+
   function applyPreviewTransform() {
     const canvas = getById("blendMatchPreviewCanvas");
     if (!canvas) return;
     clampPreviewView();
     const view = localState.previewView;
+    const zoomLabel = getById("blendMatchZoomLabel");
+    if (zoomLabel) zoomLabel.textContent = `${Math.round((Number(view.scale) || 1) * 100)}%`;
     canvas.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
   }
 
@@ -2425,10 +2479,13 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   }
 
   async function applyAutoPlacementFusion(placementResponse, resultContext = {}) {
-    const generativeFillCorrection = Boolean(
-      resultContext && resultContext.sourceDocument && resultContext.sourceDocument.generativeFill
+    if (modules.license && !modules.license.isFeatureUnlocked("blendMatch")) return null;
+    const isIrregularPlacement = Boolean(
+      resultContext &&
+      resultContext.sourceDocument &&
+      resultContext.sourceDocument.generativeFill &&
+      typeof resultContext.sourceDocument.generativeFill === "object"
     );
-    if (!generativeFillCorrection && modules.license && !modules.license.isFeatureUnlocked("blendMatch")) return null;
     const hasBundledFusion = Boolean(
       placementResponse && Object.prototype.hasOwnProperty.call(placementResponse, "blendMatchFusion")
     );
@@ -2436,7 +2493,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       return null;
     }
     const taskId = String((resultContext && resultContext.taskId) || "").trim();
-    const operationLabel = generativeFillCorrection ? "创成式填充自动校色" : "对齐与校色";
+    const operationLabel = "对齐与校色";
     modules.ui.logToWorkspace(`[${operationLabel}] 自动贴回后开始处理${taskId ? `：${taskId}` : ""}。`, "info");
     if (hasBundledFusion) {
       const fusion = placementResponse.blendMatchFusion;
@@ -2445,9 +2502,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       const bundledError = String(fusion && fusion.error || "").trim();
       const bundledMessage = fusion && fusion.skipped
         ? (fusion.message || `[${operationLabel}] 已跳过处理。`)
-        : (generativeFillCorrection
-            ? "[创成式填充自动校色] 明度与色彩校正完成。"
-            : (fusion && fusion.message ? fusion.message : "[对齐与校色] 自动融合完成。"));
+        : (fusion && fusion.message ? fusion.message : "[对齐与校色] 自动融合完成。");
       modules.ui.logToWorkspace(
         bundledError
           ? `[${operationLabel}] 处理失败，已保留原返图：${bundledError}`
@@ -2459,6 +2514,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const payload = {
       action: "blendMatch",
       ...localState.settings,
+      ...(isIrregularPlacement ? { featherRadius: 0 } : {}),
       layerId: Number(placementResponse.layerId) || 0
     };
     try {
@@ -2508,13 +2564,58 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       "blendMatchAlignmentFlexInput",
       "blendMatchBackupToggle",
       "blendMatchAlignmentToggle",
-      "blendMatchAutoToggle"
+      "blendMatchAutoToggle",
+      "blendMatchModalAutoToggle"
     ].forEach((id) => {
       const input = getById(id);
       if (!input) return;
       input.addEventListener("input", readSettingsFromInputs);
       input.addEventListener("change", readSettingsFromInputs);
     });
+
+    document.querySelectorAll("[data-blend-match-mode]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextMode = String(button.getAttribute("data-blend-match-mode") || DEFAULT_SETTINGS.mode);
+        setValue("blendMatchModeInput", nextMode);
+        readSettingsFromInputs();
+      });
+    });
+
+    const compareButton = getById("btnBlendMatchCompare");
+    if (modules.ui && typeof modules.ui.bindHoldCompareButton === "function") {
+      modules.ui.bindHoldCompareButton(compareButton, setCompareOriginal);
+    }
+
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (event) => {
+        if (!localState.open) return;
+        if (modules.ui && typeof modules.ui.isEditableTarget === "function" && modules.ui.isEditableTarget(event.target)) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closePanel();
+          return;
+        }
+        if (event.code === "Space" && !event.repeat && localState.previewAssets) {
+          event.preventDefault();
+          setCompareOriginal(true);
+          return;
+        }
+        if (event.key === "0" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault();
+          resetPreviewTransform();
+        }
+      });
+      document.addEventListener("keyup", (event) => {
+        if (event.code === "Space" && localState.compareSavedSplit != null) {
+          setCompareOriginal(false);
+        }
+      });
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", () => {
+        if (localState.compareSavedSplit != null) setCompareOriginal(false);
+      });
+    }
 
     const splitInput = getById("blendMatchPreviewSplitInput");
     if (splitInput) {

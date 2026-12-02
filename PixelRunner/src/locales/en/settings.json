@@ -86,20 +86,18 @@
     "plusModeHint": "Runs on 48GB VRAM instances (~2× credit cost)."
   },
   "generativeFill": {
-    "title": "Generative Fill",
-    "appIdLabel": "RunningHub Generative Fill App ID",
-    "appIdPlaceholder": "RunningHub Generative Fill App ID",
-    "appIdHint": "Uses the built-in app ID by default; Third-Party source uses your Third-Party Settings.",
-    "colorCorrection": "Auto Color Match",
-    "colorCorrectionLabel": "Match luminance and color on paste-back",
-    "colorCorrectionHint": "On by default. Applies gentle luminance and color matching without shifting pixels.",
+    "title": "Irregular Selection",
     "contextPx": "Context Padding (px)",
     "contextHint": "Reads 128px around the selection by default.",
     "maskExpandPx": "Mask Expansion (px)",
-    "maskExpandHint": "Expands selection outward by 4px by default.",
+    "maskExpandHint": "Expands selection outward by 4px on paste-back by default.",
     "featherPx": "Outward Feather (px)",
-    "featherHint": "Default 36px; selection stays solid inside and blends smoothly outward.",
-    "reset": "Reset Defaults"
+    "featherHint": "Default 36px; selection stays solid inside and blends smoothly outward."
+  },
+  "irregularSelection": {
+    "toggle": "Irregular Selection Mode",
+    "toggleLabel": "Capture & paste back with irregular selection mask",
+    "toggleHint": "When enabled, captured images remember irregular selections and paste back to the selection shape while still sending rectangular images to apps. Configure auto color matching in Toolbox → Align & Color Match."
   },
   "theme": {
     "title": "Theme & Appearance",

@@ -244,10 +244,9 @@
     for (const input of imageInputs) {
       const key = String(input && input.key || "");
       if (!key || key === primaryKey || !hasImageValue(nextInputs[key])) continue;
-      const isGenerativeFillMask = Boolean(payload.generativeFill) && key === "referenceImage";
-      if (!isGenerativeFillMask && !isCoordinateInput(input)) continue;
+      if (!isCoordinateInput(input)) continue;
       const linkedResult = await transformImage(nextInputs[key], {
-        mode: isGenerativeFillMask || isMaskInput(input) ? "mask" : "edge",
+        mode: isMaskInput(input) ? "mask" : "edge",
         input,
         plan: primaryResult.transform
       });

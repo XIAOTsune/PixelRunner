@@ -42,6 +42,103 @@
     dreamy: "辉光"
   };
 
+  function syncSliderFill(input) {
+    if (!input || input.type !== "range") return;
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const val = Number(input.value);
+    const safeMin = Number.isFinite(min) ? min : 0;
+    const safeMax = Number.isFinite(max) && max > safeMin ? max : 100;
+    const safeVal = Number.isFinite(val) ? val : safeMin;
+    const pct = Math.max(0, Math.min(100, ((safeVal - safeMin) / (safeMax - safeMin)) * 100));
+    input.style.setProperty("--slider-pct", `${pct.toFixed(2)}%`);
+  }
+
+  function syncAllSliderFills(root = document) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    root.querySelectorAll('.studio-modal-card input[type="range"]').forEach(syncSliderFill);
+  }
+
+  function bindStudioSliderUX(root = document) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    const resetTip = pickText("双击恢复默认值", "Double-click to reset");
+    root.querySelectorAll('.studio-modal-card input[type="range"]').forEach((input) => {
+      syncSliderFill(input);
+      if (input.dataset.studioSliderBound === "true") return;
+      input.dataset.studioSliderBound = "true";
+      const getDefaultVal = () => (input.dataset.default != null ? String(input.dataset.default) : String(input.defaultValue || ""));
+      if (!input.title && getDefaultVal() !== "") input.title = resetTip;
+      input.addEventListener("input", () => syncSliderFill(input));
+      input.addEventListener("change", () => syncSliderFill(input));
+      const resetToDefault = () => {
+        const nextVal = getDefaultVal();
+        if (input.disabled || nextVal === "") return;
+        if (String(input.value) === nextVal) return;
+        input.value = nextVal;
+        syncSliderFill(input);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      input.addEventListener("dblclick", (event) => {
+        event.preventDefault();
+        resetToDefault();
+      });
+      const fieldLabel = input.closest("label.field")?.querySelector(".field-label");
+      if (fieldLabel && fieldLabel.dataset.studioResetBound !== "true") {
+        fieldLabel.dataset.studioResetBound = "true";
+        if (!fieldLabel.title && getDefaultVal() !== "") fieldLabel.title = resetTip;
+        fieldLabel.addEventListener("dblclick", (event) => {
+          event.preventDefault();
+          resetToDefault();
+        });
+      }
+    });
+  }
+
+  function isEditableTarget(target) {
+    if (!target || !target.tagName) return false;
+    const tag = String(target.tagName).toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+      const type = String(target.type || "").toLowerCase();
+      return !["range", "checkbox", "radio", "button", "submit", "reset"].includes(type);
+    }
+    return Boolean(target.isContentEditable);
+  }
+
+  function bindHoldCompareButton(button, onToggle) {
+    if (!button || button.dataset.compareBound === "true") return;
+    button.dataset.compareBound = "true";
+    let active = false;
+    const set = (next) => {
+      const state = Boolean(next);
+      if (active === state) return;
+      active = state;
+      button.classList.toggle("is-active", state);
+      button.setAttribute("aria-pressed", state ? "true" : "false");
+      if (typeof onToggle === "function") onToggle(state);
+    };
+    button.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      set(true);
+    });
+    const release = (event) => {
+      if (!active) return;
+      if (event) event.stopPropagation();
+      set(false);
+    };
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("pointerleave", release);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("blur", release);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+    });
+  }
+
   function pickText(zh, en, params) {
     if (modules.i18n && typeof modules.i18n.pickLocaleText === "function") {
       return modules.i18n.pickLocaleText(zh, en, params);
@@ -506,6 +603,10 @@
     const glowOpenButton = runtime.getById("btnOpenGlowPanel");
     const glowApplyButton = runtime.getById("btnGlowPreviewApply");
     const glowCancelButton = runtime.getById("btnGlowPreviewCancel");
+    const glowResetButton = runtime.getById("btnGlowReset");
+    const glowRecaptureButton = runtime.getById("btnGlowRecapture");
+    const glowCompareButton = runtime.getById("btnGlowCompare");
+    const glowZoomLabel = runtime.getById("glowZoomLabel");
     const glowModalClose = runtime.getById("glowModalClose");
     const glowInlinePreview = runtime.getById("glowInlinePreview");
     const glowPreviewViewport = runtime.getById("glowPreviewViewport");
@@ -531,6 +632,7 @@
     let glowPreviewNeedsReplay = false;
     let glowPreviewOpen = false;
     let glowPreviewHasContent = false;
+    let glowCompareOriginal = false;
     let glowLastPreviewSignature = "";
     let glowLastPreviewQuality = "";
     let glowPreviewQuality = "full";
@@ -608,7 +710,7 @@
     };
 
     const setGlowButtonsDisabled = (disabled) => {
-      [glowOpenButton, glowApplyButton, glowCancelButton, glowModalClose].filter(Boolean).forEach((button) => {
+      [glowOpenButton, glowApplyButton, glowCancelButton, glowResetButton, glowRecaptureButton, glowModalClose].filter(Boolean).forEach((button) => {
         button.disabled = disabled;
       });
     };
@@ -660,14 +762,21 @@
       if (glowStarVisibleParamValue) glowStarVisibleParamValue.textContent = String(state.starVisible);
       if (glowStreakLengthParamValue) glowStreakLengthParamValue.textContent = String(state.streakLength);
       if (glowStreakVisibleParamValue) glowStreakVisibleParamValue.textContent = String(state.streakVisible);
-      if (glowThresholdParamValue) glowThresholdParamValue.textContent = `${(state.threshold / 100).toFixed(2)} (滑块 ${thresholdSlider})`;
+      if (glowThresholdParamValue) glowThresholdParamValue.textContent = `${(state.threshold / 100).toFixed(2)}`;
       if (glowExposureParamValue) glowExposureParamValue.textContent = String(state.brightnessBias);
-      if (glowColorParamValue) glowColorParamValue.textContent = state.colorEnabled ? `${state.colorAmount}%` : "关";
-      if (glowChromaticParamValue) glowChromaticParamValue.textContent = state.chromaticEnabled ? String(state.chromatic) : "关";
+      if (glowColorParamValue) glowColorParamValue.textContent = state.colorEnabled ? `${state.colorAmount}%` : pickText("关", "Off");
+      if (glowChromaticParamValue) glowChromaticParamValue.textContent = state.chromaticEnabled ? String(state.chromatic) : pickText("关", "Off");
       if (glowColorAmountInput) glowColorAmountInput.disabled = !state.colorEnabled;
       if (glowColorPickerInput) glowColorPickerInput.disabled = !state.colorEnabled;
       if (glowChromaticInput) glowChromaticInput.disabled = !state.chromaticEnabled;
       if (glowSliderStack) glowSliderStack.dataset.style = state.style;
+      document.querySelectorAll("[data-glow-style-pill]").forEach((pill) => {
+        const active = pill.getAttribute("data-glow-style-pill") === state.style;
+        pill.classList.toggle("is-selected", active);
+        pill.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      const glowModalEl = runtime.getById("glowModal");
+      if (glowModalEl) syncAllSliderFills(glowModalEl);
     };
 
     const updateGlowWorkbenchLayout = () => {
@@ -702,8 +811,26 @@
       glowPreviewView.y = Math.max(-maxY, Math.min(maxY, Number(glowPreviewView.y) || 0));
     };
 
+    const applyGlowCompareState = () => {
+      if (glowPreviewViewport) {
+        glowPreviewViewport.classList.toggle("is-comparing-original", glowCompareOriginal);
+      }
+      if (glowCompareButton) {
+        glowCompareButton.classList.toggle("is-active", glowCompareOriginal);
+        glowCompareButton.setAttribute("aria-pressed", glowCompareOriginal ? "true" : "false");
+      }
+    };
+
+    const setGlowCompareOriginal = (active) => {
+      const next = Boolean(active) && glowPreviewHasContent;
+      if (glowCompareOriginal === next) return;
+      glowCompareOriginal = next;
+      applyGlowCompareState();
+    };
+
     const applyGlowPreviewTransform = () => {
       clampGlowPreviewView();
+      if (glowZoomLabel) glowZoomLabel.textContent = `${Math.round((Number(glowPreviewView.scale) || 1) * 100)}%`;
       if (glowPreviewBaseImage) {
         glowPreviewBaseImage.style.transform = `translate(${glowPreviewView.x}px, ${glowPreviewView.y}px) scale(${glowPreviewView.scale})`;
       }
@@ -769,7 +896,7 @@
 
     const captureGlowCpuSource = async (maxDimension = GLOW_PREVIEW_MAX_DIMENSION) => {
       if (modules.license && !modules.license.requireFeature("glow")) {
-        throw new Error("辉光需要授权");
+        throw new Error("实时辉光需要授权");
       }
       const captured = await runtime.callHost("photoshop.captureLicensedGlowPreview", [{
         maxDimension,
@@ -821,7 +948,10 @@
     const updateInlineGlowPreview = (asset, glowResult) => {
       if (!asset || !glowResult) return;
       const sourceDataUrl = String(asset.dataUrl || "").trim();
-      if (glowPreviewBaseImage) glowPreviewBaseImage.removeAttribute("src");
+      if (glowPreviewBaseImage) {
+        if (sourceDataUrl) glowPreviewBaseImage.src = sourceDataUrl;
+        else glowPreviewBaseImage.removeAttribute("src");
+      }
       if (glowPreviewGlowImage) glowPreviewGlowImage.removeAttribute("src");
       if (glowPreviewResultImage) {
         glowPreviewResultImage.removeAttribute("src");
@@ -839,6 +969,7 @@
         applyGlowPreviewTransform();
       }
       glowPreviewHasContent = true;
+      applyGlowCompareState();
       if (glowPreviewSourceMaskImage) glowPreviewSourceMaskImage.src = String(glowResult.sourceMaskDataUrl || "").trim();
       if (glowPreviewProtectMaskImage) glowPreviewProtectMaskImage.src = String(glowResult.protectMaskDataUrl || "").trim();
       if (glowPreviewLumaImage) glowPreviewLumaImage.src = String(glowResult.debugDataUrls && glowResult.debugDataUrls.luma || "").trim();
@@ -850,17 +981,14 @@
       if (glowPreviewMeta) {
         const state = readGlowState();
         const timings = glowResult.timings || {};
-        const sourceBackend = timings.sourceBackend ? ` ${timings.sourceBackend}` : "";
-        const blurBackend = timings.blurBackend ? ` ${timings.blurBackend}` : "";
-        const compositeBackend = timings.compositeBackend ? ` ${timings.compositeBackend}` : "";
-        const qualityLabel = glowPreviewQuality === "interactive" ? "快速" : "精细";
-        glowPreviewMeta.textContent = `预览 ${qualityLabel} · ${glowResult.width}x${glowResult.height} · total ${timings.totalMs || glowResult.elapsedMs || 0}ms · source${sourceBackend} ${timings.sourceMs || 0}ms / blur${blurBackend} ${timings.blurMs || 0}ms / composite${compositeBackend} ${timings.compositeMs || 0}ms · ${getGlowStateSummary(state)}`;
+        const qualityLabel = glowPreviewQuality === "interactive" ? pickText("快速", "Fast") : pickText("实时", "Live");
+        glowPreviewMeta.textContent = `${glowResult.width}×${glowResult.height} · ${qualityLabel} · ${timings.totalMs || glowResult.elapsedMs || 0}ms · ${getGlowStateSummary(state)}`;
       }
     };
 
     const callGlowCpuPreviewAction = async (action) => {
       if (modules.license && !modules.license.requireFeature("glow")) {
-        throw new Error("辉光需要授权");
+        throw new Error("实时辉光需要授权");
       }
       const state = readGlowState();
       const jobId = ++glowPreviewJobId;
@@ -927,7 +1055,7 @@
 
     const commitGlowCpuResult = async () => {
       if (modules.license && !modules.license.requireFeature("glow")) {
-        throw new Error("辉光需要授权");
+        throw new Error("实时辉光需要授权");
       }
       const state = readGlowState();
       const layerName = `Glow ${state.strength}%`;
@@ -1144,7 +1272,7 @@
       setGlowButtonsDisabled(true);
       try {
         await runGlowPreviewUpdate("glowPreviewStart");
-        setQuickGlowStatus(`辉光面板已打开，当前风格为 ${getGlowStyleLabel(readGlowState().style)}。`, "success");
+        setQuickGlowStatus(`实时辉光面板已打开，当前风格为 ${getGlowStyleLabel(readGlowState().style)}。`, "success");
       } finally {
         setGlowButtonsDisabled(false);
       }
@@ -1152,6 +1280,8 @@
 
     const closeGlowModal = async (discardPreview = true) => {
       glowPreviewOpen = false;
+      glowCompareOriginal = false;
+      applyGlowCompareState();
       glowLastPreviewSignature = "";
       glowCpuSourceAsset = null;
       glowPreviewJobId += 1;
@@ -1333,6 +1463,93 @@
         });
       });
 
+    const resetGlowDefaults = () => {
+      if (glowStyleInput) glowStyleInput.value = GLOW_DEFAULTS.style;
+      if (glowStrengthInput) glowStrengthInput.value = String(GLOW_DEFAULTS.strength);
+      if (glowRadiusInput) glowRadiusInput.value = String(GLOW_DEFAULTS.radius);
+      if (glowThresholdInput) glowThresholdInput.value = String(GLOW_DEFAULTS.threshold);
+      if (glowBrightnessBiasInput) glowBrightnessBiasInput.value = String(GLOW_DEFAULTS.brightnessBias);
+      if (glowColorEnabledInput) glowColorEnabledInput.checked = GLOW_DEFAULTS.colorEnabled;
+      if (glowColorAmountInput) glowColorAmountInput.value = String(GLOW_DEFAULTS.colorAmount);
+      if (glowColorPickerInput) glowColorPickerInput.value = GLOW_DEFAULTS.colorHex;
+      if (glowChromaticEnabledInput) glowChromaticEnabledInput.checked = false;
+      if (glowChromaticInput) glowChromaticInput.value = String(GLOW_DEFAULTS.chromatic);
+      if (glowStarLengthInput) glowStarLengthInput.value = String(GLOW_DEFAULTS.starLength);
+      if (glowStarRotationInput) glowStarRotationInput.value = String(GLOW_DEFAULTS.starRotation);
+      if (glowStarVisibleInput) glowStarVisibleInput.value = String(GLOW_DEFAULTS.starVisible);
+      if (glowStreakLengthInput) glowStreakLengthInput.value = String(GLOW_DEFAULTS.streakLength);
+      if (glowStreakVisibleInput) glowStreakVisibleInput.value = String(GLOW_DEFAULTS.streakVisible);
+      updateGlowLabels();
+      scheduleGlowPreviewUpdate("full");
+      setGlowStatus(pickText("已重置辉光参数为默认值。", "Glow parameters reset to defaults."), "info");
+    };
+
+    document.querySelectorAll("[data-glow-style-pill]").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const nextStyle = String(pill.getAttribute("data-glow-style-pill") || GLOW_DEFAULTS.style);
+        if (glowStyleInput) glowStyleInput.value = nextStyle;
+        updateGlowLabels();
+        scheduleGlowPreviewUpdate("full");
+      });
+    });
+
+    bindHoldCompareButton(glowCompareButton, setGlowCompareOriginal);
+
+    if (glowResetButton) {
+      glowResetButton.addEventListener("click", resetGlowDefaults);
+    }
+
+    if (glowRecaptureButton) {
+      glowRecaptureButton.addEventListener("click", async () => {
+        if (!runtime.isPluginRuntime()) {
+          setGlowStatus("浏览器预览模式下无法重新捕获 Photoshop 图像。", "warn");
+          return;
+        }
+        setGlowButtonsDisabled(true);
+        glowLastPreviewSignature = "";
+        glowLastPreviewQuality = "";
+        glowCpuSourceAsset = null;
+        modules.glowPreviewEngine?.clearCache();
+        try {
+          await runGlowPreviewUpdate("glowPreviewStart");
+        } finally {
+          setGlowButtonsDisabled(false);
+        }
+      });
+    }
+
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (event) => {
+        if (!glowPreviewOpen || isEditableTarget(event.target)) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          void closeGlowModal(true);
+          return;
+        }
+        if (event.code === "Space" && !event.repeat) {
+          event.preventDefault();
+          setGlowCompareOriginal(true);
+          return;
+        }
+        if (event.key === "0" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault();
+          resetGlowPreviewTransform();
+        }
+      });
+      document.addEventListener("keyup", (event) => {
+        if (event.code === "Space" && glowCompareOriginal) {
+          setGlowCompareOriginal(false);
+        }
+      });
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", () => {
+        if (glowCompareOriginal) setGlowCompareOriginal(false);
+      });
+    }
+
+    bindStudioSliderUX(document);
+
     if (glowOpenButton) {
       glowOpenButton.addEventListener("click", () => {
         void openGlowModal();
@@ -1358,7 +1575,7 @@
           setQuickGlowStatus(getGlowStateSummary(state), "success");
           await closeGlowModal(false);
         } catch (error) {
-          const message = `应用辉光失败：${error.message}`;
+          const message = `应用实时辉光失败：${error.message}`;
           logToWorkspace(message, "error");
           setGlowStatus(message, "error");
         } finally {
@@ -1759,6 +1976,11 @@
     setActiveView,
     syncNavIndicator,
     refreshDynamicLabels,
+    syncSliderFill,
+    syncAllSliderFills,
+    bindStudioSliderUX,
+    bindHoldCompareButton,
+    isEditableTarget,
     bindTabs,
     bindTactileFeedback,
     bindSettingsCollapsibles,

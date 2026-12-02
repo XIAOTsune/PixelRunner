@@ -363,10 +363,8 @@
         settings.aiOptimizeAppId ?? modules.state.getDefaultAiOptimizeAppId(settings.runningHubRegion)
       );
     }
-    if (modules.runtime.getById("settingsGenerativeFillAppIdInput")) {
-      modules.runtime.getById("settingsGenerativeFillAppIdInput").value = String(
-        settings.generativeFillAppId ?? modules.state.getDefaultGenerativeFillAppId(settings.runningHubRegion)
-      );
+    if (modules.runtime.getById("settingsIrregularSelectionEnabledInput")) {
+      modules.runtime.getById("settingsIrregularSelectionEnabledInput").checked = settings.irregularSelectionEnabled === true;
     }
     if (modules.runtime.getById("settingsGenerativeFillFeatherInput")) {
       modules.runtime.getById("settingsGenerativeFillFeatherInput").value = String(
@@ -382,10 +380,6 @@
       modules.runtime.getById("settingsGenerativeFillMaskExpansionInput").value = String(
         settings.generativeFillMaskExpansion ?? modules.state.DEFAULT_SETTINGS.generativeFillMaskExpansion
       );
-    }
-    if (modules.runtime.getById("settingsGenerativeFillColorCorrectionInput")) {
-      modules.runtime.getById("settingsGenerativeFillColorCorrectionInput").checked =
-        settings.generativeFillColorCorrectionEnabled !== false;
     }
     if (modules.runtime.getById("settingsAppPickerLayoutInput")) {
       modules.runtime.getById("settingsAppPickerLayoutInput").checked = String(settings.appPickerLayout || "") === "compact";
@@ -1587,7 +1581,6 @@
     modules.state.state.thirdPartySettings = readThirdPartySettingsForm();
     const runningHubRegion = getCurrentRunningHubRegion();
     const aiOptimizeAppId = modules.runtime.getById("settingsAiOptimizeAppIdInput")?.value || "";
-    const generativeFillAppId = modules.runtime.getById("settingsGenerativeFillAppIdInput")?.value || "";
     return modules.state.normalizeSettings({
       apiKey: modules.runtime.getById("settingsApiKeyInput")?.value || "",
       runningHubRegion,
@@ -1602,16 +1595,10 @@
         ...(modules.state.state.settings.aiOptimizeAppIds || {}),
         [runningHubRegion]: aiOptimizeAppId
       },
-      generativeFillAppId,
-      generativeFillAppIds: {
-        ...(modules.state.state.settings.generativeFillAppIds || {}),
-        [runningHubRegion]: generativeFillAppId
-      },
-      generativeFillSource: modules.state.state.settings.generativeFillSource,
+      irregularSelectionEnabled: modules.runtime.getById("settingsIrregularSelectionEnabledInput")?.checked === true,
       generativeFillFeather: modules.runtime.getById("settingsGenerativeFillFeatherInput")?.value,
       generativeFillContextExpansion: modules.runtime.getById("settingsGenerativeFillContextInput")?.value,
       generativeFillMaskExpansion: modules.runtime.getById("settingsGenerativeFillMaskExpansionInput")?.value,
-      generativeFillColorCorrectionEnabled: modules.runtime.getById("settingsGenerativeFillColorCorrectionInput")?.checked === true,
       appPickerLayout: modules.runtime.getById("settingsAppPickerLayoutInput")?.checked === true ? "compact" : "visual",
       plusModeEnabled: modules.runtime.getById("settingsPlusModeEnabledInput")?.checked === true,
       locale: modules.state.state.settings.locale,
@@ -1622,7 +1609,6 @@
   function readAdvancedSettingsForm() {
     const runningHubRegion = getCurrentRunningHubRegion();
     const aiOptimizeAppId = modules.runtime.getById("settingsAiOptimizeAppIdInput")?.value || "";
-    const generativeFillAppId = modules.runtime.getById("settingsGenerativeFillAppIdInput")?.value || "";
     return modules.state.normalizeSettings({
       ...modules.state.state.settings,
       pollInterval: modules.runtime.getById("settingsPollIntervalInput")?.value,
@@ -1636,15 +1622,10 @@
         ...(modules.state.state.settings.aiOptimizeAppIds || {}),
         [runningHubRegion]: aiOptimizeAppId
       },
-      generativeFillAppId,
-      generativeFillAppIds: {
-        ...(modules.state.state.settings.generativeFillAppIds || {}),
-        [runningHubRegion]: generativeFillAppId
-      },
+      irregularSelectionEnabled: modules.runtime.getById("settingsIrregularSelectionEnabledInput")?.checked === true,
       generativeFillFeather: modules.runtime.getById("settingsGenerativeFillFeatherInput")?.value,
       generativeFillContextExpansion: modules.runtime.getById("settingsGenerativeFillContextInput")?.value,
       generativeFillMaskExpansion: modules.runtime.getById("settingsGenerativeFillMaskExpansionInput")?.value,
-      generativeFillColorCorrectionEnabled: modules.runtime.getById("settingsGenerativeFillColorCorrectionInput")?.checked === true,
       appPickerLayout: modules.runtime.getById("settingsAppPickerLayoutInput")?.checked === true ? "compact" : "visual",
       plusModeEnabled: modules.runtime.getById("settingsPlusModeEnabledInput")?.checked === true,
       apiKey: modules.state.state.settings.apiKey,
@@ -1664,13 +1645,10 @@
         ratioOffsetCorrectionEnabled: nextSettings.ratioOffsetCorrectionEnabled,
         aiOptimizeAppId: nextSettings.aiOptimizeAppId,
         aiOptimizeAppIds: nextSettings.aiOptimizeAppIds,
-        generativeFillAppId: nextSettings.generativeFillAppId,
-        generativeFillAppIds: nextSettings.generativeFillAppIds,
-        generativeFillSource: nextSettings.generativeFillSource,
+        irregularSelectionEnabled: nextSettings.irregularSelectionEnabled,
         generativeFillContextExpansion: nextSettings.generativeFillContextExpansion,
         generativeFillMaskExpansion: nextSettings.generativeFillMaskExpansion,
         generativeFillFeather: nextSettings.generativeFillFeather,
-        generativeFillColorCorrectionEnabled: nextSettings.generativeFillColorCorrectionEnabled,
         appPickerLayout: nextSettings.appPickerLayout,
         plusModeEnabled: nextSettings.plusModeEnabled,
         locale: nextSettings.locale,
@@ -1779,13 +1757,10 @@
       ratioOffsetCorrectionEnabled: rawSettings ? rawSettings.ratioOffsetCorrectionEnabled : undefined,
       aiOptimizeAppId: rawSettings && rawSettings.aiOptimizeAppId,
       aiOptimizeAppIds: rawSettings && rawSettings.aiOptimizeAppIds,
-      generativeFillAppId: rawSettings && rawSettings.generativeFillAppId,
-      generativeFillAppIds: rawSettings && rawSettings.generativeFillAppIds,
-      generativeFillSource: rawSettings && rawSettings.generativeFillSource,
+      irregularSelectionEnabled: rawSettings ? rawSettings.irregularSelectionEnabled : undefined,
       generativeFillContextExpansion: rawSettings && rawSettings.generativeFillContextExpansion,
       generativeFillMaskExpansion: rawSettings && rawSettings.generativeFillMaskExpansion,
       generativeFillFeather: rawSettings && rawSettings.generativeFillFeather,
-      generativeFillColorCorrectionEnabled: rawSettings ? rawSettings.generativeFillColorCorrectionEnabled : undefined,
       appPickerLayout: rawSettings && rawSettings.appPickerLayout,
       plusModeEnabled: rawSettings ? rawSettings.plusModeEnabled : undefined,
       locale: resolvedLocale,
@@ -1853,20 +1828,6 @@
       renderSettingsStatus("高级设置已自动保存并立即生效。", "success");
     }
     return nextSettings;
-  }
-
-  async function saveGenerativeFillSource(source) {
-    const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
-    const nextSettings = modules.state.normalizeSettings({
-      ...modules.state.state.settings,
-      generativeFillSource: source
-    });
-    applySettingsSnapshot(nextSettings, thirdParty, {
-      diagnosticsMessage: "创成式填充运行来源已同步。",
-      skipFillForm: true
-    });
-    await writeSettingsStorage(nextSettings, thirdParty);
-    return nextSettings.generativeFillSource;
   }
 
   async function initializeSettings() {
@@ -1938,7 +1899,6 @@
       });
     });
     const resetAiOptimizeButton = runtime.getById("btnResetAiOptimizeAppId");
-    const resetGenerativeFillButton = runtime.getById("btnResetGenerativeFillAppId");
     const parseAppButton = runtime.getById("btnParseApp");
     const saveEditingAppButton = runtime.getById("btnSaveEditingApp");
     const deleteEditingAppButton = runtime.getById("btnDeleteEditingApp");
@@ -1976,11 +1936,10 @@
       "settingsReuseAppFormValuesInput",
       "settingsRatioOffsetCorrectionInput",
       "settingsAiOptimizeAppIdInput",
-      "settingsGenerativeFillAppIdInput",
+      "settingsIrregularSelectionEnabledInput",
       "settingsGenerativeFillContextInput",
       "settingsGenerativeFillMaskExpansionInput",
       "settingsGenerativeFillFeatherInput",
-      "settingsGenerativeFillColorCorrectionInput",
       "settingsAppPickerLayoutInput",
       "settingsPlusModeEnabledInput"
     ];
@@ -1988,16 +1947,15 @@
       "settingsLocalQueueEnabledInput",
       "settingsReuseAppFormValuesInput",
       "settingsRatioOffsetCorrectionInput",
-      "settingsGenerativeFillColorCorrectionInput",
+      "settingsIrregularSelectionEnabledInput",
       "settingsAppPickerLayoutInput",
       "settingsPlusModeEnabledInput"
     ]);
-    const generativeFillSettingFieldIds = new Set([
-      "settingsGenerativeFillAppIdInput",
+    const irregularSelectionSettingFieldIds = new Set([
+      "settingsIrregularSelectionEnabledInput",
       "settingsGenerativeFillContextInput",
       "settingsGenerativeFillMaskExpansionInput",
-      "settingsGenerativeFillFeatherInput",
-      "settingsGenerativeFillColorCorrectionInput"
+      "settingsGenerativeFillFeatherInput"
     ]);
     let advancedSaveTimer = null;
     let advancedSaveQueue = Promise.resolve();
@@ -2017,7 +1975,7 @@
     }
 
     function scheduleAdvancedSettingsSave(sourceId, options = {}) {
-      const sectionLabel = generativeFillSettingFieldIds.has(sourceId) ? "创成式填充设置" : "高级设置";
+      const sectionLabel = irregularSelectionSettingFieldIds.has(sourceId) ? "不规则选区设置" : "高级设置";
       const run = async () => {
         advancedSaveTimer = null;
         try {
@@ -2571,7 +2529,7 @@ if (customNewApiUrlInput) {
       if (!element) return;
       const eventName = element.type === "checkbox" ? "change" : "input";
       element.addEventListener(eventName, () => {
-        if (generativeFillSettingFieldIds.has(id)) {
+        if (irregularSelectionSettingFieldIds.has(id)) {
           modules.state.state.settings = readAdvancedSettingsForm();
         }
         if (id === "settingsMaxConcurrentTasksInput") {
@@ -2647,16 +2605,6 @@ if (customNewApiUrlInput) {
         const input = runtime.getById("settingsAiOptimizeAppIdInput");
         if (input) input.value = modules.state.getDefaultAiOptimizeAppId(getCurrentRunningHubRegion());
         scheduleAdvancedSettingsSave("settingsAiOptimizeAppIdInput", { immediate: true });
-      });
-    }
-
-    if (resetGenerativeFillButton) {
-      resetGenerativeFillButton.addEventListener("click", async () => {
-        const input = runtime.getById("settingsGenerativeFillAppIdInput");
-        const colorCorrectionInput = runtime.getById("settingsGenerativeFillColorCorrectionInput");
-        if (input) input.value = modules.state.getDefaultGenerativeFillAppId(getCurrentRunningHubRegion());
-        if (colorCorrectionInput) colorCorrectionInput.checked = true;
-        scheduleAdvancedSettingsSave("settingsGenerativeFillAppIdInput", { immediate: true });
       });
     }
 
@@ -2788,7 +2736,6 @@ if (customNewApiUrlInput) {
     refreshAccountSummary,
     loadParseDebug,
     initializeSettings,
-    saveGenerativeFillSource,
     refreshThemeSkin,
     applyLocaleSetting,
     bindSettingsActions

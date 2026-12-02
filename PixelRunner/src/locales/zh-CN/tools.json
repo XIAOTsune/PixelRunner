@@ -3,10 +3,10 @@
   "title": "工具箱",
   "cards": {
     "glow": {
-      "title": "辉光",
+      "title": "实时辉光",
       "defaultBadge": "自然 47%",
       "desc": "实时调节高光辉光、柔焦与星芒，确认后输出独立结果层。",
-      "open": "打开辉光面板",
+      "open": "打开实时辉光",
       "hint": "默认参数已切换为更自然的高光辉光手感。"
     },
     "spaceFx": {
@@ -97,6 +97,11 @@
     "resultCaption": "预览结果",
     "modeEffect": "效果",
     "modeOriginal": "原图",
+    "compareHold": "原图",
+    "compareHoldTitle": "按住或长按空格键对比原图",
+    "beforeLabel": "融合前",
+    "afterLabel": "融合后",
+    "doubleClickReset": "双击恢复默认值",
     "recapture": "重新捕获",
     "refreshPreview": "刷新预览"
   },
@@ -110,7 +115,11 @@
       "slash": "刀光"
     },
     "drawPath": "手绘路径",
+    "pointMode": "定点定位",
     "clearPath": "清除路径",
+    "groupShape": "形态与强度",
+    "groupGlow": "光效与氛围",
+    "groupBrush": "路径画笔",
     "intensity": "效果强度",
     "range": "影响范围",
     "feather": "边缘柔和",
@@ -181,7 +190,7 @@
     "hint": "打开面板后会捕获当前可见内容，在插件内生成统一的全图后期预览。"
   },
   "glow": {
-    "modalTitle": "辉光预览面板",
+    "modalTitle": "实时辉光预览面板",
     "livePreview": "实时预览",
     "heroNote": "拖动滑杆实时更新插件内预览，确认应用时才写回 Photoshop。",
     "previewMeta": "等待捕获图像",
@@ -194,6 +203,9 @@
       "starburst": "星芒",
       "anamorphic": "宽幕拉丝"
     },
+    "groupCore": "核心参数",
+    "groupTone": "色调与色散",
+    "groupOptics": "光学形态",
     "strength": "强度",
     "radius": "扩散",
     "threshold": "阈值",
@@ -205,7 +217,7 @@
     "visibleCount": "显示数量",
     "streakLength": "拉丝长度",
     "cancel": "取消预览",
-    "apply": "应用辉光",
+    "apply": "应用实时辉光",
     "hint": "打开面板后会捕获当前图像，在插件内生成实时辉光预览。"
   },
   "freqSep": {

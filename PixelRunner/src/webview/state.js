@@ -63,17 +63,11 @@ import {
   };
 
   const DEFAULT_AI_OPTIMIZE_APP_ID = "2042544874578251778";
-  const DEFAULT_GENERATIVE_FILL_APP_ID = "2072190882207584257";
   const DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID = "2077336528350871553";
-  const DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID = "2077331388482748417";
   const RUNNINGHUB_REGIONS = {
     CN: "cn",
     GLOBAL: "global"
   };
-  const GENERATIVE_FILL_SOURCES = Object.freeze({
-    RUNNINGHUB: "runninghub",
-    THIRD_PARTY: "third-party"
-  });
 
   function normalizeRunningHubRegion(value) {
     const marker = String(value || "").trim().toLowerCase();
@@ -86,18 +80,6 @@ import {
     return normalizeRunningHubRegion(region) === RUNNINGHUB_REGIONS.CN
       ? DEFAULT_AI_OPTIMIZE_APP_ID
       : DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID;
-  }
-
-  function getDefaultGenerativeFillAppId(region) {
-    return normalizeRunningHubRegion(region) === RUNNINGHUB_REGIONS.CN
-      ? DEFAULT_GENERATIVE_FILL_APP_ID
-      : DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID;
-  }
-
-  function normalizeGenerativeFillSource(value) {
-    return String(value || "").trim().toLowerCase() === GENERATIVE_FILL_SOURCES.THIRD_PARTY
-      ? GENERATIVE_FILL_SOURCES.THIRD_PARTY
-      : GENERATIVE_FILL_SOURCES.RUNNINGHUB;
   }
 
   const DEFAULT_SETTINGS = {
@@ -113,16 +95,10 @@ import {
       cn: DEFAULT_AI_OPTIMIZE_APP_ID,
       global: DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID
     },
-    generativeFillAppId: DEFAULT_GENERATIVE_FILL_APP_ID,
-    generativeFillAppIds: {
-      cn: DEFAULT_GENERATIVE_FILL_APP_ID,
-      global: DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID
-    },
-    generativeFillSource: GENERATIVE_FILL_SOURCES.RUNNINGHUB,
+    irregularSelectionEnabled: false,
     generativeFillContextExpansion: 128,
     generativeFillMaskExpansion: 4,
     generativeFillFeather: 36,
-    generativeFillColorCorrectionEnabled: true,
     ratioOffsetCorrectionEnabled: false,
     appPickerLayout: "visual",
     plusModeEnabled: false,
@@ -147,7 +123,6 @@ import {
   };
 
   const THIRD_PARTY_APP_ID = "__pixelrunner_third_party_api__";
-  const GENERATIVE_FILL_APP_ID = "__pixelrunner_generative_fill__";
 
   const DEFAULT_THEME = {
     preset: "focus",
@@ -240,15 +215,6 @@ import {
       maxDimension: 1536,
       quality: 82
     },
-    generativeFill: {
-      prompt: "",
-      selection: null,
-      schema: null,
-      schemaLoadedForAppId: "",
-      status: "idle",
-      statusMessage: "先在 Photoshop 中框选区域。",
-      lastTaskId: ""
-    },
     lastRunPayload: null,
     lastResult: {
       appName: "",
@@ -329,28 +295,6 @@ import {
             : DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID
       ).trim()
     };
-    const sourceGenerativeFillAppIds = source.generativeFillAppIds && typeof source.generativeFillAppIds === "object"
-      ? source.generativeFillAppIds
-      : {};
-    const hasGenerativeFillCnId = Object.prototype.hasOwnProperty.call(sourceGenerativeFillAppIds, RUNNINGHUB_REGIONS.CN);
-    const hasGenerativeFillGlobalId = Object.prototype.hasOwnProperty.call(sourceGenerativeFillAppIds, RUNNINGHUB_REGIONS.GLOBAL);
-    const legacyGenerativeFillAppId = String(source.generativeFillAppId == null ? "" : source.generativeFillAppId).trim();
-    const generativeFillAppIds = {
-      cn: String(
-        hasGenerativeFillCnId
-          ? sourceGenerativeFillAppIds.cn
-          : runningHubRegion === RUNNINGHUB_REGIONS.CN
-            ? legacyGenerativeFillAppId || DEFAULT_GENERATIVE_FILL_APP_ID
-            : DEFAULT_GENERATIVE_FILL_APP_ID
-      ).trim(),
-      global: String(
-        hasGenerativeFillGlobalId && String(sourceGenerativeFillAppIds.global || "").trim()
-          ? sourceGenerativeFillAppIds.global
-          : runningHubRegion === RUNNINGHUB_REGIONS.GLOBAL
-            ? legacyGenerativeFillAppId || DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID
-            : DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID
-      ).trim()
-    };
     const pollInterval = Math.min(15, Math.max(1, Math.floor(Number(source.pollInterval) || DEFAULT_SETTINGS.pollInterval)));
     const timeout = Math.min(600, Math.max(10, Math.floor(Number(source.timeout) || DEFAULT_SETTINGS.timeout)));
     const maxConcurrentTasks = Math.min(100, Math.max(1, Math.floor(Number(source.maxConcurrentTasks) || DEFAULT_SETTINGS.maxConcurrentTasks)));
@@ -377,13 +321,10 @@ import {
       reuseAppFormValues: source.reuseAppFormValues === true,
       aiOptimizeAppId: aiOptimizeAppIds[runningHubRegion],
       aiOptimizeAppIds,
-      generativeFillAppId: generativeFillAppIds[runningHubRegion],
-      generativeFillAppIds,
-      generativeFillSource: normalizeGenerativeFillSource(source.generativeFillSource),
+      irregularSelectionEnabled: source.irregularSelectionEnabled === true,
       generativeFillContextExpansion,
       generativeFillMaskExpansion,
       generativeFillFeather,
-      generativeFillColorCorrectionEnabled: source.generativeFillColorCorrectionEnabled !== false,
       ratioOffsetCorrectionEnabled: source.ratioOffsetCorrectionEnabled === true,
       appPickerLayout: String(source.appPickerLayout || "") === "compact" ? "compact" : DEFAULT_SETTINGS.appPickerLayout,
       plusModeEnabled: source.plusModeEnabled === true,
@@ -538,10 +479,40 @@ import {
     return isSharedGrsGptImageModel(value);
   }
 
-  function getThirdPartyProviderDescriptor(settings = state.thirdPartySettings) {
+  function getThirdPartyProviderDescriptor(settings = state.thirdPartySettings, override = null) {
     const normalized = normalizeThirdPartySettings(settings);
-    if (normalized.provider === "gemini") {
-      const preset = getGeminiChannelPreset(normalized.gemini.channelId);
+    const overrideProvider = override && typeof override === "object" && override.provider
+      ? String(override.provider).trim().toLowerCase()
+      : "";
+    const provider = overrideProvider === "gemini" || overrideProvider === "grs"
+      ? overrideProvider
+      : normalized.provider;
+    if (provider === "gemini") {
+      const hasExplicitChannel = Boolean(
+        override && typeof override === "object" && override.channelId != null && String(override.channelId).trim()
+      );
+      const requestedChannelId = hasExplicitChannel
+        ? String(override.channelId).trim()
+        : normalized.gemini.channelId;
+      const channelKnown = !hasExplicitChannel || Object.prototype.hasOwnProperty.call(GEMINI_CHANNEL_PRESETS, requestedChannelId);
+      if (!channelKnown) {
+        return {
+          id: "gemini",
+          label: requestedChannelId,
+          shortLabel: requestedChannelId,
+          channelId: requestedChannelId,
+          apiUrl: "",
+          exists: false,
+          config: {
+            apiKey: "",
+            apiUrl: "",
+            selectedModel: "",
+            imageModels: [],
+            chatModels: []
+          }
+        };
+      }
+      const preset = getGeminiChannelPreset(requestedChannelId);
       const activeConfig = normalized.gemini.channels && normalized.gemini.channels[preset.id]
         ? normalized.gemini.channels[preset.id]
         : normalized.gemini;
@@ -552,6 +523,7 @@ import {
         shortLabel: preset.label,
         channelId: preset.id,
         apiUrl: currentApiUrl,
+        exists: true,
         config: activeConfig
       };
     }
@@ -562,6 +534,7 @@ import {
       shortLabel: `GRS · ${region.label}`,
       channelId: "",
       apiUrl: normalized.grs.apiUrl,
+      exists: true,
       config: normalized.grs
     };
   }
@@ -588,9 +561,15 @@ import {
 
   function getThirdPartyApp(options = {}) {
     const normalized = normalizeThirdPartySettings(state.thirdPartySettings);
-    const descriptor = getThirdPartyProviderDescriptor(normalized);
-    const config = descriptor.config;
-    const selectedModel = String(options.model || config.selectedModel || config.imageModels[0] || "").trim();
+    const descriptor = options && options.descriptor
+      ? options.descriptor
+      : getThirdPartyProviderDescriptor(normalized, options);
+    const config = (descriptor && descriptor.config) || {};
+    const imageModels = Array.isArray(config.imageModels) ? config.imageModels : [];
+    const selectedModel = String(options.model || config.selectedModel || imageModels[0] || "").trim();
+    const modelOptionsSource = selectedModel && !imageModels.includes(selectedModel)
+      ? [selectedModel, ...imageModels]
+      : imageModels;
     const capabilities = getThirdPartyModelCapabilities(selectedModel, descriptor.id);
     const isMidjourney = descriptor.id === "gemini" && capabilities.midjourney;
     const inputs = [
@@ -604,7 +583,7 @@ import {
         name: "模型",
         type: "select",
         required: true,
-        options: config.imageModels.map((model) => ({
+        options: modelOptionsSource.map((model) => ({
           value: model,
           label: descriptor.id === "grs" ? getGrsImageModelLabel(model) : model
         }))
@@ -885,11 +864,8 @@ import {
   modules.state = {
     STORAGE_KEYS,
     DEFAULT_AI_OPTIMIZE_APP_ID,
-    DEFAULT_GENERATIVE_FILL_APP_ID,
     DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID,
-    DEFAULT_GLOBAL_GENERATIVE_FILL_APP_ID,
     RUNNINGHUB_REGIONS,
-    GENERATIVE_FILL_SOURCES,
     GRS_REGIONS,
     GRS_CHAT_MODEL_IDS,
     GRS_IMAGE_MODEL_IDS,
@@ -904,7 +880,6 @@ import {
     DEFAULT_SETTINGS,
     DEFAULT_THIRD_PARTY_SETTINGS,
     THIRD_PARTY_APP_ID,
-    GENERATIVE_FILL_APP_ID,
     DEFAULT_THEME,
     THEME_STYLE_NAMES,
     THEME_PRESET_NAMES,
@@ -913,7 +888,6 @@ import {
     state,
     normalizeTheme,
     normalizeRunningHubRegion,
-    normalizeGenerativeFillSource,
     normalizeGrsRegion,
     normalizeGeminiChannelId,
     normalizeMomoEndpoint,
@@ -923,7 +897,6 @@ import {
     getGrsApiUrl,
     getGrsImageModelLabel,
     getDefaultAiOptimizeAppId,
-    getDefaultGenerativeFillAppId,
     normalizeSettings,
     normalizeApiProfileRecord,
     normalizeApiProfileList,

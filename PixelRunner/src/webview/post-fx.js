@@ -13,6 +13,8 @@ import {
   const PREVIEW_DEBOUNCE_MS = 90;
   const state = {
     bound: false,
+    open: false,
+    spaceComparePreviousMode: null,
     captured: null,
     sourceImage: null,
     params: normalizePostFxParams({ ...FILM_DEFAULTS, effectType: "film" }),
@@ -204,6 +206,21 @@ import {
     });
     const badge = getById("postFxPresetBadge");
     const preset = getFilmPresets().find((item) => item.id === params.preset) || {};
+    [
+      ["postFxAmountInput", preset.amount],
+      ["postFxHalationInput", preset.halation],
+      ["postFxHalationThresholdInput", preset.halationThreshold],
+      ["postFxHalationRadiusInput", preset.halationRadius],
+      ["postFxGrainInput", preset.grain],
+      ["postFxGrainSizeInput", preset.grainSize],
+      ["postFxGrainColorInput", preset.grainColor],
+      ["postFxVignetteInput", preset.vignette],
+      ["postFxDispersionInput", preset.dispersion],
+      ["postFxDispersionRadiusInput", preset.dispersionRadius]
+    ].forEach(([id, presetVal]) => {
+      const node = getById(id);
+      if (node && presetVal != null) node.dataset.default = String(presetVal);
+    });
     const effect = getPostFxEffects().find((item) => item.id === params.effectType) || {};
     const label = effect.label || preset.label || "镜头与后期";
     const description = getById("postFxPresetDescription");
@@ -219,8 +236,18 @@ import {
     document.querySelectorAll("[data-post-fx-effect-controls]").forEach((panel) => {
       panel.hidden = panel.getAttribute("data-post-fx-effect-controls") !== params.effectType;
     });
+    const mainStrengthBox = getById("postFxMainStrengthBox");
+    if (mainStrengthBox) mainStrengthBox.hidden = params.effectType === "film";
+    document.querySelectorAll("[data-post-fx-preset-pill]").forEach((pill) => {
+      const active = pill.getAttribute("data-post-fx-preset-pill") === params.preset;
+      pill.classList.toggle("is-active", active);
+      pill.setAttribute("aria-pressed", active ? "true" : "false");
+    });
     const finish = getById("postFxFinishOptions");
     if (finish) finish.hidden = params.effectType === "film";
+    if (modules.ui && typeof modules.ui.syncAllSliderFills === "function") {
+      modules.ui.syncAllSliderFills(getById("postFxModal") || document);
+    }
   }
 
   function getPreviewContentMetrics() {
@@ -251,6 +278,8 @@ import {
 
   function applyPreviewTransform() {
     clampPreviewView();
+    const zoomLabel = getById("postFxZoomLabel");
+    if (zoomLabel) zoomLabel.textContent = `${Math.round((Number(state.view.scale) || 1) * 100)}%`;
     const transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.scale})`;
     [
       getById("postFxSourceImage"),
@@ -628,24 +657,42 @@ import {
 
   function applyPreset(presetId) {
     const preset = getFilmPresets().some((item) => item.id === presetId) ? presetId : "natural";
-    state.params = normalizePostFxParams({ ...state.params, preset, effectType: "film", filmFinish: true });
+    state.params = normalizePostFxParams({ ...state.params, preset, effectType: "film", effectEnabled: true, effectAmount: 100, filmFinish: true });
     syncControls();
     schedulePreview();
   }
 
+  function resetCurrentEffect() {
+    const currentType = state.params.effectType || "film";
+    if (currentType === "film") {
+      const preset = state.params.preset || "natural";
+      state.params = normalizePostFxParams({ ...FILM_DEFAULTS, preset, effectType: "film", effectEnabled: true, effectAmount: 100, filmFinish: true });
+    } else {
+      state.params = normalizePostFxParams({ effectType: currentType });
+    }
+    syncControls();
+    schedulePreview();
+    setStatus("已重置当前效果参数为默认值。", "info");
+  }
+
   async function openModal() {
     if (modules.license && !modules.license.requireFeature("postFx")) return;
+    state.open = true;
     modules.workspace.setModalOpen("postFxModal", true);
     syncControls();
     if (!modules.runtime.isPluginRuntime()) {
       setStatus("浏览器预览模式下可查看界面，但不会捕获或写回 Photoshop。", "warn");
       return;
     }
-    if (!state.sourceImage) await recapture();
-    else schedulePreview();
+    await recapture();
   }
 
   function closeModal() {
+    state.open = false;
+    if (state.spaceComparePreviousMode) {
+      setPreviewMode(state.spaceComparePreviousMode);
+      state.spaceComparePreviousMode = null;
+    }
     modules.workspace.setModalOpen("postFxModal", false);
   }
 
@@ -660,8 +707,52 @@ import {
     });
     const recaptureButton = getById("btnPostFxRecapture");
     if (recaptureButton) recaptureButton.addEventListener("click", () => void recapture());
+    const resetButton = getById("btnPostFxReset");
+    if (resetButton) resetButton.addEventListener("click", resetCurrentEffect);
     const applyButton = getById("btnPostFxApply");
     if (applyButton) applyButton.addEventListener("click", () => void apply());
+    document.querySelectorAll("[data-post-fx-preset-pill]").forEach((pill) => {
+      pill.addEventListener("click", () => applyPreset(pill.getAttribute("data-post-fx-preset-pill")));
+    });
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (event) => {
+        if (!state.open) return;
+        if (modules.ui && typeof modules.ui.isEditableTarget === "function" && modules.ui.isEditableTarget(event.target)) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeModal();
+          return;
+        }
+        if (event.code === "Space" && !event.repeat && state.lastRender) {
+          event.preventDefault();
+          if (!state.spaceComparePreviousMode) {
+            state.spaceComparePreviousMode = state.mode;
+            setPreviewMode("original");
+          }
+          return;
+        }
+        if (event.key === "0" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault();
+          resetPreviewTransform();
+        }
+      });
+      document.addEventListener("keyup", (event) => {
+        if (event.code === "Space" && state.spaceComparePreviousMode) {
+          const previous = state.spaceComparePreviousMode;
+          state.spaceComparePreviousMode = null;
+          setPreviewMode(previous);
+        }
+      });
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", () => {
+        if (state.spaceComparePreviousMode) {
+          const previous = state.spaceComparePreviousMode;
+          state.spaceComparePreviousMode = null;
+          setPreviewMode(previous);
+        }
+      });
+    }
     document.querySelectorAll("[data-post-fx-preview-mode]").forEach((button) => {
       button.addEventListener("click", () => setPreviewMode(button.getAttribute("data-post-fx-preview-mode")));
     });
@@ -686,7 +777,12 @@ import {
     if (presetInput) presetInput.addEventListener("change", () => applyPreset(presetInput.value));
     document.querySelectorAll("[data-post-fx-effect]").forEach((button) => {
       button.addEventListener("click", () => {
-        state.params = normalizePostFxParams({ ...state.params, effectType: button.getAttribute("data-post-fx-effect") });
+        const nextEffect = button.getAttribute("data-post-fx-effect");
+        state.params = normalizePostFxParams({
+          ...state.params,
+          effectType: nextEffect,
+          ...(nextEffect === "film" ? { effectEnabled: true, effectAmount: 100 } : {})
+        });
         syncControls();
         schedulePreview();
       });

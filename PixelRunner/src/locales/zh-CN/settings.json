@@ -86,20 +86,18 @@
     "plusModeHint": "Plus 使用 48G 显存机器，适合重负载任务，消耗约为普通模式的 2 倍。"
   },
   "generativeFill": {
-    "title": "创成式填充设置",
-    "appIdLabel": "RunningHub 创成式填充应用 ID",
-    "appIdPlaceholder": "填写 RunningHub 创成式填充应用 ID",
-    "appIdHint": "国内版默认使用 2072190882207584257；选择第三方 API 来源时改用“第三方支持”配置。",
-    "colorCorrection": "回贴自动校色",
-    "colorCorrectionLabel": "自动校正明度和色彩",
-    "colorCorrectionHint": "默认开启。使用对齐与校色同款算法自然校正明度与色彩。",
-    "contextPx": "上下文扩展（像素）",
+    "title": "不规则选区",
+    "contextPx": "上下文（像素）",
     "contextHint": "默认在选区四周额外读取 128px。",
     "maskExpandPx": "选区扩展（像素）",
-    "maskExpandHint": "默认向外扩展 4px 后生成和回贴。",
+    "maskExpandHint": "默认向外扩展 4px 后回贴。",
     "featherPx": "向外羽化（像素）",
-    "featherHint": "默认 36px；选区内部不透明，外部平滑过渡至透明。",
-    "reset": "恢复创成式填充默认"
+    "featherHint": "默认 36px；选区内部不透明，外部平滑过渡至透明。"
+  },
+  "irregularSelection": {
+    "toggle": "不规则选区模式",
+    "toggleLabel": "启用不规则选区捕获与回贴",
+    "toggleHint": "开启后，捕获的图会记住不规则选区，回贴时按选区形状贴回；发给应用的仍是矩形图。是否自动校色请在工具箱 → 对齐与校色 中设置。"
   },
   "theme": {
     "title": "主题设置",

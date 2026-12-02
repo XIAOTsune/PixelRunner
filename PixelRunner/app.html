@@ -79,8 +79,6 @@
           </div>
         </div>
 
-        <section id="generativeFillSurface" class="generative-fill-surface" hidden></section>
-
         <div class="workspace-grid workspace-grid-classic">
           <section class="surface-card workspace-app-card">
             <div class="workspace-app-toolbar">
@@ -154,23 +152,30 @@
           </div>
         </div>
 
-        <section class="surface-card tool-glow-card">
+        <div class="tool-studio-grid">
+        <section class="surface-card tool-studio-card tool-glow-card">
           <div class="tool-glow-launcher">
+            <span class="tool-studio-icon tool-studio-icon-glow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"></path></svg>
+            </span>
             <div class="tool-glow-summary-main">
               <div class="tool-glow-header-line">
-                <h3 class="card-title" data-i18n="tools.cards.glow.title">辉光</h3>
+                <h3 class="card-title" data-i18n="tools.cards.glow.title">实时辉光</h3>
                 <span id="glowStrengthValue" class="status-chip" data-i18n="tools.cards.glow.defaultBadge">自然 47%</span>
                 <span class="status-chip license-tool-status" data-license-status-for="glow" data-i18n="common.status.locked">已锁定</span>
               </div>
               <p class="subtle-note" data-i18n="tools.cards.glow.desc">点击打开独立预览面板，实时调节高光辉光，再确认生成最终结果层。</p>
             </div>
-            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow" data-i18n="tools.cards.glow.open">打开辉光面板</button>
+            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow" data-i18n="tools.cards.glow.open">打开实时辉光</button>
           </div>
           <div id="glowQuickHint" class="summary-strip" data-i18n="tools.cards.glow.hint">默认参数已切换为当前这组更自然的高光辉光手感。</div>
         </section>
 
-        <section class="surface-card tool-space-fx-card">
+        <section class="surface-card tool-studio-card tool-space-fx-card">
           <div class="tool-space-fx-launcher">
+            <span class="tool-studio-icon tool-studio-icon-space" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M3 14c3-5 6-5 9 0s6 5 9 0"></path><path d="M3 9c3-4 6-4 9 0s6 4 9 0" opacity="0.55"></path><path d="M4 19c3-3 5-3 8 0s5 3 8 0" opacity="0.55"></path></svg>
+            </span>
             <div class="tool-space-fx-summary-main">
               <div class="tool-space-fx-header-line">
                 <h3 class="card-title" data-i18n="tools.cards.spaceFx.title">空间特效</h3>
@@ -184,8 +189,11 @@
           <div id="spaceFxQuickHint" class="summary-strip" data-i18n="tools.cards.spaceFx.hint">点击预览图放置特效中心，滚轮可放大预览，拖动可查看局部。</div>
         </section>
 
-        <section class="surface-card tool-post-fx-card">
+        <section class="surface-card tool-studio-card tool-post-fx-card">
           <div class="tool-post-fx-launcher">
+            <span class="tool-studio-icon tool-studio-icon-post" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2.5"></rect><circle cx="12" cy="12" r="3.5"></circle><circle cx="17.5" cy="8.5" r="0.9"></circle></svg>
+            </span>
             <div class="tool-post-fx-summary-main">
               <div class="tool-post-fx-header-line">
                 <h3 class="card-title" data-i18n="tools.cards.postFx.title">镜头与后期</h3>
@@ -199,8 +207,11 @@
           <div id="postFxQuickHint" class="summary-strip" data-i18n="tools.cards.postFx.hint">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
         </section>
 
-        <section class="surface-card tool-blend-match-card">
+        <section class="surface-card tool-studio-card tool-blend-match-card">
           <div class="tool-blend-match-launcher">
+            <span class="tool-studio-icon tool-studio-icon-blend" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><circle cx="9.5" cy="12" r="5.5"></circle><circle cx="14.5" cy="12" r="5.5"></circle></svg>
+            </span>
             <div class="tool-blend-match-summary-main">
               <div class="tool-blend-match-header-line">
                 <h3 class="card-title" data-i18n="tools.cards.blendMatch.title">对齐与校色</h3>
@@ -217,6 +228,7 @@
             <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
           </label>
         </section>
+        </div>
 
         <section class="surface-card image-splitter-tool-card">
           <div class="card-head">
@@ -447,7 +459,7 @@
                 <span>联系插件开发者小T激活</span>
                 <span>QQ：1048855084</span>
                 <span>激活价格：29.9 元</span>
-                <span>激活后可使用：辉光、镜头与后期、空间特效、对齐与校色</span>
+                <span>激活后可使用：实时辉光、镜头与后期、空间特效、对齐与校色</span>
               </div>
             </div>
           </details>
@@ -564,42 +576,34 @@
 
           <details class="surface-card settings-collapsible">
             <summary class="settings-collapse-summary">
-              <span class="settings-collapse-title" data-i18n="settings.generativeFill.title">创成式填充设置</span>
+              <span class="settings-collapse-title" data-i18n="settings.generativeFill.title">不规则选区</span>
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body">
-              <label class="field">
-                <span class="field-label" data-i18n="settings.generativeFill.appIdLabel">RunningHub 创成式填充应用 ID</span>
-                <input id="settingsGenerativeFillAppIdInput" class="field-input" type="text" placeholder="填写 RunningHub 创成式填充应用 ID" data-i18n-placeholder="settings.generativeFill.appIdPlaceholder" />
-                <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.appIdHint">当前国内版默认使用 2072190882207584257；选择第三方 API 来源时改用“第三方支持”中的当前配置。</span>
-              </label>
               <div class="field toggle-field settings-toggle-field">
-                <span class="field-label" data-i18n="settings.generativeFill.colorCorrection">回贴自动校色</span>
+                <span class="field-label" data-i18n="settings.irregularSelection.toggle">不规则选区模式</span>
                 <label class="checkbox-line">
-                  <input id="settingsGenerativeFillColorCorrectionInput" type="checkbox" checked />
-                  <span data-i18n="settings.generativeFill.colorCorrectionLabel">自动校正明度和色彩</span>
+                  <input id="settingsIrregularSelectionEnabledInput" type="checkbox" />
+                  <span data-i18n="settings.irregularSelection.toggleLabel">启用不规则选区捕获与回贴</span>
                 </label>
-                <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.colorCorrectionHint">默认开启。回贴时使用对齐与校色同款算法，以自然强度校正明度和色彩，不执行对比度、饱和度、对齐或额外羽化。</span>
+                <span class="field-hint settings-field-hint" data-i18n="settings.irregularSelection.toggleHint">开启后，捕获的图会记住不规则选区，回贴时按选区形状贴回；发给应用的仍是矩形图。是否自动校色请在工具箱 → 对齐与校色 中设置。</span>
               </div>
               <div class="dual-grid">
                 <label class="field">
-                  <span class="field-label" data-i18n="settings.generativeFill.contextPx">创成式填充上下文（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.contextPx">上下文（像素）</span>
                   <input id="settingsGenerativeFillContextInput" class="field-input" type="number" min="0" max="2048" step="1" placeholder="0-2048" />
                   <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.contextHint">默认在选区四周额外读取 128px。</span>
                 </label>
                 <label class="field">
-                  <span class="field-label" data-i18n="settings.generativeFill.maskExpandPx">创成式填充选区扩展（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.maskExpandPx">选区扩展（像素）</span>
                   <input id="settingsGenerativeFillMaskExpansionInput" class="field-input" type="number" min="0" max="128" step="1" placeholder="0-128" />
-                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.maskExpandHint">默认向外扩展 4px 后生成和回贴。</span>
+                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.maskExpandHint">默认向外扩展 4px 后回贴。</span>
                 </label>
                 <label class="field">
-                  <span class="field-label" data-i18n="settings.generativeFill.featherPx">创成式填充选区向外羽化（像素）</span>
+                  <span class="field-label" data-i18n="settings.generativeFill.featherPx">向外羽化（像素）</span>
                   <input id="settingsGenerativeFillFeatherInput" class="field-input" type="number" min="0" max="128" step="1" placeholder="0-128" />
-                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.featherHint">默认 36px；选区内部保持不透明，外部平滑渐变至透明。生图上下文会自动预留安全边距；贴近画布边缘时按画布边界裁切。</span>
+                  <span class="field-hint settings-field-hint" data-i18n="settings.generativeFill.featherHint">默认 36px；选区内部不透明，外部平滑过渡至透明。</span>
                 </label>
-              </div>
-              <div class="action-row">
-                <button id="btnResetGenerativeFillAppId" class="secondary-btn" type="button" data-i18n="settings.generativeFill.reset">恢复创成式填充默认</button>
               </div>
             </div>
           </details>
@@ -1162,10 +1166,13 @@
                     <path id="spaceFxDrawPath" d=""></path>
                   </svg>
                 </div>
-                <div class="space-fx-preview-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                <div class="space-fx-preview-tools studio-hud-pill" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
                   <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
-                  <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                  <button id="spaceFxZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-space-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
                   <button class="mini-btn space-fx-preview-tool-btn" type="button" data-space-fx-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
+                </div>
+                <div class="studio-compare-hud">
+                  <button id="btnSpaceFxCompare" class="mini-btn studio-compare-btn" type="button" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.compareHold" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
                 </div>
               </div>
               <figcaption data-i18n="tools.spaceFx.previewCaption">空间特效预览</figcaption>
@@ -1182,56 +1189,77 @@
           </div>
 
           <div class="space-fx-draw-actions">
-            <button id="btnSpaceFxDraw" class="secondary-btn space-fx-draw-btn" type="button" aria-pressed="false" data-i18n="tools.spaceFx.drawPath">手绘路径</button>
-            <button id="btnSpaceFxClearPath" class="secondary-btn space-fx-draw-btn" type="button" disabled data-i18n="tools.spaceFx.clearPath">清除路径</button>
+            <div class="studio-segmented space-fx-mode-switch" role="group" aria-label="交互模式">
+              <button id="btnSpaceFxPointMode" class="studio-segmented-btn is-active" type="button" aria-pressed="true" data-space-fx-mode="point" data-i18n="tools.spaceFx.pointMode">定点定位</button>
+              <button id="btnSpaceFxDraw" class="studio-segmented-btn space-fx-draw-btn" type="button" aria-pressed="false" data-space-fx-mode="draw" data-i18n="tools.spaceFx.drawPath">手绘路径</button>
+            </div>
+            <button id="btnSpaceFxClearPath" class="secondary-btn space-fx-clear-btn" type="button" disabled data-i18n="tools.spaceFx.clearPath">清除路径</button>
           </div>
 
-          <div class="space-fx-slider-stack">
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.intensity">效果强度</span><span id="spaceFxIntensityValue">34</span></span>
-              <input id="spaceFxIntensityInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="34" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.range">影响范围</span><span id="spaceFxRangeValue">62</span></span>
-              <input id="spaceFxRangeInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="62" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.feather">边缘柔和</span><span id="spaceFxFeatherValue">48</span></span>
-              <input id="spaceFxFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="48" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.angle">方向</span><span id="spaceFxAngleValue">90°</span></span>
-              <input id="spaceFxAngleInput" class="field-input glow-strength-slider" type="range" min="-180" max="180" step="1" value="90" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.detail">纹理细节</span><span id="spaceFxDetailValue">58</span></span>
-              <input id="spaceFxDetailInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="58" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.glow">光效强度</span><span id="spaceFxGlowValue">12</span></span>
-              <input id="spaceFxGlowInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="12" />
-            </label>
-            <label class="field space-fx-slider-field space-fx-color-field">
-              <span class="glow-param-line">
-                <span class="field-label" data-i18n="tools.spaceFx.glowColor">光效颜色</span>
-                <span class="glow-inline-control">
-                  <input id="spaceFxGlowColorEnabledInput" type="checkbox" checked />
-                  <input id="spaceFxGlowColorPickerInput" class="glow-color-picker" type="color" value="#7ddfff" />
-                  <span id="spaceFxGlowColorValue">64</span>
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.spaceFx.groupShape">形态与强度</div>
+            <div class="space-fx-slider-stack">
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.intensity">效果强度</span><span id="spaceFxIntensityValue" class="studio-param-value">34</span></span>
+                <input id="spaceFxIntensityInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="34" data-default="48" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.range">影响范围</span><span id="spaceFxRangeValue" class="studio-param-value">62</span></span>
+                <input id="spaceFxRangeInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="62" data-default="62" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.feather">边缘柔和</span><span id="spaceFxFeatherValue" class="studio-param-value">48</span></span>
+                <input id="spaceFxFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="48" data-default="54" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.angle">方向</span><span id="spaceFxAngleValue" class="studio-param-value">90°</span></span>
+                <input id="spaceFxAngleInput" class="field-input glow-strength-slider" type="range" min="-180" max="180" step="1" value="90" data-default="90" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.detail">纹理细节</span><span id="spaceFxDetailValue" class="studio-param-value">58</span></span>
+                <input id="spaceFxDetailInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="58" data-default="58" />
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.spaceFx.groupGlow">光效与氛围</div>
+            <div class="space-fx-slider-stack">
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.glow">光效强度</span><span id="spaceFxGlowValue" class="studio-param-value">12</span></span>
+                <input id="spaceFxGlowInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="12" data-default="12" />
+              </label>
+              <label class="field space-fx-slider-field space-fx-color-field">
+                <span class="glow-param-line">
+                  <span class="field-label" data-i18n="tools.spaceFx.glowColor">光效颜色</span>
+                  <span class="glow-inline-control">
+                    <input id="spaceFxGlowColorEnabledInput" type="checkbox" checked />
+                    <input id="spaceFxGlowColorPickerInput" class="glow-color-picker" type="color" value="#7ddfff" />
+                    <span id="spaceFxGlowColorValue" class="studio-param-value">64</span>
+                  </span>
                 </span>
-              </span>
-              <input id="spaceFxGlowColorInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="64" />
-            </label>
-            <label class="field space-fx-slider-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.brush">画笔粗细</span><span id="spaceFxBrushValue">42</span></span>
-              <input id="spaceFxBrushInput" class="field-input glow-strength-slider" type="range" min="8" max="120" step="1" value="42" />
-            </label>
+                <input id="spaceFxGlowColorInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="64" data-default="28" />
+              </label>
+            </div>
           </div>
 
-          <div class="glow-control-grid space-fx-modal-actions">
-            <button id="btnSpaceFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
-            <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled data-i18n="tools.spaceFx.exportMap">生成置换图</button>
-            <button id="btnSpaceFxApply" class="primary-btn" type="button" disabled data-i18n="tools.spaceFx.apply">应用特效</button>
+          <div id="spaceFxBrushGroup" class="studio-param-group space-fx-brush-group">
+            <div class="studio-group-heading" data-i18n="tools.spaceFx.groupBrush">路径画笔</div>
+            <div class="space-fx-slider-stack space-fx-slider-stack-single">
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.brush">画笔粗细</span><span id="spaceFxBrushValue" class="studio-param-value">42</span></span>
+                <input id="spaceFxBrushInput" class="field-input glow-strength-slider" type="range" min="8" max="120" step="1" value="42" data-default="42" />
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-action-footer space-fx-modal-actions">
+            <div class="studio-action-secondary-row">
+              <button id="btnSpaceFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+              <button id="btnSpaceFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+              <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled data-i18n="tools.spaceFx.exportMap">生成置换图</button>
+            </div>
+            <button id="btnSpaceFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.spaceFx.apply">应用特效</button>
           </div>
         </div>
       </div>
@@ -1267,14 +1295,14 @@
               <img id="postFxSourceImage" class="post-fx-base-image" alt="镜头与后期原图预览" />
               <canvas id="postFxResultCanvas" class="post-fx-result-canvas" aria-label="镜头与后期效果预览"></canvas>
               <img id="postFxResultImage" class="post-fx-result-image" alt="镜头与后期效果预览" />
-              <div class="post-fx-preview-zoom-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+              <div class="post-fx-preview-zoom-tools studio-hud-pill" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
                 <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
-                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                <button id="postFxZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-post-fx-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
                 <button class="mini-btn post-fx-preview-tool-btn" type="button" data-post-fx-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
               </div>
-              <div class="post-fx-preview-tools" aria-label="预览模式">
+              <div class="post-fx-preview-tools studio-hud-pill" aria-label="预览模式">
                 <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-post-fx-preview-mode="effect" data-i18n="tools.preview.modeEffect">效果</button>
-                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-post-fx-preview-mode="original" data-i18n="tools.preview.modeOriginal">原图</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-post-fx-preview-mode="original" title="按住或长按空格键对比原图" data-i18n="tools.preview.modeOriginal" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
               </div>
             </div>
             <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
@@ -1292,8 +1320,10 @@
             <button class="post-fx-effect-card" type="button" data-post-fx-effect="wind" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.windTitle">风切拖影</strong><span data-i18n="tools.postFx.catalog.windDesc">全图方向性拖曳</span></button>
             <button class="post-fx-effect-card" type="button" data-post-fx-effect="shatter" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.shatterTitle">破碎</strong><span data-i18n="tools.postFx.catalog.shatterDesc">碎片位移与裂缝</span></button>
           </div>
-          <label class="freq-sep-check-field post-fx-check-field"><input id="postFxEffectEnabledInput" type="checkbox" checked /><span data-i18n="tools.postFx.enableMain">启用主效果</span></label>
-          <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.mainAmount">主效果强度</span><span id="postFxEffectAmountValue">100%</span></span><input id="postFxEffectAmountInput" class="field-input" type="range" min="0" max="100" step="1" value="100" /></label>
+          <div id="postFxMainStrengthBox" class="studio-param-group post-fx-main-strength-box" hidden>
+            <label class="freq-sep-check-field post-fx-check-field"><input id="postFxEffectEnabledInput" type="checkbox" checked /><span data-i18n="tools.postFx.enableMain">启用主效果</span></label>
+            <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.mainAmount">主效果强度</span><span id="postFxEffectAmountValue" class="studio-param-value">100%</span></span><input id="postFxEffectAmountInput" class="field-input" type="range" min="0" max="100" step="1" value="100" data-default="100" /></label>
+          </div>
 
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="crt" hidden>
             <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.crtTitle">CRT 显像管</div>
@@ -1339,7 +1369,12 @@
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="film">
             <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.filmTitle">胶片质感</div>
-            <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.presetLabel">预设</span></span><select id="postFxPresetInput" class="field-input" aria-label="胶片预设"><option value="natural" selected data-i18n="tools.postFx.presetNatural">自然胶片</option><option value="ccd" data-i18n="tools.postFx.presetCcd">CCD 直闪</option><option value="blueHour" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</option></select></label>
+            <div class="studio-segmented post-fx-preset-pills" role="group" aria-label="胶片预设">
+              <button class="studio-segmented-btn is-active" type="button" data-post-fx-preset-pill="natural" aria-pressed="true" data-i18n="tools.postFx.presetNatural">自然胶片</button>
+              <button class="studio-segmented-btn" type="button" data-post-fx-preset-pill="ccd" aria-pressed="false" data-i18n="tools.postFx.presetCcd">CCD 直闪</button>
+              <button class="studio-segmented-btn" type="button" data-post-fx-preset-pill="blueHour" aria-pressed="false" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</button>
+            </div>
+            <select id="postFxPresetInput" class="studio-sr-select" aria-label="胶片预设" tabindex="-1"><option value="natural" selected data-i18n="tools.postFx.presetNatural">自然胶片</option><option value="ccd" data-i18n="tools.postFx.presetCcd">CCD 直闪</option><option value="blueHour" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</option></select>
             <p id="postFxPresetDescription" class="post-fx-preset-description" data-i18n="tools.postFx.presetNaturalDesc">均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。</p>
             <div class="post-fx-slider-grid">
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.filmAmount">胶片强度</span><span id="postFxAmountValue">68%</span></span><input id="postFxAmountInput" class="field-input" type="range" min="0" max="100" value="68" /></label>
@@ -1361,11 +1396,16 @@
             </details>
           </div>
 
-          <div class="post-fx-control-grid">
-            <button id="btnPostFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
-            <button id="btnPostFxReseed" class="secondary-btn" type="button" data-i18n="tools.postFx.reseed">重掷颗粒</button>
-            <button id="btnPostFxCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
-            <button id="btnPostFxApply" class="primary-btn" type="button" disabled data-i18n="tools.postFx.apply">应用到盖印图层</button>
+          <div class="studio-action-footer post-fx-control-grid">
+            <div class="studio-action-secondary-row">
+              <button id="btnPostFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+              <button id="btnPostFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+              <button id="btnPostFxReseed" class="secondary-btn" type="button" data-i18n="tools.postFx.reseed">重掷颗粒</button>
+            </div>
+            <div class="studio-action-primary-row">
+              <button id="btnPostFxCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+              <button id="btnPostFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.postFx.apply">应用到盖印图层</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1380,7 +1420,7 @@
       <div class="card-head">
         <div>
           <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
-          <h3 class="card-title" data-i18n="tools.glow.modalTitle">辉光预览面板</h3>
+          <h3 class="card-title" data-i18n="tools.glow.modalTitle">实时辉光预览面板</h3>
         </div>
         <button id="glowModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
@@ -1406,10 +1446,13 @@
                 <img id="glowPreviewGlowImage" class="glow-overlay-image" alt="辉光测试台辉光层" />
                 <canvas id="glowPreviewResultCanvas" class="glow-lab-image" aria-label="辉光测试台结果图"></canvas>
                 <img id="glowPreviewResultImage" class="glow-lab-image" alt="辉光测试台结果图" />
-                <div class="glow-preview-tools" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                <div class="glow-preview-tools studio-hud-pill" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
                   <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
-                  <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
+                  <button id="glowZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-glow-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
                   <button class="mini-btn glow-preview-tool-btn" type="button" data-glow-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
+                </div>
+                <div class="studio-compare-hud">
+                  <button id="btnGlowCompare" class="mini-btn studio-compare-btn" type="button" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.compareHold" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
                 </div>
               </div>
               <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
@@ -1419,33 +1462,41 @@
         </div>
 
         <div class="glow-controls-panel">
+          <div class="glow-style-pills" role="group" aria-label="辉光风格">
+            <button class="mini-btn glow-style-pill is-selected" type="button" data-glow-style-pill="shine" aria-pressed="true" data-i18n="tools.glow.styles.shine">辉光</button>
+            <button class="mini-btn glow-style-pill" type="button" data-glow-style-pill="darkSoft" aria-pressed="false" data-i18n="tools.glow.styles.darkSoft">黑柔</button>
+            <button class="mini-btn glow-style-pill" type="button" data-glow-style-pill="whiteSoft" aria-pressed="false" data-i18n="tools.glow.styles.whiteSoft">白柔</button>
+            <button class="mini-btn glow-style-pill" type="button" data-glow-style-pill="starburst" aria-pressed="false" data-i18n="tools.glow.styles.starburst">星芒</button>
+            <button class="mini-btn glow-style-pill" type="button" data-glow-style-pill="anamorphic" aria-pressed="false" data-i18n="tools.glow.styles.anamorphic">宽幕拉丝</button>
+            <button class="mini-btn glow-style-pill" type="button" data-glow-style-pill="none" aria-pressed="false" data-i18n="tools.glow.styles.none">无</button>
+          </div>
+          <select id="glowStyleInput" class="studio-sr-select" aria-label="辉光风格" tabindex="-1">
+            <option value="none" data-i18n="tools.glow.styles.none">无</option>
+            <option value="darkSoft" data-i18n="tools.glow.styles.darkSoft">黑柔</option>
+            <option value="whiteSoft" data-i18n="tools.glow.styles.whiteSoft">白柔</option>
+            <option value="shine" selected data-i18n="tools.glow.styles.shine">辉光</option>
+            <option value="starburst" data-i18n="tools.glow.styles.starburst">星芒</option>
+            <option value="anamorphic" data-i18n="tools.glow.styles.anamorphic">宽幕拉丝</option>
+          </select>
+
           <div class="glow-slider-stack">
-            <label class="field glow-slider-field glow-style-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.styleLabel">风格</span></span>
-              <select id="glowStyleInput" class="field-input">
-                <option value="none" data-i18n="tools.glow.styles.none">无</option>
-                <option value="darkSoft" data-i18n="tools.glow.styles.darkSoft">黑柔</option>
-                <option value="whiteSoft" data-i18n="tools.glow.styles.whiteSoft">白柔</option>
-                <option value="shine" selected data-i18n="tools.glow.styles.shine">辉光</option>
-                <option value="starburst" data-i18n="tools.glow.styles.starburst">星芒</option>
-                <option value="anamorphic" data-i18n="tools.glow.styles.anamorphic">宽幕拉丝</option>
-              </select>
-            </label>
+            <div class="studio-group-heading glow-group-heading glow-effect-control" data-i18n="tools.glow.groupCore">核心参数</div>
             <label class="field glow-slider-field glow-effect-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.strength">强度</span><span id="glowStrengthParamValue">40</span></span>
-              <input id="glowStrengthInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="40" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.strength">强度</span><span id="glowStrengthParamValue" class="studio-param-value">40</span></span>
+              <input id="glowStrengthInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="40" data-default="40" />
             </label>
             <label class="field glow-slider-field glow-bloom-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.radius">扩散</span><span id="glowRadiusParamValue">20</span></span>
-              <input id="glowRadiusInput" class="field-input glow-strength-slider" type="range" min="1" max="500" step="1" value="20" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.radius">扩散</span><span id="glowRadiusParamValue" class="studio-param-value">20</span></span>
+              <input id="glowRadiusInput" class="field-input glow-strength-slider" type="range" min="1" max="500" step="1" value="20" data-default="20" />
             </label>
             <label class="field glow-slider-field glow-threshold-field glow-effect-control">
-              <span class="glow-param-line"><span id="glowThresholdLabel" class="field-label" data-i18n="tools.glow.threshold">阈值</span><span id="glowThresholdParamValue">0.20</span></span>
-              <input id="glowThresholdInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="20" />
+              <span class="glow-param-line"><span id="glowThresholdLabel" class="field-label" data-i18n="tools.glow.threshold">阈值</span><span id="glowThresholdParamValue" class="studio-param-value">0.20</span></span>
+              <input id="glowThresholdInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="20" data-default="20" />
             </label>
+            <div class="studio-group-heading glow-group-heading glow-tone-control" data-i18n="tools.glow.groupTone">色调与色散</div>
             <label class="field glow-slider-field glow-tone-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.exposure">曝光</span><span id="glowExposureParamValue">0</span></span>
-              <input id="glowBrightnessBiasInput" class="field-input glow-strength-slider" type="range" min="-100" max="100" step="1" value="0" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.exposure">曝光</span><span id="glowExposureParamValue" class="studio-param-value">0</span></span>
+              <input id="glowBrightnessBiasInput" class="field-input glow-strength-slider" type="range" min="-100" max="100" step="1" value="0" data-default="0" />
             </label>
             <label class="field glow-slider-field glow-color-field glow-tone-control">
               <span class="glow-param-line">
@@ -1453,46 +1504,52 @@
                 <span class="glow-inline-control">
                   <input id="glowColorEnabledInput" type="checkbox" />
                   <input id="glowColorPickerInput" class="glow-color-picker" type="color" value="#ffd27a" />
-                  <span id="glowColorParamValue">0</span>
+                  <span id="glowColorParamValue" class="studio-param-value">0</span>
                 </span>
               </span>
-              <input id="glowColorAmountInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="0" />
+              <input id="glowColorAmountInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="0" data-default="0" />
             </label>
             <label class="field glow-slider-field glow-tone-control">
               <span class="glow-param-line">
                 <span class="field-label" data-i18n="tools.glow.chromatic">色散</span>
                 <span class="glow-inline-control">
                   <input id="glowChromaticEnabledInput" type="checkbox" />
-                  <span id="glowChromaticParamValue">0</span>
+                  <span id="glowChromaticParamValue" class="studio-param-value">0</span>
                 </span>
               </span>
-              <input id="glowChromaticInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="0" />
+              <input id="glowChromaticInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="0" data-default="0" />
+            </label>
+            <div class="studio-group-heading glow-group-heading glow-star-control" data-i18n="tools.glow.groupOptics">光学形态</div>
+            <label class="field glow-slider-field glow-star-control">
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starLength">星芒长度</span><span id="glowStarLengthParamValue" class="studio-param-value">52</span></span>
+              <input id="glowStarLengthInput" class="field-input glow-strength-slider" type="range" min="1" max="100" step="1" value="52" data-default="52" />
             </label>
             <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starLength">星芒长度</span><span id="glowStarLengthParamValue">52</span></span>
-              <input id="glowStarLengthInput" class="field-input glow-strength-slider" type="range" min="1" max="100" step="1" value="52" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starRotation">星芒旋转</span><span id="glowStarRotationParamValue" class="studio-param-value">0°</span></span>
+              <input id="glowStarRotationInput" class="field-input glow-strength-slider" type="range" min="-45" max="45" step="1" value="0" data-default="0" />
             </label>
             <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.starRotation">星芒旋转</span><span id="glowStarRotationParamValue">0°</span></span>
-              <input id="glowStarRotationInput" class="field-input glow-strength-slider" type="range" min="-45" max="45" step="1" value="0" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStarVisibleParamValue" class="studio-param-value">68</span></span>
+              <input id="glowStarVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="68" data-default="68" />
             </label>
-            <label class="field glow-slider-field glow-star-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStarVisibleParamValue">68</span></span>
-              <input id="glowStarVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="68" />
+            <div class="studio-group-heading glow-group-heading glow-streak-control" data-i18n="tools.glow.groupOptics">光学形态</div>
+            <label class="field glow-slider-field glow-streak-control">
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.streakLength">拉丝长度</span><span id="glowStreakLengthParamValue" class="studio-param-value">86</span></span>
+              <input id="glowStreakLengthInput" class="field-input glow-strength-slider" type="range" min="16" max="300" step="1" value="86" data-default="86" />
             </label>
             <label class="field glow-slider-field glow-streak-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.streakLength">拉丝长度</span><span id="glowStreakLengthParamValue">86</span></span>
-              <input id="glowStreakLengthInput" class="field-input glow-strength-slider" type="range" min="16" max="300" step="1" value="86" />
-            </label>
-            <label class="field glow-slider-field glow-streak-control">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStreakVisibleParamValue">62</span></span>
-              <input id="glowStreakVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="62" />
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.glow.visibleCount">显示数量</span><span id="glowStreakVisibleParamValue" class="studio-param-value">62</span></span>
+              <input id="glowStreakVisibleInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="62" data-default="62" />
             </label>
           </div>
 
-          <div class="glow-control-grid glow-modal-actions">
-            <button id="btnGlowPreviewCancel" class="secondary-btn glow-cancel-btn" type="button" data-i18n="tools.glow.cancel">取消预览</button>
-            <button id="btnGlowPreviewApply" class="primary-btn glow-run-btn" type="button" data-i18n="tools.glow.apply">应用辉光</button>
+          <div class="studio-action-footer glow-modal-actions">
+            <div class="studio-action-secondary-row">
+              <button id="btnGlowRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+              <button id="btnGlowReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+              <button id="btnGlowPreviewCancel" class="secondary-btn glow-cancel-btn" type="button" data-i18n="tools.glow.cancel">取消预览</button>
+            </div>
+            <button id="btnGlowPreviewApply" class="primary-btn glow-run-btn studio-apply-btn" type="button" data-i18n="tools.glow.apply">应用实时辉光</button>
           </div>
         </div>
       </div>
@@ -1585,69 +1642,89 @@
         <p class="subtle-note" data-i18n="tools.blendMatch.heroNote">执行时会临时隐藏当前图层采样参考画面，完成或失败都会恢复图层状态。</p>
       </div>
 
-      <div class="blend-match-preview-panel">
-        <div class="blend-match-preview-toolbar">
-          <span id="blendMatchPreviewState" class="status-chip" aria-live="polite" data-i18n="tools.preview.waitingPreview">等待预览</span>
-          <div class="blend-match-preview-toolbar-actions">
-            <button id="btnBlendMatchRefreshPreview" class="mini-btn" type="button" data-i18n="tools.preview.refreshPreview">刷新预览</button>
+      <div class="blend-match-workbench">
+        <div class="blend-match-preview-panel">
+          <div class="blend-match-preview-toolbar">
+            <span id="blendMatchPreviewState" class="status-chip" aria-live="polite" data-i18n="tools.preview.waitingPreview">等待预览</span>
+            <div class="blend-match-preview-toolbar-actions">
+              <button id="btnBlendMatchCompare" class="mini-btn studio-compare-btn" type="button" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.compareHold" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
+              <button id="btnBlendMatchRefreshPreview" class="mini-btn" type="button" data-i18n="tools.preview.refreshPreview">刷新预览</button>
+            </div>
+          </div>
+          <div id="blendMatchPreviewFrame" class="blend-match-preview-frame">
+            <canvas id="blendMatchPreviewCanvas" aria-label="对齐与校色边界预览"></canvas>
+            <div class="blend-match-split-badges" aria-hidden="true">
+              <span class="blend-match-split-badge is-before" data-i18n="tools.preview.beforeLabel">融合前</span>
+              <span class="blend-match-split-badge is-after" data-i18n="tools.preview.afterLabel">融合后</span>
+            </div>
+            <input id="blendMatchPreviewSplitInput" class="blend-match-preview-split" type="range" min="0" max="100" step="1" value="50" aria-label="融合前后对比位置" />
+            <div class="blend-match-preview-tools studio-hud-pill" aria-label="预览缩放工具" data-i18n-aria-label="tools.preview.zoomControls">
+              <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+              <button id="blendMatchZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-blend-match-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
+              <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
+            </div>
+            <div id="blendMatchPreviewOverlay" class="blend-match-preview-overlay" data-mode="idle" aria-live="polite" aria-hidden="true">
+              <span class="blend-match-preview-overlay-spinner" aria-hidden="true"></span>
+              <span class="blend-match-preview-overlay-copy">
+                <span id="blendMatchPreviewOverlayTitle" class="blend-match-preview-overlay-title" data-i18n="tools.blendMatch.overlayTitle">准备预览</span>
+                <span id="blendMatchPreviewOverlayDetail" class="blend-match-preview-overlay-detail" data-i18n="tools.blendMatch.overlayDetail">等待采样当前图层</span>
+              </span>
+            </div>
+            <div id="blendMatchPreviewEmpty" class="blend-match-preview-empty" role="status" aria-live="polite" data-i18n="tools.blendMatch.emptyPreview">打开面板后刷新当前图层边界预览</div>
+          </div>
+          <div id="blendMatchPreviewMeta" class="blend-match-preview-meta" data-i18n="tools.blendMatch.previewMeta">左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围</div>
+        </div>
+
+        <div class="blend-match-controls-panel">
+          <div class="blend-match-controls">
+            <div class="field blend-match-field">
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.modeLabel">模式</span></span>
+              <div class="studio-segmented blend-match-mode-pills" role="group" aria-label="对齐与校色模式">
+                <button class="studio-segmented-btn" type="button" data-blend-match-mode="natural" aria-pressed="false" data-i18n="tools.blendMatch.modeNatural">自然</button>
+                <button class="studio-segmented-btn is-active" type="button" data-blend-match-mode="balanced" aria-pressed="true" data-i18n="tools.blendMatch.modeBalanced">均衡</button>
+                <button class="studio-segmented-btn" type="button" data-blend-match-mode="strong" aria-pressed="false" data-i18n="tools.blendMatch.modeStrong">强融合</button>
+              </div>
+              <select id="blendMatchModeInput" class="studio-sr-select" aria-label="模式" tabindex="-1">
+                <option value="natural" data-i18n="tools.blendMatch.modeNatural">自然</option>
+                <option value="balanced" selected data-i18n="tools.blendMatch.modeBalanced">均衡</option>
+                <option value="strong" data-i18n="tools.blendMatch.modeStrong">强融合</option>
+              </select>
+            </div>
+            <label class="field blend-match-field">
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.totalStrength">总强度</span><span class="studio-param-value"><span id="blendMatchTotalValue">100</span>%</span></span>
+              <input id="blendMatchTotalInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="100" data-default="100" />
+            </label>
+            <label class="field blend-match-field">
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.featherRadius">羽化半径</span><span class="studio-param-value"><span id="blendMatchFeatherValue">72</span> px</span></span>
+              <input id="blendMatchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="128" step="1" value="72" data-default="72" />
+            </label>
+          </div>
+
+          <div class="blend-match-options">
+            <label class="freq-sep-check-field">
+              <input id="blendMatchBackupToggle" type="checkbox" checked />
+              <span data-i18n="tools.blendMatch.keepBackup">保留原返图图层作为隐藏备份</span>
+            </label>
+            <label class="freq-sep-check-field">
+              <input id="blendMatchAlignmentToggle" type="checkbox" checked />
+              <span data-i18n="tools.blendMatch.pixelAlign">像素级精确对齐（处理较慢）</span>
+            </label>
+            <label class="freq-sep-check-field">
+              <input id="blendMatchModalAutoToggle" type="checkbox" />
+              <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
+            </label>
+          </div>
+
+          <div class="summary-strip" data-i18n="tools.blendMatch.hint">新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。</div>
+
+          <div class="studio-action-footer blend-match-actions">
+            <div class="studio-action-secondary-row">
+              <button id="btnBlendMatchReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+              <button id="btnBlendMatchCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+            </div>
+            <button id="btnBlendMatchApply" class="primary-btn studio-apply-btn" type="button" data-i18n="tools.blendMatch.apply">分析并融合</button>
           </div>
         </div>
-        <div id="blendMatchPreviewFrame" class="blend-match-preview-frame">
-          <canvas id="blendMatchPreviewCanvas" aria-label="对齐与校色边界预览"></canvas>
-          <input id="blendMatchPreviewSplitInput" class="blend-match-preview-split" type="range" min="0" max="100" step="1" value="50" aria-label="融合前后对比位置" />
-          <div class="blend-match-preview-tools" aria-label="预览缩放工具" data-i18n-aria-label="tools.preview.zoomControls">
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">⟲</button>
-            <button class="mini-btn blend-match-preview-tool-btn" type="button" data-blend-match-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
-          </div>
-          <div id="blendMatchPreviewOverlay" class="blend-match-preview-overlay" data-mode="idle" aria-live="polite" aria-hidden="true">
-            <span class="blend-match-preview-overlay-spinner" aria-hidden="true"></span>
-            <span class="blend-match-preview-overlay-copy">
-              <span id="blendMatchPreviewOverlayTitle" class="blend-match-preview-overlay-title" data-i18n="tools.blendMatch.overlayTitle">准备预览</span>
-              <span id="blendMatchPreviewOverlayDetail" class="blend-match-preview-overlay-detail" data-i18n="tools.blendMatch.overlayDetail">等待采样当前图层</span>
-            </span>
-          </div>
-          <div id="blendMatchPreviewEmpty" class="blend-match-preview-empty" role="status" aria-live="polite" data-i18n="tools.blendMatch.emptyPreview">打开面板后刷新当前图层边界预览</div>
-        </div>
-        <div id="blendMatchPreviewMeta" class="blend-match-preview-meta" data-i18n="tools.blendMatch.previewMeta">左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围</div>
-      </div>
-
-      <div class="blend-match-controls">
-        <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.modeLabel">模式</span></span>
-          <select id="blendMatchModeInput" class="field-input">
-            <option value="natural" data-i18n="tools.blendMatch.modeNatural">自然</option>
-            <option value="balanced" selected data-i18n="tools.blendMatch.modeBalanced">均衡</option>
-            <option value="strong" data-i18n="tools.blendMatch.modeStrong">强融合</option>
-          </select>
-        </label>
-        <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.totalStrength">总强度</span><span id="blendMatchTotalValue">100</span></span>
-          <input id="blendMatchTotalInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="100" />
-        </label>
-        <label class="field blend-match-field">
-          <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.featherRadius">羽化半径</span><span><span id="blendMatchFeatherValue">72</span> px</span></span>
-          <input id="blendMatchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="128" step="1" value="72" />
-        </label>
-      </div>
-
-      <div class="blend-match-options">
-        <label class="freq-sep-check-field">
-          <input id="blendMatchBackupToggle" type="checkbox" checked />
-          <span data-i18n="tools.blendMatch.keepBackup">保留原返图图层作为隐藏备份</span>
-        </label>
-        <label class="freq-sep-check-field">
-          <input id="blendMatchAlignmentToggle" type="checkbox" checked />
-          <span data-i18n="tools.blendMatch.pixelAlign">像素级精确对齐（处理较慢）</span>
-        </label>
-      </div>
-
-      <div class="summary-strip" data-i18n="tools.blendMatch.hint">新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。</div>
-
-      <div class="action-row blend-match-actions">
-        <button id="btnBlendMatchReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
-        <button id="btnBlendMatchCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
-        <button id="btnBlendMatchApply" class="primary-btn" type="button" data-i18n="tools.blendMatch.apply">分析并融合</button>
       </div>
     </section>
   </div>

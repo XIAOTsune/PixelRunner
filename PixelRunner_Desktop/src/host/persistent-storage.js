@@ -1,10 +1,27 @@
 import {validateRunningHubApiKey} from "../shared/runninghub-key.js";
+import {
+  ACTIVATION_STORAGE_KEY,
+  INSTALLATION_ID_STORAGE_KEY,
+  deriveDeviceCode,
+  isValidInstallationId,
+  verifyActivationCode
+} from "../../../PixelRunner/src/shared/license-core.js";
+import {LICENSE_PUBLIC_KEYS} from "../../../PixelRunner/src/shared/license-public-keys.js";
 
 const keys=["rh_api_key","rh_settings","rh_ai_apps_v2","rh_ai_apps","rh_ai_apps_v1","ai_apps","runninghub_ai_apps","rh_prompt_templates",...[
-  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","theme.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1"
+  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","theme.v1","locale.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1"
 ].map((key)=>`pixelrunner.${key}`)];
-const migrationKeys=[...keys,"pixelrunner.license.installationId.v1","pixelrunner.license.activation.v1"];
+const credentialKeys=[
+  "rh_api_key",
+  "rh_settings",
+  "pixelrunner.runninghub.apiProfiles.v1",
+  "pixelrunner.thirdParty.settings.v1",
+  "pixelrunner.thirdParty.grs.apiKey",
+  "pixelrunner.thirdParty.gemini.apiKeys.v1"
+];
+const migrationKeys=[...keys,INSTALLATION_ID_STORAGE_KEY,ACTIVATION_STORAGE_KEY];
 const originalMarker="pixelrunner.desktop.importedOriginal.v1";
+const ORIGINAL_IMPORT_VERSION=2;
 let active=null;
 const has=(object,key)=>Object.prototype.hasOwnProperty.call(object,key);
 function commit(addon,entries,onlyMissing=false){if(addon.writeUserData(JSON.stringify({entries,onlyMissing}))!==true)throw new Error("桌面版资料未确认保存，请重试");}
@@ -14,8 +31,9 @@ function snapshot(addon){
   return data.entries;
 }
 function parse(value){try{return JSON.parse(value);}catch{return null;}}
+function isBlank(value){return value==null||(typeof value==="string"&&value.trim()==="");}
 function mergeValue(current,incoming){
-  if(current==null||current==="")return incoming;
+  if(isBlank(current))return incoming;
   if(Array.isArray(current)&&Array.isArray(incoming)){
     const identity=(item)=>item&&typeof item==="object"?`${item.id??item.appId??item.name??JSON.stringify(item)}:${item.region??item.runningHubRegion??""}`:JSON.stringify(item);
     const result=[...current],seen=new Set(current.map(identity));
@@ -27,9 +45,35 @@ function mergeValue(current,incoming){
   return current;
 }
 function usableKey(value){try{return !!validateRunningHubApiKey(value);}catch{return false;}}
-export function mergeOriginalEntries(current,original){
+function verifyStoredLicense(entries,keyring=LICENSE_PUBLIC_KEYS){
+  const installationId=String(entries?.[INSTALLATION_ID_STORAGE_KEY]||"").trim();
+  const activationCode=String(entries?.[ACTIVATION_STORAGE_KEY]||"").trim();
+  if(!isValidInstallationId(installationId)||!activationCode)return {active:false,installationId,activationCode};
+  try{
+    const verification=verifyActivationCode(activationCode,{deviceCode:deriveDeviceCode(installationId),keyring});
+    return {active:Boolean(verification&&verification.active),installationId,activationCode:verification?.license?.activationCode||activationCode};
+  }catch{
+    return {active:false,installationId,activationCode};
+  }
+}
+function mergeLicenseEntries(result,current,original,keyring=LICENSE_PUBLIC_KEYS){
+  const currentState=verifyStoredLicense(current,keyring);
+  if(currentState.active)return;
+  const originalState=verifyStoredLicense(original,keyring);
+  if(originalState.active){
+    result[INSTALLATION_ID_STORAGE_KEY]=originalState.installationId;
+    result[ACTIVATION_STORAGE_KEY]=originalState.activationCode;
+    return;
+  }
+  const currentInstall=String(current?.[INSTALLATION_ID_STORAGE_KEY]||"").trim();
+  const originalInstall=String(original?.[INSTALLATION_ID_STORAGE_KEY]||"").trim();
+  if(!isValidInstallationId(currentInstall)&&isValidInstallationId(originalInstall)){
+    result[INSTALLATION_ID_STORAGE_KEY]=originalInstall;
+  }
+}
+function mergeKeyList(current,original,targetKeys,{keyring=LICENSE_PUBLIC_KEYS}={}){
   const result={...current};
-  for(const key of keys){
+  for(const key of targetKeys){
     if(original[key]==null)continue;
     if(key==="rh_api_key"){
       if(!usableKey(current[key])&&usableKey(original[key]))result[key]=original[key];continue;
@@ -37,39 +81,74 @@ export function mergeOriginalEntries(current,original){
     if(key==="pixelrunner.runninghub.apiProfiles.v1"){
       const local=parse(current[key]),source=parse(original[key]);
       if(!Array.isArray(source?.profiles))continue;
-      const profiles=Array.isArray(local?.profiles)?[...local.profiles]:[],ids=new Set(profiles.map((profile)=>profile.id));let sourceActive="";
+      const profiles=Array.isArray(local?.profiles)?local.profiles.filter((profile)=>profile&&typeof profile==="object"&&!isBlank(profile.apiKey)):[];
+      const ids=new Set(profiles.map((profile)=>profile.id));let sourceActive="";
       for(const profile of source.profiles){
+        if(!profile||typeof profile!=="object"||!usableKey(profile.apiKey))continue;
         const same=profiles.find((item)=>item.apiKey===profile.apiKey&&item.region===profile.region);
         if(same){if(profile.id===source.activeApiProfileId)sourceActive=same.id;continue;}
         let id=profile.id,counter=0;while(!id||ids.has(id))id=`ps-${profile.id||"api"}-${++counter}`;
         ids.add(id);profiles.push({...profile,id});if(profile.id===source.activeApiProfileId)sourceActive=id;
       }
+      if(!profiles.length)continue;
       const preferredRegion=parse(result.rh_settings)?.runningHubRegion;
-      const activeApiProfileId=profiles.find((profile)=>profile.apiKey===result.rh_api_key&&profile.region===preferredRegion)?.id||profiles.find((profile)=>profile.apiKey===result.rh_api_key)?.id||local?.activeApiProfileId||sourceActive;
+      const localActiveValid=profiles.some((profile)=>profile.id===local?.activeApiProfileId)?local.activeApiProfileId:"";
+      const activeApiProfileId=profiles.find((profile)=>profile.apiKey===result.rh_api_key&&profile.region===preferredRegion)?.id
+        ||profiles.find((profile)=>profile.apiKey===result.rh_api_key)?.id
+        ||localActiveValid
+        ||sourceActive
+        ||profiles[0]?.id
+        ||"";
       result[key]=JSON.stringify({...source,...local,version:2,profiles,activeApiProfileId});continue;
     }
     const incoming=parse(original[key]),existing=parse(current[key]);
-    result[key]=incoming!==null&&typeof incoming==="object"?JSON.stringify(mergeValue(existing,incoming)):(current[key]??original[key]);
+    if(incoming!==null&&typeof incoming==="object"){
+      result[key]=JSON.stringify(mergeValue(existing,incoming));
+    }else{
+      result[key]=!isBlank(current[key])?current[key]:original[key];
+    }
   }
-  // Keep the selected profile consistent with the effective key after a merge.
-  const profiles=parse(result["pixelrunner.runninghub.apiProfiles.v1"]),settings=parse(result.rh_settings);
-  if(settings&&profiles?.activeApiProfileId){settings.activeApiProfileId=profiles.activeApiProfileId;const activeProfile=profiles.profiles.find((profile)=>profile.id===profiles.activeApiProfileId);if(activeProfile?.region)settings.runningHubRegion=activeProfile.region;result.rh_settings=JSON.stringify(settings);}
+  // Keep rh_api_key and selected profile consistent with the effective key after a merge.
+  const profiles=parse(result["pixelrunner.runninghub.apiProfiles.v1"]);
+  if(profiles&&Array.isArray(profiles.profiles)&&profiles.profiles.length){
+    const activeProfile=profiles.profiles.find((profile)=>profile.id===profiles.activeApiProfileId)||profiles.profiles.find((profile)=>usableKey(profile.apiKey))||null;
+    if(activeProfile){
+      if(!usableKey(result.rh_api_key)&&usableKey(activeProfile.apiKey))result.rh_api_key=activeProfile.apiKey;
+      const settings=parse(result.rh_settings);
+      if(settings&&typeof settings==="object"&&!Array.isArray(settings)){
+        settings.activeApiProfileId=activeProfile.id;
+        if(activeProfile.region)settings.runningHubRegion=activeProfile.region;
+        result.rh_settings=JSON.stringify(settings);
+      }
+    }
+  }
+  mergeLicenseEntries(result,current,original,keyring);
   return result;
 }
-export function createDesktopStorage(addon,{legacy,photoshopMajor=0}={}){
+export function mergeOriginalEntries(current,original,options){
+  return mergeKeyList(current,original,keys,options);
+}
+export function mergeOriginalCredentials(current,original,options){
+  return mergeKeyList(current,original,credentialKeys,options);
+}
+export function createDesktopStorage(addon,{legacy,photoshopMajor=0,keyring=LICENSE_PUBLIC_KEYS}={}){
   let entries=snapshot(addon),migrationWarning="";const imported={};const candidates=new Set(migrationKeys);
   if(legacy){
     if(typeof legacy.key==="function")for(let index=0;index<Number(legacy.length||0);index++){const key=legacy.key(index);if(key)candidates.add(key);}
     for(const key of candidates){const value=legacy.getItem(key);if(value!=null&&!has(entries,key))imported[key]=String(value);}
   }
   if(Object.keys(imported).length){commit(addon,imported,true);entries=snapshot(addon);}
-  if(!entries[originalMarker]&&typeof addon.readPhotoshopData==="function"){
+  const marker=parse(entries[originalMarker]);
+  const markerVersion=Number(marker?.version||0);
+  if(markerVersion<ORIGINAL_IMPORT_VERSION&&typeof addon.readPhotoshopData==="function"){
     let original;
     try{original=JSON.parse(addon.readPhotoshopData(JSON.stringify({majorVersion:photoshopMajor})));}
     catch{migrationWarning="原版插件资料暂未导入，桌面版已有资料仍可使用。请保存原版设置并重新启动 Photoshop 后重试。";}
     if(original?.found){
-      const merged=mergeOriginalEntries(entries,original.entries);
-      merged[originalMarker]=JSON.stringify({version:1,source:original.source,importedAt:new Date().toISOString()});
+      const merged=markerVersion>=1
+        ?mergeOriginalCredentials(entries,original.entries,{keyring})
+        :mergeOriginalEntries(entries,original.entries,{keyring});
+      merged[originalMarker]=JSON.stringify({version:ORIGINAL_IMPORT_VERSION,source:original.source,importedAt:new Date().toISOString()});
       commit(addon,merged);entries=snapshot(addon);
     }
   }

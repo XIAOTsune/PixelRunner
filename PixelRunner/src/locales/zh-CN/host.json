@@ -13,7 +13,7 @@
     "freqSepColorBlend": "颜色混合层",
     "freqSepColorOverlay": "颜色覆盖层",
     "stamp": "盖印图层",
-    "glowResult": "像素起子 辉光",
+    "glowResult": "像素起子 实时辉光",
     "spaceFxResult": "像素起子 空间特效",
     "spaceFxMap": "像素起子 空间置换图",
     "postFxResult": "像素起子 镜头与后期",
@@ -22,8 +22,7 @@
     "blendMatchDefault": "像素起子 对齐与校色",
     "blendMatchOpAlignColor": "对齐与校色",
     "blendMatchOpColorOnly": "校色融合",
-    "aiResult": "像素起子 AI 返图",
-    "genFillResult": "像素起子 创成式填充"
+    "aiResult": "像素起子 AI 返图"
   },
   "messages": {
     "noDocument": "请先在 Photoshop 中打开一个文档。",

@@ -68,6 +68,8 @@
     isDrawing: false,
     activePointerId: null,
     hasContent: false,
+    open: false,
+    compareOriginal: false,
     smokeAsset: {
       status: "idle",
       promise: null,
@@ -209,6 +211,7 @@
   }
 
   function syncControls() {
+    const presetDefaults = PRESETS[state.params.effect] || PRESETS.heat;
     const pairs = [
       ["spaceFxIntensity", "intensity"],
       ["spaceFxRange", "range"],
@@ -222,26 +225,42 @@
     pairs.forEach(([prefix, key]) => {
       const input = getById(`${prefix}Input`);
       const value = getById(`${prefix}Value`);
-      if (input) input.value = String(state.params[key]);
+      if (input) {
+        input.value = String(state.params[key]);
+        if (presetDefaults && presetDefaults[key] != null) {
+          input.dataset.default = String(presetDefaults[key]);
+        }
+      }
       if (value) value.textContent = key === "angle" ? `${state.params[key]}°` : String(state.params[key]);
     });
     document.querySelectorAll("[data-space-fx-preset]").forEach((button) => {
       button.classList.toggle("is-selected", button.getAttribute("data-space-fx-preset") === state.params.effect);
     });
+    const pointButton = getById("btnSpaceFxPointMode");
     const drawButton = getById("btnSpaceFxDraw");
     const clearButton = getById("btnSpaceFxClearPath");
+    const brushGroup = getById("spaceFxBrushGroup");
+    if (pointButton) {
+      pointButton.classList.toggle("is-active", !state.drawMode);
+      pointButton.setAttribute("aria-pressed", !state.drawMode ? "true" : "false");
+    }
     if (drawButton) {
       drawButton.classList.toggle("is-active", state.drawMode);
       drawButton.setAttribute("aria-pressed", state.drawMode ? "true" : "false");
-      drawButton.textContent = state.drawMode ? "正在手绘" : "手绘路径";
     }
     if (clearButton) clearButton.disabled = state.pathPoints.length < 2;
+    if (brushGroup) {
+      brushGroup.classList.toggle("is-contextual-muted", !state.drawMode && state.pathPoints.length < 2);
+    }
     const colorEnabledInput = getById("spaceFxGlowColorEnabledInput");
     const colorPickerInput = getById("spaceFxGlowColorPickerInput");
     const colorAmountInput = getById("spaceFxGlowColorInput");
     if (colorEnabledInput) colorEnabledInput.checked = state.params.glowColorEnabled !== false;
     if (colorPickerInput) colorPickerInput.value = String(state.params.glowColorHex || "#7ddfff");
     if (colorAmountInput) colorAmountInput.disabled = state.params.glowColorEnabled === false;
+    if (modules.ui && typeof modules.ui.syncAllSliderFills === "function") {
+      modules.ui.syncAllSliderFills(getById("spaceFxModal") || document);
+    }
     updateBadges();
     updateControlOverlay();
   }
@@ -1337,8 +1356,23 @@
     state.view.y = clamp(state.view.y, -maxY, maxY, 0);
   }
 
+  function setCompareOriginal(active) {
+    const next = Boolean(active) && state.hasContent;
+    if (state.compareOriginal === next) return;
+    state.compareOriginal = next;
+    const viewport = getById("spaceFxPreviewViewport");
+    const compareButton = getById("btnSpaceFxCompare");
+    if (viewport) viewport.classList.toggle("is-comparing-original", next);
+    if (compareButton) {
+      compareButton.classList.toggle("is-active", next);
+      compareButton.setAttribute("aria-pressed", next ? "true" : "false");
+    }
+  }
+
   function applyPreviewTransform() {
     clampPreviewView();
+    const zoomLabel = getById("spaceFxZoomLabel");
+    if (zoomLabel) zoomLabel.textContent = `${Math.round((Number(state.view.scale) || 1) * 100)}%`;
     const transform = `translate(${state.view.x}px, ${state.view.y}px) scale(${state.view.scale})`;
     [getById("spaceFxSourceImage"), getById("spaceFxResultCanvas")].filter(Boolean).forEach((element) => {
       element.style.transform = transform;
@@ -1660,6 +1694,8 @@
 
   async function openSpaceFxModal() {
     if (modules.license && !modules.license.requireFeature("spaceFx")) return;
+    state.open = true;
+    setCompareOriginal(false);
     modules.workspace.setModalOpen("spaceFxModal", true);
     syncControls();
     updateSpaceFxWorkbenchLayout();
@@ -1671,15 +1707,26 @@
       setStatus("浏览器预览模式下可查看界面，但不会捕获或写回 Photoshop。", "warn");
       return;
     }
-    if (!state.sourceImage) {
-      await recaptureAndPreview();
-    } else {
-      schedulePreviewUpdate();
-    }
+    await recaptureAndPreview();
   }
 
   function closeSpaceFxModal() {
+    state.open = false;
+    setCompareOriginal(false);
     modules.workspace.setModalOpen("spaceFxModal", false);
+  }
+
+  function resetCurrentPreset() {
+    const presetName = PRESETS[state.preset] ? state.preset : "heat";
+    state.params = { effect: presetName, ...PRESETS[presetName] };
+    state.centerX = 0.5;
+    state.centerY = 0.5;
+    state.pathPoints = [];
+    state.drawMode = false;
+    markPathChanged();
+    syncControls();
+    schedulePreviewUpdate();
+    setStatus(`已重置「${getPresetLabel(presetName)}」参数与位置为默认值。`, "info");
   }
 
   async function placeDataUrl(dataUrl, layerName, opacity = 100, blendMode = "normal", captured = state.captured) {
@@ -1836,7 +1883,7 @@
 
     viewport.addEventListener("pointerdown", (event) => {
       if (event.button != null && event.button !== 0) return;
-      if (event.target && event.target.closest(".space-fx-preview-tools")) return;
+      if (event.target && event.target.closest(".space-fx-preview-tools, .studio-compare-hud")) return;
       event.preventDefault();
       if (state.drawMode) {
         viewport.classList.add("is-drawing");
@@ -1898,10 +1945,13 @@
     const openButton = getById("btnOpenSpaceFxPanel");
     const closeButton = getById("spaceFxModalClose");
     const recaptureButton = getById("btnSpaceFxRecapture");
+    const resetButton = getById("btnSpaceFxReset");
     const applyButton = getById("btnSpaceFxApply");
     const mapButton = getById("btnSpaceFxMap");
+    const pointButton = getById("btnSpaceFxPointMode");
     const drawButton = getById("btnSpaceFxDraw");
     const clearPathButton = getById("btnSpaceFxClearPath");
+    const compareButton = getById("btnSpaceFxCompare");
     if (openButton) {
       openButton.addEventListener("click", () => {
         void openSpaceFxModal();
@@ -1913,6 +1963,9 @@
         void recaptureAndPreview();
       });
     }
+    if (resetButton) {
+      resetButton.addEventListener("click", resetCurrentPreset);
+    }
     if (applyButton) {
       applyButton.addEventListener("click", () => {
         void applySpaceFx();
@@ -1923,11 +1976,49 @@
         void applyDisplacementMap();
       });
     }
+    if (pointButton) {
+      pointButton.addEventListener("click", () => {
+        state.drawMode = false;
+        syncControls();
+        setStatus("定点定位模式：点击预览图放置中心点，滚轮缩放后可拖动查看局部。", "info");
+      });
+    }
     if (drawButton) {
       drawButton.addEventListener("click", () => {
-        state.drawMode = !state.drawMode;
+        state.drawMode = true;
         syncControls();
-        setStatus(state.drawMode ? "手绘路径已开启：在预览图上按住拖一笔生成特效轨迹。" : "手绘路径已关闭：点击预览图放置中心点。", "info");
+        setStatus("手绘路径模式：在预览图上按住拖一笔生成特效轨迹。", "info");
+      });
+    }
+    if (modules.ui && typeof modules.ui.bindHoldCompareButton === "function") {
+      modules.ui.bindHoldCompareButton(compareButton, setCompareOriginal);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (event) => {
+        if (!state.open) return;
+        if (modules.ui && typeof modules.ui.isEditableTarget === "function" && modules.ui.isEditableTarget(event.target)) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeSpaceFxModal();
+          return;
+        }
+        if (event.code === "Space" && !event.repeat) {
+          event.preventDefault();
+          setCompareOriginal(true);
+          return;
+        }
+        if (event.key === "0" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          event.preventDefault();
+          resetPreviewTransform();
+        }
+      });
+      document.addEventListener("keyup", (event) => {
+        if (event.code === "Space" && state.compareOriginal) setCompareOriginal(false);
+      });
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", () => {
+        if (state.compareOriginal) setCompareOriginal(false);
       });
     }
     if (clearPathButton) {

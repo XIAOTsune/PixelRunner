@@ -79,7 +79,7 @@ try {
     Show-Message '程序已卸载。应用、提示词、API 配置和生成图片均已保留；以后重新安装即可继续使用。'; exit
   }
   Install-DesktopPayload $payload (Join-Path $PSScriptRoot 'checksums.json') $pluginsRoot
-  Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。已有资料会自动保留，首次打开会自动导入原版插件资料。'
+  Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。已有资料会自动保留，并自动继承原版 PS 插件的设备授权与 API Key。'
 } catch {
   [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'像素起子安装失败','OK','Error') | Out-Null
   exit 1

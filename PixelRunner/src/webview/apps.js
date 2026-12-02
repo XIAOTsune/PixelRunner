@@ -143,31 +143,10 @@
     return `<button class="picker-item picker-item-special app-picker-special-card third-party-picker-item ${isActive ? "active" : ""}" type="button" data-action="select-third-party-app" title="${modules.runtime.escapeHtml(titleText)}"><span class="picker-item-title">${modules.runtime.escapeHtml(pickText("第三方 API", "Third-Party API"))}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(descriptor.shortLabel)}</span><span>${modules.runtime.escapeHtml(statusText)}</span></span></button>`;
   }
 
-  function getGenerativeFillPickerButton() {
-    const state = modules.state.state;
-    const source = modules.state.normalizeGenerativeFillSource(state.settings && state.settings.generativeFillSource);
-    const useThirdParty = source === modules.state.GENERATIVE_FILL_SOURCES.THIRD_PARTY;
-    const appId = String(state.settings && state.settings.generativeFillAppId || "").trim();
-    const descriptor = modules.state.getThirdPartyProviderDescriptor();
-    const thirdPartyConfigured = Boolean(String(descriptor.config && descriptor.config.apiKey || "").trim());
-    const available = useThirdParty ? thirdPartyConfigured : Boolean(appId);
-    const isActive = state.workspaceMode === "generative-fill";
-    const sourceLabel = useThirdParty
-      ? `${pickText("第三方", "3rd-Party")} · ${descriptor.shortLabel}`
-      : pickText("RunningHub 应用 ID", "RunningHub App ID");
-    const meta = available
-      ? pickText("上下文 {px}px", "Context {px}px", { px: modules.state.state.settings.generativeFillContextExpansion ?? 128 })
-      : useThirdParty
-        ? pickText("请配置 {label} API Key", "Set {label} API Key", { label: descriptor.label })
-        : pickText("请先配置应用 ID", "Set App ID first");
-    const unavailableTitle = useThirdParty
-      ? pickText("请在第三方支持中配置 {label} API Key", "Configure {label} API Key in Third-Party Settings", { label: descriptor.label })
-      : pickText("请在设置页的创成式填充设置中配置应用 ID", "Configure Generative Fill App ID in Settings");
-    return `<button class="picker-item picker-item-special app-picker-special-card generative-fill-picker-item ${isActive ? "active" : ""} ${available ? "" : "is-unavailable"}" type="button" data-action="select-generative-fill" title="${modules.runtime.escapeHtml(available ? pickText("进入创成式填充模式", "Open Generative Fill") : unavailableTitle)}"><span class="picker-item-title">${modules.runtime.escapeHtml(pickLocaleSafe("创成式填充", "Generative Fill"))}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(sourceLabel)}</span><span>${modules.runtime.escapeHtml(meta)}</span></span></button>`;
-  }
-
-  function pickLocaleSafe(zh, en) {
-    return pickText(zh, en);
+  function getComfyUiPickerButton() {
+    const titleText = pickText("ComfyUI 桥接", "ComfyUI Bridge");
+    const comingSoonText = pickText("敬请期待", "Coming Soon");
+    return `<button class="picker-item picker-item-special app-picker-special-card comfyui-picker-item is-unavailable" type="button" data-action="comfyui-coming-soon" title="${modules.runtime.escapeHtml(comingSoonText)}"><span class="picker-item-title">${modules.runtime.escapeHtml(titleText)}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(comingSoonText)}</span></span></button>`;
   }
 
   function getAppPreviewImage(app) {
@@ -530,8 +509,8 @@
     if (statsEl) statsEl.textContent = `${visibleApps.length + 1} / ${regionApps.length + 1}`;
     const quickEntryButton = `<button class="picker-item picker-item-special app-picker-special-card ${state.workspaceMode === "quick" ? "active" : ""}" type="button" data-action="select-quick-mode"><span class="picker-item-title">快捷入口</span><span class="picker-item-meta"><span>框选后点击即跑</span><span>${modules.runtime.escapeHtml(String(state.quickEntries.length || 0))} 个入口</span></span></button>`;
     const thirdPartyButton = getThirdPartyPickerButton();
-    const generativeFillButton = getGenerativeFillPickerButton();
-    const specialApps = `<div class="app-picker-special-grid" aria-label="特殊应用">${quickEntryButton}${generativeFillButton}${thirdPartyButton}</div>`;
+    const comfyUiButton = getComfyUiPickerButton();
+    const specialApps = `<div class="app-picker-special-grid" aria-label="特殊应用">${quickEntryButton}${comfyUiButton}${thirdPartyButton}</div>`;
 
     if (visibleApps.length === 0) {
       listEl.innerHTML =
@@ -628,11 +607,6 @@
 
   async function setCurrentAppById(appId, options = {}) {
     const state = modules.state.state;
-    if (String(appId || "") === modules.state.GENERATIVE_FILL_APP_ID) {
-      return modules.generativeFill && typeof modules.generativeFill.enterMode === "function"
-        ? modules.generativeFill.enterMode(options)
-        : false;
-    }
     if (String(appId || "") === modules.state.THIRD_PARTY_APP_ID) {
       return setCurrentThirdPartyApp(options);
     }
@@ -955,13 +929,8 @@
         return;
       }
 
-      if (item.getAttribute("data-action") === "select-generative-fill") {
-        if (!modules.generativeFill || typeof modules.generativeFill.enterMode !== "function") return;
-        const entered = await modules.generativeFill.enterMode();
-        if (entered) {
-          renderAppPickerList();
-          closePickerModal();
-        }
+      if (item.getAttribute("data-action") === "comfyui-coming-soon") {
+        modules.ui.logToWorkspace(pickText("ComfyUI 桥接即将推出", "ComfyUI Bridge is coming soon"), "info");
         return;
       }
 

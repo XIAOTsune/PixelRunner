@@ -157,11 +157,6 @@ const protectedRequests = [
   { feature: "blendMatch", counter: "blendMatchAnalysis", request: { method: "photoshop.runToolAction", args: [{ action: "blendMatchPreviewSamples" }] } }
 ];
 assert.equal(
-  getRequiredLicenseFeature({ method: "photoshop.placeResultWithGenerativeFillColorCorrection", args: [{}] }),
-  "",
-  "generative-fill color correction placement is intentionally available without blend-match authorization"
-);
-assert.equal(
   getRequiredLicenseFeature({ method: "photoshop.placeResultWithBlendMatch", args: [{}] }),
   "blendMatch",
   "regular blend-match placement remains protected"

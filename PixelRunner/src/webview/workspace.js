@@ -293,8 +293,25 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     };
   }
 
+  function cloneSelectionMask(mask) {
+    if (!mask || typeof mask !== "object") return null;
+    const placementMaskDataUrl = String(mask.placementMaskDataUrl || "").trim();
+    if (!placementMaskDataUrl) return null;
+    return {
+      selectionBounds: cloneSelectionBounds(mask.selectionBounds),
+      contextBounds: cloneSelectionBounds(mask.contextBounds),
+      selectionPadding: Number(mask.selectionPadding) || 0,
+      maskExpansion: Number(mask.maskExpansion) || 0,
+      feather: Number(mask.feather) || 0,
+      maskShape: String(mask.maskShape || "unknown"),
+      placementMaskDataUrl,
+      maskedPreviewDataUrl: String(mask.maskedPreviewDataUrl || "")
+    };
+  }
+
   function cloneCaptureAsset(asset) {
     if (!hasImageAsset(asset)) return null;
+    const selectionMask = cloneSelectionMask(asset.selectionMask);
     return {
       assetId: String(asset.assetId || ""),
       capturedAt: Number(asset.capturedAt) || 0,
@@ -304,6 +321,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       documentId: Number(asset.documentId) || null,
       document: cloneDocumentInfo(asset.document),
       selectionBounds: cloneSelectionBounds(asset.selectionBounds),
+      ...(selectionMask ? { selectionMask } : {}),
       width: Number(asset.width) || null,
       height: Number(asset.height) || null,
       originalWidth: Number(asset.originalWidth) || null,
@@ -337,6 +355,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function getImageAssetPreviewSrc(asset) {
     if (!asset || typeof asset !== "object") return "";
+    const maskedPreviewDataUrl = String(asset.selectionMask && asset.selectionMask.maskedPreviewDataUrl || "").trim();
+    if (maskedPreviewDataUrl) return maskedPreviewDataUrl;
     const dataUrl = String(asset.dataUrl || "").trim();
     if (dataUrl) return dataUrl;
     const base64 = String(asset.base64 || "").trim();
@@ -572,12 +592,15 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const captureLabel = hasAssignedAsset
       ? pickLocaleText("重新捕获", "Recapture")
       : pickLocaleText("捕获图像", "Capture");
+    const hasSelectionMask = Boolean(asset && asset.selectionMask && asset.selectionMask.placementMaskDataUrl);
     const captureSource = hasAssignedAsset
       ? (asset.source === "local-file"
           ? pickLocaleText("来源：本地文件", "Source: Local file")
-          : asset.capturedFromSelection
-            ? pickLocaleText("来源：Photoshop 当前选区", "Source: Active selection")
-            : pickLocaleText("来源：Photoshop 当前文档", "Source: Active document"))
+          : hasSelectionMask
+            ? pickLocaleText("来源：Photoshop 不规则选区", "Source: Irregular selection")
+            : asset.capturedFromSelection
+              ? pickLocaleText("来源：Photoshop 当前选区", "Source: Active selection")
+              : pickLocaleText("来源：Photoshop 当前文档", "Source: Active document"))
       : pickLocaleText("点击捕获 Photoshop 图像", "Click to capture from Photoshop");
     const captureMeta = hasAssignedAsset
       ? formatImageAssetMeta(asset)
@@ -1723,11 +1746,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const cooldownActive = isRunCooldownActive();
     const cooldownSeconds = Math.max(1, Math.ceil((runButtonCooldownUntil - Date.now()) / 1000));
     const quickMode = state.workspaceMode === "quick";
-    const generativeFillMode = state.workspaceMode === "generative-fill";
 
     if (runButton) {
-      runButton.hidden = generativeFillMode;
-      runButton.disabled = generativeFillMode || quickMode || !hasCurrentApp || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runButton.hidden = false;
+      runButton.disabled = quickMode || !hasCurrentApp || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
         runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
       } else if (!hasCurrentApp) {
@@ -1751,8 +1773,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (runPlusButton) {
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
       const plusModeEnabled = state.settings && state.settings.plusModeEnabled === true;
-      runPlusButton.hidden = generativeFillMode || !plusModeEnabled;
-      runPlusButton.disabled = generativeFillMode || quickMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runPlusButton.hidden = !plusModeEnabled;
+      runPlusButton.disabled = quickMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       runPlusButton.title = isThirdPartyApp ? "Plus 模式仅适用于 RunningHub 应用" : "使用 Plus 模式运行（48G 显存）";
       runPlusButton.setAttribute(
         "aria-label",
@@ -1761,9 +1783,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     if (taskStatusSummary) {
-      if (generativeFillMode) {
-        taskStatusSummary.textContent = "创成式填充：使用上方紧凑操作栏提交任务。";
-      } else if (quickMode) {
+      if (quickMode) {
         taskStatusSummary.textContent =
           activeCount > 0
             ? `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}。`
@@ -1916,6 +1936,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return sameBefore > 0 ? `${title} (${sameBefore + 1})` : title;
   }
 
+  function getQuickEntrySubtitle(entry) {
+    if (entry && entry.provider === "thirdParty") {
+      const tp = entry.thirdParty && typeof entry.thirdParty === "object" ? entry.thirdParty : {};
+      const providerLabel = tp.provider === "gemini" ? "Gemini" : "GRS";
+      const channelName = String(tp.channelLabel || tp.channelId || (tp.provider === "grs" ? "GRS" : "")).trim();
+      const modelName = String(tp.model || "").trim();
+      return ["第三方", providerLabel, channelName, modelName].filter(Boolean).join(" · ");
+    }
+    return String((entry && entry.appRef && entry.appRef.appName) || "未命名应用");
+  }
+
   function renderQuickEntriesPanel() {
     const runtime = modules.runtime;
     const entries = Array.isArray(modules.state.state.quickEntries) ? modules.state.state.quickEntries : [];
@@ -1924,7 +1955,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         <div class="quick-entry-panel">
           <div class="empty-panel">
             <h4>还没有快捷入口</h4>
-            <p>切回普通应用，填好参数后点击“快捷”，即可把当前应用和非图片参数保存成一个入口。</p>
+            <p>切回普通应用或第三方 API，填好参数后点击“快捷”，即可把当前应用和非图片参数保存成一个入口。</p>
           </div>
         </div>
       `;
@@ -1937,13 +1968,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
             .map((entry, index) => {
               const id = runtime.escapeHtml(String(entry.id || ""));
               const title = runtime.escapeHtml(getQuickEntryDisplayTitle(entry, index, entries));
-              const appName = runtime.escapeHtml(String((entry.appRef && entry.appRef.appName) || "未命名应用"));
+              const subtitle = runtime.escapeHtml(getQuickEntrySubtitle(entry));
               const runCount = Number(entry.meta && entry.meta.runCount) || 0;
               return `
                 <article class="quick-entry-card" data-quick-entry-id="${id}">
                   <div class="quick-entry-main">
                     <strong>${title}</strong>
-                    <span>${appName} · 需要选区${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
+                    <span>${subtitle} · 需要选区${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
                   </div>
                   <div class="inline-actions quick-entry-actions">
                     <button class="mini-btn quick-entry-run-btn" type="button" data-action="run-quick-entry" data-quick-entry-id="${id}">运行</button>
@@ -1968,8 +1999,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const workspaceInputArea = runtime.getById("workspaceInputArea");
     const createQuickEntryButton = runtime.getById("btnCreateQuickEntry");
     const quickMode = state.workspaceMode === "quick";
-    const generativeFillMode = state.workspaceMode === "generative-fill";
-    const workspaceGrid = document.querySelector(".workspace-grid-classic");
 
     if (appPickerMeta) {
       appPickerMeta.innerHTML = quickMode ? renderQuickModeMeta() : renderAppMeta(state.currentApp);
@@ -1980,11 +2009,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     document.body.classList.toggle("workspace-mode-quick", quickMode);
-    document.body.classList.toggle("workspace-mode-generative-fill", generativeFillMode);
-    if (workspaceGrid) workspaceGrid.hidden = generativeFillMode;
     if (workspaceInputArea) workspaceInputArea.classList.toggle("workspace-quick-card", quickMode);
     if (createQuickEntryButton) {
-      createQuickEntryButton.hidden = quickMode || generativeFillMode;
+      createQuickEntryButton.hidden = quickMode;
       createQuickEntryButton.disabled = !state.currentApp;
     }
 
@@ -2006,9 +2033,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     updateRunButtonState();
     if (modules.settings && typeof modules.settings.refreshThemeSkin === "function") {
       modules.settings.refreshThemeSkin();
-    }
-    if (modules.generativeFill && typeof modules.generativeFill.render === "function") {
-      modules.generativeFill.render();
     }
   }
 
@@ -2210,14 +2234,23 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   function buildThirdPartyRunPayload(options = {}) {
     const state = modules.state.state;
     const normalized = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
-    state.thirdPartySettings = normalized;
-    const descriptor = modules.state.getThirdPartyProviderDescriptor(normalized);
-    const config = descriptor.config;
+    if (!options.descriptorOverride) {
+      state.thirdPartySettings = normalized;
+    }
+    const descriptor = options.descriptorOverride || modules.state.getThirdPartyProviderDescriptor(normalized);
+    const config = (descriptor && descriptor.config) || {};
     const isGemini = descriptor.id === "gemini";
     const region = isGemini ? "" : modules.state.normalizeGrsRegion(config.region, config.apiUrl);
-    const apiUrl = isGemini ? descriptor.apiUrl : modules.state.getGrsApiUrl(region);
-    const app = options.app || state.currentApp || modules.state.getThirdPartyApp();
+    const apiUrl = isGemini ? (descriptor.apiUrl || config.apiUrl || "") : modules.state.getGrsApiUrl(region);
+    const app = options.app || state.currentApp || modules.state.getThirdPartyApp({ descriptor });
     const inputValues = options.inputs && typeof options.inputs === "object" ? options.inputs : state.formValues;
+    const normalizedInputs = normalizePayloadInputs(app, inputValues);
+    const selectedModel = String(
+      (normalizedInputs && normalizedInputs.model) ||
+      (inputValues && inputValues.model) ||
+      config.selectedModel ||
+      ""
+    ).trim();
     const payload = {
       provider: descriptor.id,
       providerLabel: descriptor.label,
@@ -2229,7 +2262,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       appName: options.appName || "第三方 API",
       app,
       apiKey: config.apiKey || "",
-      inputs: normalizePayloadInputs(app, inputValues),
+      inputs: normalizedInputs,
       settings: {
         pollInterval: state.settings.pollInterval,
         timeout: state.settings.timeout,
@@ -2241,7 +2274,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         apiUrl,
         apiKey: config.apiKey || "",
         chatModel: config.chatModel || "",
-        selectedModel: config.selectedModel || "",
+        selectedModel,
         channelId: descriptor.channelId,
         adapter: isGemini ? "gemini-generate-content" : config.adapter || "grs-image-generate"
       }
@@ -2432,13 +2465,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
     syncPrimaryRunningTask();
     updateRunButtonState();
-    if (state.workspaceMode === "generative-fill" && modules.generativeFill && typeof modules.generativeFill.render === "function") {
-      if ((hasOwn("stepProgress") || hasOwn("chargeState")) && typeof modules.generativeFill.refreshTaskList === "function") {
-        modules.generativeFill.refreshTaskList();
-      } else {
-        modules.generativeFill.render();
-      }
-    }
     if (nextTask.status && (isTaskTerminalStatus(nextTask.status) || isTaskRemoteCompleteStatus(nextTask.status))) {
       scheduleRunSubmissionFlush();
     }
@@ -2471,9 +2497,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     state.runningTasks = sortRunningTasks(list).slice(0, TASK_CARD_LIMIT);
     syncPrimaryRunningTask();
     updateRunButtonState();
-    if (state.workspaceMode === "generative-fill" && modules.generativeFill && typeof modules.generativeFill.render === "function") {
-      modules.generativeFill.render();
-    }
     return state.runningTasks.find((item) => String(item.taskId || "") === normalizedNextTaskId) || null;
   }
 
@@ -2500,9 +2523,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     syncPrimaryRunningTask();
     updateRunButtonState();
     scheduleRunSubmissionFlush();
-    if (state.workspaceMode === "generative-fill" && modules.generativeFill && typeof modules.generativeFill.render === "function") {
-      modules.generativeFill.render();
-    }
   }
 
   function clearCompletedRunningTasks() {
@@ -2535,9 +2555,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     syncPrimaryRunningTask();
     updateRunButtonState();
     scheduleRunSubmissionFlush();
-    if (state.workspaceMode === "generative-fill" && modules.generativeFill && typeof modules.generativeFill.render === "function") {
-      modules.generativeFill.render();
-    }
     return removedCount;
   }
 
@@ -2860,43 +2877,81 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       const asset = values[key];
       if (!hasImageAsset(asset)) return null;
       const assetDocument = cloneDocumentInfo(asset.document);
+      let sourceDocument = null;
       if (assetDocument && assetDocument.hasActiveDocument && Number(assetDocument.documentId) > 0) {
-        return assetDocument;
+        sourceDocument = assetDocument;
+      } else {
+        const documentId = Number(asset.documentId) || 0;
+        if (documentId <= 0) return null;
+        sourceDocument = {
+          ok: true,
+          hasActiveDocument: true,
+          documentId,
+          title: assetDocument && assetDocument.title ? assetDocument.title : "Captured Document",
+          width: assetDocument && Number.isFinite(Number(assetDocument.width)) ? Number(assetDocument.width) : null,
+          height: assetDocument && Number.isFinite(Number(assetDocument.height)) ? Number(assetDocument.height) : null,
+          selectionBounds:
+            cloneSelectionBounds(asset.selectionBounds) ||
+            cloneSelectionBounds(assetDocument && assetDocument.selectionBounds)
+        };
       }
-      const documentId = Number(asset.documentId) || 0;
-      if (documentId <= 0) return null;
-      return {
-        ok: true,
-        hasActiveDocument: true,
-        documentId,
-        title: assetDocument && assetDocument.title ? assetDocument.title : "Captured Document",
-        width: assetDocument && Number.isFinite(Number(assetDocument.width)) ? Number(assetDocument.width) : null,
-        height: assetDocument && Number.isFinite(Number(assetDocument.height)) ? Number(assetDocument.height) : null,
-        selectionBounds:
-          cloneSelectionBounds(asset.selectionBounds) ||
-          cloneSelectionBounds(assetDocument && assetDocument.selectionBounds)
-      };
+      const generativeFill = modules.selectionMask && typeof modules.selectionMask.toGenerativeFillMeta === "function"
+        ? modules.selectionMask.toGenerativeFillMeta(asset)
+        : null;
+      if (generativeFill) {
+        return {
+          ...sourceDocument,
+          selectionBounds: sourceDocument.selectionBounds || generativeFill.selectionBounds,
+          contextBounds: generativeFill.contextBounds,
+          generativeFill
+        };
+      }
+      return sourceDocument;
     };
 
+    let firstRegularDocument = null;
     for (const input of imageInputs) {
       const sourceDocument = resolveFromInput(input);
-      if (sourceDocument) return sourceDocument;
+      if (!sourceDocument) continue;
+      if (sourceDocument.generativeFill) return sourceDocument;
+      if (!firstRegularDocument) firstRegularDocument = sourceDocument;
     }
 
-    return cloneDocumentInfo(fallbackDocument);
+    return firstRegularDocument || cloneDocumentInfo(fallbackDocument);
   }
 
   async function captureCurrentDocumentImage() {
     if (!modules.runtime.isPluginRuntime()) throw new Error("浏览器预览模式下无法捕获 Photoshop 图像");
     const settings = getImageCaptureSettings();
-    logImageCaptureTrace("准备调用宿主捕获", settings);
-    const captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [settings], { timeoutMs: 60000 });
+    const irregularEnabled = Boolean(
+      modules.state.state.settings &&
+      modules.state.state.settings.irregularSelectionEnabled === true &&
+      modules.selectionMask &&
+      typeof modules.selectionMask.captureIrregularAsset === "function"
+    );
+    logImageCaptureTrace("准备调用宿主捕获", { ...settings, irregularEnabled });
+    let captured = null;
+    if (irregularEnabled) {
+      const docInfo = await refreshPhotoshopDocumentStatus({ quiet: true });
+      const selectionBounds = cloneSelectionBounds(docInfo && docInfo.selectionBounds);
+      if (docInfo && docInfo.hasActiveDocument && selectionBounds) {
+        captured = await modules.selectionMask.captureIrregularAsset({
+          ...settings,
+          expectedDocumentId: Number(docInfo.documentId) || 0,
+          expectedSelectionBounds: selectionBounds
+        });
+      }
+    }
+    if (!captured) {
+      captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [settings], { timeoutMs: 60000 });
+    }
     logImageCaptureTrace("宿主已返回捕获结果", {
       ok: Boolean(captured && captured.ok),
       width: captured && captured.width,
       height: captured && captured.height,
       hasBase64: Boolean(captured && String(captured.base64 || "").trim()),
       hasDataUrl: Boolean(captured && String(captured.dataUrl || "").trim()),
+      hasSelectionMask: Boolean(captured && captured.selectionMask && captured.selectionMask.placementMaskDataUrl),
       uploadBytes: captured && captured.uploadBytes,
       uploadWidth: captured && captured.uploadWidth,
       uploadHeight: captured && captured.uploadHeight,
@@ -2907,7 +2962,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       throw new Error("宿主已返回结果，但未生成可用预览资源");
     }
     modules.ui.logToWorkspace(
-      `已捕获 Photoshop 文档图像：预览 ${asset.width}x${asset.height}，上传 ${asset.uploadWidth || "-"}x${asset.uploadHeight || "-"} · ${(asset.uploadBytes || 0) / (1024 * 1024) > 0 ? `${((asset.uploadBytes || 0) / (1024 * 1024)).toFixed(2)}MB` : "-"}`,
+      `已捕获 Photoshop ${asset.selectionMask && asset.selectionMask.placementMaskDataUrl ? "不规则选区" : "文档"}图像：预览 ${asset.width}x${asset.height}，上传 ${asset.uploadWidth || "-"}x${asset.uploadHeight || "-"} · ${(asset.uploadBytes || 0) / (1024 * 1024) > 0 ? `${((asset.uploadBytes || 0) / (1024 * 1024)).toFixed(2)}MB` : "-"}`,
       "success"
     );
     renderWorkspace();
@@ -2962,8 +3017,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         trigger: actionTarget.matches("button") ? "button" : "card"
       });
       const asset = await captureAndAssignToInput(key);
+      const captureModeLabel = asset && asset.selectionMask && asset.selectionMask.placementMaskDataUrl
+        ? "不规则选区"
+        : asset.capturedFromSelection
+          ? "选区"
+          : "文档";
       modules.ui.logToWorkspace(
-        `已捕获并写入字段：${key} (${asset.capturedFromSelection ? "选区" : "文档"})`,
+        `已捕获并写入字段：${key} (${captureModeLabel})`,
         "success"
       );
     } catch (error) {
@@ -3079,9 +3139,63 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   async function runQuickEntry(entryId) {
     const entry = modules.state.state.quickEntries.find((item) => String(item.id || "") === String(entryId || ""));
     if (!entry) throw new Error("未找到快捷入口");
+    if (!modules.runtime.isPluginRuntime()) throw new Error("浏览器预览模式下无法运行快捷入口");
+
+    if (entry.provider === "thirdParty") {
+      if (!canAcceptQueuedSubmission()) {
+        throw new Error(`已达到最大并发数 ${getMaxConcurrentTasks()}，请等待部分任务完成后再继续发送。`);
+      }
+      if (isRunCooldownActive()) throw new Error("请不要短时间连续点击运行按钮，稍后再试。");
+
+      const tp = entry.thirdParty && typeof entry.thirdParty === "object" ? entry.thirdParty : {};
+      const descriptor = modules.state.getThirdPartyProviderDescriptor(
+        modules.state.state.thirdPartySettings,
+        { provider: tp.provider, channelId: tp.channelId }
+      );
+      const channelDisplay = String(
+        tp.channelLabel || (descriptor && descriptor.label) || tp.channelId || (tp.provider === "gemini" ? "Gemini" : "GRS")
+      ).trim();
+      if (!descriptor || descriptor.exists === false || !String(descriptor.config && descriptor.config.apiKey || "").trim()) {
+        throw new Error(`快捷入口锁定的 ${channelDisplay} 未配置 API Key，请在第三方支持中配置`);
+      }
+      if (descriptor.id === "gemini" && !String(descriptor.apiUrl || "").trim()) {
+        throw new Error(`快捷入口锁定的 ${channelDisplay} 未配置服务地址，请在第三方支持中配置`);
+      }
+
+      const app = modules.state.getThirdPartyApp({ model: tp.model, descriptor });
+      const imageInput = getQuickEntryImageInput(entry, app);
+      const docInfo = await ensureSelectionForQuickEntry(entry);
+
+      markRunCooldown();
+      clearLastResult();
+      const asset = imageInput ? await captureCurrentDocumentImage() : null;
+      const lockedOverrides = { model: tp.model };
+      if (tp.mode) lockedOverrides.mode = tp.mode;
+      if (tp.aspectRatio) lockedOverrides.aspectRatio = tp.aspectRatio;
+      if (tp.aspectRatioCustom) lockedOverrides.aspectRatioCustom = tp.aspectRatioCustom;
+      if (tp.resolution) lockedOverrides.resolution = tp.resolution;
+
+      const values = {
+        ...modules.state.buildDefaultFormValues(app),
+        ...(entry.inputValues && typeof entry.inputValues === "object" ? entry.inputValues : {}),
+        ...lockedOverrides,
+        ...(imageInput && asset ? { [String(imageInput.key || "")]: cloneCaptureAsset(asset) } : {})
+      };
+      const effectiveValues = validateAppValues(app, values);
+      const payload = buildThirdPartyRunPayload({
+        app,
+        inputs: effectiveValues,
+        descriptorOverride: descriptor,
+        appName: entry.title
+      });
+      const sourceDocument = resolveSourceDocumentFromImageInputs(app, effectiveValues, (asset && asset.document) || docInfo || null);
+      await modules.quickEntries.markQuickEntryRan(entry.id);
+      enqueueRunTaskFlow(payload, sourceDocument);
+      return { payload, sourceDocument };
+    }
+
     const app = findQuickEntryApp(entry);
     if (!app) throw new Error(`快捷入口引用的应用不存在：${entry.appRef && entry.appRef.appName ? entry.appRef.appName : entry.title}`);
-    if (!modules.runtime.isPluginRuntime()) throw new Error("浏览器预览模式下无法运行快捷入口");
     if (modules.state.normalizeRunningHubRegion(app.region) !== modules.state.normalizeRunningHubRegion(modules.state.state.settings.runningHubRegion)) {
       throw new Error("该快捷入口属于另一个 RunningHub 区域，请先在设置页切换服务区域");
     }
@@ -3109,6 +3223,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const sourceDocument = resolveSourceDocumentFromImageInputs(app, effectiveValues, asset.document || null);
     await modules.quickEntries.markQuickEntryRan(entry.id);
     enqueueRunTaskFlow(payload, sourceDocument);
+    return { payload, sourceDocument };
   }
 
   function buildAutoPlacementPayload(result) {
@@ -3142,31 +3257,24 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       selectionMaskFeather: generativeFill ? Number(generativeFill.feather) || 0 : 0,
       requirePlacementMask: Boolean(generativeFill),
       maskFallbackBounds: generativeFill ? null : selectionBounds,
-      layerName: generativeFill ? "创成式填充" : getResultDefaultLayerName()
+      layerName: getResultDefaultLayerName()
     };
   }
 
   function buildAutoPlacementHostRequest(result) {
     const payload = buildAutoPlacementPayload(result);
-    const generativeFill = result && result.sourceDocument && result.sourceDocument.generativeFill &&
+    const isIrregularPlacement = Boolean(
+      result &&
+      result.sourceDocument &&
+      result.sourceDocument.generativeFill &&
       typeof result.sourceDocument.generativeFill === "object"
-      ? result.sourceDocument.generativeFill
-      : null;
-    if (generativeFill) {
-      if (generativeFill.autoColorCorrection === false) {
-        return {
-          method: "photoshop.placeResultFromUrl",
-          payload,
-          timeoutMs: 180000
-        };
-      }
-      return {
-        method: "photoshop.placeResultWithGenerativeFillColorCorrection",
-        payload,
-        timeoutMs: 300000
-      };
-    }
-    const blendMatchSettings = modules.blendMatch && typeof modules.blendMatch.getSettings === "function"
+    );
+    const blendMatchUnlocked = !modules.license ||
+      typeof modules.license.isFeatureUnlocked !== "function" ||
+      modules.license.isFeatureUnlocked("blendMatch");
+    const blendMatchSettings = blendMatchUnlocked &&
+      modules.blendMatch &&
+      typeof modules.blendMatch.getSettings === "function"
       ? modules.blendMatch.getSettings()
       : null;
     if (!blendMatchSettings || !blendMatchSettings.autoEnabled) {
@@ -3176,11 +3284,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         timeoutMs: 180000
       };
     }
+    const effectiveBlendMatch = isIrregularPlacement
+      ? { ...blendMatchSettings, featherRadius: 0 }
+      : { ...blendMatchSettings };
     return {
       method: "photoshop.placeResultWithBlendMatch",
       payload: {
         ...payload,
-        blendMatch: blendMatchSettings
+        blendMatch: effectiveBlendMatch
       },
       timeoutMs: 300000
     };
@@ -3188,8 +3299,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function getAutoPlacementFusionSuffix(result, fusionResponse) {
     if (!fusionResponse || fusionResponse.ok !== true || fusionResponse.skipped) return "";
-    const generativeFill = result && result.sourceDocument && result.sourceDocument.generativeFill;
-    return generativeFill ? "，明度与色彩自动校正完成" : "，对齐与校色完成";
+    return "，对齐与校色完成";
   }
 
   function isAutoPlacementBlockedError(error) {
@@ -4465,7 +4575,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       quickEntryDialogState.targetEntryId = "";
       if (quickEntryNameTitle) quickEntryNameTitle.textContent = "添加到快捷入口";
       if (quickEntryNameInput) {
-        quickEntryNameInput.value = modules.state.getAppDisplayName(modules.state.state.currentApp);
+        if (modules.state.isThirdPartyApp(modules.state.state.currentApp)) {
+          const descriptor = modules.state.getThirdPartyProviderDescriptor();
+          const model = String(modules.state.state.formValues?.model || descriptor.config?.selectedModel || "").trim();
+          quickEntryNameInput.value = model ? `${descriptor.label} · ${model}` : descriptor.label;
+        } else {
+          quickEntryNameInput.value = modules.state.getAppDisplayName(modules.state.state.currentApp);
+        }
       }
       if (quickEntryNameSave) quickEntryNameSave.textContent = "保存";
       if (quickEntryNameHint) {
@@ -4981,6 +5097,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     flushQueuedTasks,
     updateThirdPartyDynamicOptions,
     renderWorkspace,
+    renderQuickEntriesPanel,
+    cloneCaptureAsset,
+    getImageAssetPreviewSrc,
+    buildImageInputPayloadValue,
+    resolveSourceDocumentFromImageInputs,
+    captureCurrentDocumentImage,
+    buildAutoPlacementPayload,
+    buildAutoPlacementHostRequest,
+    getAutoPlacementFusionSuffix,
+    runQuickEntry,
     clearCompletedRunningTasks,
     buildRunPayload,
     buildThirdPartyRunPayload,

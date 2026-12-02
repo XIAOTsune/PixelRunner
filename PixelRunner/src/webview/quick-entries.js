@@ -52,20 +52,60 @@
     return out;
   }
 
+  function normalizeThirdPartySnapshot(source) {
+    const tp = source && typeof source === "object" ? source : {};
+    const provider = String(tp.provider || "").trim().toLowerCase();
+    const model = String(tp.model || "").trim();
+    if (!["gemini", "grs"].includes(provider) || !model) return null;
+    return {
+      provider,
+      channelId: provider === "gemini" ? String(tp.channelId || "").trim() : "",
+      channelLabel: String(tp.channelLabel || "").trim(),
+      model,
+      mode: String(tp.mode || "").trim(),
+      aspectRatio: String(tp.aspectRatio || "").trim(),
+      aspectRatioCustom: String(tp.aspectRatioCustom || "").trim(),
+      resolution: String(tp.resolution || "").trim()
+    };
+  }
+
   function normalizeQuickEntryRecord(entry, index = 0) {
     const runtime = modules.runtime;
     const source = entry && typeof entry === "object" ? entry : {};
     const now = Date.now();
+    const title = String(source.title || source.name || `快捷入口 ${index + 1}`).trim() || `快捷入口 ${index + 1}`;
+    const provider = String(source.provider || "").trim() === "thirdParty" ? "thirdParty" : "runninghub";
+    const meta = {
+      createdAt: Number(source.meta && source.meta.createdAt) > 0 ? Number(source.meta.createdAt) : Number(source.createdAt) || now,
+      updatedAt: Number(source.meta && source.meta.updatedAt) > 0 ? Number(source.meta.updatedAt) : Number(source.updatedAt) || now,
+      lastRunAt: Number(source.meta && source.meta.lastRunAt) || 0,
+      runCount: Number(source.meta && source.meta.runCount) || 0
+    };
+
+    if (provider === "thirdParty") {
+      const thirdParty = normalizeThirdPartySnapshot(source.thirdParty);
+      if (!thirdParty) return null;
+      return {
+        id: String(source.id || "").trim() || runtime.createId("quick"),
+        title,
+        provider: "thirdParty",
+        thirdParty,
+        inputValues: normalizeInputValues(source.inputValues || source.values || {}),
+        imageBindings: normalizeImageBindings(source.imageBindings),
+        meta
+      };
+    }
+
     const appRef = source.appRef && typeof source.appRef === "object" ? source.appRef : {};
     const savedAppId = String(appRef.savedAppId || source.savedAppId || "").trim();
     const appId = String(appRef.appId || source.appId || "").trim();
     const appName = String(appRef.appName || source.appName || "未命名应用").trim() || "未命名应用";
-    const title = String(source.title || source.name || `快捷入口 ${index + 1}`).trim() || `快捷入口 ${index + 1}`;
     if (!savedAppId && !appId) return null;
 
     return {
       id: String(source.id || "").trim() || runtime.createId("quick"),
       title,
+      provider: "runninghub",
       appRef: {
         savedAppId,
         appId,
@@ -73,12 +113,7 @@
       },
       inputValues: normalizeInputValues(source.inputValues || source.values || {}),
       imageBindings: normalizeImageBindings(source.imageBindings),
-      meta: {
-        createdAt: Number(source.meta && source.meta.createdAt) > 0 ? Number(source.meta.createdAt) : Number(source.createdAt) || now,
-        updatedAt: Number(source.meta && source.meta.updatedAt) > 0 ? Number(source.meta.updatedAt) : Number(source.updatedAt) || now,
-        lastRunAt: Number(source.meta && source.meta.lastRunAt) || 0,
-        runCount: Number(source.meta && source.meta.runCount) || 0
-      }
+      meta
     };
   }
 
@@ -113,12 +148,12 @@
 
   async function loadWorkspaceModeFromStorage() {
     const mode = String(await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.WORKSPACE_MODE) || "").trim();
-    modules.state.state.workspaceMode = ["quick", "generative-fill"].includes(mode) ? mode : "app";
+    modules.state.state.workspaceMode = mode === "quick" ? "quick" : "app";
     return modules.state.state.workspaceMode;
   }
 
   async function setWorkspaceMode(mode, options = {}) {
-    modules.state.state.workspaceMode = ["quick", "generative-fill"].includes(mode) ? mode : "app";
+    modules.state.state.workspaceMode = mode === "quick" ? "quick" : "app";
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.WORKSPACE_MODE, modules.state.state.workspaceMode);
     if (!options.skipRender && modules.workspace && typeof modules.workspace.renderWorkspace === "function") {
       modules.workspace.renderWorkspace();
@@ -138,16 +173,52 @@
     if (!app) throw new Error("请先选择一个应用");
     const name = String(title || "").trim();
     if (!name) throw new Error("请先填写快捷入口名称");
-    if (!modules.state.resolveAppId(app)) throw new Error("当前应用缺少有效的 RunningHub appId");
 
     if (modules.workspace && typeof modules.workspace.collectFormValuesFromDom === "function") {
       modules.workspace.collectFormValuesFromDom();
     }
 
     const now = Date.now();
+    if (modules.state.isThirdPartyApp && modules.state.isThirdPartyApp(app)) {
+      const descriptor = modules.state.getThirdPartyProviderDescriptor();
+      const config = (descriptor && descriptor.config) || {};
+      const formValues = state.formValues && typeof state.formValues === "object" ? state.formValues : {};
+      const model = String(formValues.model || config.selectedModel || "").trim();
+      if (!model) throw new Error("当前第三方应用未选择模型");
+      const channelLabel = descriptor.id === "gemini"
+        ? String(descriptor.label || descriptor.channelId || "").trim()
+        : String(descriptor.shortLabel || descriptor.label || "GRS").replace(/^GRS\s*·\s*/i, "").trim() || "GRS";
+      return normalizeQuickEntryRecord({
+        id: modules.runtime.createId("quick"),
+        title: name,
+        provider: "thirdParty",
+        thirdParty: {
+          provider: descriptor.id,
+          channelId: descriptor.id === "gemini" ? String(descriptor.channelId || "").trim() : "",
+          channelLabel,
+          model,
+          mode: String(formValues.mode || "").trim(),
+          aspectRatio: String(formValues.aspectRatio || "").trim(),
+          aspectRatioCustom: String(formValues.aspectRatioCustom || "").trim(),
+          resolution: String(formValues.resolution || "").trim()
+        },
+        inputValues: normalizeInputValues(formValues, app),
+        imageBindings: normalizeImageBindings([], app),
+        meta: {
+          createdAt: now,
+          updatedAt: now,
+          lastRunAt: 0,
+          runCount: 0
+        }
+      }, 0);
+    }
+
+    if (!modules.state.resolveAppId(app)) throw new Error("当前应用缺少有效的 RunningHub appId");
+
     return normalizeQuickEntryRecord({
       id: modules.runtime.createId("quick"),
       title: name,
+      provider: "runninghub",
       appRef: {
         savedAppId: String(app.id || ""),
         appId: modules.state.resolveAppId(app),
@@ -265,6 +336,7 @@
   modules.quickEntries = {
     normalizeQuickEntryRecord,
     normalizeQuickEntryList,
+    buildEntryFromCurrentApp,
     loadQuickEntriesFromStorage,
     saveQuickEntriesToStorage,
     loadWorkspaceModeFromStorage,

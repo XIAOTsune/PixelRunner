@@ -289,24 +289,6 @@ try {
     await pending; assert.equal(modules.state.state.runningTasks.find(item => item.taskId === taskId).status, "placing");
   });
 
-  await check("generative-fill cards share safe progress without replacing the prompt editor", async () => {
-    const modules = window.PixelRunnerModules;
-    await import("../src/webview/generative-fill.js");
-    const list = { innerHTML: "" };
-    const surface = { querySelector: selector => selector === ".generative-fill-task-list" ? list : null };
-    Object.defineProperty(surface, "innerHTML", { set() { assert.fail("progress refresh must not replace the prompt editor"); } });
-    modules.runtime.getById = name => name === "generativeFillSurface" ? surface : null;
-    modules.state.state.workspaceMode = "generative-fill";
-    const taskId = id();
-    modules.state.state.runningTasks.push({ taskId, status: "remote-running", kind: "generative-fill", region: "cn" });
-    modules.workspace.upsertRunningTask({ taskId, stepProgress: { value: 2, max: 4 }, progressChannel: "connected" });
-    assert.match(list.innerHTML, /当前步骤进度 50%（非任务总进度）/); noPrivate(list.innerHTML);
-    const taskMarkup = modules.generativeFill.renderTaskList([{ taskId, status: "succeeded", taskCostTime: 83 }]);
-    assert.doesNotMatch(taskMarkup, /总耗时|平台生成耗时|00:/);
-    modules.runtime.getById = () => null;
-    modules.state.state.workspaceMode = "workspace";
-  });
-
   await check("workspace backups exclude monitoring secrets and keep configured application inputs", async () => {
     let saved;
     globalThis.localStorage = { setItem: (_, value) => { saved = value; } };

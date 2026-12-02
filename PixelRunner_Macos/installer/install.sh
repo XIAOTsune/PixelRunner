@@ -96,7 +96,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
   MESSAGE='像素起子 macOS 版已卸载。应用、提示词、API 配置和生成图片均已保留。以后重新安装即可继续使用。'
 else
   install_payload "$SCRIPT_DIR/plugin" "$SCRIPT_DIR/checksums.sha256" "$PLUGINS_ROOT"
-  MESSAGE='安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子 macOS 桌面版 → 打开像素起子工作台」中打开。已有资料会保留，首次启动自动复制原版插件资料。'
+  MESSAGE='安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子 macOS 桌面版 → 打开像素起子工作台」中打开。已有资料会保留，并自动继承原版 PS 插件的设备授权与 API Key。'
 fi
 printf '[像素起子] %s\n[像素起子] 位置：%s/%s\n' "$MESSAGE" "$PLUGINS_ROOT" "$COMPONENT"
 if [ "$ELEVATED" -eq 0 ]; then

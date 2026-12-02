@@ -3,10 +3,10 @@
   "title": "Toolbox",
   "cards": {
     "glow": {
-      "title": "Glow",
+      "title": "Real-time Glow",
       "defaultBadge": "Natural 47%",
       "desc": "Preview soft bloom, mist, and starburst highlights live, then render a clean layer.",
-      "open": "Open Glow",
+      "open": "Open Real-time Glow",
       "hint": "Defaults are tuned for natural highlight roll-off."
     },
     "spaceFx": {
@@ -97,6 +97,11 @@
     "resultCaption": "Preview",
     "modeEffect": "Effect",
     "modeOriginal": "Original",
+    "compareHold": "Original",
+    "compareHoldTitle": "Hold button or Spacebar to compare original",
+    "beforeLabel": "Before",
+    "afterLabel": "After",
+    "doubleClickReset": "Double-click to reset",
     "recapture": "Recapture",
     "refreshPreview": "Refresh"
   },
@@ -110,7 +115,11 @@
       "slash": "Slash"
     },
     "drawPath": "Draw Path",
+    "pointMode": "Pin Point",
     "clearPath": "Clear Path",
+    "groupShape": "Shape & Force",
+    "groupGlow": "Glow & Atmosphere",
+    "groupBrush": "Path Brush",
     "intensity": "Intensity",
     "range": "Range",
     "feather": "Softness",
@@ -181,7 +190,7 @@
     "hint": "Captures visible layers for unified live post-processing preview."
   },
   "glow": {
-    "modalTitle": "Glow Studio",
+    "modalTitle": "Real-time Glow Studio",
     "livePreview": "Live Preview",
     "heroNote": "Sliders update the live preview instantly; Apply commits the final layer to Photoshop.",
     "previewMeta": "Waiting to capture image",
@@ -194,6 +203,9 @@
       "starburst": "Starburst",
       "anamorphic": "Anamorphic"
     },
+    "groupCore": "Core Glow",
+    "groupTone": "Tone & Chromatic",
+    "groupOptics": "Optical Shape",
     "strength": "Strength",
     "radius": "Spread",
     "threshold": "Threshold",
@@ -205,8 +217,8 @@
     "visibleCount": "Density",
     "streakLength": "Streak Length",
     "cancel": "Cancel",
-    "apply": "Apply Glow",
-    "hint": "Captures current image and renders live Glow preview inside the panel."
+    "apply": "Apply Real-time Glow",
+    "hint": "Captures current image and renders live Real-time Glow preview inside the panel."
   },
   "freqSep": {
     "title": "Frequency Separation",

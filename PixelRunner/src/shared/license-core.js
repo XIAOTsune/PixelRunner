@@ -8,7 +8,7 @@ export const INSTALLATION_ID_STORAGE_KEY = "pixelrunner.license.installationId.v
 export const ACTIVATION_STORAGE_KEY = "pixelrunner.license.activation.v1";
 
 export const LICENSE_FEATURES = Object.freeze({
-  glow: "辉光",
+  glow: "实时辉光",
   spaceFx: "空间特效",
   postFx: "镜头与后期",
   blendMatch: "对齐与校色"

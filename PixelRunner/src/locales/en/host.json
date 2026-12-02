@@ -13,7 +13,7 @@
     "freqSepColorBlend": "Color Blend Helper",
     "freqSepColorOverlay": "Color Overlay Helper",
     "stamp": "Stamp Visible",
-    "glowResult": "PixelRunner Glow",
+    "glowResult": "PixelRunner Real-time Glow",
     "spaceFxResult": "PixelRunner Space FX",
     "spaceFxMap": "PixelRunner Displacement Map",
     "postFxResult": "PixelRunner Post FX",
@@ -22,8 +22,7 @@
     "blendMatchDefault": "PixelRunner Align & Color Match",
     "blendMatchOpAlignColor": "Align & Match",
     "blendMatchOpColorOnly": "Color Match",
-    "aiResult": "PixelRunner AI Result",
-    "genFillResult": "PixelRunner Generative Fill"
+    "aiResult": "PixelRunner AI Result"
   },
   "messages": {
     "noDocument": "Please open a document in Photoshop first.",
