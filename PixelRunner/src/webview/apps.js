@@ -858,7 +858,6 @@
     const closeButton = runtime.getById("appPickerModalClose");
     const searchInput = runtime.getById("appPickerSearchInput");
     const listEl = runtime.getById("appPickerList");
-    const addButton = runtime.getById("btnAppPickerAddApp");
     const editorCancelButton = runtime.getById("btnCancelPickerAppEditor");
     const editorSaveButton = runtime.getById("btnSavePickerAppEditor");
     const editorParseButton = runtime.getById("btnParsePickerApp");
@@ -974,7 +973,6 @@
       });
     }
 
-    if (addButton) addButton.addEventListener("click", () => openPickerEditor(null));
     const modeTabs = runtime.getById("appPickerModeTabs");
     if (modeTabs) {
       modeTabs.addEventListener("click", (event) => {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>像素起子（小T修图助手）RunningHub 使用文档</title>
+  <title>像素起子 V3.0.0 使用指南与本地帮助中心</title>
   <style>
     :root {
       --bg: #f6f8fc;
@@ -165,21 +165,21 @@
     h1 {
       max-width: 820px;
       margin-bottom: 14px;
-      font-size: clamp(30px, 4.4vw, 48px);
-      line-height: 1.12;
+      font-size: clamp(30px, 4.4vw, 46px);
+      line-height: 1.14;
       letter-spacing: 0;
     }
 
     h2 {
       margin-bottom: 14px;
-      font-size: clamp(24px, 3vw, 34px);
-      line-height: 1.2;
+      font-size: clamp(22px, 2.8vw, 32px);
+      line-height: 1.22;
       letter-spacing: 0;
     }
 
     h3 {
       margin-bottom: 8px;
-      font-size: 18px;
+      font-size: 17px;
       line-height: 1.35;
       letter-spacing: 0;
     }
@@ -188,7 +188,7 @@
       max-width: 760px;
       margin-bottom: 22px;
       color: var(--muted);
-      font-size: 17px;
+      font-size: 16px;
       line-height: 1.8;
     }
 
@@ -296,7 +296,7 @@
       top: 18px;
       padding: 14px;
       box-shadow: var(--shadow-soft);
-      background: rgba(255, 255, 255, 0.82);
+      background: rgba(255, 255, 255, 0.86);
       backdrop-filter: blur(12px);
     }
 
@@ -314,9 +314,10 @@
       align-items: center;
       gap: 8px;
       min-height: 34px;
-      padding: 7px 9px;
+      padding: 6px 9px;
       border-radius: var(--radius-sm);
       color: var(--muted);
+      font-size: 14px;
       font-weight: 650;
       transition: background 180ms ease, color 180ms ease, transform 180ms ease;
     }
@@ -353,7 +354,7 @@
       align-items: center;
       gap: 7px;
       min-height: 28px;
-      padding: 4px 9px;
+      padding: 4px 10px;
       border: 1px solid var(--line);
       border-radius: 999px;
       background: var(--surface-tint);
@@ -361,6 +362,12 @@
       font-size: 12px;
       font-weight: 800;
       white-space: nowrap;
+    }
+
+    .tag.new {
+      border-color: #9edcc4;
+      background: var(--green-soft);
+      color: var(--green);
     }
 
     .quick-grid,
@@ -514,7 +521,7 @@
 
     .contact-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 12px;
       margin-top: 16px;
     }
@@ -748,19 +755,23 @@
   <main class="page" id="main">
     <header class="hero">
       <section class="hero-main">
-        <p class="eyebrow">像素起子本地帮助中心</p>
-        <h1>像素起子引导与资产管理</h1>
+        <p class="eyebrow">像素起子 V3.0.0 · 本地帮助中心</p>
+        <h1>像素起子使用指南与功能手册</h1>
         <p class="lead">
-          这份本地教程按像素起子当前插件功能整理：先选对 RunningHub 区域和 API 类型，再添加应用、捕获 Photoshop 图片、运行任务和查看返图。文档也覆盖第三方 API、辉光与后期、创成式填充、资料包备份、快捷入口和常见失败排查。
+          面向 Photoshop 26.0+ 的 AI 修图工作台：涵盖 <strong>RunningHub 工作流（含内置应用发现广场）</strong>、<strong>第三方 API 与 104 项图形化效果预设库</strong>、<strong>不规则选区与自动对齐校色</strong>、<strong>本地后期工具箱</strong>、<strong>自定义提示音</strong>、<strong>多风格主题与双语切换</strong>，以及桌面版独立联网助手与常见故障排查。
         </p>
         <div class="hero-actions">
           <a class="btn primary" href="#first-run">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
             按步骤开始
           </a>
-          <a class="btn" href="#save-view">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"></path><path d="M17 21v-8H7v8"></path><path d="M7 3v5h8"></path></svg>
-            保存和查看
+          <a class="btn" href="#third-party">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+            第三方 API 与效果预设库
+          </a>
+          <a class="btn" href="#toolbox">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg>
+            本地工具箱
           </a>
           <a class="btn" href="#troubleshooting">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="m10.29 3.86-8.04 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.75-3.14l-8.04-14a2 2 0 0 0-3.42 0Z"></path></svg>
@@ -770,12 +781,12 @@
       </section>
 
       <aside class="hero-aside">
-        <h2>先确认这 4 件事</h2>
+        <h2>开始前先确认这 4 件事</h2>
         <ul class="status-list">
-          <li><span class="dot"></span><span><strong>RunningHub 账号</strong><br />需要能登录官网，并能进入消费级 API 控制台复制 API Key。</span></li>
-          <li><span class="dot"></span><span><strong>账户有可用额度</strong><br />插件显示账户余额和 RunningHub 返回的积分；任务结束后以任务卡片的实际结算信息为准。</span></li>
-          <li><span class="dot"></span><span><strong>Photoshop 已打开文档</strong><br />需要捕获当前文档或选区时，必须先打开图像。</span></li>
-          <li><span class="dot"></span><span><strong>准备一个 AI 应用</strong><br />从 RunningHub 的 AI 应用页下翻到广场，或直接搜索需要的应用。</span></li>
+          <li><span class="dot"></span><span><strong>选择 AI 引擎</strong><br />可使用 <strong>RunningHub</strong> 工作流，或直接配置 <strong>第三方 API</strong>（GRS / Aji / Momo / 麦光 / 自定义 NewAPI）；也可仅用本地工具箱。</span></li>
+          <li><span class="dot"></span><span><strong>确认区域与额度</strong><br />RunningHub 国内版（<code>.cn</code>）与国际版（<code>.ai</code>）独立分区；账户卡片显示余额与积分，以任务卡片结算为准。</span></li>
+          <li><span class="dot"></span><span><strong>打开 Photoshop 文档</strong><br />需要捕获整图或局部选区时，先在 Photoshop 中打开图像；局部修图可直接拉出矩形或不规则选区。</span></li>
+          <li><span class="dot"></span><span><strong>PS 被禁网也能用</strong><br />桌面版（<code>3.0.0d</code>）与混合网络面板均通过独立联网助手直连云端，不走 Photoshop 进程。</span></li>
         </ul>
       </aside>
     </header>
@@ -785,15 +796,17 @@
         <p class="side-nav-title">目录</p>
         <div class="nav-links">
           <a href="#quick-answer">快速定位</a>
-          <a href="#first-run">首次配置</a>
-          <a href="#billing">API 计费与并发</a>
-          <a href="#daily-use">日常运行</a>
-          <a href="#toolbox">插件工具箱</a>
-          <a href="#save-view">保存查看</a>
-          <a href="#templates">提示词模板</a>
+          <a href="#first-run">RunningHub 配置</a>
+          <a href="#third-party">第三方 API 与效果库</a>
+          <a href="#billing">API 计费与队列</a>
+          <a href="#region-limit">国内版与国际版</a>
+          <a href="#daily-use">日常运行与选区</a>
+          <a href="#toolbox">本地工具箱</a>
+          <a href="#save-view">保存备份与外观音效</a>
+          <a href="#templates">提示词预设与历史</a>
           <a href="#quick-entry">快捷入口</a>
-          <a href="#troubleshooting">常见失败</a>
-          <a href="#contact">继续求助</a>
+          <a href="#troubleshooting">常见失败与联网</a>
+          <a href="#contact">交流群与求助</a>
         </div>
       </nav>
 
@@ -803,84 +816,53 @@
             <div>
               <p class="eyebrow">Quick Find</p>
               <h2>不知道该看哪？先点这里</h2>
-              <p class="muted">把用户最常遇到的问题放在最前面，后续遇到保存、查看、失败、返图异常时不用从头翻。</p>
+              <p class="muted">按常见高频场景直达对应章节，不用从头翻。</p>
             </div>
             <span class="tag">新手优先</span>
           </div>
 
           <div class="quick-grid">
             <a class="quick-help" href="#api-key">
-              <strong>API Key 怎么保存？</strong>
-              <span>先到消费级 API 控制台复制 Key，再回设置页保存。</span>
+              <strong>RunningHub Key 怎么填？</strong>
+              <span>到消费级 API 控制台复制密钥，回设置页按区域保存。</span>
             </a>
             <a class="quick-help" href="#app-add">
-              <strong>怎么添加 AI 应用？</strong>
-              <span>从 AI 应用页复制详情页链接，或复制末尾应用 ID。</span>
+              <strong>怎么找并添加应用？</strong>
+              <span>可在插件内“发现应用”一键添加，也可粘贴链接或 ID。</span>
             </a>
-            <a class="quick-help" href="#result-view">
-              <strong>任务结果去哪看？</strong>
-              <span>看任务卡片、运行日志、Photoshop 自动贴回图层。</span>
+            <a class="quick-help" href="#third-party">
+              <strong>第三方 API 与效果预设库</strong>
+              <span>配置 GRS / 麦光 / Aji / Momo，用 104 项图形化效果滑块调参。</span>
+            </a>
+            <a class="quick-help" href="#irregular-selection">
+              <strong>不规则选区怎么贴回？</strong>
+              <span>设置里开启不规则选区模式，自动扩展羽化并无缝贴回。</span>
+            </a>
+            <a class="quick-help" href="#toolbox">
+              <strong>本地后期工具怎么用？</strong>
+              <span>实时辉光、空间特效、镜头与后期、对齐校色与免费切图。</span>
+            </a>
+            <a class="quick-help" href="#sound-theme">
+              <strong>提示音与自定义音效</strong>
+              <span>点击顶部喇叭弹窗调节音量/静音，并打开文件夹放入自己的音频。</span>
             </a>
             <a class="quick-help" href="#backup">
-              <strong>配置怎么备份？</strong>
-              <span>设置页导出资料包，备份应用、模板、快捷入口。</span>
+              <strong>换电脑怎么迁移配置？</strong>
+              <span>设置页导出资料包 JSON，一次性备份双区应用、预设与快捷入口。</span>
             </a>
-            <a class="quick-help" href="#billing">
-              <strong>任务费用和积分怎么看？</strong>
-              <span>账户卡片显示积分，任务卡片显示平台返回的实际结算信息。</span>
+            <a class="quick-help" href="#network-helper">
+              <strong>PS 禁止联网能用吗？</strong>
+              <span>桌面版所有请求直走独立联网助手，不走 Photoshop 进程。</span>
             </a>
-            <a class="quick-help" href="#region-limit">
-              <strong>国内版和国际版能混用吗？</strong>
-              <span>不能。API 区域与应用区域必须一致。</span>
-            </a>
-          </div>
-        </section>
-
-        <section class="doc-card" id="billing">
-          <div class="section-head">
-            <div>
-              <p class="eyebrow">Billing And Concurrency</p>
-              <h2>先看懂 API 计费和并发</h2>
-              <p class="muted">RunningHub 账户接口和任务结算接口提供不同字段；插件按接口原始字段展示，不用 RH 币推算积分费用。</p>
-            </div>
-            <span class="tag">必须阅读</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>信息</th><th>插件显示</th><th>来源</th><th>使用提醒</th></tr></thead>
-              <tbody>
-                <tr><td>账户积分</td><td>积分</td><td>账户接口的 <code>remainPoint</code></td><td>字段缺失时插件显示“--”，不会用 <code>remainCoins</code> 代替。</td></tr>
-                <tr><td>任务结算</td><td>平台扣费或余额估算</td><td>任务查询的积分或余额费用；可独立归属的账户差额</td><td>并发任务按各自的任务 ID 核对。差额能归属到单张卡片时标为「估算」，可点「查扣费」重查原任务。</td></tr>
-                <tr><td>余额与并发</td><td>账户余额、任务状态</td><td>当前区域 RunningHub 控制台和任务卡片</td><td>并发和排队限制以账号、应用及服务区域当前实际规则为准。</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="notice danger"><strong>积分口径：</strong>公开账户字段说明没有明确区分免费积分、付费积分或 API 专用积分。插件只显示“积分”，具体可用范围请到对应区域控制台核对。</div>
-          <div class="notice"><strong>队列提醒：</strong>任务卡片显示运行中或排队时，继续跟踪现有任务，不要重复提交相同任务。</div>
-        </section>
-
-        <section class="doc-card" id="region-limit">
-          <div class="section-head">
-            <div>
-              <p class="eyebrow">Region Matching</p>
-              <h2>国内版与国际版必须成套使用</h2>
-              <p class="muted">区域不是网页语言选项，而是 API Key、余额、应用和请求地址的匹配关系。</p>
-            </div>
-            <span class="tag">避免解析失败</span>
-          </div>
-          <div class="cards-grid">
-            <article class="callout"><h3>国内版 API</h3><p>选择插件中的“国内版”，使用 <code>runninghub.cn</code> 的 API Key 和国内版 AI 应用。国际版应用不能添加到当前国内版配置。</p></article>
-            <article class="callout"><h3>国际版 API</h3><p>选择插件中的“国际版”，使用 <code>runninghub.ai</code> 的 API Key 和国际版 AI 应用。国内版应用不能添加到当前国际版配置。</p></article>
-            <article class="callout"><h3>切换区域的正确顺序</h3><p>先切换服务区域，再保存对应 API 档案，最后添加同一区域的应用。已有资料包会按区域分开保存，导入后请检查当前区域。</p></article>
           </div>
         </section>
 
         <section class="doc-card" id="first-run">
           <div class="section-head">
             <div>
-              <p class="eyebrow">First Run</p>
-              <h2>第一次使用：按这个顺序做</h2>
-              <p class="muted">第一次配置不要跳步。只要 API Key、余额、应用三件事通了，后面就是正常填参数运行。</p>
+              <p class="eyebrow">RunningHub Setup</p>
+              <h2>RunningHub 首次配置：按顺序完成</h2>
+              <p class="muted">只要 API Key、额度、应用三步就绪，后续就能直接在 Photoshop 内一键运行。</p>
             </div>
             <span class="tag">约 5 分钟</span>
           </div>
@@ -888,23 +870,20 @@
           <div class="flow">
             <article class="flow-step" id="api-key">
               <div>
-                <h3>选择服务区域并复制对应 API Key</h3>
-                <p>国内版使用 <code>runninghub.cn</code>，国际版使用 <code>runninghub.ai</code>。先确认准备使用的站点，再打开该站点的 <strong>消费级-会员 API 控制台</strong>，登录并复制对应 API Key。</p>
+                <h3>选择服务区域并复制 API Key</h3>
+                <p>国内版使用 <code>runninghub.cn</code>，国际版使用 <code>runninghub.ai</code>。先打开对应站点的 <strong>消费级-会员 API 控制台</strong> 登录并复制密钥字符串（请勿把整个网页网址当成 Key 粘贴）。</p>
                 <ul class="plain-list">
-                  <li>目前官网右上角头像菜单里没有 API 控制台入口，建议直接使用上面的控制台网址。</li>
-                  <li>国内版与国际版的 API Key、账户字段和任务记录均分区处理；工作台的积分来自账户响应字段 <code>remainPoint</code>。</li>
-                  <li>如果 API Key 失效，回官网 API 控制台重新复制或重置新的 Key。</li>
-                  <li>API Key 属于敏感信息，不建议发到公开群聊或截图里。</li>
-                  <li>国内版与国际版的 Key、余额和应用 ID 分开使用，不要跨区域混用。</li>
+                  <li>国内版与国际版的 API Key、账户积分和应用列表完全分区保存，请勿跨区混用。</li>
+                  <li>API Key 属于敏感凭据，不要截图或发到公开群聊；泄露或失效后回控制台重置。</li>
                 </ul>
                 <div class="inline-actions" style="margin-top: 12px;">
                   <a class="btn" href="https://www.runninghub.cn/enterprise-api/consumerApi" target="_blank" rel="noreferrer">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path></svg>
-                    打开 API 控制台
+                    国内版 API 控制台
                   </a>
                   <a class="btn" href="https://www.runninghub.cn/runninghub-api-doc-cn/doc-8287334" target="_blank" rel="noreferrer">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z"></path></svg>
-                    查看官方 API 文档
+                    国内版 API 文档
                   </a>
                   <a class="btn" href="https://www.runninghub.ai/enterprise-api/consumerApi" target="_blank" rel="noreferrer">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path></svg>
@@ -920,66 +899,119 @@
 
             <article class="flow-step">
               <div>
-                <h3>充值或确认钱包余额</h3>
-                <p>像素起子调用的是 RunningHub 云端任务。第一次运行前先在对应区域控制台确认账户状态；任务完成后，以卡片显示的平台实际结算积分为准。账户卡片中的“余额”仍按账户接口返回值显示。</p>
-                <div class="notice">
-                  <strong>经验判断：</strong>如果一点击运行就很快失败，优先查余额、会员/API 权益和 API Key；如果等了很久才失败，再看应用拥挤、并发限制、网络或内容审核。
-                </div>
-              </div>
-            </article>
-
-            <article class="flow-step">
-              <div>
-                <h3>在插件设置里保存 API Key</h3>
-                <p>回到像素起子，打开 <span class="kbd">设置</span>。先在 <strong>RunningHub 服务区域</strong> 选择“国内版”或“国际版”，再填写该区域的 <strong>RunningHub API Key</strong> 和 <strong>API 档案名称</strong>，然后点击 <strong>保存设置</strong>。</p>
+                <h3>在设置页保存 API 档案</h3>
+                <p>进入插件 <span class="kbd">设置</span> → <strong>API 设置</strong>，选好 <strong>RunningHub 服务区域</strong>，粘贴密钥字符串并填写档案名（如“主账号”“客户项目 A”），点击 <strong>保存设置</strong>。</p>
                 <ul class="plain-list">
-                  <li>API 档案按区域分别显示；有多个账号时，可以用“新增”创建多个档案，例如“主账号”“客户项目 A”。</li>
-                  <li>保存后，工作台会尝试显示账户余额和积分；积分读取自 <code>remainPoint</code>，缺失时显示“--”。</li>
-                  <li>看不到余额时，先确认 Key 是否正确，再确认网络是否能访问 RunningHub。</li>
+                  <li>支持同一区域保存多个 API 档案随时切换；保存后工作台顶部会自动刷新账户余额与积分。</li>
+                  <li>桌面版资料使用本机用户加密独立保存（Windows 位于 <code>%APPDATA%\PixelRunnerDesktop</code>，macOS 位于 <code>~/Library/Application Support/PixelRunnerDesktop</code>），重装或升级 PS 均自动保留，并支持自动从原版 PS 插件导入配置。</li>
                 </ul>
-                <div class="notice success">
-                  <strong>保存在哪里：</strong>插件会把 API 档案保存在 Photoshop 插件宿主的本地存储中。换电脑、重装插件、清理宿主数据后，需要重新导入资料包或重新填写。
-                </div>
               </div>
             </article>
 
             <article class="flow-step" id="app-add">
               <div>
-                <h3>在 RunningHub 找到要用的 AI 应用</h3>
-                <p>国内版打开 <code>https://www.runninghub.cn/ai-apps</code>，国际版打开 <code>https://www.runninghub.ai/ai-apps</code>。页面前面通常是 <strong>精选应用</strong>，继续往下翻会看到 <strong>AI应用广场</strong>；也可以直接用页面里的搜索或筛选找到目标应用。</p>
+                <h3>添加 RunningHub AI 应用（两种方式）</h3>
+                <p>在工作台“选择应用”区域点击 <strong>切换</strong>，打开应用管理弹窗：</p>
                 <ul class="plain-list">
-                  <li>优先选择自己在网页端能正常打开、能手动试跑的应用。</li>
-                  <li>打开应用详情页后，浏览器地址通常类似 <code>https://www.runninghub.cn/ai-detail/1937084629516193794</code>。</li>
-                  <li>详情页末尾那串数字就是 <strong>webappId / 应用 ID</strong>；像素起子可以直接粘完整链接，也可以只粘这串数字。</li>
-                  <li>如果官网入口从 <span class="kbd">AI 应用</span> 跳到新版页面，仍然以详情页链接里的 <code>ai-detail/数字</code> 为准。</li>
+                  <li><strong>方式一（推荐 · 插件内发现应用）</strong>：切到弹窗内的 <strong>发现应用</strong> 标签页，可直接浏览 <strong>作者主页精选</strong> 或 <strong>RunningHub AI 应用广场</strong>，支持按关键词搜索、排序（推荐/热门/最新）、隐藏视频类应用、免 API Key 检测输入类型（图生图/文生图/多图），点击 <strong>一键添加</strong> 即可入库。</li>
+                  <li><strong>方式二（手动导入）</strong>：在官网打开应用详情页（链接形如 <code>.../ai-detail/1937084629516193794</code>），切到弹窗的 <strong>手动导入</strong>，粘贴完整链接或数字 ID，点击 <strong>解析</strong> 确认名称后保存。</li>
                 </ul>
                 <div class="inline-actions" style="margin-top: 12px;">
                   <a class="btn" href="https://www.runninghub.cn/ai-apps" target="_blank" rel="noreferrer">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path></svg>
-                    打开 AI 应用页
+                    打开国内版 AI 应用广场
                   </a>
                   <a class="btn" href="https://www.runninghub.ai/ai-apps" target="_blank" rel="noreferrer">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><path d="M15 3h6v6"></path><path d="m10 14 11-11"></path></svg>
-                    国际版 AI 应用页
+                    打开国际版 AI 应用广场
                   </a>
                 </div>
-              </div>
-            </article>
-
-            <article class="flow-step">
-              <div>
-                <h3>把 AI 应用保存到像素起子</h3>
-                <p>回到像素起子，进入 <span class="kbd">工作台</span>，在“选择应用”区域点击 <strong>切换</strong>，再点击弹窗里的 <strong>添加应用</strong>。把 RunningHub 应用 ID 或完整应用链接粘进去，点击 <strong>解析</strong>，确认名称后点击 <strong>保存应用</strong>。</p>
-                <ul class="plain-list">
-                  <li>解析成功后，应用会出现在“已保存应用”列表中。</li>
-                  <li>应用保存后会自动切换到工作台，表单会按该应用的输入项生成。</li>
-                  <li>如果你保存了很多应用，可以在 <span class="kbd">设置</span> / <strong>高级设置</strong> 中打开“仅文字的高密度列表”，应用切换面板会更紧凑。</li>
-                </ul>
                 <div class="notice danger">
-                  <strong>解析失败先看四件事：</strong>API Key 是否已保存，账号是否有 API 调用权益，应用 ID 是否复制错，当前网络是否能直连 RunningHub。
+                  <strong>解析失败先查四项：</strong>API Key 是否与当前区域一致、账号是否具备 API 权益、应用 ID 是否复制完整、网络能否访问对应站点。
                 </div>
               </div>
             </article>
+          </div>
+        </section>
+
+        <section class="doc-card" id="third-party">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Third-Party API &amp; Effect Library</p>
+              <h2>第三方 API 与图形化效果预设库</h2>
+              <p class="muted">不依赖 RunningHub 也能直接调用主流图像大模型，并用可视化滑块和芯片一键生成结构化修图提示词。</p>
+            </div>
+            <span class="tag new">V3.0.0 重点新增</span>
+          </div>
+
+          <div class="cards-grid">
+            <article class="callout">
+              <h3>1. 支持的第三方供应商与渠道</h3>
+              <p>在 <span class="kbd">设置</span> → <strong>第三方支持</strong> 中选择供应商，各渠道独立保存 API Key 与模型列表：</p>
+              <ul class="plain-list">
+                <li><strong>GRS</strong>：支持国内直连节点与国际节点，适配主流图像及聊天优化模型。</li>
+                <li><strong>NewAPI / Gemini 兼容渠道</strong>：内置 <strong>阿吉 Aji</strong>、<strong>墨墨 Momo</strong>（额外支持 Midjourney Imagine）、<strong>麦光 Maiguang</strong> 及 <strong>自定义 NewAPI</strong>（只需填服务根地址，不要附带 <code>/v1</code>）。</li>
+              </ul>
+            </article>
+            <article class="callout">
+              <h3>2. 如何进入第三方生图入口</h3>
+              <p>配置并保存后，在工作台点击 <strong>切换</strong>，选择顶部的 <strong>第三方 API</strong> 卡片即可进入。在工作台可直接切换当前模型、画面比例、分辨率，点击卡片右侧齿轮图标可直达第三方设置页。</p>
+            </article>
+            <article class="callout">
+              <h3>3. 图形化效果预设库（17 大类 · 104 项预设）</h3>
+              <p>在第三方 API 提示词区域点击 <strong>效果预设库</strong>，即可按部位与修图目的可视化选效果，无需手写冗长英文/中文指令：</p>
+              <ul class="plain-list">
+                <li>覆盖 <strong>头部面部、头发毛发、颈部肩颈、躯干腰腹、手臂肩腋、手部美甲、腿部丝袜、脚部足踝、服装材质、配饰道具、全身进阶、光影布光、背景场景、武器特效、去杂清理、特效氛围、创意工具</strong> 17 个分类。</li>
+                <li>支持 <strong>九宫格大图标 / 紧凑列表</strong> 视图切换、<strong>中文 / 英文 / 拼音首字母</strong> 模糊搜索以及 <strong>收藏置顶</strong>。</li>
+              </ul>
+            </article>
+            <article class="callout">
+              <h3>4. 可视化调参与提示词联动</h3>
+              <p>选中任意效果后，工作台会展开该效果专属的 <strong>交互参数卡</strong>（滑块强度、质感/风格芯片、开关、补充关键词），并自动记忆每项效果的上次参数。</p>
+              <ul class="plain-list">
+                <li>点 <strong>查看/编辑原始提示词</strong> 可随时检视或手动精调编译后的提示词，不影响原有的手动输入与文本预设习惯。</li>
+                <li>也支持结合参考图调用已配置的文本模型执行 <strong>AI 优化提示词</strong>。</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="doc-card" id="billing">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Billing And Queue</p>
+              <h2>API 计费、并发与本地排队</h2>
+              <p class="muted">RunningHub 账户接口与任务结算接口返回不同字段，插件严格按原始字段呈现，不做主观推算。</p>
+            </div>
+            <span class="tag">必读说明</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>项目</th><th>插件显示</th><th>数据来源</th><th>使用提醒</th></tr></thead>
+              <tbody>
+                <tr><td>账户积分</td><td>工作台顶部「积分」</td><td>账户接口 <code>remainPoint</code></td><td>字段缺失时显示“--”，不会拿 <code>remainCoins</code> 替代。</td></tr>
+                <tr><td>任务结算</td><td>平台扣费 / 余额估算</td><td>任务查询结算字段或单卡可独立归属的余额差</td><td>标为「估算」或未返回费用时，可点任务卡片上的 <strong>查扣费</strong> 重查。</td></tr>
+                <tr><td>实时进度</td><td>当前执行步骤</td><td>RunningHub 实时进度通道</td><td>无有效步骤数据时显示不定进度，不臆测总百分比或剩余秒数。</td></tr>
+                <tr><td>本地排队</td><td>队列中 → 自动提交</td><td>设置 / 高级设置 / 本地排队</td><td>适合不支持并发上传的 API，开启后上一个云端任务完成再自动提交下一个。</td></tr>
+                <tr><td>Plus 模式</td><td>工作台「Plus」按钮</td><td>设置 / 高级设置 / Plus 模式</td><td>调用 48G 显存机器处理重负载工作流，消耗约为普通模式的 2 倍。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="notice"><strong>防重复扣费提醒：</strong>任务卡片显示“运行中”“排队”或提示“请求可能已送达”时，请先在云端任务记录核对，不要连续重复点击运行。</div>
+        </section>
+
+        <section class="doc-card" id="region-limit">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Region Matching</p>
+              <h2>RunningHub 国内版与国际版分区规则</h2>
+              <p class="muted">服务区域决定了请求域名、API Key 校验与可用应用集合，不能跨区混用。</p>
+            </div>
+            <span class="tag">避免解析失败</span>
+          </div>
+          <div class="cards-grid">
+            <article class="callout"><h3>国内版（runninghub.cn）</h3><p>绑定国内版 API Key 与国内版 AI 应用。切换后仅展示国内版档案与应用，避免误传国际版 ID。</p></article>
+            <article class="callout"><h3>国际版（runninghub.ai）</h3><p>绑定国际版 API Key 与国际版 AI 应用。导出资料包时会同时保存两个区域，按“区域 + 名称”独立合并，不会串区。</p></article>
           </div>
         </section>
 
@@ -987,55 +1019,39 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">Daily Workflow</p>
-              <h2>日常运行：从 Photoshop 到返图</h2>
-              <p class="muted">这部分对应你每天最常用的流程。核心是先选应用，再给图片字段捕获当前文档或选区，最后开始运行。</p>
+              <h2>日常运行、不规则选区与返图回贴</h2>
+              <p class="muted">从 Photoshop 选区捕获到云端生成，再到无缝回贴与自动校色，全部在插件内闭环完成。</p>
             </div>
             <span class="tag">工作台</span>
           </div>
 
           <div class="cards-grid">
             <article class="callout">
-              <h3>1. 先打开 Photoshop 文档</h3>
-              <p>需要处理哪张图，就先在 Photoshop 中打开它。如果只想处理局部，先用选区工具框选区域；插件会尽量按源文档或选区把结果自动贴回。</p>
+              <h3>1. 捕获整图或局部选区</h3>
+              <p>打开目标 Photoshop 文档；只需改局部时先拉出选区，再点图片字段捕获。支持拖入或选择本地图片作为参考图。</p>
+            </article>
+            <article class="callout" id="irregular-selection">
+              <h3>2. 不规则选区模式</h3>
+              <p>在 <span class="kbd">设置</span> → <strong>不规则选区</strong> 中开启后，套索、魔棒等不规则选区会记住精确轮廓，发往云端时自动按矩形外扩上下文（默认 <code>128px</code>），回贴时自动按选区扩展（默认 <code>4px</code>）并向外羽化（默认 <code>36px</code>）自然融合。</p>
             </article>
             <article class="callout">
-              <h3>2. 选择已保存应用</h3>
-              <p>工作台左上“选择应用”区域点击 <strong>切换</strong>。你可以搜索应用、添加应用、编辑应用，或拖动应用卡片调整顺序。应用很多时，可以去高级设置打开高密度文字列表，同屏更容易扫到目标应用。</p>
-            </article>
-            <article class="callout">
-              <h3>3. 填写动态表单</h3>
-              <p>表单会根据应用结构显示图片、文本、数字、开关、选项等字段。必填项没填时，开始运行会被拦下并提示缺少哪些字段。</p>
-            </article>
-            <article class="callout">
-              <h3>4. 点击图片字段捕获</h3>
-              <p>图片输入字段通常可以点击捕获 Photoshop 当前文档或当前选区。捕获成功后，日志会显示“已捕获并写入字段”。</p>
-            </article>
-            <article class="callout">
-              <h3>5. 点击开始运行</h3>
-              <p>点击 <strong>开始运行</strong> 后，任务卡片会显示提交、运行、完成或失败状态。插件会按设置里的轮询间隔、超时时间和最大并发数等待 RunningHub 返回结果。</p>
+              <h3>3. 比例偏移修正与参数复用</h3>
+              <p>在 <span class="kbd">设置</span> → <strong>高级设置</strong> 中可开启 <strong>比例偏移修正</strong>（强制 1:1 居中补边运行并按原比例裁回）以及 <strong>复用应用参数</strong>（切换回应用时自动恢复上次提示词与选项）。</p>
             </article>
             <article class="callout" id="result-view">
-              <h3>6. 查看返图和日志</h3>
-              <p>任务完成后，插件会记录结果地址，并尝试自动贴回 Photoshop。若 Photoshop 正忙，插件会排队稍后重试；如果贴回失败，可以从运行日志或任务卡片里继续排查。</p>
+              <h3>4. 自动回贴与 AI 返图后自动校色</h3>
+              <p>任务完成后自动将结果贴回源文档/原选区位置。在 <span class="kbd">工具箱</span> → <strong>对齐与校色</strong> 中勾选 <strong>AI 返图后立即对齐与校色</strong>，可在回贴时自动完成像素对齐与光影色彩匹配。</p>
             </article>
           </div>
 
           <div class="checklist">
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>运行前检查</strong><br /><span class="muted">已保存 API Key、已选择应用、必填项已填、Photoshop 文档已打开。</span></span>
+              <span><strong>Photoshop 正忙保护</strong><br /><span class="muted">PS 处于液化、滤镜或保存模态状态时，任务卡片会保留“重试贴回 / 贴到当前文档”按钮，不会丢图。</span></span>
             </div>
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>局部处理检查</strong><br /><span class="muted">先在 Photoshop 做选区，再捕获图片字段，返图会尽量按原选区贴回。</span></span>
-            </div>
-            <div class="check-item">
-              <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>并发检查</strong><br /><span class="muted">达到最大并发数时，需要等部分任务完成后再继续发送。</span></span>
-            </div>
-            <div class="check-item">
-              <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>网络检查</strong><br /><span class="muted">RunningHub 任务建议关闭代理、加速器或异常网络转发。</span></span>
+              <span><strong>高密度应用列表</strong><br /><span class="muted">保存应用较多时，可在高级设置打开“仅文字的高密度列表”，同屏浏览更多应用。</span></span>
             </div>
           </div>
         </section>
@@ -1044,92 +1060,123 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">Built-in Tools</p>
-              <h2>插件里还有这些本地工具</h2>
-              <p class="muted">不需要 RunningHub 的功能会直接在 Photoshop 本地处理；需要云端模型的功能会在运行前明确要求 API 配置。</p>
+              <h2>Photoshop 本地工具箱</h2>
+              <p class="muted">本地工具不依赖云端 AI 账号，直接在 Photoshop 端预览并生成可编辑图层。</p>
             </div>
             <span class="tag">功能地图</span>
           </div>
           <div class="cards-grid">
-            <article class="callout"><h3>辉光、镜头与后期、空间特效</h3><p>在工具箱中预览并应用效果。辉光和后期支持预览后再写回；空间特效会生成独立图层，便于继续调整。</p></article>
-            <article class="callout"><h3>对齐与校色</h3><p>用于返图与原图的像素级对齐、色彩匹配和结果分析。处理前先确认源图层和返图尺寸一致。</p></article>
-            <article class="callout"><h3>创成式填充与 AI 优化</h3><p>创成式填充可选择 RunningHub 应用或第三方 API；AI 优化会使用当前应用的主提示词生成建议，运行前仍需检查实际字段。</p></article>
-            <article class="callout"><h3>第三方 API</h3><p>在设置的“第三方支持”中配置 GRS 或 Gemini / NewAPI 渠道、Key 和模型。模型列表来自当前渠道，刷新失败时保留已保存模型。</p></article>
-            <article class="callout"><h3>资料包资产</h3><p>资料包会保存应用、提示词分类、提示词预设和快捷入口，并按国内版、国际版分区。换电脑前先导出，换机后再导入。</p></article>
+            <article class="callout">
+              <h3>实时辉光（需本机离线授权）</h3>
+              <p>实时调节高光辉光、阈值、半径、柔焦与星芒，支持按住对比原图，确认后输出独立结果层。</p>
+            </article>
+            <article class="callout">
+              <h3>空间特效（需本机离线授权）</h3>
+              <p>在本地预览并生成热浪、气流、刀光等空间扭曲位移效果；点击预览放置中心点，滚轮缩放、拖动查看局部，输出可编辑图层。</p>
+            </article>
+            <article class="callout">
+              <h3>镜头与后期（需本机离线授权）</h3>
+              <p>提供自然胶片、CRT、像素化、风切拖影与破碎等风格化后期；支持最长边 <code>4000px</code> 实时预览，应用时按文档原尺寸无损输出。</p>
+            </article>
+            <article class="callout">
+              <h3>对齐与校色（需本机离线授权）</h3>
+              <p>采样原图参考，自动匹配 AI 返图的像素级对齐、明度色彩与边缘过渡；支持勾选“AI 返图后立即对齐与校色”。</p>
+            </article>
+            <article class="callout">
+              <h3>社交平台切图（免费工具）</h3>
+              <p>支持本地图片或当前 Photoshop 文档，按常见社交平台比例预览并一键批量切分导出为 JPG / PNG。</p>
+            </article>
+            <article class="callout">
+              <h3>图层辅助、滤镜修复与合并（免费工具）</h3>
+              <p>内置黑白观察层、中性灰图层、高低频、饱和度观察层，以及高斯模糊、锐化、高反差保留、内容识别填充、选择并遮住与盖印图层快捷入口。</p>
+            </article>
+          </div>
+          <div class="notice success">
+            <strong>关于离线授权：</strong>授权完全在本地离线校验，不读取硬件序列号。需要解锁高级工具时，在 <span class="kbd">设置</span> → <strong>授权与设备</strong> 中复制设备代码联系开发者小T获取激活码即可。
           </div>
         </section>
 
         <section class="doc-card" id="save-view">
           <div class="section-head">
             <div>
-              <p class="eyebrow">Save And Review</p>
-              <h2>保存、查看、备份分别在哪里</h2>
-              <p class="muted">用户最容易混淆的是“保存设置”“保存应用”“保存模板”“导出资料包”。这几个保存的是不同东西。</p>
+              <p class="eyebrow">Assets, Sound &amp; Appearance</p>
+              <h2>资产备份、个性化外观与自定义提示音</h2>
+              <p class="muted">分清不同配置的保存位置，同时按个人习惯自定义界面风格、语言与完成提示音。</p>
             </div>
             <span class="tag">重点查阅</span>
+          </div>
+
+          <div class="cards-grid" id="sound-theme" style="margin-bottom: 14px;">
+            <article class="callout">
+              <h3>提示音设置弹窗与自定义音效</h3>
+              <p>点击工作台顶部右侧的 <strong>喇叭图标</strong> 打开提示音设置弹窗：</p>
+              <ul class="plain-list">
+                <li>支持拖动 <strong>音量滑块</strong>、一键 <strong>静音</strong> 与 <strong>试听</strong>；默认音效为清脆的 <code>提示音 - 叮</code>，并保留经典提示音。</li>
+                <li>点击 <strong>自定义音效 · 打开文件夹</strong> 可直达本机 <code>custom-sounds</code> 目录，放入 <code>mp3 / wav / ogg / m4a / aac / flac / webm</code> 音频后点 <strong>刷新</strong> 即可选用。</li>
+              </ul>
+            </article>
+            <article class="callout">
+              <h3>外观主题与中英双语</h3>
+              <p>在 <span class="kbd">设置</span> → <strong>主题设置</strong> 与 <strong>语言 / Language</strong> 中自由定制：</p>
+              <ul class="plain-list">
+                <li><strong>6 套界面风格</strong>（简洁商务、平面风、像素风、赛博朋克、玻璃风、奶油风）× <strong>8 套配色方案</strong>（经典绿、极光青、石墨灰、玫瑰粉、影棚金、极简银、雾薄荷、专注金）自由搭配。</li>
+                <li>支持上传 <strong>自定义背景照片</strong> 并调节背景不透明度；支持 <strong>简体中文 / English</strong> 实时切换，Photoshop 新建图层名与日志同步跟随。</li>
+              </ul>
+            </article>
           </div>
 
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>你想保存什么</th>
-                  <th>在哪里操作</th>
-                  <th>保存后怎么查看</th>
-                  <th>注意事项</th>
+                  <th>资产 / 配置</th>
+                  <th>操作位置</th>
+                  <th>生效与查看位置</th>
+                  <th>备注</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>RunningHub API Key</td>
-                  <td>设置 / API 设置 / 保存设置</td>
-                  <td>API 档案下拉框、API 档案标签、工作台余额</td>
-                  <td>本地存储。换电脑或清理数据后要重新填写。</td>
+                  <td>RunningHub / 第三方 API Key</td>
+                  <td>设置 → API 设置 / 第三方支持 → 保存</td>
+                  <td>对应档案下拉框、工作台账户栏</td>
+                  <td>仅保存在本机存储，不会随资料包导出泄露。</td>
                 </tr>
                 <tr>
-                  <td>AI 应用</td>
-                  <td>RunningHub AI 应用页复制详情链接或 ID，然后在工作台 / 切换 / 添加应用 / 保存应用</td>
-                  <td>工作台“切换”弹窗的已保存应用列表，或设置页应用列表</td>
-                  <td>解析依赖 API Key、API 权益和网络。保存后不会影响 RunningHub 官网应用本身。</td>
+                  <td>已保存 AI 应用</td>
+                  <td>工作台 → 切换 → 发现应用 / 手动导入</td>
+                  <td>工作台“切换”弹窗与设置页应用列表</td>
+                  <td>支持拖拽排序、搜索、编辑，按国内/国际分区存储。</td>
                 </tr>
                 <tr>
-                  <td>应用切换显示密度</td>
-                  <td>设置 / 高级设置 / 应用切换密度 / 保存设置</td>
-                  <td>工作台“切换”弹窗会按图片卡片或文字高密度列表显示</td>
-                  <td>只影响本地显示方式，不影响已保存应用和 RunningHub 官网应用。</td>
-                </tr>
-                <tr>
-                  <td>提示词模板</td>
-                  <td>先打开一个包含提示词字段的应用，在工作台字段旁点击“预设”，再在弹窗中编辑或新建预设</td>
-                  <td>工作台提示词字段旁的“预设”弹窗</td>
-                  <td>预设按分类管理；设置页的资料包会一起备份预设和分类。</td>
+                  <td>提示词预设与历史</td>
+                  <td>提示词字段旁「预设」弹窗 / 历史记录</td>
+                  <td>所有含提示词字段的应用通用</td>
+                  <td>支持分类管理、收藏与组合写入；历史保留最近 30 条。</td>
                 </tr>
                 <tr>
                   <td>快捷入口</td>
-                  <td>工作台选好应用并填好非图片参数后，点击“快捷”</td>
-                  <td>工作台应用选择器中的“快捷入口”模式</td>
-                  <td>快捷入口运行时仍需要先在 Photoshop 中框选区域。</td>
+                  <td>工作台 → 应用区右侧「快捷」按钮</td>
+                  <td>切换弹窗中的「快捷入口」模式</td>
+                  <td>保存应用 + 全部非图片参数，框选后一键开跑。</td>
                 </tr>
                 <tr id="backup">
-                  <td>整套配置备份</td>
-                  <td>设置 / 资料包导入导出 / 导出资料包</td>
-                  <td>导出的 JSON 文件可以再用“导入资料包”恢复</td>
-                  <td>国内版与国际版应用会分区备份，同名应用不会互相覆盖。</td>
+                  <td>整套资料包备份</td>
+                  <td>设置 → 资料包导入导出 → 导出资料包</td>
+                  <td>生成 JSON 文件，可在新设备导入恢复</td>
+                  <td>一次性打包双区应用、提示词分类与预设、快捷入口。</td>
                 </tr>
               </tbody>
             </table>
-          </div>
-
-          <div class="notice success">
-            <strong>推荐备份习惯：</strong>每次整理完一批应用或提示词模板后，去设置页点一次 <strong>导出资料包</strong>。这比只记应用 ID 更稳，因为它会一起保存应用、提示词分类、提示词预设和快捷入口。
           </div>
         </section>
 
         <section class="doc-card" id="templates">
           <div class="section-head">
             <div>
-              <p class="eyebrow">Prompt Templates</p>
-              <h2>提示词模板：少重复输入，多复用</h2>
-              <p class="muted">预设属于具体提示词字段的复用资产。先打开支持提示词的应用，再从字段旁的“预设”入口新建或编辑内容，之后即可快速写入当前字段。</p>
+              <p class="eyebrow">Prompt Presets &amp; History</p>
+              <h2>提示词预设与历史记录</h2>
+              <p class="muted">预设适合长期沉淀常用咒语，历史记录帮你快速找回最近 30 次成功用过的提示词。</p>
             </div>
             <span class="tag">效率工具</span>
           </div>
@@ -1137,27 +1184,22 @@
           <div class="flow">
             <article class="flow-step">
               <div>
-                <h3>打开支持预设的应用</h3>
-                <p>在工作台先选择一个包含提示词字段的应用，并等待表单加载完成。只有当前应用存在可识别的提示词字段时，字段旁才会出现 <strong>预设</strong> 入口。</p>
+                <h3>从提示词字段打开「预设」</h3>
+                <p>在工作台选中任意包含提示词输入框的应用（含 RunningHub 应用与第三方 API），点击输入框旁的 <strong>预设</strong> 按钮即可打开分类预设库。</p>
               </div>
             </article>
             <article class="flow-step">
               <div>
-                <h3>在预设弹窗中创建或编辑</h3>
-                <p>点击提示词字段旁的 <strong>预设</strong>，打开预设弹窗。点击 <strong>+ 新建预设</strong>，填写预设名称、所属分类和提示词内容后保存；已有预设可通过操作菜单进入 <strong>编辑预设</strong> 修改。</p>
+                <h3>新建、分类、收藏与组合写入</h3>
+                <p>点击 <strong>+ 新建预设</strong> 填写名称、分类和正文；常用项可点星标收藏。点击单条预设直接替换写入，开启组合模式可串联多段提示词一起填入。</p>
               </div>
             </article>
             <article class="flow-step">
               <div>
-                <h3>选择并写入当前字段</h3>
-                <p>在预设弹窗中选择一个预设即可替换写入当前字段；需要组合多段内容时，使用组合模式选择多个预设。保存后的预设可以在支持该入口的其他应用字段中继续调用。</p>
+                <h3>回溯提示词历史</h3>
+                <p>成功提交过的提示词会自动存入 <strong>提示词历史</strong>（最多保留最近 30 条），在工作台历史入口或设置页随时一键复用或清理。</p>
               </div>
             </article>
-          </div>
-
-          <div class="callout">
-            <h3>命名建议</h3>
-            <p>预设名称建议写成“用途 + 风格 + 版本”，比如 <code>人像精修-自然皮肤-v2</code>、<code>电商图-白底增强</code>。分类用于筛选，名称用于搜索；修改预设时请确认当前打开的是目标应用和目标提示词字段。</p>
           </div>
         </section>
 
@@ -1165,28 +1207,20 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">Quick Entry</p>
-              <h2>快捷入口：把常用流程变成一键动作</h2>
-              <p class="muted">快捷入口会保存当前应用和全部非图片参数。适合固定风格、固定应用、每天重复跑的工作。</p>
+              <h2>快捷入口：把高频修图流变成一键动作</h2>
+              <p class="muted">将“应用 + 提示词 + 模型/数值/开关参数”打包成按钮，日常修图只需框选→点击即可开跑。</p>
             </div>
             <span class="tag">高频工作</span>
           </div>
 
           <div class="cards-grid">
             <article class="callout">
-              <h3>怎么创建</h3>
-              <p>在工作台选择应用，填好提示词、选项、强度等非图片参数，点击“选择应用”区域右侧的 <strong>快捷</strong>，输入名称并保存。</p>
+              <h3>创建快捷入口</h3>
+              <p>在工作台选好 RunningHub 应用或第三方 API，调好全部非图片参数后，点击选择应用栏右侧的 <strong>快捷</strong>，命名并保存。</p>
             </article>
             <article class="callout">
-              <h3>怎么运行</h3>
-              <p>先在 Photoshop 中框选要处理的区域，再在应用选择器中切换到 <strong>快捷入口</strong>，点击对应入口运行。</p>
-            </article>
-            <article class="callout">
-              <h3>为什么要求选区</h3>
-              <p>快捷入口会自动捕获当前选区作为图片输入。如果没有打开文档或没有选区，插件会提示先打开文档或先框选区域。</p>
-            </article>
-            <article class="callout">
-              <h3>什么时候重建</h3>
-              <p>如果应用 ID 改了、字段结构变了、提示词参数大幅调整，建议重新保存快捷入口，避免引用旧字段。</p>
+              <h3>一键触发运行</h3>
+              <p>在 Photoshop 中框选目标区域，切到工作台的 <strong>快捷入口</strong> 模式，点击对应卡片即可自动捕获选区并提交任务。</p>
             </article>
           </div>
         </section>
@@ -1194,84 +1228,67 @@
         <section class="doc-card" id="troubleshooting">
           <div class="section-head">
             <div>
-              <p class="eyebrow">Troubleshooting</p>
-              <h2>运行失败时按这个顺序排查</h2>
-              <p class="muted">不要一失败就重装插件。大部分问题可以从余额、Key、应用拥挤、图片内容、网络环境这几项定位。</p>
+              <p class="eyebrow">Troubleshooting &amp; Network</p>
+              <h2>运行失败排查与桌面版独立联网说明</h2>
+              <p class="muted">遇到异常先按任务卡片提示与日志定位，多数问题无需重装插件。</p>
             </div>
             <span class="tag">故障恢复</span>
           </div>
 
+          <div class="notice success" id="network-helper">
+            <strong>桌面版与混合网络面板独立联网机制：</strong>
+            <code>像素起子桌面版（3.0.0d）</code> 及 <code>Hybrid 混合网络面板</code> 的所有云端 HTTP 请求与 RunningHub 实时进度 WebSocket 均默认<strong>直接通过独立子进程 <code>PixelRunnerNetworkHelper</code> 发出，完全不走 Photoshop 进程</strong>。因此即使你在系统防火墙中禁止了 <code>Photoshop.exe</code> / <code>Adobe Photoshop</code> 联网，插件依然可以正常使用；如系统有严格出站白名单，只需单独放行插件目录中的 <code>PixelRunnerNetworkHelper</code> 即可。
+          </div>
+
           <div class="problem-grid">
             <article class="issue-card" data-level="error">
-              <h3>余额不足</h3>
-              <p>工作台的“积分”读取自账户接口 <code>remainPoint</code>；为空时请到当前区域控制台核对账户状态，不要用 RH 币余额推算。任务实际扣费以任务卡片结算字段为准。</p>
+              <h3>余额或积分不足</h3>
+              <p>工作台“积分”读取自 <code>remainPoint</code>；若为空请到对应区域控制台核对额度，任务实际扣费以任务卡片结算为准。</p>
             </article>
             <article class="issue-card" data-level="error">
-              <h3>API Key 未保存或失效</h3>
-              <p>报错里出现 API Key missing、param apikey is required，回设置页重新粘贴 Key 并保存设置。</p>
+              <h3>API Key 无效或填成网址</h3>
+              <p>出现 <code>801 / 802 / 806 / 811</code> 或“填入的是网址”提示时，回设置页核对区域并重新粘贴纯密钥字符串。</p>
             </article>
             <article class="issue-card" data-level="warn">
-              <h3>热门应用或并发限制</h3>
-              <p>热门应用在高峰时段可能排队、超时或偶发失败；消费级 API 也会和网页端任务共享并发限制。可以稍后重试、降低并发，或换轻量应用。</p>
+              <h3>高峰排队或并发受限</h3>
+              <p>热门工作流高峰可能排队；可在设置里开启 <strong>本地排队</strong> 逐个提交，或降低最大并发数，切勿重复点击提交。</p>
             </article>
             <article class="issue-card" data-level="warn">
-              <h3>图片内容被审核拦截</h3>
-              <p>如果参数没问题但任务稳定失败，尝试换一张图片。云端审核拦截通常不是插件本地能解决的。</p>
+              <h3>内容审核拦截</h3>
+              <p>参数正常但稳定失败时，请调整提示词或更换输入图片，云端安全审核拦截无法从插件本地绕过。</p>
             </article>
             <article class="issue-card" data-level="warn">
-              <h3>代理、加速器或网络转发</h3>
-              <p>关闭代理、加速器、异常 DNS 或网络转发后重试。若必须使用代理，至少确认浏览器能正常打开 API 控制台和 AI 应用详情页。</p>
+              <h3>代理与系统网络设置</h3>
+              <p>联网助手会遵循当前系统代理与证书设置。若第三方接口或国际站连不上，先在系统浏览器验证对应服务根地址能否访问。</p>
             </article>
             <article class="issue-card" data-level="ok">
-              <h3>Photoshop 正忙导致返图延迟</h3>
-              <p>如果任务已完成但没有马上贴回，可能是 Photoshop 正在液化、保存或其他模态操作。插件会尝试稍后自动重试。</p>
+              <h3>PS 正忙导致回贴延迟</h3>
+              <p>退出液化、保存或弹窗状态后，插件会自动重试回贴；也可点任务卡片上的手动贴回按钮直接写回当前文档。</p>
             </article>
           </div>
 
           <div class="table-wrap" style="margin-top: 14px;">
             <table>
-              <thead><tr><th>错误码</th><th>任务卡片提示</th><th>建议处理</th></tr></thead>
+              <thead><tr><th>常见错误码</th><th>插件诊断含义</th><th>建议处理</th></tr></thead>
               <tbody>
-                <tr><td><code>416</code> / <code>812</code></td><td>账户余额或积分不足</td><td>到对应区域控制台核对账户额度；企业账户联系管理员。</td></tr>
-                <tr><td><code>801</code> / <code>802</code> / <code>811</code></td><td>API Key 类型或鉴权不匹配</td><td>确认账号等级、Key 类型和 API 区域后重新保存。</td></tr>
-                <tr><td><code>415</code> / <code>421</code></td><td>云端资源或并发队列已满</td><td>等待后再运行，不要连续重复提交。</td></tr>
-                <tr><td><code>804</code> / <code>813</code></td><td>任务仍在运行或排队</td><td>继续跟踪现有任务，不要重新提交。</td></tr>
-                <tr><td><code>301</code> / <code>433</code> / <code>803</code></td><td>输入参数或节点信息不匹配</td><td>重新解析应用并检查必填字段和节点参数。</td></tr>
-                <tr><td><code>808</code> / <code>809</code></td><td>图片上传失败或文件过大</td><td>检查网络，或压缩图片后重试。</td></tr>
-                <tr><td><code>435</code> / <code>436</code></td><td>Plus/Ultra 实例权限不足或权益失效</td><td>改用默认模式，或检查 RunningHub 账号权益。</td></tr>
-                <tr><td>其他错误</td><td>显示通用诊断和平台错误码</td><td>展开任务卡片的“平台返回详情”，保留任务 ID 和原始响应排查。</td></tr>
+                <tr><td><code>416</code> / <code>812</code></td><td>账户余额或积分不足</td><td>到对应区域控制台核对余额/积分；企业号联系管理员分配额度。</td></tr>
+                <tr><td><code>801</code> / <code>802</code> / <code>806</code> / <code>811</code></td><td>API Key 无效、账号不存在或区域不匹配</td><td>确认国内版/国际版切换正确，重新复制消费级 API Key 保存。</td></tr>
+                <tr><td><code>415</code> / <code>421</code></td><td>云端资源或并发队列已满</td><td>稍候再试，或开启“本地排队”功能。</td></tr>
+                <tr><td><code>804</code> / <code>813</code></td><td>任务仍在运行或排队</td><td>保持追踪当前任务卡片，不要重复提交。</td></tr>
+                <tr><td><code>301</code> / <code>433</code> / <code>803</code></td><td>工作流输入或节点参数变更</td><td>重新解析该应用并检查必填字段。</td></tr>
+                <tr><td><code>808</code> / <code>809</code></td><td>图片上传失败或体积超限</td><td>检查网络，或缩小选区/分辨率后重试。</td></tr>
+                <tr><td><code>435</code> / <code>436</code></td><td>Plus/Ultra 实例权限不足或权益失效</td><td>关闭 Plus 模式改用普通运行，或核对账号会员权益。</td></tr>
               </tbody>
             </table>
-          </div>
-
-          <div class="flow" style="margin-top: 14px;">
-            <article class="flow-step">
-              <div>
-                <h3>先看工作台任务卡片</h3>
-                <p>任务卡片会显示提交中、运行中、后台追踪、完成、失败、取消等状态。失败时先看卡片上的简短原因。</p>
-              </div>
-            </article>
-            <article class="flow-step">
-              <div>
-                <h3>再看运行日志</h3>
-                <p>工作台下方的运行日志会记录捕获、提交、任务 ID、结果地址、贴回状态等信息。排查时可以把关键日志复制给维护者。</p>
-              </div>
-            </article>
-            <article class="flow-step">
-              <div>
-                <h3>最后去 RunningHub 官网核对</h3>
-                <p>如果插件显示任务 ID，但本地等待超时，说明远端任务可能还在运行。可以去 RunningHub 消费级 API 控制台查看调用记录，或在官网任务记录里搜索任务状态。</p>
-              </div>
-            </article>
           </div>
         </section>
 
         <section class="doc-card" id="contact">
           <div class="section-head">
             <div>
-              <p class="eyebrow">Need Help</p>
-              <h2>仍然解决不了时，带这些信息求助</h2>
-              <p class="muted">信息越完整，越容易快速判断是 Key、余额、应用、网络、图片审核，还是插件贴回问题。</p>
+              <p class="eyebrow">Community &amp; Support</p>
+              <h2>需要进一步协助？欢迎加入 QQ 交流群</h2>
+              <p class="muted">提问时带上任务 ID、应用名称/渠道、日志关键行（切勿包含 API Key），更容易快速定位。</p>
             </div>
             <span class="tag">QQ 交流群</span>
           </div>
@@ -1279,19 +1296,19 @@
           <div class="checklist">
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>任务 ID</strong><br /><span class="muted">如果日志里有“任务已提交”，请带上任务 ID。</span></span>
+              <span><strong>任务 ID 与版本</strong><br /><span class="muted">注明使用的是原版 UXP 还是桌面版（Windows / macOS），以及日志里的任务 ID。</span></span>
             </div>
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>应用名称或应用 ID</strong><br /><span class="muted">说明你用的是哪个 RunningHub 应用。</span></span>
+              <span><strong>应用或第三方渠道</strong><br /><span class="muted">说明所用 RunningHub 应用 ID 或第三方渠道（GRS / Aji / Momo / 麦光等）与模型。</span></span>
             </div>
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>运行日志关键行</strong><br /><span class="muted">复制失败前后的几行日志，不要发 API Key。</span></span>
+              <span><strong>运行日志关键行</strong><br /><span class="muted">复制报错前后的几行日志即可，务必隐藏或删除 API Key。</span></span>
             </div>
             <div class="check-item">
               <span class="check-mark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"></path></svg></span>
-              <span><strong>当前网络和余额情况</strong><br /><span class="muted">说明是否开了代理，官网余额是否充足。</span></span>
+              <span><strong>网络与额度状态</strong><br /><span class="muted">说明是否开启代理、防火墙放行情况及对应平台余额状态。</span></span>
             </div>
           </div>
 
@@ -1316,7 +1333,7 @@
               <h3>三群</h3>
               <p>群号：<code>1050195219</code></p>
               <button class="btn primary" type="button" data-copy-text="1050195219" data-copy-label="三群群号">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2 2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                 复制三群群号
               </button>
             </article>
@@ -1333,7 +1350,7 @@
     </div>
 
     <footer class="footer">
-      <p>这是一份随像素起子一起打包的本地文档。教程按钮会打开本页，遇到问题时可以先按目录快速定位。</p>
+      <p>像素起子 V3.0.0 随插件打包的离线本地使用文档。在插件“支持与教程”中可随时打开本页查阅。</p>
     </footer>
   </main>
 

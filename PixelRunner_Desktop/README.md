@@ -1,6 +1,6 @@
 # 像素起子桌面版 · Windows 原生浮窗
 
-版本 `2.9.6d`，与原版插件 `2.9.6` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
+版本 `3.0.0d`，与原版插件 `3.0.0` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
 
 打开方式与一般 PS 插件相同：先启动 Photoshop，从插件菜单打开像素起子。主界面显示在 Windows 浮窗中，界面与原生组件直接传递消息，无需打开 UXP WebView，也无需选择连接文件夹。
 
@@ -9,7 +9,7 @@
 需要 Windows 10/11 x64、Photoshop 26.0+、Microsoft Edge WebView2 Runtime。
 
 1. 保存图片并关闭 Photoshop。
-2. 完整解压 `PixelRunner-Desktop-2.9.6d-Windows.zip`，不要在压缩包内直接运行。
+2. 完整解压 `PixelRunner-Desktop-3.0.0d-Windows.zip`，不要在压缩包内直接运行。
 3. 右键 **安装像素起子（右键以管理员身份运行）.cmd**，选择「以管理员身份运行」，在系统授权窗口选择「是」。普通双击也会自动请求系统授权。
 4. 选择要安装的 Photoshop，点击「安装到这里」。
 5. 重新打开 Photoshop，选择 **增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台**。
@@ -26,8 +26,9 @@
 Photoshop
   UXP startup / command
     ├─ 现有 PS 文档、选区、蒙版、回贴、工具与授权逻辑
-    ├─ 原生 HTTP 适配 → WinHTTP 工作线程 → 连接失败时可切换到独立联网助手
+    ├─ 原生网络适配 → 匿名管道 IPC → 独立进程 PixelRunnerNetworkHelper.exe（WinHTTP HTTP/HTTPS & WebSocket）
     └─ pixelrunner-window.uxpaddon
+         ├─ 原生本地目录打开（ShellExecuteW，用于自定义音效文件夹等）
          └─ Windows STA 线程 → WebView2 浮窗 → 现有工作台
 ```
 
@@ -40,13 +41,13 @@ Photoshop
 - 新建窗口默认置顶，点击「取消置顶」可关闭；隐藏再打开保留本次窗口的选择。
 - RunningHub API Key 保存前检查网址、Bearer 前缀及空格 / 不可见字符；已有异常值查询时显示具体提示。密钥框关闭浏览器自动填充和密码自动保存。
 - 保存接口与原版保持一致，底层转存到独立的 Windows 用户目录；从旧桌面版 UXP 存储自动迁移，并保留桌面版原有离线授权身份。
-- 工作台界面使用系统 WebView2。安装包内的 `PixelRunnerNetworkHelper.exe` 负责需要切换出 Photoshop 的 HTTP 请求。
+- 工作台界面使用系统 WebView2。安装包内的 `PixelRunnerNetworkHelper.exe` 负责全部云端 HTTP/HTTPS 请求及 RunningHub 实时进度 WebSocket。
 
-**联网保底。** 默认由 Photoshop 内的 WinHTTP 直连。请求尚未发出且 DNS 或连接失败时，插件通过继承的私有匿名管道，把当前请求交给同一 Windows 用户下运行的 `win/x64/PixelRunnerNetworkHelper.exe`。助手按请求启动、结束或取消即退出，不开放本机网络端口。成功切换的服务地址在当前会话中复用该路径五分钟。认证错误、服务端拒绝及发送结果不明的请求不会触发切换重发。
+**独立进程联网（完全隔离 Photoshop）。** 所有云端 HTTP/HTTPS 请求（含上传、提交、查询与结果下载）以及 RunningHub 实时步骤 WebSocket **默认直接通过继承的私有匿名管道，交由同一 Windows 用户下的独立子进程 `win/x64/PixelRunnerNetworkHelper.exe` 发出，完全不经过 `Photoshop.exe` 进程**。助手由 Windows Job Object 托管，请求结束、取消或插件退出时立即退出，不开放本机网络端口。
 
-如果需要保留针对 Photoshop 的出站封锁，由用户或管理员单独允许联网助手访问所用 API、上传和结果下载域名。在 Photoshop 的插件目录中找到 `PixelRunner_Desktop/win/x64/PixelRunnerNetworkHelper.exe`。两条路径都使用系统代理、DNS 和证书。安装器不会修改防火墙规则。
+即使本机防火墙禁止 `Photoshop.exe` 出站联网，桌面版依然可正常完成所有云端调用。若本机启用了严格出站白名单，只需单独放行 Photoshop 插件目录中的 `PixelRunner_Desktop/win/x64/PixelRunnerNetworkHelper.exe`。助手遵循系统代理、DNS 和证书设置；安装器不会修改防火墙规则。
 
-**实时进度：** RunningHub 的步骤消息通过原生 WinHTTP WebSocket 接收，最终任务状态仍以 REST 查询为准；未收到有效步骤时不估算进度百分比。
+**实时进度：** RunningHub 的步骤消息同样经由独立进程 `PixelRunnerNetworkHelper.exe` 中的 WinHTTP WebSocket 接收，最终任务状态仍以 REST 查询为准；未收到有效步骤时不估算进度百分比。
 
 **余额查询：** API Key 字段填写密钥字符串；国内版密钥用于国内版，国际版密钥用于国际版。错误码 `806` 表示服务没有找到密钥对应账号，不能据此判断为网络断开。如果提示当前填入的是网址，请在设置中重新粘贴密钥并保存；升级不会覆盖已有配置。
 
@@ -62,10 +63,10 @@ Photoshop
 
 ## 发给用户的文件
 
-直接分发 `out/PixelRunner-Desktop-2.9.6d-Windows.zip`。它包含：
+直接分发 `out/PixelRunner-Desktop-3.0.0d-Windows.zip`。它包含：
 
 ```text
-PixelRunner-Desktop-2.9.6d-Windows/
+PixelRunner-Desktop-3.0.0d-Windows/
   安装像素起子（右键以管理员身份运行）.cmd
   卸载像素起子（保留资料）.cmd
   先看这里－安装说明.txt
@@ -91,8 +92,8 @@ npm run package:win
 `setup:native` 获取微软官方 WebView2 SDK 和 nlohmann/json 头文件。原生 DLL 通过 Zig 编译为 x64 Windows；可通过环境变量 `PIXELRUNNER_ZIG` 指定其他兼容 Zig 编译器。
 
 - `out/plugin/`：可加载的插件目录，含 manifest、UI、UXP bundle、原生 addon 和 WebView2Loader.dll。
-- `out/PixelRunner-Desktop-2.9.6d-Windows.zip`：发给用户的压缩包。
-- `out/PixelRunner-Desktop-2.9.6d-Windows/`：压缩包对应目录。
+- `out/PixelRunner-Desktop-3.0.0d-Windows.zip`：发给用户的压缩包。
+- `out/PixelRunner-Desktop-3.0.0d-Windows/`：压缩包对应目录。
 - `.tools/`：本机 SDK 和下载缓存，不进版本控制。
 - `.build/`：原生编译缓存和验证程序，不进入安装包。
 
