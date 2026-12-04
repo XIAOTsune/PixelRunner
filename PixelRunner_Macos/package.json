@@ -1,22 +1,27 @@
 {
-  "name":"pixelrunner-macos",
-  "productName":"像素起子 macOS 桌面版",
-  "version":"3.0.0",
-  "private":true,
-  "description":"Photoshop UXP hybrid plugin with a native Cocoa/WKWebView workspace.",
-  "license":"GPL-3.0-only",
-  "type":"module",
-  "scripts":{
-    "setup:native":"node scripts/setup-native.mjs",
-    "build:ui":"node scripts/build.mjs",
-    "build:native":"node scripts/build-native.mjs",
-    "build":"npm run build:ui && npm run build:native",
-    "test":"node --test tests/*.test.mjs",
-    "test:native":"node scripts/test-native.mjs",
-    "test:installer":"node scripts/test-installer.mjs",
-    "package:mac":"npm run build && node scripts/package.mjs",
-    "package:source":"node scripts/package-source.mjs"
+  "name": "pixelrunner-macos",
+  "productName": "像素起子 macOS 桌面版",
+  "version": "3.0.1",
+  "private": true,
+  "description": "Photoshop UXP hybrid plugin with a native Cocoa/WKWebView workspace.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "setup:native": "node scripts/setup-native.mjs",
+    "build:ui": "node scripts/build.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "build": "npm run build:ui && npm run build:native",
+    "test": "node --test tests/*.test.mjs",
+    "test:native": "node scripts/test-native.mjs",
+    "test:installer": "node scripts/test-installer.mjs",
+    "package:mac": "npm run build && node scripts/package.mjs",
+    "package:source": "node scripts/package-source.mjs"
   },
-  "dependencies":{"tweetnacl":"^1.0.3"},
-  "devDependencies":{"esbuild":"^0.28.2","yazl":"^3.3.1"}
+  "dependencies": {
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "yazl": "^3.3.1"
+  }
 }
