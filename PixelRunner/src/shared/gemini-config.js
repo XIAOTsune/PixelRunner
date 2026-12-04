@@ -134,10 +134,24 @@ const MAIGUANG_CHAT_MODEL_IDS = Object.freeze([
   "deepseek-v4.1-flash"
 ]);
 
+const OPENAI_OFFICIAL_IMAGE_MODEL_IDS = Object.freeze([
+  "gpt-image-1.5",
+  "gpt-image-1",
+  "gpt-image-1-mini",
+  "dall-e-3"
+]);
+
+const OPENAI_OFFICIAL_CHAT_MODEL_IDS = Object.freeze([
+  "gpt-4.1-mini",
+  "gpt-4o-mini",
+  "gpt-5-mini"
+]);
+
 export const GEMINI_CHANNEL_MODEL_DEFAULTS = Object.freeze({
   aji: Object.freeze({ imageModels: AJI_IMAGE_MODEL_IDS, chatModels: AJI_CHAT_MODEL_IDS }),
   momo: Object.freeze({ imageModels: MOMO_IMAGE_MODEL_IDS, chatModels: MOMO_CHAT_MODEL_IDS }),
   maiguang: Object.freeze({ imageModels: MAIGUANG_IMAGE_MODEL_IDS, chatModels: MAIGUANG_CHAT_MODEL_IDS }),
+  openai: Object.freeze({ imageModels: OPENAI_OFFICIAL_IMAGE_MODEL_IDS, chatModels: OPENAI_OFFICIAL_CHAT_MODEL_IDS }),
   custom: Object.freeze({ imageModels: Object.freeze([]), chatModels: Object.freeze([]) })
 });
 
@@ -180,6 +194,14 @@ export const GEMINI_CHANNEL_PRESETS = Object.freeze({
     apiKeyPageUrl: "https://maiguang.top/keys",
     rechargePageUrl: "https://maiguang.top/wallet"
   }),
+  openai: Object.freeze({
+    id: "openai",
+    label: "OpenAI 官方",
+    apiUrl: "https://api.openai.com",
+    keyUrl: "https://platform.openai.com",
+    apiKeyPageUrl: "https://platform.openai.com/api-keys",
+    rechargePageUrl: "https://platform.openai.com/settings/organization/billing/overview"
+  }),
   custom: Object.freeze({
     id: "custom",
     label: "自定义 NewAPI",
@@ -190,10 +212,10 @@ export const GEMINI_CHANNEL_PRESETS = Object.freeze({
   })
 });
 
-export const GEMINI_IMAGE_MODEL_IDS = Object.freeze([...new Set([...AJI_IMAGE_MODEL_IDS, ...MOMO_IMAGE_MODEL_IDS, ...MAIGUANG_IMAGE_MODEL_IDS])]
+export const GEMINI_IMAGE_MODEL_IDS = Object.freeze([...new Set([...AJI_IMAGE_MODEL_IDS, ...MOMO_IMAGE_MODEL_IDS, ...MAIGUANG_IMAGE_MODEL_IDS, ...OPENAI_OFFICIAL_IMAGE_MODEL_IDS])]
   .filter((model) => !isMomoMidjourneyModel(model)));
 
-export const GEMINI_CHAT_MODEL_IDS = Object.freeze([...new Set([...AJI_CHAT_MODEL_IDS, ...MOMO_CHAT_MODEL_IDS, ...MAIGUANG_CHAT_MODEL_IDS])]);
+export const GEMINI_CHAT_MODEL_IDS = Object.freeze([...new Set([...AJI_CHAT_MODEL_IDS, ...MOMO_CHAT_MODEL_IDS, ...MAIGUANG_CHAT_MODEL_IDS, ...OPENAI_OFFICIAL_CHAT_MODEL_IDS])]);
 
 export const GEMINI_ASPECT_RATIOS = Object.freeze([
   "auto",
@@ -283,7 +305,9 @@ function createDefaultChannelSettings(channelId) {
         ? MOMO_IMAGE_MODEL_IDS[0]
         : channelId === "maiguang"
           ? MAIGUANG_IMAGE_MODEL_IDS[0]
-          : "gemini-3-pro-image-preview",
+          : channelId === "openai"
+            ? OPENAI_OFFICIAL_IMAGE_MODEL_IDS[0]
+            : "gemini-3-pro-image-preview",
     aspectRatio: "auto",
     resolution: "1K"
   };
@@ -296,6 +320,7 @@ export const DEFAULT_GEMINI_SETTINGS = Object.freeze({
     aji: Object.freeze(createDefaultChannelSettings("aji")),
     momo: Object.freeze(createDefaultChannelSettings("momo")),
     maiguang: Object.freeze(createDefaultChannelSettings("maiguang")),
+    openai: Object.freeze(createDefaultChannelSettings("openai")),
     custom: Object.freeze(createDefaultChannelSettings("custom"))
   })
 });
@@ -384,7 +409,12 @@ function getGeminiEndpoint(apiUrl, model = "") {
 }
 
 export function getNewApiEndpoint(apiUrl, path) {
-  return `${normalizeGeminiBaseUrl(apiUrl)}${path}`;
+  const base = normalizeGeminiBaseUrl(apiUrl);
+  const normalizedPath = String(path || "");
+  if (/\/v1$/i.test(base) && /^\/v1(?:\/|$)/i.test(normalizedPath)) {
+    return `${base}${normalizedPath.slice(3)}`;
+  }
+  return `${base}${normalizedPath}`;
 }
 
 function buildGeminiHeaders(apiKey) {
@@ -590,9 +620,67 @@ const OPENAI_RATIO_TO_SIZE = Object.freeze({
   "21:9": "1792x896"
 });
 
-export function getOpenAiImageSize(aspectRatio) {
+const OPENAI_OFFICIAL_GPT_IMAGE_RATIO_TO_SIZE = Object.freeze({
+  "1:1": "1024x1024",
+  "16:9": "1536x1024",
+  "3:2": "1536x1024",
+  "4:3": "1536x1024",
+  "5:4": "1536x1024",
+  "21:9": "1536x1024",
+  "9:16": "1024x1536",
+  "2:3": "1024x1536",
+  "3:4": "1024x1536",
+  "4:5": "1024x1536"
+});
+const OPENAI_DALLE3_RATIO_TO_SIZE = Object.freeze({
+  "1:1": "1024x1024",
+  "16:9": "1792x1024",
+  "3:2": "1792x1024",
+  "4:3": "1792x1024",
+  "5:4": "1792x1024",
+  "21:9": "1792x1024",
+  "9:16": "1024x1792",
+  "2:3": "1024x1792",
+  "3:4": "1024x1792",
+  "4:5": "1024x1792"
+});
+
+export function isOfficialOpenAiChannel(channelId = "", apiUrl = "") {
+  if (String(channelId || "").trim().toLowerCase() === "openai") return true;
+  const host = String(apiUrl || "").trim().replace(/^https?:\/\//i, "");
+  return /(^|\.)api\.openai\.com(?::\d+)?(?:\/|$)/i.test(host);
+}
+
+export function getOpenAiImageSize(aspectRatio, model = "", options = {}) {
   const ratio = String(aspectRatio || "").trim();
+  if (!ratio || ratio === "auto") return "";
+  const normalizedModel = normalizeGeminiModelId(model).toLowerCase();
+  if (/^dall-?e-?3$/i.test(normalizedModel)) {
+    return OPENAI_DALLE3_RATIO_TO_SIZE[ratio] || "";
+  }
+  if (/^dall-?e-?2$/i.test(normalizedModel)) {
+    return "1024x1024";
+  }
+  if (isOfficialOpenAiChannel(options.channelId, options.apiUrl) || /^gpt-image-1(?:[.\-_]|$)/i.test(normalizedModel)) {
+    return OPENAI_OFFICIAL_GPT_IMAGE_RATIO_TO_SIZE[ratio] || "";
+  }
   return OPENAI_RATIO_TO_SIZE[ratio] || "";
+}
+
+export function getOpenAiImageQuality(resolution, model = "", options = {}) {
+  if (!isOfficialOpenAiChannel(options.channelId, options.apiUrl)) return "";
+  const res = String(resolution || "").trim().toUpperCase();
+  if (!res) return "";
+  const normalizedModel = normalizeGeminiModelId(model).toLowerCase();
+  if (/^dall-?e-?3$/i.test(normalizedModel)) {
+    return res === "2K" || res === "4K" ? "hd" : "standard";
+  }
+  if (/^dall-?e-?2$/i.test(normalizedModel)) {
+    return "";
+  }
+  if (res === "2K" || res === "4K") return "high";
+  if (res === "1K") return "medium";
+  return "";
 }
 
 export function isLikelyGeminiImageModel(value) {
@@ -636,7 +724,9 @@ export function isMidjourneyModel(model, channelId = "", apiUrl = "") {
 
 export function isOpenAiImageProtocolModel(model, channelId = "", apiUrl = "") {
   const normalizedModel = normalizeGeminiModelId(model);
-  if (!normalizedModel || isMidjourneyProxyModel(normalizedModel, channelId, apiUrl)) return false;
+  if (!normalizedModel) return false;
+  if (isOfficialOpenAiChannel(channelId, apiUrl)) return true;
+  if (isMidjourneyProxyModel(normalizedModel, channelId, apiUrl)) return false;
   if (isMaiguangMidjourneyModel(normalizedModel, channelId, apiUrl)) return true;
   if (OPENAI_IMAGE_PROTOCOL_PATTERN.test(normalizedModel)) return true;
   if (MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel)) return true;
@@ -671,8 +761,10 @@ export function buildOpenAiImageGenerateRequest(config = {}) {
     const refImage = String(config.referenceImage || "").trim();
     if (refImage) body.image = refImage;
   } else {
-    const mappedSize = OPENAI_RATIO_TO_SIZE[aspectRatio] || "";
+    const mappedSize = getOpenAiImageSize(aspectRatio, model, { channelId: config.channelId, apiUrl: config.apiUrl });
     if (mappedSize) body.size = mappedSize;
+    const mappedQuality = getOpenAiImageQuality(resolution, model, { channelId: config.channelId, apiUrl: config.apiUrl });
+    if (mappedQuality) body.quality = mappedQuality;
   }
 
   return {

@@ -16,11 +16,15 @@ import {
   getGeminiChannelModelDefaults,
   getGeminiChannelPreset,
   getMidjourneyProtocol,
+  getNewApiEndpoint,
+  getOpenAiImageQuality,
+  getOpenAiImageSize,
   isLikelyGeminiImageModel,
   isLikelyTextGenerationModel,
   isMaiguangMidjourneyModel,
   isMidjourneyModel,
   isMidjourneyProxyModel,
+  isOfficialOpenAiChannel,
   isOpenAiImageProtocolModel,
   normalizeGeminiFailure,
   normalizeGeminiSettings,
@@ -54,9 +58,24 @@ assert.equal(getGeminiChannelPreset("momo").apiUrl, "https://api.momoapi.icu");
 assert.equal(getGeminiChannelPreset("maiguang").apiUrl, "https://maiguang.top");
 assert.equal(getGeminiChannelPreset("maiguang").apiKeyPageUrl, "https://maiguang.top/keys");
 assert.equal(getGeminiChannelPreset("maiguang").rechargePageUrl, "https://maiguang.top/wallet");
+assert.equal(getGeminiChannelPreset("openai").apiUrl, "https://api.openai.com");
+assert.equal(getGeminiChannelPreset("openai").apiKeyPageUrl, "https://platform.openai.com/api-keys");
+assert.equal(getGeminiChannelPreset("openai").rechargePageUrl, "https://platform.openai.com/settings/organization/billing/overview");
 assert.equal(getGeminiChannelPreset("unknown").id, "aji");
-assert.deepEqual(Object.keys(GEMINI_CHANNEL_PRESETS), ["aji", "momo", "maiguang", "custom"]);
+assert.deepEqual(Object.keys(GEMINI_CHANNEL_PRESETS), ["aji", "momo", "maiguang", "openai", "custom"]);
 assert.equal(getGeminiChannelPreset("custom").label, "自定义 NewAPI");
+assert.ok(getGeminiChannelModelDefaults("openai").imageModels.includes("gpt-image-1"));
+assert.ok(getGeminiChannelModelDefaults("openai").chatModels.includes("gpt-4.1-mini"));
+assert.equal(getNewApiEndpoint("https://api.openai.com/v1", "/v1/images/generations"), "https://api.openai.com/v1/images/generations");
+assert.equal(getNewApiEndpoint("https://api.openai.com", "/v1/models"), "https://api.openai.com/v1/models");
+assert.equal(isOfficialOpenAiChannel("openai", ""), true);
+assert.equal(isOfficialOpenAiChannel("custom", "https://api.openai.com/v1"), true);
+assert.equal(isOpenAiImageProtocolModel("gpt-image-1", "openai", "https://api.openai.com"), true);
+assert.equal(getOpenAiImageSize("4:3", "gpt-image-1", { channelId: "openai" }), "1536x1024");
+assert.equal(getOpenAiImageSize("3:4", "gpt-image-1", { channelId: "openai" }), "1024x1536");
+assert.equal(getOpenAiImageSize("16:9", "dall-e-3", { channelId: "openai" }), "1792x1024");
+assert.equal(getOpenAiImageQuality("2K", "gpt-image-1", { channelId: "openai" }), "high");
+assert.equal(getOpenAiImageQuality("1K", "gpt-image-1", { channelId: "openai" }), "medium");
 assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("AS原生-gemini-3-pro-image-preview"));
 assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("gpt-image-2.6"));
 assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("SM-Midjourney v8.2"));
@@ -948,6 +967,52 @@ try {
     const mgEditPolled = await pollThirdPartyGeminiTask([{ taskId: mgEditSubmitted.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
     assert.equal(mgEditPolled.status, "SUCCEEDED");
     assert.equal(mgEditPolled.dataUrl, "data:image/png;base64,b3V0cHV0");
+
+    // Official OpenAI multi-image edit uses image[], official size & quality, and /v1/models-only listing
+    globalThis.fetch = async (url, options = {}) => {
+      const reqUrl = String(url);
+      if (reqUrl === "https://api.openai.com/v1/models") {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "" },
+          text: async () => JSON.stringify({ data: [{ id: "gpt-image-1" }, { id: "gpt-4.1-mini" }] })
+        };
+      }
+      assert.equal(reqUrl, "https://api.openai.com/v1/images/edits");
+      assert.ok(options.body instanceof FormData);
+      assert.equal(options.body.get("model"), "gpt-image-1");
+      assert.equal(options.body.get("size"), "1536x1024");
+      assert.equal(options.body.get("quality"), "high");
+      assert.equal(options.body.getAll("image[]").length, 2);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({ data: [{ b64_json: "b3V0cHV0" }] })
+      };
+    };
+    const openAiModelsListed = await listThirdPartyGeminiModels([{
+      config: { channelId: "openai", apiUrl: "https://api.openai.com", apiKey: "sk-openai-test" }
+    }]);
+    assert.equal(openAiModelsListed.source, "openai");
+    assert.deepEqual(openAiModelsListed.imageModels, ["gpt-image-1"]);
+    assert.deepEqual(openAiModelsListed.chatModels, ["gpt-4.1-mini"]);
+    const openAiEditSubmitted = await submitThirdPartyGeminiTask([{
+      config: { channelId: "openai", apiUrl: "https://api.openai.com", apiKey: "sk-openai-test", selectedModel: "gpt-image-1" },
+      inputs: {
+        model: "gpt-image-1",
+        prompt: "blend two photos",
+        mainImage: { mimeType: "image/png", base64: "aW5wdXQ=" },
+        referenceImage: { mimeType: "image/png", base64: "aW5wdXQy" },
+        aspectRatio: "4:3",
+        resolution: "2K"
+      },
+      timeoutMs: 1000
+    }]);
+    const openAiEditPolled = await pollThirdPartyGeminiTask([{ taskId: openAiEditSubmitted.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(openAiEditPolled.status, "SUCCEEDED");
+    assert.equal(openAiEditPolled.dataUrl, "data:image/png;base64,b3V0cHV0");
   }
 
 // checkThirdPartyGeminiEndpoint

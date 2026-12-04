@@ -6,9 +6,9 @@ export function assertBatchPlaySucceeded(result, label) {
 }
 
 const TOOL_MENU_KEYWORDS = {
-  gaussianBlur: ["gaussian blur"],
-  smartSharpen: ["smart sharpen"],
-  highPass: ["high pass"],
+  gaussianBlur: ["gaussian blur", "高斯模糊"],
+  smartSharpen: ["smart sharpen", "智能锐化"],
+  highPass: ["high pass", "高反差保留"],
   selectAndMask: ["select and mask", "选择并遮住", "选择并遮罩"],
   contentAwareFill: ["content-aware fill", "content aware fill", "内容识别填充", "内容感知填充"]
 };

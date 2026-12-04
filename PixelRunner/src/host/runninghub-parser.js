@@ -1,4 +1,5 @@
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
+import { getLocale, isEnglish, normalizeLocale } from "../shared/i18n.js";
 
 const DEFAULT_API_BASE_URL = "https://www.runninghub.cn";
 const PARSE_ENDPOINT = "/api/webapp/apiCallDemo";
@@ -770,7 +771,12 @@ function collectAppNameCandidates(value, depth = 0, bucket = [], seen = new Set(
   return bucket;
 }
 
-function resolveBestAppName(data, region = "cn") {
+function resolveParserLocale(locale) {
+  const raw = String(locale || "").trim();
+  return raw ? normalizeLocale(raw) : normalizeLocale(getLocale());
+}
+
+function resolveBestAppName(data, region = "cn", locale = getLocale()) {
   const candidates = collectAppNameCandidates(data, 0, [], new Set(), "");
   const sortCandidates = (items) => items.sort((a, b) => {
     if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
@@ -779,9 +785,9 @@ function resolveBestAppName(data, region = "cn") {
   const chineseCandidates = candidates.filter(
     (item) => item.hasChinese && (item.explicitChineseKey || item.chineseLocaleKey || Number(item.depth) <= 3)
   );
-  const global = String(region || "").trim().toLowerCase() === "global";
+  const useEnglish = isEnglish(resolveParserLocale(locale));
   const englishCandidates = candidates.filter((item) => item.englishLocaleKey || !item.hasChinese);
-  const preferred = global
+  const preferred = useEnglish
     ? sortCandidates(englishCandidates)[0] || sortCandidates(candidates)[0] || null
     : sortCandidates(chineseCandidates)[0] || sortCandidates(candidates)[0] || null;
   return preferred && preferred.value ? preferred.value : "未命名应用";
@@ -829,9 +835,10 @@ function resolveBestPreviewImage(data, apiBaseUrl = DEFAULT_API_BASE_URL) {
   return candidates[0] && candidates[0].value ? candidates[0].value : "";
 }
 
-function mergeParsedAppMeta(base, meta, region = "cn") {
+function mergeParsedAppMeta(base, meta, region = "cn", locale = getLocale()) {
   const next = base && typeof base === "object" ? { ...base } : {};
   const source = meta && typeof meta === "object" ? meta : {};
+  const useEnglish = isEnglish(resolveParserLocale(locale));
   if (!String(next.previewImage || "").trim()) {
     next.previewImage = String(source.previewImage || "").trim();
   }
@@ -839,8 +846,8 @@ function mergeParsedAppMeta(base, meta, region = "cn") {
     next.name = String(source.name || "").trim();
   } else if (
     String(source.name || "").trim() !== "未命名应用" &&
-    ((String(region || "").trim().toLowerCase() !== "global" && containsChineseText(source.name) && !containsChineseText(next.name)) ||
-      (String(region || "").trim().toLowerCase() === "global" && !containsChineseText(source.name) && containsChineseText(next.name)))
+    ((!useEnglish && containsChineseText(source.name) && !containsChineseText(next.name)) ||
+      (useEnglish && !containsChineseText(source.name) && containsChineseText(next.name)))
   ) {
     next.name = String(source.name || "").trim();
   }
@@ -850,10 +857,10 @@ function mergeParsedAppMeta(base, meta, region = "cn") {
   return next;
 }
 
-function buildAppMetaFromResult(result, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn") {
+function buildAppMetaFromResult(result, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
   if (!result || typeof result !== "object") return { name: "", description: "", previewImage: "" };
   return {
-    name: resolveBestAppName(result, region),
+    name: resolveBestAppName(result, region, locale),
     description: String(result.description || result.desc || result.summary || "").trim(),
     previewImage: resolveBestPreviewImage(result, apiBaseUrl)
   };
@@ -891,10 +898,10 @@ function findCurlDemoText(data, depth = 0) {
   return "";
 }
 
-function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn") {
+function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
   if (typeof data === "string") {
     const parsedString = parseJsonFromEscapedText(data);
-    if (parsedString && typeof parsedString === "object") return extractAppInfoPayload(parsedString, apiBaseUrl, region);
+    if (parsedString && typeof parsedString === "object") return extractAppInfoPayload(parsedString, apiBaseUrl, region, locale);
   }
 
   if (!data || typeof data !== "object") {
@@ -967,7 +974,7 @@ function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region =
 
   return {
     payload: {
-      name: resolveBestAppName(data, region),
+      name: resolveBestAppName(data, region, locale),
       description: String(data.description || data.desc || data.summary || "").trim(),
       previewImage: resolveBestPreviewImage(data, apiBaseUrl),
       inputs
@@ -983,10 +990,10 @@ function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region =
   };
 }
 
-function pickBestParsedPayload(candidates, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn") {
+function pickBestParsedPayload(candidates, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
   let best = null;
   (candidates || []).forEach((source) => {
-    const parsed = extractAppInfoPayload(source, apiBaseUrl, region);
+    const parsed = extractAppInfoPayload(source, apiBaseUrl, region, locale);
     const payload = parsed && parsed.payload ? parsed.payload : { name: "未命名应用", description: "", inputs: [] };
     const inputs = Array.isArray(payload.inputs) ? payload.inputs : [];
     const score = inputs.length;
@@ -1017,12 +1024,16 @@ function buildFallbackUrls(endpoint, normalizedId, apiBaseUrl = DEFAULT_API_BASE
   return urls;
 }
 
-async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT_API_BASE_URL) {
+async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
   const region = /runninghub\.ai/i.test(apiBaseUrl) ? "global" : "cn";
+  const resolvedLocale = resolveParserLocale(locale);
+  const useEnglish = isEnglish(resolvedLocale);
   const headers = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
-    "Accept-Language": region === "global" ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9"
+    "Accept-Language": useEnglish ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9",
+    "X-RH-Lang": useEnglish ? "en" : "zh",
+    "User-Language": useEnglish ? "en_US" : "zh_CN"
   };
   const queryVariants = [
     { webappId: normalizedId },
@@ -1049,8 +1060,8 @@ async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT
       nextName &&
       nextName !== "未命名应用" &&
       (!currentName || currentName === "未命名应用" ||
-        (region === "cn" && containsChineseText(nextName) && !containsChineseText(currentName)) ||
-        (region === "global" && !containsChineseText(nextName) && containsChineseText(currentName)));
+        (!useEnglish && containsChineseText(nextName) && !containsChineseText(currentName)) ||
+        (useEnglish && !containsChineseText(nextName) && containsChineseText(currentName)));
     bestMeta = {
       name: shouldUseName ? nextName : currentName,
       description: String(bestMeta.description || meta.description || "").trim(),
@@ -1062,7 +1073,7 @@ async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT
     for (const query of queryVariants) {
       try {
         const { result } = await fetchJson(buildParseUrl(endpoint, query, apiBaseUrl), { method: "GET", headers });
-        const meta = buildAppMetaFromResult(result, apiBaseUrl, region);
+        const meta = buildAppMetaFromResult(result, apiBaseUrl, region, resolvedLocale);
         rememberMeta(meta);
         if (meta.previewImage) return meta;
       } catch (_) {}
@@ -1075,7 +1086,7 @@ async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT
           headers,
           body: JSON.stringify(body)
         });
-        const meta = buildAppMetaFromResult(result, apiBaseUrl, region);
+        const meta = buildAppMetaFromResult(result, apiBaseUrl, region, resolvedLocale);
         rememberMeta(meta);
         if (meta.previewImage) return meta;
       } catch (_) {}
@@ -1119,13 +1130,14 @@ export async function fetchRunningHubAppPreview(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const apiKey = String(payload.apiKey || "").trim();
   const region = resolveRunningHubRegion(payload);
+  const locale = resolveParserLocale(payload.locale);
   const { baseUrl } = getRunningHubRegionConfig(region);
   const normalizedId = normalizeAppId(payload.appId);
 
   if (!normalizedId) throw new Error("请先输入有效的应用 ID 或 URL");
   if (!apiKey) throw new Error("请先在设置页保存 RunningHub API Key");
 
-  const meta = await fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl);
+  const meta = await fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl, locale);
   return {
     ok: Boolean(meta && meta.previewImage),
     region,
@@ -1140,6 +1152,8 @@ export async function parseRunningHubApp(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const apiKey = String(payload.apiKey || "").trim();
   const region = resolveRunningHubRegion(payload);
+  const locale = resolveParserLocale(payload.locale);
+  const useEnglish = isEnglish(locale);
   const { baseUrl } = getRunningHubRegionConfig(region);
   const preferredName = String(payload.preferredName || "").trim();
   const normalizedId = normalizeAppId(payload.appId);
@@ -1156,11 +1170,11 @@ export async function parseRunningHubApp(args = []) {
 
   const reasons = [];
   let lastDebugRecord = null;
-  const appMetaPromise = fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl).catch(() => ({ name: "", description: "", previewImage: "" }));
+  const appMetaPromise = fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl, locale).catch(() => ({ name: "", description: "", previewImage: "" }));
 
   const buildReturnPayload = async (parsed) => {
     const meta = await appMetaPromise;
-    const merged = mergeParsedAppMeta(parsed, meta, region);
+    const merged = mergeParsedAppMeta(parsed, meta, region, locale);
     return {
       ok: true,
       appId: normalizedId,
@@ -1175,7 +1189,7 @@ export async function parseRunningHubApp(args = []) {
 
   const tryHandleResult = (endpoint, result) => {
     const candidates = collectSourceCandidatesFromValue(result, 0, [], new Set());
-    const best = pickBestParsedPayload(candidates, baseUrl, region);
+    const best = pickBestParsedPayload(candidates, baseUrl, region, locale);
     if (!best) return null;
 
     const nextPayload = {
@@ -1195,7 +1209,9 @@ export async function parseRunningHubApp(args = []) {
   const headers = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
-    "Accept-Language": region === "global" ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9"
+    "Accept-Language": useEnglish ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9",
+    "X-RH-Lang": useEnglish ? "en" : "zh",
+    "User-Language": useEnglish ? "en_US" : "zh_CN"
   };
 
   const getVariants = [

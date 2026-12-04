@@ -344,22 +344,16 @@
         </div>
 
         <div class="settings-grid">
-          <section class="surface-card language-settings-card">
-            <div class="card-head">
-              <h3 class="card-title" data-i18n="settings.language.title">语言 / Language</h3>
-            </div>
-            <div class="form-stack">
-              <div class="field">
-                <span class="field-label" data-i18n="settings.language.label">界面与图层语言</span>
-                <div id="localeControl" class="region-segmented locale-segmented" role="group" aria-label="界面与图层语言" data-i18n-aria-label="settings.language.label">
-                  <button class="region-segmented-btn is-active" type="button" data-locale-option="zh-CN" aria-pressed="true">
-                    <span data-i18n="settings.language.zhCn">简体中文</span><small>ZH</small>
-                  </button>
-                  <button class="region-segmented-btn" type="button" data-locale-option="en" aria-pressed="false">
-                    <span data-i18n="settings.language.en">English</span><small>EN</small>
-                  </button>
-                </div>
-                <span class="field-hint settings-field-hint" data-i18n="settings.language.hint">切换后立即生效，Photoshop 新建图层名称与运行日志也会同步跟随。</span>
+          <section class="surface-card language-settings-card" title="切换后立即生效，Photoshop 新建图层名称与运行日志也会同步跟随。" data-i18n-title="settings.language.hint">
+            <div class="language-settings-row">
+              <span class="language-settings-title" data-i18n="settings.language.title">语言 / Language</span>
+              <div id="localeControl" class="region-segmented locale-segmented" role="group" aria-label="界面与图层语言" data-i18n-aria-label="settings.language.label">
+                <button class="region-segmented-btn is-active" type="button" data-locale-option="zh-CN" aria-pressed="true">
+                  <span data-i18n="settings.language.zhCn">简体中文</span>
+                </button>
+                <button class="region-segmented-btn" type="button" data-locale-option="en" aria-pressed="false">
+                  <span data-i18n="settings.language.en">English</span>
+                </button>
               </div>
             </div>
           </section>
@@ -476,28 +470,29 @@
             </div>
           </details>
 
-          <section class="surface-card bundle-transfer-card">
-            <div class="card-head">
-              <div>
-                <h3 class="card-title" data-i18n="settings.bundle.title">资料包导入导出</h3>
-                <p class="subtle-note" data-i18n="settings.bundle.desc">资料包会打包应用、提示词分类、提示词预设和快捷入口。RunningHub 国内版与国际版应用会分区保存，导入旧版资料包时无区域信息的应用会归入国内版。</p>
+          <details id="bundleTransferDetails" class="surface-card settings-collapsible bundle-transfer-card">
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.bundle.title">资料包导入导出</span>
+              <span id="activePromptBundleStatus" class="status-chip bundle-summary-badge" data-i18n="settings.bundle.builtinName">像素起子资料包（内置基础版）</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
+            </summary>
+            <div class="form-stack collapsible-body bundle-transfer-body">
+              <p class="subtle-note" data-i18n="settings.bundle.desc">资料包会打包应用、提示词分类、提示词预设和快捷入口。RunningHub 国内版与国际版应用会分区保存，导入旧版资料包时无区域信息的应用会归入国内版。</p>
+              <div class="bundle-guide">
+                <span data-i18n="settings.bundle.guide1">导出会同时备份两个区域的应用</span>
+                <span data-i18n="settings.bundle.guide2">导入按“区域 + 名称”合并，同名应用不会串区</span>
+                <span data-i18n="settings.bundle.guide3">新版分类完全兼容旧模板 JSON</span>
+              </div>
+              <div class="bundle-manager-head">
+                <span class="field-label" data-i18n="settings.bundle.activeLabel">当前资料包</span>
+              </div>
+              <div id="promptBundleList" class="prompt-bundle-list" role="list" aria-label="资料包列表" data-i18n-aria-label="settings.bundle.listAria"></div>
+              <div class="action-row">
+                <button id="btnExportTemplatesJson" class="secondary-btn" type="button" data-i18n="settings.bundle.export">导出资料包</button>
+                <button id="btnImportTemplatesJson" class="primary-btn" type="button" data-i18n="settings.bundle.import">导入资料包</button>
               </div>
             </div>
-            <div class="bundle-guide">
-              <span data-i18n="settings.bundle.guide1">导出会同时备份两个区域的应用</span>
-              <span data-i18n="settings.bundle.guide2">导入按“区域 + 名称”合并，同名应用不会串区</span>
-              <span data-i18n="settings.bundle.guide3">新版分类完全兼容旧模板 JSON</span>
-            </div>
-            <div class="bundle-manager-head">
-              <span class="field-label" data-i18n="settings.bundle.activeLabel">当前资料包</span>
-              <span id="activePromptBundleStatus" class="status-chip" data-i18n="settings.bundle.builtinName">像素起子资料包（内置基础版）</span>
-            </div>
-            <div id="promptBundleList" class="prompt-bundle-list" role="list" aria-label="资料包列表" data-i18n-aria-label="settings.bundle.listAria"></div>
-            <div class="action-row">
-              <button id="btnExportTemplatesJson" class="secondary-btn" type="button" data-i18n="settings.bundle.export">导出资料包</button>
-              <button id="btnImportTemplatesJson" class="primary-btn" type="button" data-i18n="settings.bundle.import">导入资料包</button>
-            </div>
-          </section>
+          </details>
 
           <details class="surface-card settings-collapsible prompt-history-settings-card">
             <summary class="settings-collapse-summary">
@@ -716,7 +711,7 @@
                     <span>GRS</span><small data-i18n="settings.thirdParty.grsDesc">原有渠道</small>
                   </button>
                   <button class="region-segmented-btn" type="button" data-third-party-provider="gemini" aria-pressed="false">
-                    <span>NewAPI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 麦光 / 自定义</small>
+                    <span>NewAPI / OpenAI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 麦光 / OpenAI / 自定义</small>
                   </button>
                 </div>
               </div>
@@ -772,7 +767,7 @@
               <div id="thirdPartyGeminiSettingsGroup" class="third-party-provider-fields" hidden>
                 <div class="field">
                   <span class="field-label" data-i18n="settings.thirdParty.newApiChannel">NewAPI 渠道</span>
-                  <div id="thirdPartyGeminiChannelControl" class="region-segmented" role="group" aria-label="NewAPI 渠道" data-i18n-aria-label="settings.thirdParty.newApiChannel">
+                  <div id="thirdPartyGeminiChannelControl" class="region-segmented" role="group" aria-label="NewAPI / OpenAI 渠道" data-i18n-aria-label="settings.thirdParty.newApiChannel">
                     <button class="region-segmented-btn is-active" type="button" data-gemini-channel="aji" aria-pressed="true">
                       <span data-i18n="settings.thirdParty.channelAji">阿吉 Aji</span>
                     </button>
@@ -782,8 +777,11 @@
                     <button class="region-segmented-btn" type="button" data-gemini-channel="maiguang" aria-pressed="false">
                       <span data-i18n="settings.thirdParty.channelMaiguang">麦光 Maiguang</span>
                     </button>
+                    <button class="region-segmented-btn" type="button" data-gemini-channel="openai" aria-pressed="false">
+                      <span data-i18n="settings.thirdParty.channelOpenAi">OpenAI 官方</span>
+                    </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="custom" aria-pressed="false">
-                      <span data-i18n="settings.thirdParty.channelCustom">自定义 NewAPI</span>
+                      <span data-i18n="settings.thirdParty.channelCustom">自定义 NewAPI / OpenAI</span>
                     </button>
                   </div>
                 </div>

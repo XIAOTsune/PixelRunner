@@ -190,4 +190,51 @@ function createMockFetch(handler) {
   assert.equal(detail.avgRunningSeconds, 18);
 }
 
+// 6. Language headers & localized titles follow UI locale rather than region
+{
+  const seenHeaders = [];
+  const mockFetch = createMockFetch((url, body, headers) => {
+    seenHeaders.push({ url, headers });
+    return {
+      body: {
+        code: 0,
+        data: {
+          total: "1",
+          pages: "1",
+          records: [
+            {
+              id: "4001",
+              name: "默认标题",
+              nameCn: "人像磨皮增强",
+              nameEn: "Portrait Skin Retouch",
+              introCn: "中文简介",
+              introEn: "English intro",
+              tags: [{ name: "磨皮", nameEn: "Retouch", labels: "Portrait" }],
+              covers: [{ url: "https://rh-images.xiaoyaoyou.com/p.png" }]
+            }
+          ]
+        }
+      }
+    };
+  });
+
+  const globalZh = await searchRunningHubAiApps([{ region: "global", locale: "zh-CN", search: "portrait" }], { fetchImpl: mockFetch });
+  assert.equal(globalZh.locale, "zh-CN");
+  assert.equal(seenHeaders[0].url, "https://www.runninghub.ai/api/webapp/list");
+  assert.equal(seenHeaders[0].headers["X-RH-Lang"], "zh");
+  assert.equal(seenHeaders[0].headers["User-Language"], "zh_CN");
+  assert.equal(globalZh.items[0].name, "人像磨皮增强");
+  assert.equal(globalZh.items[0].description, "中文简介");
+  assert.equal(globalZh.items[0].tags[0], "磨皮");
+
+  const cnEn = await searchRunningHubAiApps([{ region: "cn", locale: "en", search: "portrait" }], { fetchImpl: mockFetch });
+  assert.equal(cnEn.locale, "en");
+  assert.equal(seenHeaders[1].url, "https://www.runninghub.cn/api/webapp/list");
+  assert.equal(seenHeaders[1].headers["X-RH-Lang"], "en");
+  assert.equal(seenHeaders[1].headers["User-Language"], "en_US");
+  assert.equal(cnEn.items[0].name, "Portrait Skin Retouch");
+  assert.equal(cnEn.items[0].description, "English intro");
+  assert.equal(cnEn.items[0].tags[0], "Retouch");
+}
+
 console.log("RunningHub discovery tests passed.");

@@ -1,4 +1,5 @@
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
+import { getLocale, isEnglish, normalizeLocale } from "../shared/i18n.js";
 
 export const CREATOR_PROFILES = Object.freeze({
   cn: Object.freeze({
@@ -51,15 +52,24 @@ function isVideoMediaUrl(url) {
   return /\.(?:mp4|webm|mov|m4v|avi)(?:$|[?#])/i.test(String(url || ""));
 }
 
-function extractTagLabels(rawTags) {
+function resolveDiscoveryLocale(payload, options = {}) {
+  const explicit = normalizeText(payload?.locale || options?.locale);
+  if (explicit) return normalizeLocale(explicit);
+  return normalizeLocale(getLocale());
+}
+
+function extractTagLabels(rawTags, locale = getLocale()) {
   if (!Array.isArray(rawTags)) return [];
+  const useEnglish = isEnglish(locale);
   const seen = new Set();
   const labels = [];
   for (const tag of rawTags) {
     if (!tag) continue;
     const candidates = typeof tag === "string"
       ? [tag]
-      : [tag.name, tag.labels, tag.nameEn];
+      : useEnglish
+        ? [tag.nameEn, tag.labels, tag.name]
+        : [tag.name, tag.labels, tag.nameEn];
     for (const candidate of candidates) {
       const text = normalizeText(candidate);
       if (!text || text.toUpperCase() === "IOS") continue;
@@ -174,17 +184,26 @@ export function classifyWebappIoType(inputNodes, meta = {}) {
   };
 }
 
-export function normalizeDiscoveryItem(raw, region, source = "square") {
+export function normalizeDiscoveryItem(raw, region, source = "square", locale = getLocale()) {
   if (!raw || typeof raw !== "object") return null;
   const resolvedRegion = resolveRunningHubRegion({ region });
+  const resolvedLocale = normalizeLocale(locale);
+  const useEnglish = isEnglish(resolvedLocale);
   const config = getRunningHubRegionConfig(resolvedRegion);
   const appId = normalizeText(raw.webappId || raw.id);
   if (!appId) return null;
 
-  const name = normalizeText(raw.webappName || raw.name || raw.title) || `AI App ${appId}`;
-  const description = stripHtmlToText(raw.intro || raw.description);
+  const name = (useEnglish
+    ? normalizeText(raw.webappNameEn || raw.nameEn || raw.titleEn || raw.webappName || raw.name || raw.title)
+    : normalizeText(raw.webappNameCn || raw.webappNameZh || raw.nameCn || raw.nameZh || raw.titleCn || raw.titleZh || raw.webappName || raw.name || raw.title)
+  ) || `AI App ${appId}`;
+  const description = stripHtmlToText(
+    useEnglish
+      ? (raw.introEn || raw.descriptionEn || raw.intro || raw.description)
+      : (raw.introCn || raw.introZh || raw.descriptionCn || raw.descriptionZh || raw.intro || raw.description)
+  );
   const previewImage = resolveCoverImage(raw);
-  const tags = extractTagLabels(raw.tags);
+  const tags = extractTagLabels(raw.tags, resolvedLocale);
   const tagText = extractAllTagTokens(raw.tags);
   const videoCover = hasVideoCover(raw);
   const classified = classifyWebappIoType(raw.inputNodes, { name, description, tagText, videoCover });
@@ -239,15 +258,17 @@ async function postRunningHubDiscovery(apiBaseUrl, region, pathname, payload, op
     : null;
 
   try {
-    const isCn = region === "cn";
+    const locale = resolveDiscoveryLocale(options, options);
+    const useEnglish = isEnglish(locale);
     const response = await fetchImpl(`${apiBaseUrl}${pathname}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
         client: "WEB",
-        "X-RH-Lang": isCn ? "zh" : "en",
-        "User-Language": isCn ? "zh_CN" : "en_US",
+        "X-RH-Lang": useEnglish ? "en" : "zh",
+        "User-Language": useEnglish ? "en_US" : "zh_CN",
+        "Accept-Language": useEnglish ? "en-US,en;q=0.9" : "zh-CN,zh;q=0.9",
         Origin: apiBaseUrl,
         Referer: `${apiBaseUrl}/ai-apps`
       },
@@ -318,6 +339,7 @@ export function getCreatorProfile(region) {
 export async function listRunningHubCreatorApps(args = [], options = {}) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const region = resolveRunningHubRegion(payload);
+  const locale = resolveDiscoveryLocale(payload, options);
   const config = getRunningHubRegionConfig(region);
   const creator = getCreatorProfile(region);
   const userId = normalizeText(payload.userId || creator.userId);
@@ -338,12 +360,12 @@ export async function listRunningHubCreatorApps(args = [], options = {}) {
       userId,
       fromId: ""
     },
-    options
+    { ...options, locale }
   );
 
   const rawRecords = Array.isArray(data?.records) ? data.records : [];
   const normalized = deduplicateItems(
-    rawRecords.map((record) => normalizeDiscoveryItem(record, region, "creator"))
+    rawRecords.map((record) => normalizeDiscoveryItem(record, region, "creator", locale))
   );
   // Keep pinned items first while preserving RunningHub order within each group.
   normalized.sort((a, b) => Number(b.pinned) - Number(a.pinned));
@@ -355,6 +377,7 @@ export async function listRunningHubCreatorApps(args = [], options = {}) {
   return {
     ok: true,
     region,
+    locale,
     creator: {
       userId,
       name: normalized[0]?.ownerName || creator.name,
@@ -372,6 +395,7 @@ export async function listRunningHubCreatorApps(args = [], options = {}) {
 export async function searchRunningHubAiApps(args = [], options = {}) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const region = resolveRunningHubRegion(payload);
+  const locale = resolveDiscoveryLocale(payload, options);
   const config = getRunningHubRegionConfig(region);
   const page = Math.max(1, Number(payload.page) || 1);
   const pageSize = Math.min(40, Math.max(1, Number(payload.pageSize) || 20));
@@ -390,12 +414,12 @@ export async function searchRunningHubAiApps(args = [], options = {}) {
     region,
     "/api/webapp/list",
     requestBody,
-    options
+    { ...options, locale }
   );
 
   const rawRecords = Array.isArray(data?.records) ? data.records : [];
   const normalized = deduplicateItems(
-    rawRecords.map((record) => normalizeDiscoveryItem(record, region, "square"))
+    rawRecords.map((record) => normalizeDiscoveryItem(record, region, "square", locale))
   );
 
   const total = toSafeCount(data?.total);
@@ -405,6 +429,7 @@ export async function searchRunningHubAiApps(args = [], options = {}) {
   return {
     ok: true,
     region,
+    locale,
     search,
     sort: requestBody.sort || "",
     items: normalized,
@@ -419,6 +444,7 @@ export async function searchRunningHubAiApps(args = [], options = {}) {
 export async function inspectRunningHubWebapp(args = [], options = {}) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const region = resolveRunningHubRegion(payload);
+  const locale = resolveDiscoveryLocale(payload, options);
   const config = getRunningHubRegionConfig(region);
   const appId = normalizeText(payload.appId || payload.id);
   if (!appId) {
@@ -433,17 +459,18 @@ export async function inspectRunningHubWebapp(args = [], options = {}) {
       id: appId,
       webappId: appId
     },
-    options
+    { ...options, locale }
   );
 
   if (!data || typeof data !== "object") {
     throw createDiscoveryError("未获取到该应用的详情信息。", "NETWORK", 0);
   }
 
-  const normalized = normalizeDiscoveryItem({ ...data, webappId: appId }, region, "detail");
+  const normalized = normalizeDiscoveryItem({ ...data, webappId: appId }, region, "detail", locale);
   return {
     ok: true,
     region,
+    locale,
     appId,
     name: normalized?.name || "",
     description: normalized?.description || "",

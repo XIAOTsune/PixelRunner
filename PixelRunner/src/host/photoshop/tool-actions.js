@@ -1,6 +1,7 @@
 import { activateDocument, ensureSelectionExists, getDocumentInfo } from "./document.js";
 import { blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer, previewBlendMatchSamplesActiveLayer } from "./blend-match.js";
 import {
+  assertBatchPlaySucceeded,
   runDialogCommandWithFallback,
   runMenuCommandByKey,
   runSingleCommandWithDialog
@@ -288,58 +289,287 @@ async function duplicateActiveLayer(action, layerName) {
 }
 
 async function applyGaussianBlur(action, radius) {
-  await action.batchPlay([{
+  const result = await action.batchPlay([{
     _obj: "gaussianBlur",
-    radius: { _unit: "pixelsUnit", _value: radius }
+    radius: { _unit: "pixelsUnit", _value: radius },
+    _options: { dialogOptions: "dontDisplay" }
   }], {});
+  assertBatchPlaySucceeded(result, "Gaussian Blur");
+  return result;
 }
 
 async function applyHighPass(action, radius) {
-  await action.batchPlay([{
+  const result = await action.batchPlay([{
     _obj: "highPass",
-    radius: { _unit: "pixelsUnit", _value: radius }
+    radius: { _unit: "pixelsUnit", _value: radius },
+    _options: { dialogOptions: "dontDisplay" }
   }], {});
+  assertBatchPlaySucceeded(result, "High Pass");
+  return result;
 }
 
-async function applyImageCalculation(action, sourceLayerId, calculation, scale, offset, invert = false) {
-  const numericSourceLayerId = Number(sourceLayerId);
-  if (!(numericSourceLayerId > 0)) throw new Error("Apply Image 需要有效的低频图层。");
-  await action.batchPlay([{
-    _obj: "applyImageEvent",
-    with: {
-      _obj: "calculation",
-      to: {
-        _ref: [
-          { _ref: "channel", _enum: "channel", _value: "RGB" },
-          { _ref: "layer", _id: numericSourceLayerId }
-        ]
+function getDocumentCompositeChannelName(doc) {
+  const raw = doc && doc.mode;
+  const text = String(raw && (raw._value ?? raw.value ?? raw) || "").toLowerCase();
+  if (text.includes("cmyk")) return "CMYK";
+  if (text.includes("gray") || text.includes("grey")) return "black";
+  if (text.includes("lab")) return "lab";
+  return "RGB";
+}
+
+function isBatchPlayErrorResult(result) {
+  const first = Array.isArray(result) ? result[0] : null;
+  return Boolean(first && first._obj === "error" && Number(first.result) !== 0);
+}
+
+async function applyImageCalculation(action, sourceLayerName, calculation, scale, offset, invert = false, compositeChannel = "RGB") {
+  const safeName = String(sourceLayerName || "").trim();
+  if (!safeName) throw new Error("Apply Image 需要有效的低频图层名称。");
+  const channelRef = { _ref: "channel", _enum: "channel", _value: compositeChannel };
+  const layerRef = { _ref: "layer", _name: safeName };
+  const baseCalc = {
+    _obj: "calculation",
+    calculation: { _enum: "calculationType", _value: calculation },
+    scale,
+    offset,
+    preserveTransparency: true,
+    ...(invert ? { invert: true } : {})
+  };
+  const candidates = [
+    {
+      _obj: "applyImageEvent",
+      with: {
+        ...baseCalc,
+        to: { _ref: [channelRef, layerRef] }
       },
-      calculation: { _enum: "calculationType", _value: calculation },
-      scale,
-      offset,
-      ...(invert ? { invert: true } : {})
+      _options: { dialogOptions: "dontDisplay" }
     },
-    _options: {
-      dialogOptions: "dontDisplay"
-    },
-  }], {});
-}
-
-async function applyImageSubtract(action, sourceLayerId, scale = 2, offset = 128) {
-  await applyImageCalculation(action, sourceLayerId, "subtract", scale, offset, false);
-}
-
-async function applyImageAddInverted(action, sourceLayerId, scale = 2, offset = 0) {
-  await applyImageCalculation(action, sourceLayerId, "add", scale, offset, true);
-}
-
-async function applyFrequencySeparationImage(action, sourceLayerId, bitDepth) {
-  if (Number(bitDepth) > 8) {
-    await applyImageAddInverted(action, sourceLayerId, 2, 0);
-    return "addInverted16";
+    {
+      _obj: "applyImageEvent",
+      with: {
+        ...baseCalc,
+        to: [channelRef, layerRef]
+      },
+      _options: { dialogOptions: "dontDisplay" }
+    }
+  ];
+  let lastError = null;
+  for (const descriptor of candidates) {
+    try {
+      const result = await action.batchPlay([descriptor], {});
+      assertBatchPlaySucceeded(result, "Apply Image");
+      return result;
+    } catch (error) {
+      lastError = error;
+    }
   }
-  await applyImageSubtract(action, sourceLayerId, 2, 128);
-  return "subtract8";
+  throw lastError || new Error("Apply Image 执行失败。");
+}
+
+async function applyImageSubtract(action, sourceLayerName, scale = 2, offset = 128, compositeChannel = "RGB") {
+  await applyImageCalculation(action, sourceLayerName, "subtract", scale, offset, false, compositeChannel);
+}
+
+async function applyImageAddInverted(action, sourceLayerName, scale = 2, offset = 0, compositeChannel = "RGB") {
+  await applyImageCalculation(action, sourceLayerName, "add", scale, offset, true, compositeChannel);
+}
+
+async function applyFrequencySeparationByLayerBlend(action, app, document, constants, lowLayerId, highLayerId) {
+  await selectLayerById(action, lowLayerId);
+  await duplicateActiveLayer(action, `__PR_FS_INV_${lowLayerId}__`);
+  const tempInvLowId = getActiveLayerId(app);
+  if (!(tempInvLowId > 0)) {
+    throw new Error("高低频高频层回退合成失败：无法复制低频层。");
+  }
+  try {
+    const tempInvLayer = requireDocumentLayerById(document, tempInvLowId, "高频反相临时层");
+    const highLayer = requireDocumentLayerById(document, highLayerId, "高频层");
+    await moveLayerRelative(tempInvLayer, highLayer, constants, "PLACEBEFORE");
+    await selectLayerById(action, tempInvLowId);
+    const invertResult = await action.batchPlay([{
+      _obj: "invert",
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    assertBatchPlaySucceeded(invertResult, "Invert");
+    await setActiveLayerClippingMask(action, true, tempInvLayer);
+    await setActiveLayerStyle(action, 50, "normal");
+    const mergeResult = await action.batchPlay([{
+      _obj: "mergeLayersNew",
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    assertBatchPlaySucceeded(mergeResult, "Merge Frequency Layer");
+    const mergedLayerId = getActiveLayerId(app);
+    return mergedLayerId > 0 ? mergedLayerId : highLayerId;
+  } catch (error) {
+    await deleteLayerById(action, tempInvLowId);
+    throw error;
+  }
+}
+
+async function applyFrequencySeparationImage(action, app, document, constants, lowLayerId, highLayerId, lowLayerDisplayName, bitDepth) {
+  const compositeChannel = getDocumentCompositeChannelName(document);
+  const uniqueLowName = `__PR_FS_LOW_${lowLayerId}__`;
+  const useApplyImage = !(Number(bitDepth) > 16);
+
+  if (useApplyImage) {
+    await selectLayerById(action, lowLayerId);
+    await renameActiveLayer(action, uniqueLowName);
+    try {
+      await selectLayerById(action, highLayerId);
+      try {
+        await selectChannel(action, compositeChannel);
+      } catch (_) {}
+      if (Number(bitDepth) > 8) {
+        await applyImageAddInverted(action, uniqueLowName, 2, 0, compositeChannel);
+        return { method: "addInverted16", highLayerId };
+      }
+      await applyImageSubtract(action, uniqueLowName, 2, 128, compositeChannel);
+      return { method: "subtract8", highLayerId };
+    } catch (_) {
+      // Fall through to exact mathematical pure-layer separation below.
+    } finally {
+      try {
+        await selectLayerById(action, lowLayerId);
+        await renameActiveLayer(action, lowLayerDisplayName);
+      } catch (_) {}
+    }
+  }
+
+  const nextHighLayerId = await applyFrequencySeparationByLayerBlend(
+    action,
+    app,
+    document,
+    constants,
+    lowLayerId,
+    highLayerId
+  );
+  return { method: "layerBlendFallback", highLayerId: nextHighLayerId };
+}
+
+function getNormalizedLayerKind(layer) {
+  const raw = layer && layer.kind;
+  return String(raw && (raw._value ?? raw.value ?? raw) || "").trim().toLowerCase();
+}
+
+function isAdjustmentLayerKind(kind) {
+  return [
+    "brightnesscontrast",
+    "levels",
+    "curves",
+    "exposure",
+    "vibrance",
+    "huesaturation",
+    "colorbalance",
+    "blackandwhite",
+    "photofilter",
+    "channelmixer",
+    "colorlookup",
+    "invert",
+    "posterize",
+    "threshold",
+    "gradientmap",
+    "selectivecolor"
+  ].includes(String(kind || "").toLowerCase());
+}
+
+function isRasterizableLayerKind(kind) {
+  return [
+    "smartobject",
+    "text",
+    "solidcolor",
+    "gradientfill",
+    "patternfill",
+    "vector",
+    "shape",
+    "threed"
+  ].includes(String(kind || "").toLowerCase());
+}
+
+async function ensureLayerVisible(action, layer) {
+  if (!layer || layer.visible !== false) return;
+  try {
+    layer.visible = true;
+    return;
+  } catch (_) {}
+  try {
+    await action.batchPlay([{
+      _obj: "show",
+      null: [{ _ref: "layer", _id: Number(layer.id) }],
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+  } catch (_) {}
+}
+
+async function createFrequencySeparationBasePixelLayer(app, document, action, constants, sourceLayerId, layerName) {
+  const sourceLayer = findDocumentLayerById(document, sourceLayerId);
+  const sourceKind = getNormalizedLayerKind(sourceLayer);
+
+  if (isAdjustmentLayerKind(sourceKind)) {
+    const saveOptions = constants.SaveOptions || {};
+    const tempDoc = await document.duplicate("PixelRunner FreqSep Stamp Temp", true);
+    try {
+      const tempLayer = tempDoc && tempDoc.activeLayers && tempDoc.activeLayers[0];
+      if (!tempLayer) throw new Error(pickLocaleText("无法从当前调整图层生成像素副本。", "Unable to create pixel copy from adjustment layer."));
+      const imported = await tempLayer.duplicate(document);
+      app.activeDocument = document;
+      const importedId = Number((imported && imported.id) || getActiveLayerId(app) || 0);
+      if (!(importedId > 0)) throw new Error(pickLocaleText("低频处理层创建失败。", "Failed to create low-frequency layer."));
+      await selectLayerById(action, importedId);
+      await renameActiveLayer(action, layerName);
+      const importedLayer = findDocumentLayerById(document, importedId);
+      await setActiveLayerLocked(action, false, importedLayer);
+      await ensureLayerVisible(action, importedLayer);
+      return importedId;
+    } finally {
+      try {
+        await tempDoc.close(saveOptions.DONOTSAVECHANGES);
+      } catch (_) {}
+      try {
+        app.activeDocument = document;
+      } catch (_) {}
+    }
+  }
+
+  await selectLayerById(action, sourceLayerId);
+  await duplicateActiveLayer(action, layerName);
+  let targetLayerId = getActiveLayerId(app);
+  if (!(targetLayerId > 0)) {
+    throw new Error(pickLocaleText("低频处理层创建失败。", "Failed to create low-frequency layer."));
+  }
+  let targetLayer = findDocumentLayerById(document, targetLayerId);
+  await setActiveLayerLocked(action, false, targetLayer);
+  await ensureLayerVisible(action, targetLayer);
+
+  const duplicatedKind = getNormalizedLayerKind(targetLayer) || sourceKind;
+  if (duplicatedKind === "group" || duplicatedKind === "layersection") {
+    const merged = await action.batchPlay([{
+      _obj: "mergeLayersNew",
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    assertBatchPlaySucceeded(merged, "Merge Group For Frequency Separation");
+    targetLayerId = getActiveLayerId(app) || targetLayerId;
+    targetLayer = findDocumentLayerById(document, targetLayerId);
+    await renameActiveLayer(action, layerName);
+    await setActiveLayerLocked(action, false, targetLayer);
+    await ensureLayerVisible(action, targetLayer);
+  } else if (isRasterizableLayerKind(duplicatedKind)) {
+    const rasterized = await action.batchPlay([{
+      _obj: "rasterizeLayer",
+      _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    assertBatchPlaySucceeded(rasterized, "Rasterize Layer For Frequency Separation");
+    targetLayerId = getActiveLayerId(app) || targetLayerId;
+    targetLayer = findDocumentLayerById(document, targetLayerId);
+    await setActiveLayerLocked(action, false, targetLayer);
+    await ensureLayerVisible(action, targetLayer);
+  }
+
+  try {
+    await selectChannel(action, getDocumentCompositeChannelName(document));
+  } catch (_) {}
+
+  return targetLayerId;
 }
 
 async function makeAdjustmentLayer(action, layerName, type) {
@@ -380,22 +610,30 @@ async function fillActiveLayerWithGray(action, gray = 128) {
   }], {});
 }
 
-async function setActiveLayerClippingMask(action, enabled = true) {
-  await action.batchPlay([{
-    _obj: "set",
+async function setActiveLayerClippingMask(action, enabled = true, targetLayer = null) {
+  const shouldClip = Boolean(enabled);
+  if (targetLayer) {
+    const alreadyClipped = Boolean(targetLayer.isClippingMask || targetLayer.grouped);
+    if (alreadyClipped === shouldClip) return;
+  }
+  const result = await action.batchPlay([{
+    _obj: shouldClip ? "groupEvent" : "ungroup",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
-    to: {
-      _obj: "layer",
-      group: Boolean(enabled)
-    }
+    _options: { dialogOptions: "dontDisplay" }
   }], {});
+  if (isBatchPlayErrorResult(result) && targetLayer) {
+    try {
+      targetLayer.isClippingMask = shouldClip;
+    } catch (_) {}
+  }
 }
 
-async function setLayerClippingMaskById(action, layerId, enabled = true) {
+async function setLayerClippingMaskById(action, layerId, enabled = true, document = null) {
   const numericLayerId = Number(layerId);
   if (!(numericLayerId > 0)) return;
   await selectLayerById(action, numericLayerId);
-  await setActiveLayerClippingMask(action, enabled);
+  const targetLayer = document ? findDocumentLayerById(document, numericLayerId) : null;
+  await setActiveLayerClippingMask(action, enabled, targetLayer);
 }
 
 function toLayerArray(layers) {
@@ -498,19 +736,26 @@ async function orderFrequencySeparationLayers(document, constants, layerIds) {
   }
 }
 
-async function setActiveLayerLocked(action, locked) {
-  await action.batchPlay([{
-    _obj: "set",
+async function setActiveLayerLocked(action, locked, targetLayer = null) {
+  const enableLock = Boolean(locked);
+  const result = await action.batchPlay([{
+    _obj: "applyLocking",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
-    to: {
-      _obj: "layer",
-      locked: Boolean(locked)
-    }
+    layerLocking: {
+      _obj: "layerLocking",
+      ...(enableLock ? { protectAll: true } : { protectNone: true })
+    },
+    _options: { dialogOptions: "dontDisplay" }
   }], {});
+  if (isBatchPlayErrorResult(result) && targetLayer) {
+    try {
+      targetLayer.allLocked = enableLock;
+    } catch (_) {}
+  }
 }
 
-async function lockActiveLayer(action) {
-  await setActiveLayerLocked(action, true);
+async function lockActiveLayer(action, targetLayer = null) {
+  await setActiveLayerLocked(action, true, targetLayer);
 }
 
 function getDocumentPixelSize(doc) {
@@ -1745,30 +1990,54 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       const freqColorOverlayName = t("host.layers.freqSepColorOverlay", undefined, pickLocaleText("颜色覆盖层", "Color Overlay Helper"));
       const freqGroupName = t("host.layers.freqSepGroup", undefined, pickLocaleText("高低频分离", "Frequency Separation"));
 
-      // 第1步：复制原图层作为低频处理层
-      await selectLayerById(action, sourceLayerId);
-      await duplicateActiveLayer(action, freqLowName);
-      const lowLayerId = getActiveLayerId(app);
-      if (!(lowLayerId > 0)) throw new Error(pickLocaleText("低频处理层创建失败。", "Failed to create low-frequency layer."));
+      // 清理活动选区，避免高斯模糊与应用图像只作用于局部选区
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
 
-      // 第2步：复制原图层作为高频层
-      await selectLayerById(action, sourceLayerId);
-      await duplicateActiveLayer(action, freqHighName);
-      const highLayerId = getActiveLayerId(app);
-      if (!(highLayerId > 0)) throw new Error(pickLocaleText("高频层创建失败。", "Failed to create high-frequency layer."));
+      // 第1步：生成可编辑的像素低频源图层（自动兼容智能对象、图层组、调整层、锁定层）
+      const lowLayerId = await createFrequencySeparationBasePixelLayer(
+        app,
+        document,
+        action,
+        constants,
+        sourceLayerId,
+        freqLowName
+      );
 
-      // 此时顺序（从下到上）：原图层 → 高频层 → 低频处理层
-      // 因为 duplicate 把复制出的图层放在原图层上方，第二次复制也在原图层上方（在第一次下方）
-
-      // 第3步：低频处理层 → 高斯模糊 + 锁定
+      // 第2步：在模糊前直接复制这份干净的像素图层作为高频层，确保两层像素与边界完全一致
       await selectLayerById(action, lowLayerId);
-      await applyGaussianBlur(action, blurRadius);
-      await lockActiveLayer(action);
+      await duplicateActiveLayer(action, freqHighName);
+      let highLayerId = getActiveLayerId(app);
+      if (!(highLayerId > 0)) throw new Error(pickLocaleText("高频层创建失败。", "Failed to create high-frequency layer."));
+      const highLayerObj = findDocumentLayerById(document, highLayerId);
+      await setActiveLayerLocked(action, false, highLayerObj);
+      await ensureLayerVisible(action, highLayerObj);
 
-      // 第4步：高频层 → Apply Image 标准高频 + 线性光。
-      // 这比高反差保留更接近可还原的频率分离，避免合成预览纹理偏重。
+      // 第3步：低频处理层 → 高斯模糊（此时不锁定，避免干扰应用图像和建组重排）
+      await selectLayerById(action, lowLayerId);
+      try {
+        await selectChannel(action, getDocumentCompositeChannelName(document));
+      } catch (_) {}
+      await applyGaussianBlur(action, blurRadius);
+
+      // 第4步：高频层 → 标准可还原高频分离（8-bit 减去 scale=2 offset=128；16-bit 反相加 scale=2 offset=0；
+      // 失败或 32-bit 时自动回退到数学完全等价的反相 50% 正常合并）+ 线性光 100%，与原图严格等价。
+      const separated = await applyFrequencySeparationImage(
+        action,
+        app,
+        document,
+        constants,
+        lowLayerId,
+        highLayerId,
+        freqLowName,
+        bitDepth
+      );
+      highLayerId = separated.highLayerId;
+      const frequencyMethod = separated.method;
       await selectLayerById(action, highLayerId);
-      const frequencyMethod = await applyFrequencySeparationImage(action, lowLayerId, bitDepth);
       await setActiveLayerStyle(action, 100, "linearLight");
 
       // 第5步：颜色辅助层
@@ -1780,7 +2049,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         if (colorMixLayerId > 0) {
           await setActiveLayerStyle(action, 100, "color");
           try {
-            await setActiveLayerClippingMask(action, true);
+            await setActiveLayerClippingMask(action, true, findDocumentLayerById(document, colorMixLayerId));
           } catch (_) {}
           createdLayerIds.push(colorMixLayerId);
         }
@@ -1791,26 +2060,19 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         if (colorOverlayLayerId > 0) {
           await setActiveLayerStyle(action, 100, "normal");
           try {
-            await setActiveLayerClippingMask(action, true);
+            await setActiveLayerClippingMask(action, true, findDocumentLayerById(document, colorOverlayLayerId));
           } catch (_) {}
           createdLayerIds.push(colorOverlayLayerId);
         }
-        // 此时顺序（从下到上）：原图层 → 高频层 → 低频处理层 → 颜色混合层 → 颜色覆盖层
       }
 
       // 第6步：创建真正的图层组，只包含高低频相关图层。
-      // 不再依赖 groupEvent 的多选状态；截图里的错误就是普通图层被误当成组重命名造成的。
       const groupLayerIds = [
         lowLayerId,
         createColorAdjust ? colorMixLayerId : null,
         createColorAdjust ? colorOverlayLayerId : null,
         highLayerId
       ].filter((id) => Number(id) > 0);
-
-      // 低频处理层已锁定用于保护像素，但锁定层不能稳定地建组/重排；
-      // 先临时解锁，完成组内顺序后再锁回去。
-      await selectLayerById(action, lowLayerId);
-      await setActiveLayerLocked(action, false);
 
       const groupLayer = await createLayerGroupFromLayerIds(document, groupLayerIds, freqGroupName);
       const groupId = Number(groupLayer && groupLayer.id) || 0;
@@ -1830,11 +2092,11 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       });
       // 建组和 DOM 重排可能打散剪贴状态，最终统一恢复一次。
       if (createColorAdjust) {
-        await setLayerClippingMaskById(action, colorMixLayerId, true);
-        await setLayerClippingMaskById(action, colorOverlayLayerId, true);
+        await setLayerClippingMaskById(action, colorMixLayerId, true, document);
+        await setLayerClippingMaskById(action, colorOverlayLayerId, true, document);
       }
       await selectLayerById(action, lowLayerId);
-      await lockActiveLayer(action);
+      await lockActiveLayer(action, findDocumentLayerById(document, lowLayerId));
       if (groupId > 0) {
         await selectLayerById(action, groupId);
       }

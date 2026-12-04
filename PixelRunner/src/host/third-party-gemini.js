@@ -10,9 +10,11 @@ import {
   buildOpenAiImageGenerateRequest,
   classifyNewApiModels,
   getNewApiEndpoint,
+  getOpenAiImageQuality,
   getOpenAiImageSize,
   isMaiguangMidjourneyModel,
   isMidjourneyProxyModel,
+  isOfficialOpenAiChannel,
   isOpenAiImageProtocolModel,
   normalizeGeminiFailure,
   normalizeGeminiModelId,
@@ -612,8 +614,12 @@ export async function fetchThirdPartyGeminiAccountStatus(args = []) {
   const config = getConfig(payload);
   const apiUrl = getApiBaseUrl(payload);
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
+  const channelId = String(config.channelId || payload.channelId || "").trim();
   if (!apiUrl) throw new Error("当前第三方渠道缺少 API 地址");
   if (!apiKey) throw new Error("请先配置当前第三方渠道的 API Key");
+  if (isOfficialOpenAiChannel(channelId, apiUrl)) {
+    throw new Error("OpenAI 官方 API Key 不提供余额查询接口，请点击「充值」前往 OpenAI 控制台查看账单。");
+  }
 
   const timeoutMs = getTimeoutMs(payload, 15000);
   const [currencyConfig, usage] = await Promise.all([
@@ -699,18 +705,23 @@ async function decorateGeminiResultWithCharge(result, payload) {
   return result;
 }
 
-function buildOpenAiImageEditFormRequest({ apiUrl, apiKey, model, prompt, images = [], aspectRatio = "" }) {
+function buildOpenAiImageEditFormRequest({ apiUrl, apiKey, channelId = "", model, prompt, images = [], aspectRatio = "", resolution = "" }) {
+  const normalizedModel = normalizeGeminiModelId(model);
   const formData = new FormData();
-  formData.append("model", normalizeGeminiModelId(model));
+  formData.append("model", normalizedModel);
   formData.append("prompt", String(prompt || "").trim());
   formData.append("n", "1");
-  const mappedSize = getOpenAiImageSize(aspectRatio);
+  const mappedSize = getOpenAiImageSize(aspectRatio, normalizedModel, { channelId, apiUrl });
   if (mappedSize) formData.append("size", mappedSize);
+  const mappedQuality = getOpenAiImageQuality(resolution, normalizedModel, { channelId, apiUrl });
+  if (mappedQuality) formData.append("quality", mappedQuality);
+  const useArrayImageField = images.length > 1 && (isOfficialOpenAiChannel(channelId, apiUrl) || /^gpt-image-/i.test(normalizedModel));
+  const imageFieldName = useArrayImageField ? "image[]" : "image";
   images.forEach((image, index) => {
     const mimeType = String(image && image.mimeType || "image/png").trim() || "image/png";
     const extension = getImageFileExtension(mimeType);
     const blob = new Blob([base64ToArrayBuffer(image.data)], { type: mimeType });
-    formData.append("image", blob, `reference-${index + 1}.${extension}`);
+    formData.append(imageFieldName, blob, `reference-${index + 1}.${extension}`);
   });
   return {
     url: getNewApiEndpoint(apiUrl, "/v1/images/edits"),
@@ -854,10 +865,12 @@ export async function submitThirdPartyGeminiTask(args = []) {
             ? buildOpenAiImageEditFormRequest({
                 apiUrl,
                 apiKey,
+                channelId,
                 model,
                 prompt,
                 images,
-                aspectRatio: inputs.aspectRatio
+                aspectRatio: inputs.aspectRatio,
+                resolution: inputs.resolution
               })
             : buildOpenAiImageGenerateRequest({
                 apiUrl,
@@ -1018,13 +1031,29 @@ export async function cancelThirdPartyGeminiTask(args = []) {
 export async function checkThirdPartyGeminiEndpoint(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const apiUrl = String(payload.apiUrl || "").trim().replace(/\/+$/, "");
+  const apiKey = String(payload.apiKey || "").trim();
+  const channelId = String(payload.channelId || "").trim().toLowerCase();
   if (!apiUrl) throw new Error("缺少要检测的 API 地址");
   const timeoutMs = Math.max(5000, Number(payload.timeoutMs) || 15000);
+  if (isOfficialOpenAiChannel(channelId, apiUrl)) {
+    try {
+      await fetchGeminiJson(buildNewApiModelsRequest({ apiUrl, apiKey }), { timeoutMs });
+      return { ok: true, apiUrl, message: "OpenAI 官方接口可访问" };
+    } catch (error) {
+      return { ok: false, apiUrl, message: String(error.message || "服务地址不可达") };
+    }
+  }
   try {
     await fetchNewApiJson(apiUrl, "/api/status", "", timeoutMs);
     return { ok: true, apiUrl, message: "服务地址可访问" };
-  } catch (error) {
-    return { ok: false, apiUrl, message: String(error.message || "服务地址不可达") };
+  } catch (statusError) {
+    if (apiKey) {
+      try {
+        await fetchGeminiJson(buildNewApiModelsRequest({ apiUrl, apiKey }), { timeoutMs });
+        return { ok: true, apiUrl, message: "OpenAI 兼容服务地址可访问" };
+      } catch (_) {}
+    }
+    return { ok: false, apiUrl, message: String(statusError.message || "服务地址不可达") };
   }
 }
 
@@ -1033,14 +1062,18 @@ export async function listThirdPartyGeminiModels(args = []) {
   const config = getConfig(payload);
   const apiUrl = String(config.apiUrl || payload.apiUrl || "").trim();
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
+  const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
   if (!apiUrl) throw new Error("请先填写有效的 NewAPI 服务根地址");
   if (!apiKey) throw new Error("请先在第三方支持中配置当前 NewAPI 渠道的 API Key");
   const timeoutMs = getTimeoutMs(payload, 30000);
-  const requests = [
-    { id: "openai", request: buildNewApiModelsRequest({ apiUrl, apiKey }) },
-    { id: "gemini", request: buildGeminiModelsRequest({ apiUrl, apiKey }) },
-    { id: "pricing", request: buildNewApiPricingRequest({ apiUrl }) }
-  ];
+  const officialOpenAi = isOfficialOpenAiChannel(channelId, apiUrl);
+  const requests = officialOpenAi
+    ? [{ id: "openai", request: buildNewApiModelsRequest({ apiUrl, apiKey }) }]
+    : [
+        { id: "openai", request: buildNewApiModelsRequest({ apiUrl, apiKey }) },
+        { id: "gemini", request: buildGeminiModelsRequest({ apiUrl, apiKey }) },
+        { id: "pricing", request: buildNewApiPricingRequest({ apiUrl }) }
+      ];
   const responses = await Promise.all(requests.map(async ({ id, request }) => {
     try {
       const response = await fetchGeminiJson(request, { timeoutMs });
@@ -1050,19 +1083,18 @@ export async function listThirdPartyGeminiModels(args = []) {
     }
   }));
   const byId = Object.fromEntries(responses.map((response) => [response.id, response]));
-  if (!byId.openai.ok && !byId.gemini.ok) throw (byId.openai.error || byId.gemini.error);
+  if (!byId.openai?.ok && !byId.gemini?.ok) throw (byId.openai?.error || byId.gemini?.error);
 
-  const openAiModels = byId.openai.ok ? parseNewApiModelsResponse(byId.openai.json) : [];
-  const geminiModels = (byId.gemini.ok ? parseGeminiModelsResponse(byId.gemini.json) : []).filter((item) => {
+  const openAiModels = byId.openai?.ok ? parseNewApiModelsResponse(byId.openai.json) : [];
+  const geminiModels = (byId.gemini?.ok ? parseGeminiModelsResponse(byId.gemini.json) : []).filter((item) => {
     const methods = item.supportedGenerationMethods;
     return !methods.length || methods.some((method) => {
       const normalizedMethod = String(method || "").toLowerCase();
       return ["generatecontent", "predict", "generateimages", "imagegeneration"].includes(normalizedMethod);
     });
   });
-  const pricingModels = byId.pricing.ok ? parseNewApiPricingResponse(byId.pricing.json) : [];
+  const pricingModels = byId.pricing?.ok ? parseNewApiPricingResponse(byId.pricing.json) : [];
   const classified = classifyNewApiModels({ openAiModels, geminiModels, pricingModels });
-  const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
   if (channelId === "momo") {
     classified.models = [...new Set([...classified.models, MOMO_MIDJOURNEY_MODEL_ID])];
     classified.imageModels = [...new Set([...classified.imageModels, MOMO_MIDJOURNEY_MODEL_ID])];
@@ -1076,15 +1108,15 @@ export async function listThirdPartyGeminiModels(args = []) {
       });
     }
   }
-  if (!classified.models.length) throw new Error("当前 NewAPI 渠道未返回可用模型");
+  if (!classified.models.length) throw new Error(officialOpenAi ? "OpenAI 官方接口未返回可用模型" : "当前 NewAPI 渠道未返回可用模型");
   return {
     ok: true,
     ...classified,
-    source: "newapi",
+    source: officialOpenAi ? "openai" : "newapi",
     endpoints: {
-      openai: Boolean(byId.openai.ok),
-      gemini: Boolean(byId.gemini.ok),
-      pricing: Boolean(byId.pricing.ok)
+      openai: Boolean(byId.openai?.ok),
+      gemini: Boolean(byId.gemini?.ok),
+      pricing: Boolean(byId.pricing?.ok)
     }
   };
 }

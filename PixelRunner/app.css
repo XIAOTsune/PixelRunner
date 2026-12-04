@@ -4414,8 +4414,7 @@ button {
   gap: 8px;
 }
 
-#viewSettings > .settings-grid > .surface-card:first-child,
-.bundle-transfer-card {
+#viewSettings > .settings-grid > .surface-card:not(.language-settings-card):not(.settings-collapsible) {
   padding: 12px 14px 14px;
   border: 1px solid rgba(67, 92, 116, 0.92);
   border-radius: 14px;
@@ -4525,6 +4524,10 @@ button {
   color: inherit;
   font-size: 9px;
   opacity: 0.72;
+}
+
+#thirdPartyGeminiChannelControl .region-segmented-btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .api-key-field-heading {
@@ -4780,16 +4783,24 @@ button {
   width: min(calc(100vw - 28px), 390px);
 }
 
-.bundle-transfer-card {
+.bundle-transfer-card .settings-collapse-summary {
+  align-items: center;
+}
+
+.bundle-summary-badge {
+  flex: 0 1 auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bundle-transfer-body {
   gap: 7px;
 }
 
-.bundle-transfer-card .card-head {
-  align-items: flex-start;
-}
-
-.bundle-transfer-card .subtle-note {
-  margin-top: 4px;
+.bundle-transfer-body .subtle-note {
+  margin: 0;
   color: var(--muted);
   font-size: 10px;
   line-height: 1.45;
@@ -7973,11 +7984,37 @@ html[lang="en"] #btnOpenImageSplitter {
 
 /* ---------- 7. Settings Language Switcher & Collapsible Polish ---------- */
 .language-settings-card {
-  padding: 10px 12px;
+  padding: 6px 10px;
 }
 
-.language-settings-card .card-head {
-  margin-bottom: 6px;
+.language-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.language-settings-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.locale-segmented {
+  width: auto;
+  min-width: 148px;
+  max-width: 200px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.locale-segmented .region-segmented-btn {
+  min-height: 24px;
+  padding: 2px 10px;
+  gap: 4px;
 }
 
 .region-segmented {

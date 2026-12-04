@@ -9,6 +9,7 @@
   const discoveryState = {
     source: "creator", // "creator" | "square"
     region: "",
+    locale: "",
     keyword: "",
     sort: "RECOMMEND", // "RECOMMEND" | "HOT" | "NEW"
     ioFilter: "all", // "all" | "img2img" | "text2img" | "multi-img"
@@ -43,6 +44,14 @@
     return modules.state.normalizeRunningHubRegion(modules.state.state.settings.runningHubRegion);
   }
 
+  function getLocale() {
+    if (modules.i18n && typeof modules.i18n.getLocale === "function") {
+      return modules.i18n.getLocale();
+    }
+    const raw = String(modules.state?.state?.settings?.locale || "").trim().toLowerCase();
+    return raw.startsWith("en") ? "en" : "zh-CN";
+  }
+
   function getRegionBaseUrl(region = getRegion()) {
     return region === "global" ? "https://www.runninghub.ai" : "https://www.runninghub.cn";
   }
@@ -72,23 +81,23 @@
     } catch (_) {}
   }
 
-  function getIoCacheKey(region, appId) {
-    return `${region}:${String(appId || "").trim()}`;
+  function getIoCacheKey(region, appId, locale = getLocale()) {
+    return `${region}:${locale}:${String(appId || "").trim()}`;
   }
 
-  function readIoCacheEntry(region, appId) {
+  function readIoCacheEntry(region, appId, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_IO_CACHE;
     const store = readLocalCache(cacheKey, {});
-    const entry = store[getIoCacheKey(region, appId)];
+    const entry = store[getIoCacheKey(region, appId, locale)];
     if (!entry || typeof entry !== "object") return null;
     if (Date.now() - Number(entry.cachedAt || 0) > IO_CACHE_TTL_MS) return null;
     return entry;
   }
 
-  function writeIoCacheEntry(region, appId, meta) {
+  function writeIoCacheEntry(region, appId, meta, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_IO_CACHE;
     const store = readLocalCache(cacheKey, {});
-    const key = getIoCacheKey(region, appId);
+    const key = getIoCacheKey(region, appId, locale);
     store[key] = {
       ioType: String(meta.ioType || "unknown"),
       imageCount: meta.imageCount == null ? null : Number(meta.imageCount),
@@ -109,10 +118,14 @@
     writeLocalCache(cacheKey, store);
   }
 
-  function readCreatorCache(region) {
+  function getCreatorCacheKey(region, locale = getLocale()) {
+    return `${region}:${locale}`;
+  }
+
+  function readCreatorCache(region, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_LIST_CACHE;
     const store = readLocalCache(cacheKey, {});
-    const entry = store[region];
+    const entry = store[getCreatorCacheKey(region, locale)];
     if (!entry || !Array.isArray(entry.items)) return null;
     return {
       ...entry,
@@ -120,10 +133,10 @@
     };
   }
 
-  function writeCreatorCache(region, data) {
+  function writeCreatorCache(region, data, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_LIST_CACHE;
     const store = readLocalCache(cacheKey, {});
-    store[region] = {
+    store[getCreatorCacheKey(region, locale)] = {
       creator: data.creator || null,
       items: Array.isArray(data.items) ? data.items : [],
       total: Number(data.total || 0),
@@ -133,9 +146,9 @@
     writeLocalCache(cacheKey, store);
   }
 
-  function applyCachedIoToItem(item, region) {
+  function applyCachedIoToItem(item, region, locale = getLocale()) {
     if (!item || !item.appId) return item;
-    const cached = readIoCacheEntry(region, item.appId);
+    const cached = readIoCacheEntry(region, item.appId, locale);
     if (!cached) return item;
     return {
       ...item,
@@ -404,9 +417,10 @@
   async function inspectSingleItem(item, options = {}) {
     if (!item || !item.appId || !modules.runtime.isPluginRuntime()) return item;
     const region = getRegion();
+    const locale = getLocale();
     if (!options.force) {
-      const cached = readIoCacheEntry(region, item.appId);
-      if (cached && cached.hasSchema) return applyCachedIoToItem(item, region);
+      const cached = readIoCacheEntry(region, item.appId, locale);
+      if (cached && cached.hasSchema) return applyCachedIoToItem(item, region, locale);
     }
 
     discoveryState.inspectingAppIds.add(item.appId);
@@ -414,16 +428,16 @@
     try {
       const detail = await modules.runtime.callHost(
         "runninghub.inspectWebapp",
-        [{ appId: item.appId, region }],
+        [{ appId: item.appId, region, locale }],
         { timeoutMs: 12000 }
       );
       if (detail && detail.ok) {
-        writeIoCacheEntry(region, item.appId, detail);
+        writeIoCacheEntry(region, item.appId, detail, locale);
         const index = discoveryState.items.findIndex((entry) => entry && entry.appId === item.appId);
         if (index >= 0) {
-          discoveryState.items[index] = applyCachedIoToItem(discoveryState.items[index], region);
+          discoveryState.items[index] = applyCachedIoToItem(discoveryState.items[index], region, locale);
         }
-        return index >= 0 ? discoveryState.items[index] : applyCachedIoToItem(item, region);
+        return index >= 0 ? discoveryState.items[index] : applyCachedIoToItem(item, region, locale);
       }
     } catch (_) {
       // Ignore silent probe failures; manual add still works via parseApp
@@ -437,6 +451,7 @@
   async function runBackgroundIoProbe(maxItems = 12) {
     if (!modules.runtime.isPluginRuntime()) return;
     const region = getRegion();
+    const locale = getLocale();
     const generation = ++discoveryState.probeGeneration;
     const queue = discoveryState.items
       .filter((item) => item && !item.hasSchema && !(discoveryState.hideVideo && item.likelyVideo))
@@ -448,7 +463,7 @@
     let cursor = 0;
     const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, queue.length) }, async () => {
       while (cursor < queue.length) {
-        if (generation !== discoveryState.probeGeneration || getRegion() !== region) return;
+        if (generation !== discoveryState.probeGeneration || getRegion() !== region || getLocale() !== locale) return;
         const target = queue[cursor++];
         await inspectSingleItem(target, { quiet: true });
         if (generation === discoveryState.probeGeneration) render();
@@ -463,10 +478,12 @@
 
   async function loadList(options = {}) {
     const region = getRegion();
+    const locale = getLocale();
     const append = Boolean(options.append);
     const force = Boolean(options.force);
     const seq = ++discoveryState.requestSeq;
     discoveryState.region = region;
+    discoveryState.locale = locale;
     discoveryState.error = "";
     discoveryState.errorCode = "";
     discoveryState.fromCache = false;
@@ -478,10 +495,10 @@
     }
 
     if (discoveryState.source === "creator" && !append && !force) {
-      const cached = readCreatorCache(region);
+      const cached = readCreatorCache(region, locale);
       if (cached && cached.fresh && cached.items.length > 0) {
         discoveryState.creator = cached.creator;
-        discoveryState.items = cached.items.map((item) => applyCachedIoToItem(item, region));
+        discoveryState.items = cached.items.map((item) => applyCachedIoToItem(item, region, locale));
         discoveryState.total = cached.total;
         discoveryState.hasMore = cached.hasMore;
         discoveryState.fromCache = true;
@@ -510,17 +527,17 @@
       const result = discoveryState.source === "creator"
         ? await modules.runtime.callHost(
             "runninghub.listCreatorApps",
-            [{ region, page: nextPage, pageSize: 50 }],
+            [{ region, locale, page: nextPage, pageSize: 50 }],
             { timeoutMs: 18000 }
           )
         : await modules.runtime.callHost(
             "runninghub.searchAiApps",
-            [{ region, page: nextPage, pageSize: 20, search: discoveryState.keyword, sort: discoveryState.sort }],
+            [{ region, locale, page: nextPage, pageSize: 20, search: discoveryState.keyword, sort: discoveryState.sort }],
             { timeoutMs: 18000 }
           );
 
       if (seq !== discoveryState.requestSeq) return;
-      const incoming = (Array.isArray(result?.items) ? result.items : []).map((item) => applyCachedIoToItem(item, region));
+      const incoming = (Array.isArray(result?.items) ? result.items : []).map((item) => applyCachedIoToItem(item, region, locale));
       if (append) {
         const seen = new Set(discoveryState.items.map((item) => item.appId));
         discoveryState.items = discoveryState.items.concat(incoming.filter((item) => !seen.has(item.appId)));
@@ -539,7 +556,7 @@
           items: discoveryState.items,
           total: discoveryState.total,
           hasMore: discoveryState.hasMore
-        });
+        }, locale);
       }
 
       discoveryState.loading = false;
@@ -559,10 +576,10 @@
       discoveryState.errorCode = String(error?.code || "NETWORK");
 
       if (discoveryState.source === "creator" && !append) {
-        const cached = readCreatorCache(region);
+        const cached = readCreatorCache(region, locale);
         if (cached && cached.items.length > 0) {
           discoveryState.creator = cached.creator;
-          discoveryState.items = cached.items.map((item) => applyCachedIoToItem(item, region));
+          discoveryState.items = cached.items.map((item) => applyCachedIoToItem(item, region, locale));
           discoveryState.total = cached.total;
           discoveryState.hasMore = false;
           discoveryState.fromCache = true;
@@ -574,6 +591,7 @@
 
   async function commitDiscoveredApp(item) {
     const region = getRegion();
+    const locale = getLocale();
     const apiKey = String(modules.state.state.settings.apiKey || "").trim();
     if (!apiKey) {
       setStatus(
@@ -589,7 +607,7 @@
     try {
       const parsed = await modules.runtime.callHost(
         "runninghub.parseApp",
-        [{ appId: item.appId, apiKey, preferredName: item.name, region }],
+        [{ appId: item.appId, apiKey, preferredName: item.name, region, locale }],
         { timeoutMs: 45000 }
       );
       const saved = await modules.apps.saveAppRecord(
@@ -615,10 +633,10 @@
         tags: item.tags,
         description: saved.nextApp.description,
         previewImage: saved.nextApp.previewImage
-      });
+      }, locale);
 
       const idx = discoveryState.items.findIndex((entry) => entry && entry.appId === item.appId);
-      if (idx >= 0) discoveryState.items[idx] = applyCachedIoToItem(discoveryState.items[idx], region);
+      if (idx >= 0) discoveryState.items[idx] = applyCachedIoToItem(discoveryState.items[idx], region, locale);
 
       modules.ui?.logToWorkspace(
         pickText(`已从 RunningHub 添加应用：${saved.nextApp.name}`, `Added app from RunningHub: ${saved.nextApp.name}`),
@@ -679,8 +697,10 @@
 
   function onViewShown(options = {}) {
     const region = getRegion();
+    const locale = getLocale();
     const regionChanged = discoveryState.region && discoveryState.region !== region;
-    if (regionChanged) {
+    const localeChanged = discoveryState.locale && discoveryState.locale !== locale;
+    if (regionChanged || localeChanged) {
       discoveryState.items = [];
       discoveryState.creator = null;
       discoveryState.page = 1;
@@ -690,7 +710,7 @@
       discoveryState.source = options.source;
     }
     updateHeaderControls();
-    if (discoveryState.items.length === 0 || regionChanged || options.force) {
+    if (discoveryState.items.length === 0 || regionChanged || localeChanged || options.force) {
       void loadList({ force: Boolean(options.force) });
     } else {
       render();
@@ -861,7 +881,18 @@
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("pixelrunner:locale-change", () => {
-        if (modules.state.state.appPickerView === "discover") render();
+        const nextLocale = getLocale();
+        const localeChanged = discoveryState.locale && discoveryState.locale !== nextLocale;
+        if (localeChanged) {
+          discoveryState.items = [];
+          discoveryState.creator = null;
+          discoveryState.page = 1;
+          discoveryState.hasMore = false;
+        }
+        if (modules.state.state.appPickerView === "discover") {
+          if (localeChanged) void loadList();
+          else render();
+        }
       });
     }
   }

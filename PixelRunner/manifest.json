@@ -165,6 +165,8 @@
         "https://api2.momoapi.icu",
         "https://maiguang.top",
         "https://*.maiguang.top",
+        "https://api.openai.com",
+        "https://*.oaiusercontent.com",
         "https://*.midjourney.com",
         "https://*.discordapp.com",
         "https://*.discordapp.net",
