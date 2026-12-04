@@ -62,7 +62,7 @@
             </button>
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-              <span class="version-text">v3.0.1</span>
+              <span class="version-text">v3.0.2</span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
           </div>
@@ -118,11 +118,11 @@
               <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logWindow">
                 <span class="log-toggle-chevron" aria-hidden="true"></span>
                 <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
-                <span id="logLatestPreview" class="log-latest-preview">v3.0.1</span>
+                <span id="logLatestPreview" class="log-latest-preview">v3.0.2</span>
               </button>
               <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear">清空</button>
             </div>
-            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 3.0.1 已启动，等待选择应用并提交任务。</textarea>
+            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 3.0.2 已启动，等待选择应用并提交任务。</textarea>
           </section>
         </div>
       </section>
@@ -137,7 +137,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text">v3.0.1</span>
+            <span class="version-text">v3.0.2</span>
           </div>
         </div>
 
@@ -217,6 +217,24 @@
             <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
           </label>
         </section>
+
+        <section class="surface-card tool-studio-card tool-skin-retouch-card">
+          <div class="tool-skin-retouch-launcher">
+            <span class="tool-studio-icon tool-studio-icon-skin" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 3c4.2 0 7 3.1 7 7.6 0 4.8-3.1 9.4-7 10.4-3.9-1-7-5.6-7-10.4C5 6.1 7.8 3 12 3Z"></path><path d="M9.2 10.6c.4-.5 1-.8 1.6-.8m2.4 0c.6 0 1.2.3 1.6.8" opacity="0.7"></path><path d="M9.8 15.2c1.2.9 3.2.9 4.4 0" opacity="0.7"></path></svg>
+            </span>
+            <div class="tool-skin-retouch-summary-main">
+              <div class="tool-skin-retouch-header-line">
+                <h3 class="card-title" data-i18n="tools.cards.skinRetouch.title">智能磨皮</h3>
+                <span id="skinRetouchPresetBadge" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
+                <span class="status-chip license-tool-status" data-license-status-for="skinRetouch" data-i18n="common.status.locked">已锁定</span>
+              </div>
+              <p class="subtle-note" data-i18n="tools.cards.skinRetouch.desc">肤色范围实时可视化 + 三频保边平滑（类混合器画笔）+ 五官边界锐度锁定，输出可编辑蒙版层或高低频组。</p>
+            </div>
+            <button id="btnOpenSkinRetouchPanel" class="primary-btn skin-retouch-open-btn" type="button" data-license-feature="skinRetouch" data-i18n="tools.cards.skinRetouch.open">打开智能磨皮</button>
+          </div>
+          <div id="skinRetouchQuickHint" class="summary-strip" data-i18n="tools.cards.skinRetouch.hint">本地零耗点 · 支持吸管采样肤色、红膜预览与全分辨率无损输出</div>
+        </section>
         </div>
 
         <section class="surface-card image-splitter-tool-card">
@@ -230,29 +248,11 @@
           <div class="summary-strip" data-i18n="tools.cards.imageSplitter.hint">本地图片或当前 Photoshop 文档 · JPG / PNG</div>
         </section>
 
-        <section class="surface-card tool-studio-card tool-skin-retouch-card">
-          <div class="tool-skin-retouch-launcher">
-            <span class="tool-studio-icon tool-studio-icon-skin" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 3c4.2 0 7 3.1 7 7.6 0 4.8-3.1 9.4-7 10.4-3.9-1-7-5.6-7-10.4C5 6.1 7.8 3 12 3Z"></path><path d="M9.2 10.6c.4-.5 1-.8 1.6-.8m2.4 0c.6 0 1.2.3 1.6.8" opacity="0.7"></path><path d="M9.8 15.2c1.2.9 3.2.9 4.4 0" opacity="0.7"></path></svg>
-            </span>
-            <div class="tool-skin-retouch-summary-main">
-              <div class="tool-skin-retouch-header-line">
-                <h3 class="card-title" data-i18n="tools.cards.skinRetouch.title">智能磨皮</h3>
-                <span id="skinRetouchPresetBadge" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
-                <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
-              </div>
-              <p class="subtle-note" data-i18n="tools.cards.skinRetouch.desc">肤色范围实时可视化 + 三频保边平滑（类混合器画笔）+ 五官边界锐度锁定，输出可编辑蒙版层或高低频组。</p>
-            </div>
-            <button id="btnOpenSkinRetouchPanel" class="primary-btn skin-retouch-open-btn" type="button" data-i18n="tools.cards.skinRetouch.open">打开智能磨皮</button>
-          </div>
-          <div id="skinRetouchQuickHint" class="summary-strip" data-i18n="tools.cards.skinRetouch.hint">本地零耗点 · 支持吸管采样肤色、红膜预览与全分辨率无损输出</div>
-        </section>
-
         <div class="tool-group-grid">
           <section class="surface-card layer-assist-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
-              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">8 项预置</span>
+              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">9 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
@@ -303,6 +303,13 @@
                   <p data-i18n="tools.items.freqSep.desc">分离纹理层与颜色层，支持高斯 / 中间值 / 表面模糊。</p>
                 </div>
                 <button id="btnFreqSep" class="mini-btn" type="button" title="创建高低频分离。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.detailTransfer.title">细节迁移</h4>
+                  <p data-i18n="tools.items.detailTransfer.desc">提取下方原图高频细节，与当前 AI 图层低频光影色彩合成新图，缓解 AI 出图模糊。</p>
+                </div>
+                <button id="btnDetailTransfer" class="mini-btn" type="button" title="将下方原图高频细节迁移到当前 AI 图层。" data-i18n="common.actions.create">创建</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
@@ -385,7 +392,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text">v3.0.1</span>
+            <span class="version-text">v3.0.2</span>
           </div>
         </div>
 
@@ -519,7 +526,7 @@
           <details id="bundleTransferDetails" class="surface-card settings-collapsible bundle-transfer-card">
             <summary class="settings-collapse-summary">
               <span class="settings-collapse-title" data-i18n="settings.bundle.title">资料包导入导出</span>
-              <span id="activePromptBundleStatus" class="status-chip bundle-summary-badge" data-i18n="settings.bundle.builtinName">像素起子资料包（内置基础版）</span>
+              <span id="activePromptBundleStatus" class="status-chip bundle-summary-badge">像素起子资料包（内置基础版）</span>
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body bundle-transfer-body">
@@ -1954,6 +1961,66 @@
       <div class="action-row freq-sep-actions">
         <button id="btnFreqSepCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
         <button id="btnFreqSepApply" class="primary-btn" type="button" data-i18n="tools.freqSep.apply">创建高低频</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="detailTransferModal" class="overlay-modal">
+    <div id="detailTransferBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card detail-transfer-modal-card">
+      <div class="card-head">
+        <div>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 class="card-title" data-i18n="tools.detailTransfer.title">细节迁移</h3>
+        </div>
+        <button id="detailTransferModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+
+      <div class="freq-sep-description">
+        <p class="subtle-note" data-i18n="tools.detailTransfer.desc">选中 AI 生成的图层后执行：提取其下方原始图层的高频细节，与当前 AI 图层的低频光影色彩合成新图层（不破坏原有图层）。</p>
+      </div>
+
+      <div class="freq-sep-params">
+        <label class="field freq-sep-slider-field">
+          <span class="freq-sep-param-line">
+            <span class="field-label" data-i18n="tools.detailTransfer.radius">细节分离半径</span>
+            <span id="detailTransferRadiusValue" class="freq-sep-param-value">5</span>
+            <span class="freq-sep-unit">px</span>
+          </span>
+          <input id="detailTransferRadiusInput" class="field-input" type="range" min="1" max="30" step="1" value="5" />
+        </label>
+        <div class="freq-sep-method-row">
+          <span class="field-label" data-i18n="tools.detailTransfer.radiusPreset">常用档位</span>
+          <div class="freq-sep-method-modes" role="group" aria-label="细节分离半径档位">
+            <button class="mini-btn" type="button" data-detail-transfer-radius="3" data-i18n="tools.detailTransfer.presetFine">精细 3px</button>
+            <button class="mini-btn active" type="button" data-detail-transfer-radius="5" data-i18n="tools.detailTransfer.presetBalanced">标准 5px</button>
+            <button class="mini-btn" type="button" data-detail-transfer-radius="10" data-i18n="tools.detailTransfer.presetStrong">较强 10px</button>
+          </div>
+        </div>
+        <label class="field freq-sep-slider-field">
+          <span class="freq-sep-param-line">
+            <span class="field-label" data-i18n="tools.detailTransfer.strength">高频细节强度</span>
+            <span id="detailTransferStrengthValue" class="freq-sep-param-value">100</span>
+            <span class="freq-sep-unit">%</span>
+          </span>
+          <input id="detailTransferStrengthInput" class="field-input" type="range" min="10" max="100" step="5" value="100" />
+        </label>
+        <div class="freq-sep-method-row">
+          <span class="field-label" data-i18n="tools.detailTransfer.outputMode">输出方式</span>
+          <div class="freq-sep-method-modes" role="group" aria-label="细节迁移输出方式">
+            <button class="mini-btn active" type="button" data-detail-transfer-output="merged" data-i18n="tools.detailTransfer.outputMerged">合成新图层</button>
+            <button class="mini-btn" type="button" data-detail-transfer-output="grouped" data-i18n="tools.detailTransfer.outputGrouped">保留分层组</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="freq-sep-preview-hint">
+        <p class="subtle-note" data-i18n="tools.detailTransfer.hint">半径越小越只保留皮肤毛孔、发丝等细微纹理；半径过大可能把原图旧结构一起带回。建议优先使用 3–8px。</p>
+      </div>
+
+      <div class="action-row freq-sep-actions">
+        <button id="btnDetailTransferCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+        <button id="btnDetailTransferApply" class="primary-btn" type="button" data-i18n="tools.detailTransfer.apply">执行细节迁移</button>
       </div>
     </section>
   </div>

@@ -409,8 +409,6 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
             <div class="running-task-title">AI优化任务</div>
             <div class="running-task-topline-actions">
               <span class="status-chip running-task-status-chip" data-status="${modules.runtime.escapeHtml(tone)}" data-stage="${modules.runtime.escapeHtml(stage)}">${modules.runtime.escapeHtml(status)}</span>
-              ${!state.running && taskId && (state.chargePending || state.chargeState === "estimated")
-                ? '<button id="btnRecheckAiOptimizeCharge" class="mini-btn running-task-inline-btn" type="button">查扣费</button>' : ""}
               ${
                 showCancel
                   ? `<button id="btnCancelAiOptimizeTask" class="mini-btn running-task-inline-btn" type="button" ${state.canceling ? "disabled" : ""}>${state.canceling ? "取消中" : "取消"}</button>`
@@ -426,15 +424,6 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
       </div>
     `;
 
-    const chargeButton = modules.runtime.getById("btnRecheckAiOptimizeCharge");
-    chargeButton?.addEventListener("click", async () => {
-      chargeButton.disabled = true;
-      try {
-        await refreshTaskCharge(taskId, state.taskApiKey, state.taskRegion, { manual: true });
-      } finally {
-        chargeButton.disabled = false;
-      }
-    });
     const cancelButton = modules.runtime.getById("btnCancelAiOptimizeTask");
     if (cancelButton) {
       cancelButton.addEventListener("click", () => {

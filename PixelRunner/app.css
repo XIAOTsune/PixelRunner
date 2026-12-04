@@ -1536,6 +1536,18 @@ button {
     box-shadow var(--motion-base) var(--ease-standard);
 }
 
+.running-task-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(120deg, rgba(159, 220, 255, 0.08), transparent 62%);
+  box-shadow: inset 0 0 0 1px rgba(159, 220, 255, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+
 .running-task-item::after {
   content: "";
   position: absolute;
@@ -1544,7 +1556,7 @@ button {
   bottom: 5px;
   height: 2px;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(99, 214, 123, 0.88), rgba(159, 220, 255, 0.78));
+  background: linear-gradient(90deg, rgba(99, 214, 123, 0.84), rgba(159, 220, 255, 0.74));
   opacity: 0;
   transform: scaleX(0.18);
   transform-origin: left center;
@@ -1555,17 +1567,26 @@ button {
 }
 
 .running-task-item[data-active="true"] {
-  border-color: rgba(159, 220, 255, 0.48);
+  border-color: rgba(159, 220, 255, 0.42);
   background: rgba(var(--surface-soft-rgb), 0.74);
   box-shadow: inset 0 0 0 1px rgba(159, 220, 255, 0.06);
 }
 
+.running-task-item[data-active="true"]::before {
+  animation: task-card-breathe 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: opacity;
+}
+
 .running-task-item[data-active="true"]::after {
-  opacity: 0.76;
+  opacity: 0.62;
   transform: scaleX(var(--task-progress, 0.42));
+  animation: runninghub-progress-breathe 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: opacity;
 }
 
 .running-task-main {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1593,29 +1614,48 @@ button {
 .running-task-progress > span {
   display: block;
   height: 100%;
-  background: rgba(159, 220, 255, 0.85);
+  background: rgba(159, 220, 255, 0.8);
   border-radius: inherit;
+  transition: width 260ms var(--ease-out);
 }
 
 .running-task-progress.is-indeterminate > span {
   width: 100%;
-  animation: runninghub-progress-breathe 3.6s ease-in-out infinite;
+  animation: runninghub-progress-breathe 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: opacity;
+}
+
+@keyframes task-card-breathe {
+  0%, 100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 0.62;
+  }
 }
 
 @keyframes runninghub-progress-breathe {
   0%, 100% {
-    opacity: 0.38;
+    opacity: 0.24;
   }
   50% {
-    opacity: 0.82;
+    opacity: 0.66;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .running-task-item[data-active="true"]::before {
+    animation: none;
+    opacity: 0.35;
+  }
+  .running-task-item[data-active="true"]::after {
+    animation: none;
+    opacity: 0.45;
+  }
   .running-task-progress.is-indeterminate > span {
     animation: none;
     width: 100%;
-    opacity: 0.55;
+    opacity: 0.48;
   }
 }
 
@@ -3374,6 +3414,10 @@ button {
   width: min(94vw, 720px);
 }
 
+.detail-transfer-modal-card {
+  width: min(92vw, 440px);
+}
+
 .freq-sep-description,
 .freq-sep-preview-hint {
   padding: 0 2px;
@@ -4826,8 +4870,10 @@ button {
 .bundle-manager-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .prompt-bundle-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow: auto; }
 .prompt-bundle-item .inline-actions { flex-wrap: wrap; justify-content: flex-end; }
-.prompt-bundle-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border: 1px solid var(--control-edge); border-radius: 8px; background: rgba(var(--surface-soft-rgb), .3); }
+.prompt-bundle-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border: 1px solid var(--control-edge); border-radius: 8px; background: rgba(var(--surface-soft-rgb), .3); transition: border-color var(--motion-base) var(--ease-standard), background var(--motion-base) var(--ease-standard), opacity var(--motion-base) var(--ease-standard); }
 .prompt-bundle-item.is-active { border-color: var(--accent); background: var(--accent-wash); }
+.prompt-bundle-item.is-switching { border-color: var(--accent); background: var(--accent-wash); opacity: 0.88; }
+.bundle-summary-badge.is-switching { opacity: 0.8; }
 .prompt-bundle-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .prompt-bundle-info strong, .prompt-bundle-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prompt-bundle-info span { color: var(--muted); font-size: 10px; }
@@ -9332,6 +9378,11 @@ body[data-theme-style="cyberpunk"] .region-segmented-btn.is-active {
   100% { background-position: 220% 0; }
 }
 
+body[data-theme-style="cyberpunk"] .running-task-item[data-active="true"]::before {
+  animation: none;
+  opacity: 0;
+}
+
 body[data-theme-style="cyberpunk"] .running-task-item[data-active="true"] {
   border-color: var(--accent);
   background-image: linear-gradient(
@@ -9342,7 +9393,7 @@ body[data-theme-style="cyberpunk"] .running-task-item[data-active="true"] {
   );
   background-size: 55% 100%;
   background-repeat: no-repeat;
-  animation: pr3CyberScan 2.2s linear infinite;
+  animation: pr3CyberScan 3.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
 /* ==========================================================================
@@ -9645,6 +9696,19 @@ body[data-theme-style="cream"] .list-item {
   background: #f6ede0;
   border: 1px solid #e2d3be;
   color: #42352a;
+}
+
+body[data-theme-style="cream"] .running-task-item::before {
+  background: linear-gradient(120deg, var(--accent-soft), transparent 65%);
+  box-shadow: inset 0 0 0 1px rgba(154, 128, 102, 0.22);
+}
+
+body[data-theme-style="cream"] .running-task-progress {
+  background: rgba(154, 128, 102, 0.16);
+}
+
+body[data-theme-style="cream"] .running-task-progress > span {
+  background: var(--accent);
 }
 
 body[data-theme-style="cream"] .status-chip,

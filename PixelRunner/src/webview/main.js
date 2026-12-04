@@ -48,13 +48,18 @@ function initializePixelRunnerApp() {
       await modules.quickEntries.initializeQuickEntries();
       await modules.templates.refreshTemplates({ quiet: true });
       const keys = modules.state.STORAGE_KEYS;
-      const activeId = await modules.runtime.storageGetItem(keys.ACTIVE_PROMPT_BUNDLE);
+      const hostStorageOptions = { requireHost: modules.runtime.isPluginRuntime() };
+      const activeId = await modules.runtime.storageGetItem(keys.ACTIVE_PROMPT_BUNDLE, hostStorageOptions);
       if (activeId) modules.state.state.activePromptBundleId = String(activeId);
       const workspace = modules.state.state;
       const hasData = workspace.apps.length > 0 || workspace.templates.length > 0 || workspace.quickEntries.length > 0 ||
-        Boolean(await modules.runtime.storageGetItem(keys.PROMPT_TEMPLATE_CATEGORIES, { requireHost: modules.runtime.isPluginRuntime() }));
-      const marker = await modules.runtime.storageGetItem(keys.WORKSPACE_INIT);
+        Boolean(await modules.runtime.storageGetItem(keys.PROMPT_TEMPLATE_CATEGORIES, hostStorageOptions));
+      const marker = await modules.runtime.storageGetItem(keys.WORKSPACE_INIT, hostStorageOptions);
       const backup = modules.runtime.loadWorkspaceBackup ? await modules.runtime.loadWorkspaceBackup() : null;
+      if (!activeId && backup && backup.activePromptBundleId) {
+        modules.state.state.activePromptBundleId = String(backup.activePromptBundleId);
+        await modules.runtime.storageSetItem(keys.ACTIVE_PROMPT_BUNDLE, String(backup.activePromptBundleId), hostStorageOptions);
+      }
       if (!hasData && backup) {
         await modules.runtime.storageSetItem(keys.APPS, JSON.stringify({ version: 3, appsByRegion: {
           cn: backup.apps.filter((item) => String(item.region || "cn") === "cn"),
@@ -63,18 +68,24 @@ function initializePixelRunnerApp() {
         await modules.runtime.storageSetItem(keys.PROMPT_TEMPLATES, JSON.stringify(backup.templates));
         await modules.runtime.storageSetItem(keys.PROMPT_TEMPLATE_CATEGORIES, JSON.stringify(backup.templateCategories));
         await modules.runtime.storageSetItem(keys.QUICK_ENTRIES, JSON.stringify({ version: 1, entries: backup.quickEntries }));
-        if (backup.activePromptBundleId) await modules.runtime.storageSetItem(keys.ACTIVE_PROMPT_BUNDLE, backup.activePromptBundleId);
-        await modules.runtime.storageSetItem(keys.WORKSPACE_INIT, "true");
+        if (backup.activePromptBundleId) {
+          modules.state.state.activePromptBundleId = String(backup.activePromptBundleId);
+          await modules.runtime.storageSetItem(keys.ACTIVE_PROMPT_BUNDLE, String(backup.activePromptBundleId), hostStorageOptions);
+        }
+        await modules.runtime.storageSetItem(keys.WORKSPACE_INIT, "true", hostStorageOptions);
       } else if (!hasData && !marker) await modules.templates.initializeBuiltinBundle();
-      else if (!marker) await modules.runtime.storageSetItem(keys.WORKSPACE_INIT, "true");
+      else if (!marker) await modules.runtime.storageSetItem(keys.WORKSPACE_INIT, "true", hostStorageOptions);
+      if (typeof modules.templates.hydrateActivePromptBundleFromStorage === "function") {
+        await modules.templates.hydrateActivePromptBundleFromStorage();
+      }
       await modules.apps.refreshWorkspaceApps({ quiet: true });
       await modules.quickEntries.initializeQuickEntries();
       await modules.templates.refreshTemplates({ quiet: true });
     })
-    .then(() => {
+    .then(async () => {
       modules.apps.renderSavedAppsList();
       modules.templates.renderSavedTemplatesList();
-      modules.templates.renderPromptBundleManager();
+      await modules.templates.renderPromptBundleManager();
       modules.promptHistory.renderSettingsSummary();
       modules.workspace.renderWorkspace();
       modules.ui.setActiveView("tabWorkspace");

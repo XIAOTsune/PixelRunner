@@ -58,7 +58,6 @@
     "costEstimated": "Est. {value}",
     "costUnreported": "Cost unreported",
     "costUnavailable": "Cost lookup failed",
-    "recheckCharge": "Recheck",
     "failurePrefix": "Reason: {reason}",
     "placeInCurrentDoc": "Place Here",
     "placeInCurrentDocTitle": "Place result into the currently active Photoshop document",

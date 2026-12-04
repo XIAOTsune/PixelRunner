@@ -1979,6 +1979,96 @@
       });
     }
 
+    const detailTransferRadiusInput = runtime.getById("detailTransferRadiusInput");
+    const detailTransferRadiusValue = runtime.getById("detailTransferRadiusValue");
+    const detailTransferStrengthInput = runtime.getById("detailTransferStrengthInput");
+    const detailTransferStrengthValue = runtime.getById("detailTransferStrengthValue");
+    const detailTransferApplyButton = runtime.getById("btnDetailTransferApply");
+    let detailTransferOutputMode = "merged";
+
+    const syncDetailTransferPresetChips = (radius) => {
+      document.querySelectorAll("[data-detail-transfer-radius]").forEach((btn) => {
+        const presetRadius = Number(btn.getAttribute("data-detail-transfer-radius"));
+        btn.classList.toggle("active", presetRadius === radius);
+      });
+    };
+
+    const syncDetailTransferControls = () => {
+      const radius = Math.min(30, Math.max(1, Number(detailTransferRadiusInput && detailTransferRadiusInput.value) || 5));
+      const strength = Math.min(100, Math.max(10, Number(detailTransferStrengthInput && detailTransferStrengthInput.value) || 100));
+      if (detailTransferRadiusValue) detailTransferRadiusValue.textContent = String(radius);
+      if (detailTransferStrengthValue) detailTransferStrengthValue.textContent = String(strength);
+      syncDetailTransferPresetChips(radius);
+      document.querySelectorAll("[data-detail-transfer-output]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-detail-transfer-output") === detailTransferOutputMode);
+      });
+    };
+
+    const openDetailTransferModal = () => {
+      syncDetailTransferControls();
+      modules.workspace.setModalOpen("detailTransferModal", true);
+    };
+
+    const closeDetailTransferModal = () => {
+      modules.workspace.setModalOpen("detailTransferModal", false);
+    };
+
+    if (detailTransferRadiusInput) {
+      detailTransferRadiusInput.addEventListener("input", syncDetailTransferControls);
+    }
+    if (detailTransferStrengthInput) {
+      detailTransferStrengthInput.addEventListener("input", syncDetailTransferControls);
+    }
+    document.querySelectorAll("[data-detail-transfer-radius]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextRadius = Math.min(30, Math.max(1, Number(button.getAttribute("data-detail-transfer-radius")) || 5));
+        if (detailTransferRadiusInput) detailTransferRadiusInput.value = String(nextRadius);
+        syncDetailTransferControls();
+      });
+    });
+    document.querySelectorAll("[data-detail-transfer-output]").forEach((button) => {
+      button.addEventListener("click", () => {
+        detailTransferOutputMode = button.getAttribute("data-detail-transfer-output") === "grouped" ? "grouped" : "merged";
+        syncDetailTransferControls();
+      });
+    });
+    ["detailTransferModalClose", "btnDetailTransferCancel"].forEach((id) => {
+      const button = runtime.getById(id);
+      if (button) button.addEventListener("click", closeDetailTransferModal);
+    });
+    document.addEventListener("click", (event) => {
+      if (event.target && event.target.closest("#detailTransferBackdrop")) {
+        closeDetailTransferModal();
+      }
+    });
+    if (detailTransferApplyButton) {
+      detailTransferApplyButton.addEventListener("click", async () => {
+        if (!runtime.isPluginRuntime()) {
+          logToWorkspace("浏览器预览模式下不会执行细节迁移。", "info");
+          return;
+        }
+        const blurRadius = Math.min(30, Math.max(1, Number(detailTransferRadiusInput && detailTransferRadiusInput.value) || 5));
+        const detailStrength = Math.min(100, Math.max(10, Number(detailTransferStrengthInput && detailTransferStrengthInput.value) || 100));
+        const payload = {
+          action: "detailTransfer",
+          blurRadius,
+          detailStrength,
+          outputMode: detailTransferOutputMode
+        };
+        detailTransferApplyButton.disabled = true;
+        logToWorkspace(`正在执行细节迁移（半径 ${blurRadius}px · 强度 ${detailStrength}%）...`, "info");
+        try {
+          const result = await runtime.callHost("photoshop.runToolAction", [payload], { timeoutMs: 60000 });
+          logToWorkspace(result && result.message ? result.message : "已完成细节迁移。", "success");
+          closeDetailTransferModal();
+        } catch (error) {
+          logToWorkspace(`细节迁移失败：${error.message}`, "error");
+        } finally {
+          detailTransferApplyButton.disabled = false;
+        }
+      });
+    }
+
     const toolConfigs = [
       { id: "btnObserver", isObserver: true, payload: { action: "observerLayer" }, pending: "正在切换/创建瑕疵/明暗观察层...", success: (result) => (result && result.message ? result.message : "已创建瑕疵/明暗观察层") },
       { id: "btnSaturationObserver", isObserver: true, payload: { action: "saturationObserverLayer" }, pending: "正在切换/创建饱和度观察层...", success: (result) => {
@@ -1999,6 +2089,7 @@
       { id: "btnNeutralGray", payload: { action: "neutralGrayLayer" }, pending: "正在创建中性灰图层...", success: (result) => (result && result.message ? result.message : "已创建中性灰图层") },
       { id: "btnDodgeBurnCurves", payload: { action: "dodgeBurnCurves" }, pending: "正在创建双曲线 D&B...", success: (result) => (result && result.message ? result.message : "已创建双曲线 D&B") },
       { id: "btnFreqSep", openModal: openFreqSepModal },
+      { id: "btnDetailTransfer", openModal: openDetailTransferModal },
       { id: "btnLocalSharpen", payload: { action: "localHighPassSharpen", radius: 2 }, pending: "正在创建局部锐化层...", success: (result) => (result && result.message ? result.message : "已创建局部锐化层") },
       { id: "btnGaussianBlur", payload: { action: "gaussianBlur", radius: 4 }, pending: "正在打开高斯模糊...", success: (result) => (result && result.message ? result.message : "已打开高斯模糊") },
       { id: "btnSharpen", payload: { action: "sharpen" }, pending: "正在打开锐化...", success: (result) => (result && result.message ? result.message : "已打开锐化") },
@@ -2047,7 +2138,7 @@
       const lines = logWindow.value.split(/\r?\n/).filter(Boolean);
       if (lines.length === 1 && /已启动|ready\. Select an app/i.test(lines[0])) {
         const versionEl = document.querySelector(".version-text");
-        const ver = (versionEl ? versionEl.textContent : "3.0.1").replace(/^v/i, "");
+        const ver = (versionEl ? versionEl.textContent : "3.0.2").replace(/^v/i, "");
         const boot = modules.i18n
           ? modules.i18n.t("workspace.log.bootMessage", { version: ver })
           : lines[0];

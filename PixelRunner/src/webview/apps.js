@@ -470,11 +470,13 @@
       JSON.stringify(buildRegionalAppStoragePayload(normalizedApps))
     );
     modules.state.state.apps = normalizedApps;
-    if (modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
-    await hydrateCurrentApp({ quiet: true, preserveEmpty: options.preserveEmpty });
-    renderSavedAppsList();
-    modules.workspace.renderWorkspace();
-    renderAppPickerList();
+    if (!options.skipBackup && modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+    if (!options.skipRender) {
+      await hydrateCurrentApp({ quiet: true, preserveEmpty: options.preserveEmpty });
+      renderSavedAppsList();
+      modules.workspace.renderWorkspace();
+      renderAppPickerList();
+    }
   }
 
   function getVisibleApps() {

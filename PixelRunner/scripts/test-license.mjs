@@ -144,6 +144,9 @@ const glowOnlyLicense = issueLicense({ deviceCode, features: ["glow"], licenseId
 const glowOnlyVerification = verifyActivationCode(glowOnlyLicense, { deviceCode, keyring: testKeyring });
 assert.equal(glowOnlyVerification.active, true);
 assert.equal(isFeatureUnlocked(glowOnlyVerification, "postFx"), true, "legacy glow license unlocks shared lens and post FX");
+assert.equal(isFeatureUnlocked(glowOnlyVerification, "skinRetouch"), true, "single activation code unlocks skin retouch as well");
+assert.equal(isFeatureUnlocked(legacyUpscaleVerification, "skinRetouch"), true, "legacy all-feature code also unlocks skin retouch with one activation");
+assert.equal(isFeatureUnlocked(validVerification, "skinRetouch"), true, "product license unlocks skin retouch");
 
 const hostStorage = new MemoryStorage({ [INSTALLATION_ID_STORAGE_KEY]: firstInstallationId });
 const hostEnforcer = createHostLicenseEnforcer({ storage: hostStorage, keyring: testKeyring, randomValues: fixedRandomValues });
@@ -154,6 +157,10 @@ const protectedRequests = [
   { feature: "postFx", counter: "postFxPreview", request: { method: "photoshop.captureLicensedPostFxPreview", args: [{}] } },
   { feature: "postFx", counter: "postFxSource", request: { method: "photoshop.captureLicensedPostFxSource", args: [{}] } },
   { feature: "postFx", counter: "postFxPlacement", request: { method: "photoshop.placeLicensedPostFxResult", args: [{}] } },
+  { feature: "skinRetouch", counter: "skinRetouchPreview", request: { method: "photoshop.captureLicensedSkinRetouchPreview", args: [{}] } },
+  { feature: "skinRetouch", counter: "skinRetouchSource", request: { method: "photoshop.captureLicensedSkinRetouchSource", args: [{}] } },
+  { feature: "skinRetouch", counter: "skinRetouchResult", request: { method: "photoshop.placeLicensedSkinRetouchResult", args: [{}] } },
+  { feature: "skinRetouch", counter: "skinRetouchGroup", request: { method: "photoshop.placeLicensedSkinRetouchGroup", args: [{}] } },
   { feature: "blendMatch", counter: "blendMatchAnalysis", request: { method: "photoshop.runToolAction", args: [{ action: "blendMatchPreviewSamples" }] } }
 ];
 assert.equal(
@@ -161,12 +168,34 @@ assert.equal(
   "blendMatch",
   "regular blend-match placement remains protected"
 );
+assert.equal(
+  getRequiredLicenseFeature({ method: "photoshop.placeSkinRetouchGroup", args: [{}] }),
+  "skinRetouch",
+  "skin retouch group placement is protected"
+);
+assert.equal(
+  getRequiredLicenseFeature({ method: "photoshop.runToolAction", args: [{ action: "detailTransfer" }] }),
+  "",
+  "detailTransfer remains a free toolbox tool"
+);
 hostStorage.setItem(ACTIVATION_STORAGE_KEY, glowOnlyLicense);
-for (const request of protectedRequests.slice(3, 6)) {
-  hostEnforcer.assertBridgeRequest(request.request);
+for (const item of protectedRequests) {
+  hostEnforcer.assertBridgeRequest(item.request);
 }
 hostStorage.setItem(ACTIVATION_STORAGE_KEY, "");
-const executionCounters = { glow: 0, spaceFx: 0, spaceFxSource: 0, postFxPreview: 0, postFxSource: 0, postFxPlacement: 0, blendMatchAnalysis: 0 };
+const executionCounters = {
+  glow: 0,
+  spaceFx: 0,
+  spaceFxSource: 0,
+  postFxPreview: 0,
+  postFxSource: 0,
+  postFxPlacement: 0,
+  skinRetouchPreview: 0,
+  skinRetouchSource: 0,
+  skinRetouchResult: 0,
+  skinRetouchGroup: 0,
+  blendMatchAnalysis: 0
+};
 function invokeProtectedTask(item) {
   hostEnforcer.assertBridgeRequest(item.request);
   executionCounters[item.counter] += 1;
@@ -179,6 +208,7 @@ for (const item of protectedRequests) {
   );
 }
 assert.equal(executionCounters.blendMatchAnalysis, 0, "unlicensed blend-match analysis does not run");
+assert.equal(executionCounters.skinRetouchPreview, 0, "unlicensed skin retouch does not run");
 
 hostStorage.setItem(ACTIVATION_STORAGE_KEY, validCode);
 for (const item of protectedRequests) {
@@ -190,6 +220,10 @@ assert.equal(executionCounters.spaceFxSource, 1, "authorized full-resolution spa
 assert.equal(executionCounters.postFxPreview, 1, "authorized post FX preview enters its Host path");
 assert.equal(executionCounters.postFxSource, 1, "authorized full-resolution post FX capture enters its Host path");
 assert.equal(executionCounters.postFxPlacement, 1, "authorized post FX placement enters its Host path");
+assert.equal(executionCounters.skinRetouchPreview, 1, "authorized skin retouch preview enters its Host path");
+assert.equal(executionCounters.skinRetouchSource, 1, "authorized skin retouch full-res capture enters its Host path");
+assert.equal(executionCounters.skinRetouchResult, 1, "authorized skin retouch placement enters its Host path");
+assert.equal(executionCounters.skinRetouchGroup, 1, "authorized skin retouch group placement enters its Host path");
 assert.equal(executionCounters.blendMatchAnalysis, 1, "authorized blend-match enters its original Host path");
 
 hostStorage.setItem(ACTIVATION_STORAGE_KEY, "");

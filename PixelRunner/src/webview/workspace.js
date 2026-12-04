@@ -1381,14 +1381,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (charge.chargeDisplay) scheduleAccountSummaryRefresh();
   }
 
-  function renderTaskChargeRecheck(task) {
-    if (isComfyTaskRecord(task) || isThirdPartyTaskRecord(task) || !task.remoteTaskId || !task.apiKey ||
-        (!task.chargePending && task.chargeState !== "estimated")) return "";
-    const taskId = modules.runtime.escapeHtml(task.taskId);
-    const label = modules.runtime.escapeHtml(pickLocaleText("查扣费", "Recheck"));
-    return `<button class="mini-btn running-task-inline-btn" type="button" data-action="recheck-runninghub-charge" data-task-id="${taskId}">${label}</button>`;
-  }
-
   function inferTaskFailureCode(task) {
     if (!task || typeof task !== "object") return "";
     const explicit = String(task.failureCode || "").trim().toLowerCase();
@@ -1659,8 +1651,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     } finally { progressReadPending = false; }
   }
 
-  function getRunningHubProgressMarkup(task) {
-    if (isThirdPartyTaskRecord(task) || isTaskTerminalStatus(task.status)) return "";
+  function getRunningHubProgressModel(task) {
+    if (isThirdPartyTaskRecord(task) || isTaskTerminalStatus(task.status)) return null;
     const isComfy = isComfyTaskRecord(task);
     const running = ["running", "remote-running"].includes(task.status);
     const step = running ? normalizeRunningHubStep(task.stepProgress?.value, task.stepProgress?.max) : null;
@@ -1676,9 +1668,20 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       : task.status === "placing" ? "生成完成 · 正在贴回 Photoshop"
       : running ? (isComfy && task.currentNodeTitle ? `正在执行：${task.currentNodeTitle}` : "")
       : isComfy ? "正在确认 ComfyUI 状态" : "正在确认云端状态";
-    const labelMarkup = label ? `<div class="running-task-progress-label">${modules.runtime.escapeHtml(label)}</div>` : "";
     const accessibleLabel = label || (isComfy ? "ComfyUI 任务执行中" : "云端任务执行中");
-    return `${labelMarkup}<div class="running-task-progress${step ? "" : " is-indeterminate"}" role="progressbar" aria-label="${modules.runtime.escapeHtml(accessibleLabel)}"${step ? ` aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"` : ""}><span${step ? ` style="width: ${percent}%"` : ""}></span></div>`;
+    return {
+      isIndeterminate: !step,
+      percent,
+      label,
+      accessibleLabel
+    };
+  }
+
+  function getRunningHubProgressMarkup(task) {
+    const progress = getRunningHubProgressModel(task);
+    if (!progress) return "";
+    const labelMarkup = progress.label ? `<div class="running-task-progress-label">${modules.runtime.escapeHtml(progress.label)}</div>` : "";
+    return `${labelMarkup}<div class="running-task-progress${progress.isIndeterminate ? " is-indeterminate" : ""}" role="progressbar" aria-label="${modules.runtime.escapeHtml(progress.accessibleLabel)}"${!progress.isIndeterminate ? ` aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}"` : ""}><span${!progress.isIndeterminate ? ` style="width: ${progress.percent}%"` : ""}></span></div>`;
   }
 
   function getTaskPlatformDurationLabel(task) {
@@ -1733,49 +1736,45 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return `<details class="running-task-platform-error"><summary>平台返回详情${errorCode ? ` · ${modules.runtime.escapeHtml(errorCode)}` : ""}</summary>${errorMessage ? `<div>平台消息：${modules.runtime.escapeHtml(errorMessage)}</div>` : ""}${rawResponse ? `<pre>${modules.runtime.escapeHtml(rawResponse)}</pre>` : ""}</details>`;
   }
 
-  function renderRunningTaskList(tasks) {
-    if (!Array.isArray(tasks) || tasks.length === 0) return "";
-    return sortRunningTasks(tasks)
-      .map((task, index) => {
-        const appName = modules.runtime.escapeHtml(getTaskFallbackTitle(task, index));
-        const taskId = String(task.remoteTaskId || task.taskId || "").trim();
-        const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickLocaleText("等待分配任务 ID", "Assigning ID...");
-        const statusLabel = getTaskStatusLabel(task.status || "running");
-        const statusTone = getTaskStatusTone(task.status || "running");
-        const statusStage = normalizeTaskStatusStage(task.status || "running");
-        const isRunningHub = !isThirdPartyTaskRecord(task);
-        const progressValue = isRunningHub ? "0" : getTaskProgressForStage(statusStage).toFixed(2);
-        const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
-        const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
-        const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
-        const platformErrorDetails = getTaskPlatformErrorDetails(task);
-        const chargeDisplay = getTaskCostLabel(task);
-        const meta = [shortTaskId, durationLabel, chargeDisplay].filter(Boolean).map(modules.runtime.escapeHtml).join(" · ");
-        const failureLabel = getTaskFailureLabel(task);
-        const detailPrefix =
-          failureLabel && ["failed", "error", "cancelled", "canceled", "timeout"].includes(String(task.status || "").trim().toLowerCase())
-            ? `${pickLocaleText("失败原因：{reason}", "Reason: {reason}", { reason: failureLabel })}${detail ? " · " : ""}`
-            : "";
-        const canCancel = isTaskCancellable(task);
-        const canDelete = isTaskDeletable(task);
-        const canRetryPlacement = isTaskPlacementRetryable(task);
-        const canReassignPlacement = isTaskTargetDocumentUnavailable(task);
-        const canOpenAction = canOpenTaskAction(task);
-        const actionLabel = getTaskActionLabel(task);
-        const actionTitle = getTaskActionTitle(task);
-        const actionTaskId = modules.runtime.escapeHtml(String(task.taskId || "").trim());
-        const placeHereLabel = modules.runtime.escapeHtml(pickLocaleText("贴到当前文档", "Place Here"));
-        const placeHereTitle = modules.runtime.escapeHtml(pickLocaleText("明确将结果改贴到当前 Photoshop 文档", "Place result into active Photoshop document"));
-        const retryLabel = modules.runtime.escapeHtml(pickLocaleText("重试", "Retry"));
-        const retryTitle = modules.runtime.escapeHtml(pickLocaleText("重新将结果贴回 Photoshop", "Retry placing result into Photoshop"));
-        const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
-        const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
-        return `
-          <div class="running-task-item${isRunningHub ? " is-runninghub" : ""}" data-stage="${modules.runtime.escapeHtml(statusStage)}" data-active="${isActive ? "true" : "false"}" style="--task-progress: ${progressValue}">
-            <div class="running-task-main">
-              <div class="running-task-topline">
-                <div class="running-task-title">${appName}</div>
-                <div class="running-task-topline-actions">
+  function buildRunningTaskViewModel(task, index = 0) {
+    const rawAppName = getTaskFallbackTitle(task, index);
+    const appName = modules.runtime.escapeHtml(rawAppName);
+    const taskId = String(task.remoteTaskId || task.taskId || "").trim();
+    const taskKey = String(task.taskId || "").trim() || `task-${index}`;
+    const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickLocaleText("等待分配任务 ID", "Assigning ID...");
+    const statusLabel = getTaskStatusLabel(task.status || "running");
+    const statusTone = getTaskStatusTone(task.status || "running");
+    const statusStage = normalizeTaskStatusStage(task.status || "running");
+    const isRunningHub = !isThirdPartyTaskRecord(task);
+    const progressValue = isRunningHub ? "0" : getTaskProgressForStage(statusStage).toFixed(2);
+    const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
+    const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
+    const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
+    const platformErrorDetails = getTaskPlatformErrorDetails(task);
+    const chargeDisplay = getTaskCostLabel(task);
+    const metaParts = [shortTaskId, durationLabel, chargeDisplay].filter(Boolean);
+    const metaText = metaParts.join(" · ");
+    const meta = metaParts.map(modules.runtime.escapeHtml).join(" · ");
+    const failureLabel = getTaskFailureLabel(task);
+    const detailPrefix =
+      failureLabel && ["failed", "error", "cancelled", "canceled", "timeout"].includes(String(task.status || "").trim().toLowerCase())
+        ? `${pickLocaleText("失败原因：{reason}", "Reason: {reason}", { reason: failureLabel })}${detail ? " · " : ""}`
+        : "";
+    const canCancel = isTaskCancellable(task);
+    const canDelete = isTaskDeletable(task);
+    const canRetryPlacement = isTaskPlacementRetryable(task);
+    const canReassignPlacement = isTaskTargetDocumentUnavailable(task);
+    const canOpenAction = canOpenTaskAction(task);
+    const actionLabel = getTaskActionLabel(task);
+    const actionTitle = getTaskActionTitle(task);
+    const actionTaskId = modules.runtime.escapeHtml(String(task.taskId || "").trim());
+    const placeHereLabel = modules.runtime.escapeHtml(pickLocaleText("贴到当前文档", "Place Here"));
+    const placeHereTitle = modules.runtime.escapeHtml(pickLocaleText("明确将结果改贴到当前 Photoshop 文档", "Place result into active Photoshop document"));
+    const retryLabel = modules.runtime.escapeHtml(pickLocaleText("重试", "Retry"));
+    const retryTitle = modules.runtime.escapeHtml(pickLocaleText("重新将结果贴回 Photoshop", "Retry placing result into Photoshop"));
+    const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
+    const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
+    const actionsHtml = `
                   ${
                     canReassignPlacement
                       ? `<button class="mini-btn running-task-inline-btn running-task-reassign-btn" type="button" data-action="place-in-current-document" data-task-id="${actionTaskId}" title="${placeHereTitle}" aria-label="${placeHereTitle}">${placeHereLabel}</button>`
@@ -1788,7 +1787,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
                       ? `<button class="mini-btn running-task-inline-btn running-task-detail-btn" type="button" data-action="open-task-action-url" data-task-id="${actionTaskId}" title="${modules.runtime.escapeHtml(actionTitle)}">${modules.runtime.escapeHtml(actionLabel)}</button>`
                       : ""
                   }
-                  ${renderTaskChargeRecheck(task)}
                   ${
                     canCancel
                       ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="cancel-running-task" data-task-id="${actionTaskId}">${cancelLabel}</button>`
@@ -1796,15 +1794,208 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
                         ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="delete-running-task" data-task-id="${actionTaskId}">${deleteLabel}</button>`
                         : ""
                   }
-                </div>
+                `;
+    const detailHtml = `${modules.runtime.escapeHtml(detailPrefix)}${detail}${platformErrorDetails}`;
+    const progress = getRunningHubProgressModel(task);
+    const progressMarkup = getRunningHubProgressMarkup(task);
+    return {
+      taskKey,
+      rawAppName,
+      appName,
+      isRunningHub,
+      statusStage,
+      isActive,
+      progressValue,
+      actionsHtml,
+      metaText,
+      meta,
+      detailHtml,
+      progress,
+      progressMarkup
+    };
+  }
+
+  function renderRunningTaskCardHtml(model) {
+    return `
+          <div class="running-task-item${model.isRunningHub ? " is-runninghub" : ""}" data-task-id="${modules.runtime.escapeHtml(model.taskKey)}" data-stage="${modules.runtime.escapeHtml(model.statusStage)}" data-active="${model.isActive ? "true" : "false"}" style="--task-progress: ${model.progressValue}">
+            <div class="running-task-main">
+              <div class="running-task-topline">
+                <div class="running-task-title">${model.appName}</div>
+                <div class="running-task-topline-actions">${model.actionsHtml}</div>
               </div>
-              <div class="running-task-meta">${meta}</div>
-              <div class="running-task-detail">${modules.runtime.escapeHtml(detailPrefix)}${detail}${platformErrorDetails}</div>
-              ${getRunningHubProgressMarkup(task)}
+              <div class="running-task-meta">${model.meta}</div>
+              <div class="running-task-detail">${model.detailHtml}</div>
+              ${model.progressMarkup}
             </div>
           </div>
         `;
-      })
+  }
+
+  function patchRunningTaskCardElement(cardEl, model) {
+    cardEl.classList.toggle("is-runninghub", model.isRunningHub);
+    if (cardEl.getAttribute("data-stage") !== model.statusStage) {
+      cardEl.setAttribute("data-stage", model.statusStage);
+    }
+    const nextActive = model.isActive ? "true" : "false";
+    if (cardEl.getAttribute("data-active") !== nextActive) {
+      cardEl.setAttribute("data-active", nextActive);
+    }
+    if (cardEl.style && cardEl.style.getPropertyValue("--task-progress") !== model.progressValue) {
+      cardEl.style.setProperty("--task-progress", model.progressValue);
+    }
+
+    const titleEl = cardEl.querySelector(".running-task-title");
+    if (titleEl && titleEl.textContent !== model.rawAppName) {
+      titleEl.textContent = model.rawAppName;
+    }
+
+    const actionsEl = cardEl.querySelector(".running-task-topline-actions");
+    if (actionsEl && cardEl.__actionsHtml !== model.actionsHtml) {
+      actionsEl.innerHTML = model.actionsHtml;
+      cardEl.__actionsHtml = model.actionsHtml;
+    }
+
+    const metaEl = cardEl.querySelector(".running-task-meta");
+    if (metaEl && metaEl.textContent !== model.metaText) {
+      metaEl.textContent = model.metaText;
+    }
+
+    const detailEl = cardEl.querySelector(".running-task-detail");
+    if (detailEl && cardEl.__detailHtml !== model.detailHtml) {
+      detailEl.innerHTML = model.detailHtml;
+      cardEl.__detailHtml = model.detailHtml;
+    }
+
+    const mainEl = cardEl.querySelector(".running-task-main");
+    if (!mainEl) return;
+    let labelEl = mainEl.querySelector(".running-task-progress-label");
+    let progressEl = mainEl.querySelector(".running-task-progress");
+
+    if (!model.progress) {
+      if (labelEl) labelEl.remove();
+      if (progressEl) progressEl.remove();
+      return;
+    }
+
+    if (model.progress.label) {
+      if (!labelEl) {
+        labelEl = document.createElement("div");
+        labelEl.className = "running-task-progress-label";
+        mainEl.insertBefore(labelEl, progressEl || null);
+      }
+      if (labelEl.textContent !== model.progress.label) {
+        labelEl.textContent = model.progress.label;
+      }
+    } else if (labelEl) {
+      labelEl.remove();
+    }
+
+    if (!progressEl) {
+      progressEl = document.createElement("div");
+      progressEl.className = "running-task-progress";
+      progressEl.setAttribute("role", "progressbar");
+      progressEl.appendChild(document.createElement("span"));
+      mainEl.appendChild(progressEl);
+    }
+
+    progressEl.classList.toggle("is-indeterminate", model.progress.isIndeterminate);
+    if (progressEl.getAttribute("aria-label") !== model.progress.accessibleLabel) {
+      progressEl.setAttribute("aria-label", model.progress.accessibleLabel);
+    }
+    let barSpan = progressEl.querySelector("span");
+    if (!barSpan) {
+      barSpan = document.createElement("span");
+      progressEl.appendChild(barSpan);
+    }
+    if (model.progress.isIndeterminate) {
+      progressEl.removeAttribute("aria-valuemin");
+      progressEl.removeAttribute("aria-valuemax");
+      progressEl.removeAttribute("aria-valuenow");
+      if (barSpan.style.width) barSpan.style.width = "";
+    } else {
+      progressEl.setAttribute("aria-valuemin", "0");
+      progressEl.setAttribute("aria-valuemax", "100");
+      progressEl.setAttribute("aria-valuenow", String(model.progress.percent));
+      const nextWidth = `${model.progress.percent}%`;
+      if (barSpan.style.width !== nextWidth) barSpan.style.width = nextWidth;
+    }
+  }
+
+  function syncRunningTaskListDom(container, tasks) {
+    if (!container) return;
+    container.hidden = false;
+    const hasRunningTask = Array.isArray(tasks) && tasks.length > 0;
+    const emptyMarkup = '<div class="running-task-empty">运行后的任务会显示在这里。</div>';
+
+    const supportsIncrementalDom =
+      typeof container.querySelectorAll === "function" &&
+      typeof container.insertBefore === "function" &&
+      typeof document !== "undefined" &&
+      typeof document.createElement === "function";
+
+    if (!supportsIncrementalDom) {
+      const taskMarkup = hasRunningTask ? renderRunningTaskList(tasks) : emptyMarkup;
+      if (container.__taskMarkup !== taskMarkup) {
+        container.innerHTML = taskMarkup;
+        container.__taskMarkup = taskMarkup;
+      }
+      return;
+    }
+
+    if (!hasRunningTask) {
+      if (container.__taskMarkup !== emptyMarkup) {
+        container.innerHTML = emptyMarkup;
+        container.__taskMarkup = emptyMarkup;
+      }
+      return;
+    }
+
+    const models = sortRunningTasks(tasks).map((task, index) => buildRunningTaskViewModel(task, index));
+    const existingById = new Map();
+    Array.from(container.children || []).forEach((child) => {
+      const key = child && typeof child.getAttribute === "function" ? child.getAttribute("data-task-id") : "";
+      if (key && !existingById.has(key)) {
+        existingById.set(key, child);
+      } else if (child && typeof child.remove === "function") {
+        child.remove();
+      }
+    });
+
+    const activeKeys = new Set(models.map((model) => model.taskKey));
+    for (const [key, node] of existingById.entries()) {
+      if (!activeKeys.has(key)) {
+        if (typeof node.remove === "function") node.remove();
+        existingById.delete(key);
+      }
+    }
+
+    models.forEach((model, index) => {
+      let cardEl = existingById.get(model.taskKey);
+      if (cardEl) {
+        patchRunningTaskCardElement(cardEl, model);
+      } else {
+        const template = document.createElement("div");
+        template.innerHTML = renderRunningTaskCardHtml(model).trim();
+        cardEl = template.firstElementChild;
+        if (cardEl) {
+          cardEl.__actionsHtml = model.actionsHtml;
+          cardEl.__detailHtml = model.detailHtml;
+        }
+      }
+      if (!cardEl) return;
+      const currentAtIndex = container.children ? container.children[index] : null;
+      if (currentAtIndex !== cardEl) {
+        container.insertBefore(cardEl, currentAtIndex || null);
+      }
+    });
+
+    container.__taskMarkup = "";
+  }
+
+  function renderRunningTaskList(tasks) {
+    if (!Array.isArray(tasks) || tasks.length === 0) return "";
+    return sortRunningTasks(tasks)
+      .map((task, index) => renderRunningTaskCardHtml(buildRunningTaskViewModel(task, index)))
       .join("");
   }
 
@@ -1919,12 +2110,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     if (runningTaskList) {
-      runningTaskList.hidden = false;
-      const taskMarkup = hasRunningTask ? renderRunningTaskList(runningTasks) : '<div class="running-task-empty">运行后的任务会显示在这里。</div>';
-      if (runningTaskList.__taskMarkup !== taskMarkup) {
-        runningTaskList.innerHTML = taskMarkup;
-        runningTaskList.__taskMarkup = taskMarkup;
-      }
+      syncRunningTaskListDom(runningTaskList, runningTasks);
     }
 
     document.querySelectorAll(".quick-entry-run-btn").forEach((button) => {
@@ -5256,17 +5442,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (!target) return;
 
       const action = target.getAttribute("data-action");
-      if (action === "recheck-runninghub-charge") {
-        const task = getRunningTasks().find((item) => item.taskId === target.getAttribute("data-task-id"));
-        if (!task || isThirdPartyTaskRecord(task)) return;
-        target.disabled = true;
-        try {
-          await refreshPendingRunningHubTaskCharge(task, { manual: true });
-        } finally {
-          target.disabled = false;
-        }
-        return;
-      }
       if (action === "retry-auto-placement") {
         const taskId = String(target.getAttribute("data-task-id") || "").trim();
         if (!taskId) return;
@@ -5450,7 +5625,6 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     resumeAutoPlacementRetry,
     getTaskDurationLabel,
     getTaskCostLabel,
-    renderTaskChargeRecheck,
     normalizeTaskFailureMessage,
     getTaskPlatformErrorDetails,
     getRunningHubProgressMarkup,

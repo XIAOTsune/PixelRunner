@@ -483,6 +483,7 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "photoshop.captureLicensedGlowPreview":
       case "photoshop.captureLicensedSpaceFxPreview":
+      case "photoshop.captureLicensedSkinRetouchPreview":
         result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
           ...(message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {}),
           fullResolution: false,
@@ -514,7 +515,9 @@ async function handleBridgeRequest(message, responseTarget) {
         });
         break;
       case "photoshop.captureLicensedSpaceFxSource":
+      case "photoshop.captureLicensedSkinRetouchSource":
         result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
+          ...(message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {}),
           expectedDocumentId: Number(message.args && message.args[0] && message.args[0].expectedDocumentId) || 0,
           fullResolution: true,
           skipUploadAsset: true,
@@ -544,6 +547,7 @@ async function handleBridgeRequest(message, responseTarget) {
         );
         break;
       case "photoshop.placeSkinRetouchGroup":
+      case "photoshop.placeLicensedSkinRetouchGroup":
         result = await runDeduplicatedPhotoshopPlacement(
           message,
           () => placeSkinRetouchGroupIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
@@ -552,6 +556,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "photoshop.placeLicensedGlowResult":
       case "photoshop.placeLicensedSpaceFxResult":
       case "photoshop.placeLicensedPostFxResult":
+      case "photoshop.placeLicensedSkinRetouchResult":
         result = await runDeduplicatedPhotoshopPlacement(
           message,
           () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))

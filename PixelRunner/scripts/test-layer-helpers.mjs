@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  analyzeDetailTransferStack,
   findVisibleTopObservationLayers,
   isObservationLayerName,
   runToolActionByName
@@ -58,6 +59,7 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
   }
 
   const baseLayer = makeLayer("Background", "pixel");
+  const duplicateSnapshots = [];
   const doc = {
     id: 1,
     name: "Retouch.psd",
@@ -87,6 +89,10 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
       return group;
     },
     async duplicate(name) {
+      duplicateSnapshots.push({
+        name,
+        visibleLayerNames: doc.layers.filter((l) => l.visible !== false).map((l) => l.name)
+      });
       const stamped = makeLayer(name || "Stamped", "pixel");
       return {
         id: 99,
@@ -168,6 +174,26 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
           results.push({});
           continue;
         }
+        if (obj === "delete") {
+          const target = Array.isArray(desc._target) ? desc._target[0] : desc._target;
+          const deleteId = target && target._id ? target._id : doc.activeLayers[0]?.id;
+          if (deleteId) {
+            doc.layers = doc.layers.filter((l) => l.id !== deleteId);
+          }
+          results.push({});
+          continue;
+        }
+        if (obj === "mergeLayersNew") {
+          const active = doc.activeLayers[0];
+          const idx = active ? doc.layers.findIndex((l) => l.id === active.id) : -1;
+          if (idx >= 0 && idx + 1 < doc.layers.length) {
+            const below = doc.layers[idx + 1];
+            doc.layers.splice(idx, 1);
+            doc.activeLayers = [below];
+          }
+          results.push({});
+          continue;
+        }
         if (obj === "set" && desc.to && desc.to._obj === "layer") {
           const active = doc.activeLayers[0];
           if (active && desc.to.name) active.name = desc.to.name;
@@ -193,7 +219,7 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
     }
   };
 
-  return { photoshop, app, document: doc, commands, findLayer };
+  return { photoshop, app, document: doc, commands, findLayer, duplicateSnapshots };
 }
 
 // 1. Blemish & Tone check replaces B&W: red=-40 + S-curve + violet + single-instance toggle
@@ -315,6 +341,77 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
   assert.equal(surfaceRes.ok, true);
   assert.equal(surfaceRes.blurMethod, "surface");
   assert.ok(surfaceCtx.commands.some((c) => c._obj === "surfaceBlur" && c.radius._value === 10 && c.threshold >= 12));
+}
+
+// 8. Detail Transfer: stack analysis, merged output (default), grouped output, 16-bit support, and error when no layer below
+{
+  const nestedStack = [
+    { id: 1, name: "TopObserver", visible: true },
+    {
+      id: 2,
+      name: "Group",
+      visible: true,
+      layers: [
+        { id: 3, name: "AboveInGroup", visible: true },
+        { id: 4, name: "AI Result", visible: true },
+        { id: 5, name: "HiddenBelowInGroup", visible: false }
+      ]
+    },
+    { id: 6, name: "OriginalPhoto", visible: true }
+  ];
+  const analyzed = analyzeDetailTransferStack(nestedStack, 4);
+  assert.equal(analyzed.found, true);
+  assert.deepEqual(analyzed.visibleLayersAbove.map((l) => l.id), [1, 3]);
+  assert.equal(analyzed.hasVisibleBelow, true);
+
+  const bottomOnly = analyzeDetailTransferStack([{ id: 1, name: "Top", visible: true }, { id: 2, name: "Bottom", visible: true }], 2);
+  assert.equal(bottomOnly.hasVisibleBelow, false);
+
+  // Reject when active layer has no visible original layers underneath
+  const emptyBelowCtx = createMockPhotoshop();
+  await assert.rejects(
+    () => runToolActionByName({ action: "detailTransfer" }, emptyBelowCtx),
+    /下方没有可见的原始图层/
+  );
+
+  // Merged output mode: hides top observer & AI layer appropriately, restores visibility, applies blur + applyImage + merge
+  const mergedCtx = createMockPhotoshop();
+  const aiLayer = await mergedCtx.document.createLayer({ name: "像素起子 AI 返图" });
+  const topAdj = await mergedCtx.document.createLayer({ name: "调色层" });
+  mergedCtx.document.activeLayers = [aiLayer];
+
+  const mergedRes = await runToolActionByName({ action: "detailTransfer", blurRadius: 6, detailStrength: 85, outputMode: "merged" }, mergedCtx);
+  assert.equal(mergedRes.ok, true);
+  assert.equal(mergedRes.outputMode, "merged");
+  assert.equal(mergedRes.blurRadius, 6);
+  assert.equal(mergedRes.detailStrength, 85);
+  assert.equal(mergedCtx.duplicateSnapshots.length, 2);
+  assert.deepEqual(mergedCtx.duplicateSnapshots[0].visibleLayerNames, ["像素起子 AI 返图", "Background"]);
+  assert.deepEqual(mergedCtx.duplicateSnapshots[1].visibleLayerNames, ["Background"]);
+  assert.equal(topAdj.visible, true, "layers above AI layer must be restored");
+  assert.equal(aiLayer.visible, true, "AI layer visibility must be restored");
+  assert.equal(mergedCtx.commands.filter((c) => c._obj === "gaussianBlur" && c.radius._value === 6).length, 2);
+  assert.ok(mergedCtx.commands.some((c) => c._obj === "applyImageEvent" && c.with.calculation._value === "subtract"));
+  assert.ok(mergedCtx.commands.some((c) => c._obj === "mergeLayersNew"));
+  const resultLayer = mergedCtx.findLayer(mergedRes.resultLayerId);
+  assert.ok(resultLayer);
+  assert.equal(resultLayer.name, "细节迁移");
+  assert.equal(mergedCtx.document.layers.indexOf(resultLayer), mergedCtx.document.layers.indexOf(aiLayer) - 1, "merged detail transfer layer sits directly above AI layer");
+
+  // Grouped output mode on 16-bit document
+  const groupedCtx = createMockPhotoshop({ bitsPerChannel: 16 });
+  const aiLayer16 = await groupedCtx.document.createLayer({ name: "AI Layer 16" });
+  groupedCtx.document.activeLayers = [aiLayer16];
+  const groupedRes = await runToolActionByName({ action: "detailTransfer", blurRadius: 4, detailStrength: 90, outputMode: "grouped" }, groupedCtx);
+  assert.equal(groupedRes.ok, true);
+  assert.equal(groupedRes.outputMode, "grouped");
+  assert.equal(groupedRes.frequencyMethod, "addInverted16");
+  const groupLayer = groupedCtx.findLayer(groupedRes.groupId);
+  assert.ok(groupLayer && groupLayer.kind === "group");
+  assert.equal(groupLayer.name, "细节迁移组");
+  const highLayer = groupedCtx.findLayer(groupedRes.highLayerId);
+  assert.equal(highLayer.blendMode, "linearLight");
+  assert.equal(highLayer.opacity, 90);
 }
 
 console.log("Layer helper tests passed.");

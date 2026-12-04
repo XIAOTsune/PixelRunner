@@ -158,6 +158,16 @@ await templates.saveEditedTemplate();
 
 await templates.switchPromptBundle("bundle-b");
 assert.deepEqual(state.templates.map((item) => item.title), ["B 原有预设"]);
+assert.equal(storage.get("pixelrunner.activePromptBundle.v1"), "bundle-b");
+assert.equal(state.activePromptBundleId, "bundle-b");
+
+// Simulate a cold restart where in-memory state starts at default "builtin".
+state.activePromptBundleId = "builtin";
+state.activePromptBundleName = "内置资料包";
+await templates.hydrateActivePromptBundleFromStorage();
+assert.equal(state.activePromptBundleId, "bundle-b", "startup hydration restores the switched bundle id");
+assert.equal(state.activePromptBundleName, "资料包 B", "startup hydration restores the switched bundle name");
+
 await templates.switchPromptBundle("builtin");
 
 const restored = state.templates.find((item) => item.id === createdId);

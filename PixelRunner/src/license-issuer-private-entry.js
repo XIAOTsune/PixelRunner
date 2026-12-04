@@ -109,7 +109,7 @@ const UNLOCKED_FEATURES = Object.freeze(Object.keys(LICENSE_FEATURES).sort());
     getById("btnGenerateActivationCode").addEventListener("click", () => {
       try {
         output.value = generateActivationCode();
-      setStatus("激活码已生成。它已固定解锁镜头与后期、辉光、空间特效和对齐与校色。", "success");
+      setStatus("激活码已生成。一码通用，可解锁实时辉光、空间特效、镜头与后期、对齐与校色、智能磨皮及后续授权功能。", "success");
       } catch (error) {
         setStatus(error.message || "生成激活码失败，请检查设备代码。", "warn");
       }

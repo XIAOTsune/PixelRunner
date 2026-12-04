@@ -46,7 +46,7 @@
   },
   "groups": {
     "layerAssist": "Layer Helpers",
-    "layerAssistCount": "8 presets",
+    "layerAssistCount": "9 presets",
     "filters": "Filters & Repair",
     "filtersCount": "4 presets",
     "merge": "Selection & Merge",
@@ -80,6 +80,10 @@
     "freqSep": {
       "title": "Freq Separation",
       "desc": "Split texture and color layers with Gaussian, Median, or Surface Blur."
+    },
+    "detailTransfer": {
+      "title": "Detail Transfer",
+      "desc": "Combine high-frequency texture from layers below with the active AI layer's low-frequency tone & color."
     },
     "localSharpen": {
       "title": "Local Sharpen",
@@ -261,6 +265,21 @@
     "colorAssist": "Add color helper layers (Blend + Overlay)",
     "radiusHint": "Larger radius pushes broader tone into Low and coarser edges into High. Recommended: 5–15px.",
     "apply": "Create Layers"
+  },
+  "detailTransfer": {
+    "title": "Detail Transfer",
+    "desc": "Select an AI result layer, then combine high-frequency detail from original layers underneath with the AI layer's low-frequency color & lighting into a new layer (non-destructive).",
+    "radius": "Separation Radius",
+    "radiusPreset": "Quick Presets",
+    "presetFine": "Fine 3px",
+    "presetBalanced": "Standard 5px",
+    "presetStrong": "Strong 10px",
+    "strength": "Detail Strength",
+    "outputMode": "Output Mode",
+    "outputMerged": "Merged Layer",
+    "outputGrouped": "Layered Group",
+    "hint": "Smaller radii transfer fine skin pores and hair; larger radii may bring back older underlying structure. 3–8px is recommended.",
+    "apply": "Transfer Detail"
   },
   "blendMatch": {
     "currentLayer": "Active Layer: Using current Photoshop layer",

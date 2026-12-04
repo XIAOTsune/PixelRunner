@@ -10,6 +10,29 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     action: null
   };
   let suppressActiveBundleSnapshot = 0;
+  let switchingPromptBundleId = "";
+  let activeBundleHydrated = false;
+
+  function getBuiltinBundleDisplayName() {
+    if (modules.i18n && typeof modules.i18n.t === "function") {
+      return modules.i18n.t("settings.bundle.builtinName", undefined, "像素起子资料包（内置基础版）");
+    }
+    return "像素起子资料包（内置基础版）";
+  }
+
+  function pickBundleText(zh, en) {
+    if (modules.i18n && typeof modules.i18n.pickLocaleText === "function") {
+      return modules.i18n.pickLocaleText(zh, en);
+    }
+    return zh;
+  }
+
+  function yieldUiFrame() {
+    if (typeof global.requestAnimationFrame === "function") {
+      return new Promise((resolve) => global.requestAnimationFrame(() => resolve()));
+    }
+    return Promise.resolve();
+  }
 
   function getPluginStorageOptions() {
     return { requireHost: modules.runtime.isPluginRuntime() };
@@ -405,7 +428,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     return modules.state.normalizeTemplateCategoryList(modules.runtime.readJsonText(raw, []), templates);
   }
 
-  async function saveTemplateCategoriesToStorage(categories) {
+  async function saveTemplateCategoriesToStorage(categories, options = {}) {
     const normalized = modules.state.normalizeTemplateCategoryList(categories, modules.state.state.templates);
     const previous = modules.state.state.templateCategories;
     modules.state.state.templateCategories = normalized;
@@ -413,7 +436,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     try {
       bundleSnapshotPersisted = await persistActiveBundleSnapshot();
       await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_TEMPLATE_CATEGORIES, JSON.stringify(normalized));
-      if (modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+      if (!options.skipBackup && modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
     } catch (error) {
       if (!bundleSnapshotPersisted) modules.state.state.templateCategories = previous;
       const message = `分类保存失败：${error && error.message || error}`;
@@ -422,13 +445,15 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       throw error;
     }
     syncActiveCategoryIds();
-    renderTemplateCategoryControls();
-    renderSavedTemplatesList();
-    renderTemplatePickerList();
+    if (!options.skipRender) {
+      renderTemplateCategoryControls();
+      renderSavedTemplatesList();
+      renderTemplatePickerList();
+    }
     return normalized;
   }
 
-  async function saveTemplatesToStorage(templates) {
+  async function saveTemplatesToStorage(templates, options = {}) {
     const normalized = normalizeTemplateListWithFallback(templates);
     const categories = modules.state.normalizeTemplateCategoryList(modules.state.state.templateCategories, normalized);
     const previousTemplates = modules.state.state.templates;
@@ -439,8 +464,10 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     try {
       bundleSnapshotPersisted = await persistActiveBundleSnapshot();
       await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_TEMPLATES, JSON.stringify(normalized));
-      await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_TEMPLATE_CATEGORIES, JSON.stringify(categories));
-      if (modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+      if (!options.skipCategoryWrite) {
+        await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_TEMPLATE_CATEGORIES, JSON.stringify(categories));
+      }
+      if (!options.skipBackup && modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
     } catch (error) {
       if (!bundleSnapshotPersisted) {
         modules.state.state.templates = previousTemplates;
@@ -452,9 +479,11 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       throw error;
     }
     syncActiveCategoryIds();
-    renderTemplateCategoryControls();
-    renderSavedTemplatesList();
-    renderTemplatePickerList();
+    if (!options.skipRender) {
+      renderTemplateCategoryControls();
+      renderSavedTemplatesList();
+      renderTemplatePickerList();
+    }
     return normalized;
   }
 
@@ -1098,33 +1127,109 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_BUNDLES, JSON.stringify(bundles));
   }
 
-  async function renderPromptBundleManager() {
-    const list = modules.runtime.getById("promptBundleList");
-    const status = modules.runtime.getById("activePromptBundleStatus");
-    if (!list) return;
-    const bundles = await loadPromptBundles();
-    const activeId = String(modules.state.state.activePromptBundleId || BUILTIN_BUNDLE_ID);
-    const active = bundles.find((item) => String(item.id) === activeId) || bundles[0];
+  function getBundleDisplayName(bundle) {
+    if (!bundle) return pickBundleText("未选择资料包", "No bundle selected");
+    if (bundle.builtin) return getBuiltinBundleDisplayName();
+    return String(bundle.name || "").trim() || pickBundleText("未命名资料包", "Untitled Bundle");
+  }
+
+  async function hydrateActivePromptBundleFromStorage(options = {}) {
+    const bundles = Array.isArray(options.bundles) ? options.bundles : await loadPromptBundles();
+    const storedActiveId = String(
+      (await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.ACTIVE_PROMPT_BUNDLE, getPluginStorageOptions())) || ""
+    ).trim();
+    const fallbackStateId = String(modules.state.state.activePromptBundleId || BUILTIN_BUNDLE_ID).trim() || BUILTIN_BUNDLE_ID;
+    const preferredId = storedActiveId || fallbackStateId;
+    const active = bundles.find((item) => String(item.id) === preferredId) || bundles[0] || null;
     if (active) {
       modules.state.state.activePromptBundleId = String(active.id);
-      modules.state.state.activePromptBundleName = active.name || "未命名资料包";
-      await writeWorkspaceStorage(modules.state.STORAGE_KEYS.ACTIVE_PROMPT_BUNDLE, String(active.id));
+      modules.state.state.activePromptBundleName = active.builtin
+        ? "像素起子资料包（内置基础版）"
+        : String(active.name || "未命名资料包");
+      if (storedActiveId && String(active.id) !== storedActiveId) {
+        await writeWorkspaceStorage(modules.state.STORAGE_KEYS.ACTIVE_PROMPT_BUNDLE, String(active.id));
+      }
     }
-    if (status) status.textContent = active ? active.name : "未选择资料包";
+    activeBundleHydrated = true;
+    return { bundles, active };
+  }
+
+  function renderPromptBundleManagerWithBundles(bundles) {
+    const list = modules.runtime.getById("promptBundleList");
+    const status = modules.runtime.getById("activePromptBundleStatus");
+    const activeId = String(modules.state.state.activePromptBundleId || BUILTIN_BUNDLE_ID);
+    const active = bundles.find((item) => String(item.id) === activeId) || bundles[0] || null;
+    const switching = Boolean(switchingPromptBundleId);
+    const switchingTarget = switching
+      ? bundles.find((item) => String(item.id) === switchingPromptBundleId) || null
+      : null;
+
+    if (active && !switching) {
+      modules.state.state.activePromptBundleId = String(active.id);
+      modules.state.state.activePromptBundleName = active.builtin
+        ? "像素起子资料包（内置基础版）"
+        : String(active.name || "未命名资料包");
+    }
+
+    if (status) {
+      status.classList.toggle("is-switching", switching);
+      status.textContent = switching
+        ? pickBundleText(
+            `切换中：${getBundleDisplayName(switchingTarget)}`,
+            `Switching: ${getBundleDisplayName(switchingTarget)}`
+          )
+        : getBundleDisplayName(active);
+    }
+
+    if (!list) return active;
+
+    const currentLabel = modules.runtime.escapeHtml(pickBundleText("当前使用", "Active"));
+    const switchLabel = modules.runtime.escapeHtml(pickBundleText("切换", "Switch"));
+    const switchingLabel = modules.runtime.escapeHtml(pickBundleText("切换中...", "Switching..."));
+    const renameLabel = modules.runtime.escapeHtml(pickBundleText("重命名", "Rename"));
+    const deleteLabel = modules.runtime.escapeHtml(pickBundleText("删除", "Delete"));
+    const builtinDesc = modules.runtime.escapeHtml(pickBundleText("内置资料包 · 不可删除", "Built-in · Protected"));
+    const userDesc = modules.runtime.escapeHtml(pickBundleText("用户资料包", "User Bundle"));
+
+    list.setAttribute("aria-busy", switching ? "true" : "false");
     list.innerHTML = bundles.map((bundle) => {
       const id = modules.runtime.escapeHtml(String(bundle.id));
       const selected = active && String(active.id) === String(bundle.id);
-      return `<div class="prompt-bundle-item ${selected ? "is-active" : ""}" role="listitem"><div class="prompt-bundle-info"><strong>${modules.runtime.escapeHtml(bundle.name || "未命名资料包")}</strong><span>${bundle.builtin ? "内置资料包 · 不可删除" : "用户资料包"}</span></div><div class="inline-actions"><button class="mini-btn" type="button" data-action="select-prompt-bundle" data-bundle-id="${id}" ${selected ? "disabled" : ""}>${selected ? "当前使用" : "切换"}</button>${bundle.builtin ? "" : `<button class="mini-btn" type="button" data-action="rename-prompt-bundle" data-bundle-id="${id}">重命名</button><button class="mini-btn" type="button" data-action="delete-prompt-bundle" data-bundle-id="${id}">删除</button>`}</div></div>`;
+      const isSwitchingTarget = switching && String(bundle.id) === switchingPromptBundleId;
+      const itemClasses = [
+        "prompt-bundle-item",
+        selected && !switching ? "is-active" : "",
+        isSwitchingTarget ? "is-switching" : ""
+      ].filter(Boolean).join(" ");
+      const selectBtnLabel = isSwitchingTarget ? switchingLabel : selected ? currentLabel : switchLabel;
+      const selectDisabled = selected || switching ? "disabled" : "";
+      const manageDisabled = switching ? "disabled" : "";
+      return `<div class="${itemClasses}" role="listitem"><div class="prompt-bundle-info"><strong>${modules.runtime.escapeHtml(getBundleDisplayName(bundle))}</strong><span>${bundle.builtin ? builtinDesc : userDesc}</span></div><div class="inline-actions"><button class="mini-btn" type="button" data-action="select-prompt-bundle" data-bundle-id="${id}" ${selectDisabled}>${selectBtnLabel}</button>${bundle.builtin ? "" : `<button class="mini-btn" type="button" data-action="rename-prompt-bundle" data-bundle-id="${id}" ${manageDisabled}>${renameLabel}</button><button class="mini-btn" type="button" data-action="delete-prompt-bundle" data-bundle-id="${id}" ${manageDisabled}>${deleteLabel}</button>`}</div></div>`;
     }).join("");
+    return active;
   }
 
-  async function persistActiveBundleId(id, name) {
+  async function renderPromptBundleManager() {
+    const list = modules.runtime.getById("promptBundleList");
+    const status = modules.runtime.getById("activePromptBundleStatus");
+    if (!list && !status) return;
+    const bundles = activeBundleHydrated
+      ? await loadPromptBundles()
+      : (await hydrateActivePromptBundleFromStorage()).bundles;
+    renderPromptBundleManagerWithBundles(bundles);
+  }
+
+  async function persistActiveBundleId(id, name, options = {}) {
     const activeId = String(id || BUILTIN_BUNDLE_ID);
     const activeName = String(name || "像素起子资料包");
     await writeWorkspaceStorage(modules.state.STORAGE_KEYS.ACTIVE_PROMPT_BUNDLE, activeId);
     modules.state.state.activePromptBundleId = activeId;
     modules.state.state.activePromptBundleName = activeName;
-    await renderPromptBundleManager();
+    activeBundleHydrated = true;
+    if (!options.skipRender) {
+      if (Array.isArray(options.bundles)) renderPromptBundleManagerWithBundles(options.bundles);
+      else await renderPromptBundleManager();
+    }
   }
 
   async function persistActiveBundleSnapshot() {
@@ -1139,33 +1244,116 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     return true;
   }
 
+  async function refreshWorkspaceUiAfterBundleSwitch() {
+    if (modules.apps) {
+      if (typeof modules.apps.hydrateCurrentApp === "function") {
+        await modules.apps.hydrateCurrentApp({ quiet: true });
+      }
+      if (typeof modules.apps.renderSavedAppsList === "function") modules.apps.renderSavedAppsList();
+      if (typeof modules.apps.renderAppPickerList === "function") modules.apps.renderAppPickerList();
+    }
+    syncActiveCategoryIds();
+    renderTemplateCategoryControls();
+    renderSavedTemplatesList();
+    renderTemplatePickerList();
+    if (modules.workspace && typeof modules.workspace.renderWorkspace === "function") {
+      modules.workspace.renderWorkspace();
+    }
+    exportTemplatesToTextarea();
+  }
+
+  async function loadBuiltinBundleFallbackText() {
+    if (typeof fetch !== "function") return "";
+    const response = await fetch("assets/prompt-bundles/pixelrunner-builtin-v8.1.json");
+    if (!response || !response.ok) return "";
+    return response.text();
+  }
+
   async function switchPromptBundle(bundleId) {
+    if (switchingPromptBundleId) return false;
     const bundles = await loadPromptBundles();
     const target = bundles.find((item) => String(item.id) === String(bundleId));
     if (!target) return false;
     const currentId = String(modules.state.state.activePromptBundleId || BUILTIN_BUNDLE_ID);
     if (String(target.id) === currentId) return true;
 
-    await persistActiveBundleSnapshot();
-    suppressActiveBundleSnapshot += 1;
+    const targetLabel = getBundleDisplayName(target);
+    switchingPromptBundleId = String(target.id);
+    renderPromptBundleManagerWithBundles(bundles);
+    modules.runtime.setSummaryStatus(
+      modules.runtime.getById("settingsStatusSummary"),
+      pickBundleText(`正在切换资料包：${targetLabel}...`, `Switching bundle: ${targetLabel}...`),
+      "info"
+    );
+
     try {
-      if (target.content) {
-        await importTransferPackageText(target.content, {
-          skipStrategy: true,
-          persistSelection: false,
-          forceReplace: true,
-          skipActiveSnapshot: true
-        });
-      } else if (String(target.id) === BUILTIN_BUNDLE_ID) {
-        await writeWorkspaceStorage("pixelrunner.builtinBundle.v1", "false");
-        await initializeBuiltinBundle();
+      await yieldUiFrame();
+
+      const currentBundle = bundles.find((item) => String(item.id) === currentId);
+      if (currentBundle) {
+        currentBundle.content = JSON.stringify(buildTemplateBundle(modules.state.state.templates));
+        currentBundle.updatedAt = Date.now();
       }
+
+      let targetText = String(target.content || "").trim();
+      if (!targetText && String(target.id) === BUILTIN_BUNDLE_ID) {
+        targetText = String((await loadBuiltinBundleFallbackText()) || "").trim();
+      }
+
+      suppressActiveBundleSnapshot += 1;
+      try {
+        if (targetText) {
+          await importTransferPackageText(targetText, {
+            skipStrategy: true,
+            persistSelection: false,
+            forceReplace: true,
+            skipActiveSnapshot: true,
+            allowEmptyBundle: true,
+            skipBackup: true,
+            skipRender: true,
+            skipTextareaExport: true
+          });
+        } else {
+          await modules.apps.saveAppsToStorage([], { skipBackup: true, skipRender: true });
+          await saveTemplateCategoriesToStorage([], { skipBackup: true, skipRender: true });
+          await saveTemplatesToStorage([], { skipBackup: true, skipRender: true, skipCategoryWrite: true });
+          if (modules.quickEntries) await modules.quickEntries.saveQuickEntriesToStorage([], { skipBackup: true, skipRender: true });
+        }
+      } finally {
+        suppressActiveBundleSnapshot -= 1;
+      }
+
+      modules.state.state.activePromptBundleId = String(target.id);
+      modules.state.state.activePromptBundleName = target.builtin
+        ? "像素起子资料包（内置基础版）"
+        : String(target.name || "未命名资料包");
+      activeBundleHydrated = true;
+
+      target.content = JSON.stringify(buildTemplateBundle(modules.state.state.templates));
+      target.updatedAt = Date.now();
+
+      await writeWorkspaceStorage(modules.state.STORAGE_KEYS.ACTIVE_PROMPT_BUNDLE, String(target.id));
+      await savePromptBundles(bundles);
+      if (modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+
+      await refreshWorkspaceUiAfterBundleSwitch();
+
+      const doneMsg = pickBundleText(`已切换至资料包：${targetLabel}`, `Switched to bundle: ${targetLabel}`);
+      modules.runtime.setSummaryStatus(modules.runtime.getById("settingsStatusSummary"), doneMsg, "success");
+      modules.ui.logToWorkspace(doneMsg, "success");
+      return true;
+    } catch (error) {
+      const errMsg = pickBundleText(
+        `切换资料包失败：${error && error.message ? error.message : error}`,
+        `Failed to switch bundle: ${error && error.message ? error.message : error}`
+      );
+      modules.runtime.setSummaryStatus(modules.runtime.getById("settingsStatusSummary"), errMsg, "error");
+      modules.ui.logToWorkspace(errMsg, "error");
+      throw error;
     } finally {
-      suppressActiveBundleSnapshot -= 1;
+      switchingPromptBundleId = "";
+      renderPromptBundleManagerWithBundles(bundles);
     }
-    await persistActiveBundleId(target.id, target.name);
-    await persistActiveBundleSnapshot();
-    return true;
   }
 
   async function deletePromptBundle(bundleId) {
@@ -1287,11 +1475,22 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     if (!strategy) return { cancelled: true, kind: transfer.kind };
     const importedTemplates = normalizeTemplateListWithFallback(transfer.templates);
     if (transfer.kind !== "bundle" && importedTemplates.length === 0) throw new Error("没有解析到可导入的模板");
-    if (transfer.kind === "bundle" && importedTemplates.length === 0 && transfer.apps.length === 0 && transfer.quickEntries.length === 0) {
+    if (transfer.kind === "bundle" && !options.allowEmptyBundle && importedTemplates.length === 0 && transfer.apps.length === 0 && transfer.quickEntries.length === 0) {
       throw new Error("没有解析到可导入的资料包内容");
     }
 
     if (!options.skipActiveSnapshot) await persistActiveBundleSnapshot();
+    const replaceMode = strategy === "replace" || strategy === "new" || options.forceReplace === true;
+    const skipBackup = options.skipBackup === true;
+    const skipRender = options.skipRender === true;
+    const previousState = replaceMode ? {
+      apps: modules.state.state.apps,
+      templates: modules.state.state.templates,
+      templateCategories: modules.state.state.templateCategories,
+      quickEntries: modules.state.state.quickEntries,
+      activePromptBundleName: modules.state.state.activePromptBundleName
+    } : null;
+
     let mergedApps;
     let mergedTemplates;
     let mergedQuickEntries;
@@ -1299,12 +1498,12 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     suppressActiveBundleSnapshot += 1;
     try {
       modules.state.state.activePromptBundleName = transfer.name || modules.state.state.activePromptBundleName || "像素起子资料包";
-      if (strategy === "replace" || strategy === "new" || options.forceReplace) {
-        if (modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
-        await modules.apps.saveAppsToStorage([]);
-        await saveTemplatesToStorage([]);
-        await saveTemplateCategoriesToStorage([]);
-        if (modules.quickEntries) await modules.quickEntries.saveQuickEntriesToStorage([]);
+      if (replaceMode) {
+        if (!skipBackup && modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+        modules.state.state.apps = [];
+        modules.state.state.templates = [];
+        modules.state.state.templateCategories = [];
+        modules.state.state.quickEntries = [];
       }
 
       mergedApps = transfer.kind === "bundle" ? mergeImportedApps(transfer.apps) : { apps: modules.state.state.apps, added: 0, replaced: 0 };
@@ -1319,20 +1518,32 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
           ? modules.quickEntries.mergeImportedQuickEntries(transfer.quickEntries)
           : { entries: modules.state.state.quickEntries, added: 0, replaced: 0 };
 
+      const writeOptions = { skipBackup: true, skipRender: true };
       if (transfer.kind === "bundle") {
-        await modules.apps.saveAppsToStorage(mergedApps.apps);
+        await modules.apps.saveAppsToStorage(mergedApps.apps, writeOptions);
         if (modules.apps && typeof modules.apps.hydrateMissingAppPreviews === "function") {
           void modules.apps.hydrateMissingAppPreviews({ quiet: true });
         }
       }
-      await saveTemplateCategoriesToStorage(mergedCategories);
-      await saveTemplatesToStorage(mergedTemplates.templates);
-      if (transfer.kind === "bundle") await modules.quickEntries.saveQuickEntriesToStorage(mergedQuickEntries.entries);
+      await saveTemplateCategoriesToStorage(mergedCategories, writeOptions);
+      await saveTemplatesToStorage(mergedTemplates.templates, { ...writeOptions, skipCategoryWrite: true });
+      if (transfer.kind === "bundle" && modules.quickEntries) {
+        await modules.quickEntries.saveQuickEntriesToStorage(mergedQuickEntries.entries, writeOptions);
+      }
+    } catch (error) {
+      if (previousState) {
+        modules.state.state.apps = previousState.apps;
+        modules.state.state.templates = previousState.templates;
+        modules.state.state.templateCategories = previousState.templateCategories;
+        modules.state.state.quickEntries = previousState.quickEntries;
+        modules.state.state.activePromptBundleName = previousState.activePromptBundleName;
+      }
+      throw error;
     } finally {
       suppressActiveBundleSnapshot -= 1;
     }
 
-    exportTemplatesToTextarea();
+    if (!options.skipTextareaExport) exportTemplatesToTextarea();
     if (strategy === "new") {
       const name = String(transfer.name || `资料包 ${new Date().toLocaleDateString("zh-CN")}`);
       const id = await persistBundleSnapshot(name);
@@ -1340,6 +1551,8 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     } else if (options.persistSelection !== false) {
       await persistActiveBundleId(modules.state.state.activePromptBundleId || BUILTIN_BUNDLE_ID, transfer.name || modules.state.state.activePromptBundleName);
     }
+    if (!skipBackup && modules.runtime.backupWorkspaceFromState) await modules.runtime.backupWorkspaceFromState();
+    if (!skipRender) await refreshWorkspaceUiAfterBundleSwitch();
     if (!options.skipActiveSnapshot) await persistActiveBundleSnapshot();
     return {
       appsAdded: mergedApps.added,
@@ -1802,9 +2015,16 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
         event.preventDefault();
         event.stopImmediatePropagation();
         const action = bundleAction.getAttribute("data-action");
-        if (action === "select-prompt-bundle") await switchPromptBundle(bundleAction.getAttribute("data-bundle-id"));
-        if (action === "delete-prompt-bundle") await deletePromptBundle(bundleAction.getAttribute("data-bundle-id"));
-        if (action === "rename-prompt-bundle") await renamePromptBundle(bundleAction.getAttribute("data-bundle-id"));
+        const bundleId = bundleAction.getAttribute("data-bundle-id");
+        try {
+          if (action === "select-prompt-bundle") await switchPromptBundle(bundleId);
+          if (action === "delete-prompt-bundle") await deletePromptBundle(bundleId);
+          if (action === "rename-prompt-bundle") await renamePromptBundle(bundleId);
+        } catch (error) {
+          const message = `资料包操作失败：${error && error.message ? error.message : error}`;
+          modules.runtime.setSummaryStatus(modules.runtime.getById("settingsStatusSummary"), message, "error");
+          modules.ui.logToWorkspace(message, "error");
+        }
         return;
       }
       const inlineMenuAction = event.target && event.target.closest("[data-template-inline-action]");
@@ -2049,6 +2269,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     updateTemplateLengthHint,
     refreshTemplates,
     initializeBuiltinBundle,
+    hydrateActivePromptBundleFromStorage,
     renderPromptBundleManager,
     switchPromptBundle,
     deletePromptBundle,

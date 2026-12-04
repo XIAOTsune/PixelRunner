@@ -126,7 +126,8 @@ assert.deepEqual(chargeRequests.map(({ payload }) => payload.taskId), ["late-a",
 chargeRequests[2].resolve({ chargeState: "estimated", taskId: "late-a", pointsCharge: 1.28, chargeDisplay: "-1.28 积分" });
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(workspace.getTaskCostLabel(getTaskCard("late-a")), "估算 -1.28 积分");
-assert.match(workspace.renderTaskChargeRecheck(getTaskCard("late-a")), /查扣费/);
+const estimatedCardMarkup = workspace.renderRunningTaskList([getTaskCard("late-a")]);
+assert.doesNotMatch(estimatedCardMarkup, /查扣费|recheck-runninghub-charge/);
 assert.equal(workspace.getTaskCostLabel({ chargePending: true, chargeState: "unreported" }), "平台未返回扣费");
 assert.equal(workspace.getTaskCostLabel({ chargePending: true, chargeState: "unavailable" }), "扣费查询失败");
 assert.equal(getTaskCard("late-a").detail, "已返图");

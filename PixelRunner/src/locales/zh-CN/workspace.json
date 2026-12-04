@@ -58,7 +58,6 @@
     "costEstimated": "估算 {value}",
     "costUnreported": "平台未返回扣费",
     "costUnavailable": "扣费查询失败",
-    "recheckCharge": "查扣费",
     "failurePrefix": "失败原因：{reason}",
     "placeInCurrentDoc": "贴到当前文档",
     "placeInCurrentDocTitle": "明确将结果改贴到当前 Photoshop 文档",

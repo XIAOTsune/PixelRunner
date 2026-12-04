@@ -46,7 +46,7 @@
   },
   "groups": {
     "layerAssist": "图层辅助",
-    "layerAssistCount": "8 项预置",
+    "layerAssistCount": "9 项预置",
     "filters": "滤镜与修复",
     "filtersCount": "4 项预置",
     "merge": "合并操作",
@@ -80,6 +80,10 @@
     "freqSep": {
       "title": "高低频",
       "desc": "分离纹理层与颜色层，支持高斯 / 中间值 / 表面模糊。"
+    },
+    "detailTransfer": {
+      "title": "细节迁移",
+      "desc": "提取下方原图高频细节，与当前 AI 图层低频光影色彩合成新图，缓解 AI 出图模糊。"
     },
     "localSharpen": {
       "title": "局部锐化层",
@@ -261,6 +265,21 @@
     "colorAssist": "创建颜色辅助层（颜色混合层 + 颜色覆盖层）",
     "radiusHint": "半径越大，低频承接更宽的颜色/光影，高频留下更粗的纹理边缘。建议值 5-15px。",
     "apply": "创建高低频"
+  },
+  "detailTransfer": {
+    "title": "细节迁移",
+    "desc": "选中 AI 生成的图层后执行：提取其下方原始图层的高频细节，与当前 AI 图层的低频光影色彩合成新图层（不破坏原有图层）。",
+    "radius": "细节分离半径",
+    "radiusPreset": "常用档位",
+    "presetFine": "精细 3px",
+    "presetBalanced": "标准 5px",
+    "presetStrong": "较强 10px",
+    "strength": "高频细节强度",
+    "outputMode": "输出方式",
+    "outputMerged": "合成新图层",
+    "outputGrouped": "保留分层组",
+    "hint": "半径越小越只保留皮肤毛孔、发丝等细微纹理；半径过大可能把原图旧结构一起带回。建议优先使用 3–8px。",
+    "apply": "执行细节迁移"
   },
   "blendMatch": {
     "currentLayer": "当前图层：使用 Photoshop 当前活动图层",

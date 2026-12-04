@@ -269,6 +269,122 @@ try {
     workspace.updateRunButtonState();
     workspace.updateRunButtonState();
     assert.equal(cardWrites, 1, "an unchanged timer tick must preserve card DOM and its animation");
+
+    // Verify incremental DOM reconciliation preserves progress bar node across elapsed-time ticks.
+    const createMockEl = (tagName = "div", className = "") => {
+      const attrs = new Map();
+      const classes = new Set(String(className || "").split(/\s+/).filter(Boolean));
+      const styleMap = new Map();
+      const el = {
+        tagName: tagName.toUpperCase(),
+        children: [],
+        parentNode: null,
+        textContent: "",
+        get className() { return [...classes].join(" "); },
+        set className(v) { classes.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => classes.add(c)); },
+        classList: {
+          toggle(name, force) {
+            const next = force === undefined ? !classes.has(name) : Boolean(force);
+            if (next) classes.add(name); else classes.delete(name);
+            return next;
+          },
+          contains(name) { return classes.has(name); }
+        },
+        style: {
+          width: "",
+          getPropertyValue(k) { return styleMap.get(k) || ""; },
+          setProperty(k, v) { styleMap.set(k, String(v)); }
+        },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        removeAttribute(k) { attrs.delete(k); },
+        appendChild(child) {
+          if (child.parentNode) child.remove();
+          child.parentNode = el;
+          el.children.push(child);
+          return child;
+        },
+        insertBefore(child, ref) {
+          if (child.parentNode) child.remove();
+          child.parentNode = el;
+          const idx = ref ? el.children.indexOf(ref) : -1;
+          if (idx >= 0) el.children.splice(idx, 0, child);
+          else el.children.push(child);
+          return child;
+        },
+        remove() {
+          if (!el.parentNode) return;
+          const idx = el.parentNode.children.indexOf(el);
+          if (idx >= 0) el.parentNode.children.splice(idx, 1);
+          el.parentNode = null;
+        },
+        querySelector(sel) {
+          const all = el.querySelectorAll(sel);
+          return all[0] || null;
+        },
+        querySelectorAll(sel) {
+          const results = [];
+          const match = (node) => sel.startsWith(".") ? node.classList.contains(sel.slice(1)) : node.tagName.toLowerCase() === sel.toLowerCase();
+          const walk = (node) => {
+            for (const c of node.children) {
+              if (match(c)) results.push(c);
+              walk(c);
+            }
+          };
+          walk(el);
+          return results;
+        }
+      };
+      return el;
+    };
+    const domTaskList = createMockEl("div");
+    const origCreateElement = globalThis.document.createElement;
+    globalThis.document.createElement = (tag) => {
+      const node = createMockEl(tag);
+      Object.defineProperty(node, "innerHTML", {
+        set(html) {
+          node.children = [];
+          const idMatch = String(html).match(/data-task-id="([^"]+)"/);
+          if (idMatch) {
+            const card = createMockEl("div", "running-task-item is-runninghub");
+            card.setAttribute("data-task-id", idMatch[1]);
+            const main = createMockEl("div", "running-task-main");
+            const topline = createMockEl("div", "running-task-topline");
+            topline.appendChild(createMockEl("div", "running-task-title"));
+            topline.appendChild(createMockEl("div", "running-task-topline-actions"));
+            main.appendChild(topline);
+            main.appendChild(createMockEl("div", "running-task-meta"));
+            main.appendChild(createMockEl("div", "running-task-detail"));
+            const progress = createMockEl("div", "running-task-progress is-indeterminate");
+            progress.appendChild(createMockEl("span"));
+            main.appendChild(progress);
+            card.appendChild(main);
+            node.appendChild(card);
+            node.firstElementChild = card;
+          }
+        }
+      });
+      return node;
+    };
+    const baseNow = original.now();
+    task.submittedAt = baseNow - 1000;
+    Date.now = () => baseNow;
+    modules.runtime.getById = name => name === "runningTaskList" ? domTaskList : null;
+    workspace.updateRunButtonState();
+    const initialCard = domTaskList.children[0];
+    const initialBarSpan = initialCard.querySelector("span");
+    Date.now = () => baseNow + 1000;
+    workspace.updateRunButtonState();
+    assert.equal(domTaskList.children[0], initialCard, "1s timer tick must keep the exact same card element");
+    assert.equal(domTaskList.children[0].querySelector("span"), initialBarSpan, "1s timer tick must keep the exact same progress bar span so breathing animation never resets");
+    assert.match(domTaskList.children[0].querySelector(".running-task-meta").textContent, /00:02/);
+    Date.now = () => baseNow + 2000;
+    workspace.updateRunButtonState();
+    assert.equal(domTaskList.children[0].querySelector("span"), initialBarSpan, "subsequent 1s ticks keep progress bar span intact");
+    assert.match(domTaskList.children[0].querySelector(".running-task-meta").textContent, /00:03/);
+    Date.now = original.now;
+    globalThis.document.createElement = origCreateElement;
+
     modules.runtime.getById = () => null;
     modules.state.state.runningTasks = savedTasks;
     for (const status of ["queued", "downloading", "placing"]) {

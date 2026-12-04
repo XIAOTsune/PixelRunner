@@ -466,13 +466,14 @@ import {
       setStatus("浏览器预览模式下可查看界面，不会捕获或写回 Photoshop。", "warn");
       return;
     }
+    if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     const inlinePreview = getById("skinRetouchInlinePreview");
     const applyBtn = getById("btnSkinRetouchApply");
     if (applyBtn) applyBtn.disabled = true;
     setBadge("正在捕获", "pending");
     setStatus("正在从 Photoshop 捕获当前画面（自动忽略顶层观察层）...", "info");
     try {
-      const captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [{
+      const captured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchPreview", [{
         maxDimension: PREVIEW_CAPTURE_MAX_DIMENSION,
         quality: 92,
         ignoreSelection: true,
@@ -501,7 +502,7 @@ import {
   }
 
   async function captureFullResolution() {
-    const captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [{
+    const captured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchSource", [{
       fullResolution: true,
       quality: 96,
       ignoreSelection: true,
@@ -528,6 +529,7 @@ import {
       setStatus("浏览器预览模式下不会写回 Photoshop。", "warn");
       return;
     }
+    if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     const applyBtn = getById("btnSkinRetouchApply");
     if (applyBtn) applyBtn.disabled = true;
     setBadge("正在应用", "pending");
@@ -560,7 +562,7 @@ import {
       if (params.outputMode === "layered") {
         const lowDataUrl = rgbaLikeToDataUrl(fullResult.lowLayer);
         const highDataUrl = rgbaLikeToDataUrl(fullResult.highLayer);
-        response = await modules.runtime.callHost("photoshop.placeSkinRetouchGroup", [{
+        response = await modules.runtime.callHost("photoshop.placeLicensedSkinRetouchGroup", [{
           lowDataUrl,
           highDataUrl,
           placementMaskDataUrl,
@@ -573,7 +575,7 @@ import {
         }], { timeoutMs: 180000 });
       } else {
         const dataUrl = rgbaLikeToDataUrl(fullResult.retouchedUnmasked);
-        response = await modules.runtime.callHost("photoshop.placeResultFromUrl", [{
+        response = await modules.runtime.callHost("photoshop.placeLicensedSkinRetouchResult", [{
           dataUrl,
           placementMaskDataUrl,
           targetDocumentId: fullCapture.documentId,
@@ -643,6 +645,7 @@ import {
   }
 
   async function openModal() {
+    if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     state.open = true;
     modules.workspace.setModalOpen("skinRetouchModal", true);
     syncControls();

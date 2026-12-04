@@ -683,6 +683,60 @@ function toLayerArray(layers) {
   }
 }
 
+function hasAnyVisibleLayerInList(layers) {
+  for (const layer of toLayerArray(layers)) {
+    if (!layer || layer.visible === false) continue;
+    const children = toLayerArray(layer.layers);
+    if (children.length > 0) {
+      if (hasAnyVisibleLayerInList(children)) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function analyzeDetailTransferStack(layers, targetLayerId) {
+  const numericTargetId = Number(targetLayerId || 0);
+  if (!(numericTargetId > 0)) {
+    return { found: false, targetLayer: null, visibleLayersAbove: [], hasVisibleBelow: false };
+  }
+
+  function walk(layerList) {
+    const list = toLayerArray(layerList);
+    for (let index = 0; index < list.length; index += 1) {
+      const layer = list[index];
+      if (!layer) continue;
+      if (Number(layer.id) === numericTargetId) {
+        const visibleLayersAbove = list.slice(0, index).filter((item) => item && item.visible !== false);
+        const hasVisibleBelow = hasAnyVisibleLayerInList(list.slice(index + 1));
+        return {
+          found: true,
+          targetLayer: layer,
+          visibleLayersAbove,
+          hasVisibleBelow
+        };
+      }
+      if (layer.layers) {
+        const nested = walk(layer.layers);
+        if (nested.found) {
+          const parentAbove = list.slice(0, index).filter((item) => item && item.visible !== false);
+          const parentHasBelow = hasAnyVisibleLayerInList(list.slice(index + 1));
+          return {
+            found: true,
+            targetLayer: nested.targetLayer,
+            visibleLayersAbove: [...parentAbove, ...nested.visibleLayersAbove],
+            hasVisibleBelow: nested.hasVisibleBelow || parentHasBelow
+          };
+        }
+      }
+    }
+    return { found: false, targetLayer: null, visibleLayersAbove: [], hasVisibleBelow: false };
+  }
+
+  return walk(layers);
+}
+
 function findLayerByIdInLayers(layers, layerId) {
   const targetId = Number(layerId);
   if (!(targetId > 0)) return null;
@@ -3018,6 +3072,220 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         groupId,
         createdLayerIds
       });
+    }
+    case "detailTransfer": {
+      const blurRadius = clampNumber(payload.blurRadius ?? payload.radius, 1, 30, 5);
+      const detailStrength = clampNumber(payload.detailStrength ?? payload.strength, 10, 100, 100);
+      const outputMode = String(payload.outputMode || "merged").trim().toLowerCase() === "grouped" ? "grouped" : "merged";
+      const sourceLayerId = getActiveLayerId(app);
+      if (!(sourceLayerId > 0)) {
+        throw new Error(pickLocaleText("请先选中需要迁移细节的 AI 图层。", "Please select the AI layer first."));
+      }
+
+      const stack = analyzeDetailTransferStack(document.layers, sourceLayerId);
+      if (!stack.found || !stack.targetLayer) {
+        throw new Error(pickLocaleText("未能定位当前选中图层，请重新选择 AI 图层后重试。", "Unable to locate the selected layer."));
+      }
+      if (!stack.hasVisibleBelow) {
+        throw new Error(pickLocaleText(
+          "当前选中图层下方没有可见的原始图层，无法提取原图高频细节。",
+          "No visible original layer below the selected layer to extract high-frequency detail."
+        ));
+      }
+
+      const saveOptions = constants.SaveOptions || {};
+      const bitDepth = getDocumentBitDepth(document);
+      const targetLayer = stack.targetLayer;
+      const wasTargetVisible = targetLayer.visible !== false;
+      const hiddenAboveLayers = stack.visibleLayersAbove;
+
+      const detailResultName = t("host.layers.detailTransferResult", undefined, pickLocaleText("细节迁移", "Detail Transfer"));
+      const detailGroupName = t("host.layers.detailTransferGroup", undefined, pickLocaleText("细节迁移组", "Detail Transfer Group"));
+      const detailLowName = t("host.layers.detailTransferLow", undefined, pickLocaleText("AI 低频（光影/色彩）", "AI Low Frequency"));
+      const detailHighName = t("host.layers.detailTransferHigh", undefined, pickLocaleText("原图高频（纹理/细节）", "Original High Frequency"));
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      let aiLowLayerId = 0;
+      let origHighLayerId = 0;
+      let origLowTempId = 0;
+      let tempDocAi = null;
+      let tempDocOrig = null;
+
+      try {
+        // 1. Capture AI-visible composite (target AI layer + layers below) while hiding layers above.
+        //    Compositing over layers below ensures partial/masked local AI patches have zero transparent-edge blur halos.
+        for (const layer of hiddenAboveLayers) {
+          await setLayerVisible(action, layer, false);
+        }
+        if (!wasTargetVisible) {
+          await setLayerVisible(action, targetLayer, true);
+        }
+
+        tempDocAi = await document.duplicate("PixelRunner DetailTransfer AI Temp", true);
+        const aiTempLayer = tempDocAi && tempDocAi.activeLayers && tempDocAi.activeLayers[0];
+        if (!aiTempLayer) {
+          throw new Error(pickLocaleText("无法捕获当前 AI 图层画面。", "Unable to capture the active AI layer."));
+        }
+        const importedAiLayer = await aiTempLayer.duplicate(document);
+        app.activeDocument = document;
+        aiLowLayerId = Number((importedAiLayer && importedAiLayer.id) || getActiveLayerId(app) || 0);
+        if (!(aiLowLayerId > 0)) {
+          throw new Error(pickLocaleText("AI 低频层创建失败。", "Failed to create AI low-frequency layer."));
+        }
+        await selectLayerById(action, aiLowLayerId);
+        await renameActiveLayer(action, detailLowName);
+        const aiLowLayerObj = findDocumentLayerById(document, aiLowLayerId);
+        await setActiveLayerLocked(action, false, aiLowLayerObj);
+        await setActiveLayerClippingMask(action, false, aiLowLayerObj);
+        await setLayerVisible(action, aiLowLayerObj, false);
+
+        // 2. Hide target AI layer so only the original layers strictly underneath remain visible, then capture.
+        await setLayerVisible(action, targetLayer, false);
+        tempDocOrig = await document.duplicate("PixelRunner DetailTransfer Orig Temp", true);
+        const origTempLayer = tempDocOrig && tempDocOrig.activeLayers && tempDocOrig.activeLayers[0];
+        if (!origTempLayer) {
+          throw new Error(pickLocaleText("无法捕获下方原始图层画面。", "Unable to capture the underlying original layers."));
+        }
+        const importedOrigLayer = await origTempLayer.duplicate(document);
+        app.activeDocument = document;
+        origHighLayerId = Number((importedOrigLayer && importedOrigLayer.id) || getActiveLayerId(app) || 0);
+        if (!(origHighLayerId > 0)) {
+          throw new Error(pickLocaleText("原图高频层创建失败。", "Failed to create original high-frequency layer."));
+        }
+        await selectLayerById(action, origHighLayerId);
+        await renameActiveLayer(action, detailHighName);
+        const origHighLayerObj = findDocumentLayerById(document, origHighLayerId);
+        await setActiveLayerLocked(action, false, origHighLayerObj);
+        await setActiveLayerClippingMask(action, false, origHighLayerObj);
+      } finally {
+        if (tempDocAi) {
+          try { await tempDocAi.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+        }
+        if (tempDocOrig) {
+          try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+        }
+        try { app.activeDocument = document; } catch (_) {}
+        try { await setLayerVisible(action, targetLayer, wasTargetVisible); } catch (_) {}
+        for (const layer of hiddenAboveLayers) {
+          try { await setLayerVisible(action, layer, true); } catch (_) {}
+        }
+      }
+
+      let resultLayerId = 0;
+      let groupId = 0;
+      let frequencyMethod = "";
+      try {
+        const aiLowLayer = requireDocumentLayerById(document, aiLowLayerId, detailLowName);
+        const origHighLayer = requireDocumentLayerById(document, origHighLayerId, detailHighName);
+        await ensureLayerVisible(action, aiLowLayer);
+        await ensureLayerVisible(action, origHighLayer);
+
+        // 3. Extract exact high-frequency texture from original layers using Gaussian Blur(blurRadius) + Apply Image.
+        await selectLayerById(action, origHighLayerId);
+        const origTempLowName = `__PR_DT_ORIG_LOW_${origHighLayerId}__`;
+        await duplicateActiveLayer(action, origTempLowName);
+        origLowTempId = getActiveLayerId(app);
+        if (!(origLowTempId > 0)) {
+          throw new Error(pickLocaleText("原图低频临时层创建失败。", "Failed to create temporary original low-frequency layer."));
+        }
+        await selectLayerById(action, origLowTempId);
+        try {
+          await selectChannel(action, getDocumentCompositeChannelName(document));
+        } catch (_) {}
+        await applyGaussianBlur(action, blurRadius);
+
+        const separated = await applyFrequencySeparationImage(
+          action,
+          app,
+          document,
+          constants,
+          origLowTempId,
+          origHighLayerId,
+          origTempLowName,
+          bitDepth
+        );
+        origHighLayerId = separated.highLayerId;
+        frequencyMethod = separated.method;
+        await deleteLayerById(action, origLowTempId);
+        origLowTempId = 0;
+
+        // 4. Extract matching low-frequency color/structure from the AI layer using the exact same radius.
+        await selectLayerById(action, aiLowLayerId);
+        try {
+          await selectChannel(action, getDocumentCompositeChannelName(document));
+        } catch (_) {}
+        await applyGaussianBlur(action, blurRadius);
+
+        // 5. Place AI low-freq directly above target AI layer, and Original high-freq directly above AI low-freq.
+        const currentTargetLayer = requireDocumentLayerById(document, sourceLayerId, pickLocaleText("AI 图层", "AI Layer"));
+        const currentAiLow = requireDocumentLayerById(document, aiLowLayerId, detailLowName);
+        const currentOrigHigh = requireDocumentLayerById(document, origHighLayerId, detailHighName);
+        await moveLayerRelative(currentAiLow, currentTargetLayer, constants, "PLACEBEFORE");
+        await moveLayerRelative(currentOrigHigh, currentAiLow, constants, "PLACEBEFORE");
+
+        await selectLayerById(action, origHighLayerId);
+        await setActiveLayerStyle(action, detailStrength, "linearLight");
+
+        if (outputMode === "grouped") {
+          const groupLayer = await createLayerGroupFromLayerIds(document, [aiLowLayerId, origHighLayerId], detailGroupName);
+          groupId = Number(groupLayer && groupLayer.id) || 0;
+          await moveLayerRelative(groupLayer, currentTargetLayer, constants, "PLACEBEFORE");
+          await orderFrequencySeparationLayers(document, constants, {
+            lowLayerId: aiLowLayerId,
+            highLayerId: origHighLayerId
+          });
+          await selectLayerById(action, origHighLayerId);
+          resultLayerId = groupId || origHighLayerId;
+        } else {
+          // Merge Original High-Frequency (Linear Light @ detailStrength%) down into AI Low-Frequency -> one crisp layer.
+          await setActiveLayerClippingMask(action, true, currentOrigHigh);
+          const mergeResult = await action.batchPlay([{
+            _obj: "mergeLayersNew",
+            _options: { dialogOptions: "dontDisplay" }
+          }], {});
+          assertBatchPlaySucceeded(mergeResult, "Merge Detail Transfer");
+          resultLayerId = getActiveLayerId(app) || aiLowLayerId;
+          await selectLayerById(action, resultLayerId);
+          await renameActiveLayer(action, detailResultName);
+          await setActiveLayerClippingMask(action, false, findDocumentLayerById(document, resultLayerId));
+        }
+      } catch (error) {
+        if (origLowTempId > 0) {
+          try { await deleteLayerById(action, origLowTempId); } catch (_) {}
+        }
+        throw error;
+      }
+
+      const modeLabel = outputMode === "grouped"
+        ? pickLocaleText("分层组", "Layered Group")
+        : pickLocaleText("合成新图层", "Merged Layer");
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText(
+          "已完成细节迁移（半径 {radius}px · 强度 {strength}% · {mode}），已将原图高频细节与 AI 低频合成。",
+          "Detail Transfer complete (radius {radius}px · strength {strength}% · {mode}).",
+          { radius: blurRadius, strength: detailStrength, mode: modeLabel }
+        ),
+        {
+          blurRadius,
+          detailStrength,
+          outputMode,
+          sourceLayerId,
+          resultLayerId,
+          groupId,
+          lowLayerId: aiLowLayerId,
+          highLayerId: origHighLayerId,
+          frequencyMethod,
+          bitDepth
+        }
+      );
     }
     case "glow":
     case "glowPreviewStart":

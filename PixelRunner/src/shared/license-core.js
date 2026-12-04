@@ -11,7 +11,8 @@ export const LICENSE_FEATURES = Object.freeze({
   glow: "实时辉光",
   spaceFx: "空间特效",
   postFx: "镜头与后期",
-  blendMatch: "对齐与校色"
+  blendMatch: "对齐与校色",
+  skinRetouch: "智能磨皮"
 });
 
 // Keep retired entitlements parseable so licenses issued before the local
@@ -20,12 +21,11 @@ export const LICENSE_FEATURES = Object.freeze({
 // issuers and the UI cannot grant or advertise them.
 const LEGACY_LICENSE_FEATURE_IDS = new Set(["localUpscale"]);
 
-// Lens and post-processing effects ship under the existing Glow entitlement.
-// Keep accepting postFx in newly issued payloads, but let older glow licenses
-// unlock the feature without requiring a new activation code.
-const SHARED_FEATURE_ENTITLEMENTS = Object.freeze({
-  postFx: "glow"
-});
+// Unified activation policy: a single valid activation code unlocks all
+// built-in paid features (no per-feature separate activation). Keep legacy
+// licenses scoped to built-in features only while product-perpetual codes
+// also cover future features.
+const BUILTIN_LICENSE_FEATURE_IDS = new Set(Object.keys(LICENSE_FEATURES));
 
 const FEATURE_IDS = new Set([...Object.keys(LICENSE_FEATURES), ...LEGACY_LICENSE_FEATURE_IDS]);
 const LEGACY_PAYLOAD_FIELDS = [
@@ -383,14 +383,14 @@ export function verifyActivationCode(code, { deviceCode, keyring, productId = LI
 
 export function isFeatureUnlocked(verification, feature) {
   const featureId = String(feature || "").trim();
-  const sharedEntitlement = SHARED_FEATURE_ENTITLEMENTS[featureId];
   return Boolean(
     verification &&
     verification.active &&
     verification.license &&
     Array.isArray(verification.license.features) &&
+    verification.license.features.length > 0 &&
     (verification.license.entitlement === LICENSE_ENTITLEMENT_PRODUCT ||
-      verification.license.features.includes(featureId) ||
-      (sharedEntitlement && verification.license.features.includes(sharedEntitlement)))
+      BUILTIN_LICENSE_FEATURE_IDS.has(featureId) ||
+      verification.license.features.includes(featureId))
   );
 }
