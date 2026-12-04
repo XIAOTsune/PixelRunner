@@ -3,6 +3,7 @@ import {
   deleteSelectionSnapshot,
   getActiveDocumentInfo,
   placeImageFromUrl,
+  placeSkinRetouchGroup,
   runToolAction
 } from "./photoshop/service.js";
 
@@ -13,6 +14,7 @@ import {
     captureDocumentPreview,
     deleteSelectionSnapshot,
     runToolAction,
-    placeImageFromUrl
+    placeImageFromUrl,
+    placeSkinRetouchGroup
   };
 })(window);

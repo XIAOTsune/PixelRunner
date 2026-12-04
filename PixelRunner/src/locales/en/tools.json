@@ -35,11 +35,18 @@
       "title": "Social Grid Splitter",
       "open": "Open Splitter",
       "hint": "Local image or active Photoshop document · JPG / PNG"
+    },
+    "skinRetouch": {
+      "title": "Smart Skin Retouch",
+      "defaultBadge": "Commercial",
+      "desc": "Live skin-range mask + edge-preserving three-band smoothing + crisp facial feature protection, output with real PS mask.",
+      "open": "Open Retouch",
+      "hint": "100% local · Eyedropper skin selection, mask overlay & full-res non-destructive output"
     }
   },
   "groups": {
     "layerAssist": "Layer Helpers",
-    "layerAssistCount": "4 presets",
+    "layerAssistCount": "8 presets",
     "filters": "Filters & Repair",
     "filtersCount": "4 presets",
     "merge": "Selection & Merge",
@@ -47,20 +54,36 @@
   },
   "items": {
     "observer": {
-      "title": "B&W Check Layer",
-      "desc": "Inspect luminance and contrast quickly."
-    },
-    "neutralGray": {
-      "title": "Neutral Gray",
-      "desc": "50% gray Soft Light dodge & burn layer."
-    },
-    "freqSep": {
-      "title": "Frequency Separation",
-      "desc": "Split texture and color layers for retouching."
+      "title": "Blemish & Tone",
+      "desc": "Darkened-red B&W + contrast S-curve to expose skin spots, tone jumps & seams (click again to toggle)."
     },
     "saturationObserver": {
       "title": "Saturation Check",
-      "desc": "Inspect color intensity and balance."
+      "desc": "Selective Color (Absolute) + Curves saturation map; brighter = higher saturation (click again to toggle)."
+    },
+    "colorCastObserver": {
+      "title": "Color Cast Check",
+      "desc": "High-saturation check layer to expose subtle green/cyan/magenta color casts (click again to toggle)."
+    },
+    "clippingObserver": {
+      "title": "Clipping Check",
+      "desc": "Threshold layer (250) to inspect clipped highlights or crushed shadows (click again to toggle)."
+    },
+    "neutralGray": {
+      "title": "Neutral Gray",
+      "desc": "50% gray Soft Light dodge & burn layer with B&W brush colors ready."
+    },
+    "dodgeBurnCurves": {
+      "title": "D&B Curves",
+      "desc": "Dodge & Burn Luminosity curves with black masks and white brush ready."
+    },
+    "freqSep": {
+      "title": "Freq Separation",
+      "desc": "Split texture and color layers with Gaussian, Median, or Surface Blur."
+    },
+    "localSharpen": {
+      "title": "Local Sharpen",
+      "desc": "Stamped Smart Object + High Pass Soft Light + black mask for selective crispness."
     },
     "gaussianBlur": {
       "title": "Gaussian Blur",
@@ -224,6 +247,10 @@
     "title": "Frequency Separation",
     "desc": "Split the active layer into Low (color/tone) and High (texture/detail) layers.",
     "radius": "Radius",
+    "blurMethod": "Low-Freq Blur",
+    "blurGaussian": "Gaussian",
+    "blurMedian": "Median",
+    "blurSurface": "Surface Blur",
     "modeSplit": "Split",
     "modeLow": "Low",
     "modeHigh": "High",
@@ -272,5 +299,45 @@
     "chooseFolder": "Choose Folder",
     "waitingImage": "Waiting for image",
     "export": "Export Tiles"
+  },
+  "skinRetouch": {
+    "badgeEngine": "3-Band Edge-Aware · Feature Lock",
+    "heroNote": "Preview the Skin Mask with sliders or eyedropper first, then tune tone smoothing, blemish removal, and pore retention. Outputs at full resolution with an editable mask.",
+    "previewMeta": "Captures active document when opened.",
+    "modeSplit": "Split",
+    "modeSkinMask": "Skin Mask",
+    "modeEdgeProtect": "Edge Lock",
+    "groupPresets": "Presets",
+    "presets": {
+      "natural": "Natural",
+      "commercial": "Commercial",
+      "texture": "Texture First",
+      "deep": "Deep Smooth"
+    },
+    "groupSkinRange": "Skin Range & Mask",
+    "toolPan": "Pan",
+    "toolSampleAdd": "+ Pick",
+    "toolSampleSub": "− Exclude",
+    "toolBrushAdd": "+ Paint",
+    "toolBrushSub": "− Erase",
+    "clearMask": "Clear",
+    "brushSize": "Brush Size",
+    "skinTolerance": "Skin Tolerance",
+    "skinHueShift": "Hue Shift",
+    "shadowProtect": "Shadow Protect",
+    "maskFeather": "Mask Feather",
+    "groupRetouch": "Retouch & Feature Protection",
+    "strength": "Strength",
+    "smoothness": "Tone Smooth (Low)",
+    "blemishRemove": "Blemish Suppression",
+    "textureKeep": "Pore Texture (High)",
+    "edgeProtect": "Feature Edge Lock",
+    "toneEvenness": "Tone Evenness",
+    "radius": "Smooth Radius",
+    "groupOutput": "Output Mode",
+    "outputSingle": "Single Layer + Mask",
+    "outputLayered": "Low/High Group + Mask",
+    "apply": "Apply Retouch",
+    "hint": "Captures the active canvas locally (auto-hiding observation layers) for real-time skin retouch preview."
   }
 }

@@ -298,6 +298,29 @@ async function applyGaussianBlur(action, radius) {
   return result;
 }
 
+async function applyMedianBlur(action, radius) {
+  const result = await action.batchPlay([{
+    _obj: "median",
+    radius: { _unit: "pixelsUnit", _value: Math.max(1, Math.round(radius)) },
+    _options: { dialogOptions: "dontDisplay" }
+  }], {});
+  assertBatchPlaySucceeded(result, "Median");
+  return result;
+}
+
+async function applySurfaceBlur(action, radius, threshold = 15) {
+  const safeRadius = Math.max(1, Math.min(100, Math.round(radius)));
+  const safeThreshold = Math.max(2, Math.min(255, Math.round(threshold)));
+  const result = await action.batchPlay([{
+    _obj: "surfaceBlur",
+    radius: { _unit: "pixelsUnit", _value: safeRadius },
+    threshold: safeThreshold,
+    _options: { dialogOptions: "dontDisplay" }
+  }], {});
+  assertBatchPlaySucceeded(result, "Surface Blur");
+  return result;
+}
+
 async function applyHighPass(action, radius) {
   const result = await action.batchPlay([{
     _obj: "highPass",
@@ -1769,41 +1792,457 @@ async function runSelectionBasedToolAction(actionName, core, action, app, docume
   }
 }
 
+const SATURATION_OBSERVER_COLOR_RANGES = [
+  ["reds", -100],
+  ["yellows", -100],
+  ["greens", -100],
+  ["cyans", -100],
+  ["blues", -100],
+  ["magentas", -100],
+  ["whites", 100],
+  ["neutrals", 100],
+  ["blacks", 100]
+];
+
+function buildSelectiveColorSaturationPayload() {
+  const colorCorrection = SATURATION_OBSERVER_COLOR_RANGES.map(([color, black]) => ({
+    // Photoshop's Selective Color ActionDescriptor (SlcC) stores each range
+    // under the `colorCorrection` list (ClrC), keyed by plural `colors` (Clrs),
+    // with CMYK slider values encoded as `percentUnit` (#Prc).
+    _obj: "colorCorrection",
+    colors: { _enum: "colors", _value: color },
+    cyan: { _unit: "percentUnit", _value: 0 },
+    magenta: { _unit: "percentUnit", _value: 0 },
+    yellow: { _unit: "percentUnit", _value: 0 },
+    black: { _unit: "percentUnit", _value: black }
+  }));
+  return {
+    _obj: "selectiveColor",
+    presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
+    method: { _enum: "correctionMethod", _value: "absolute" },
+    colorCorrection
+  };
+}
+
+function readDescriptorUnitNumber(value) {
+  if (value && typeof value === "object") {
+    const nested = value._value ?? value.value;
+    return Number.isFinite(Number(nested)) ? Number(nested) : NaN;
+  }
+  return Number.isFinite(Number(value)) ? Number(value) : NaN;
+}
+
+function verifySelectiveColorSaturationDescriptor(layerDescriptor) {
+  const expectedCount = SATURATION_OBSERVER_COLOR_RANGES.length;
+  const adjustments = layerDescriptor && Array.isArray(layerDescriptor.adjustment)
+    ? layerDescriptor.adjustment
+    : null;
+  if (!adjustments || adjustments.length === 0) {
+    return { hasReadback: false, verified: false, method: "", matchedCount: 0, expectedCount };
+  }
+  const selective = adjustments[0] || {};
+  const method = String((selective.method && (selective.method._value ?? selective.method.value)) || selective.method || "");
+  const list = Array.isArray(selective.colorCorrection) ? selective.colorCorrection : [];
+  const byColor = new Map();
+  for (const item of list) {
+    const colorKey = String((item && item.colors && (item.colors._value ?? item.colors.value)) || "");
+    if (!colorKey) continue;
+    byColor.set(colorKey, readDescriptorUnitNumber(item.black));
+  }
+  let matchedCount = 0;
+  for (const [color, expectedBlack] of SATURATION_OBSERVER_COLOR_RANGES) {
+    const actualBlack = byColor.get(color);
+    if (Number.isFinite(actualBlack) && Math.round(actualBlack) === expectedBlack) {
+      matchedCount += 1;
+    }
+  }
+  return {
+    hasReadback: true,
+    verified: method === "absolute" && matchedCount === expectedCount,
+    method,
+    matchedCount,
+    expectedCount
+  };
+}
+
+const OBSERVER_LAYER_LABEL_COLOR = "violet";
+
+const OBSERVER_LAYER_NAME_GROUPS = Object.freeze({
+  blemishTone: [
+    "瑕疵/明暗观察层",
+    "黑白观察层",
+    "Blemish & Tone Check",
+    "B&W Check",
+    "B&W Check Group"
+  ],
+  saturation: [
+    "饱和度观察层",
+    "Saturation Check",
+    "Saturation Observer Layer"
+  ],
+  colorCast: [
+    "偏色观察层",
+    "色相/偏色观察层",
+    "Color Cast Check"
+  ],
+  clipping: [
+    "溢出观察层",
+    "高光/暗部溢出观察层",
+    "Clipping Check"
+  ]
+});
+
+const ALL_OBSERVER_LAYER_NAMES = new Set(
+  Object.values(OBSERVER_LAYER_NAME_GROUPS)
+    .flat()
+    .map((name) => name.trim().toLowerCase())
+);
+
+export function isObservationLayerName(layerName) {
+  const normalized = String(layerName || "").trim().toLowerCase();
+  return Boolean(normalized && ALL_OBSERVER_LAYER_NAMES.has(normalized));
+}
+
+export function findVisibleTopObservationLayers(document) {
+  const topLayers = toLayerArray(document && document.layers);
+  return topLayers.filter((layer) => layer && layer.visible !== false && isObservationLayerName(layer.name));
+}
+
+export async function setLayerVisible(action, layer, visible) {
+  if (!layer) return;
+  const nextVisible = Boolean(visible);
+  try {
+    layer.visible = nextVisible;
+    return;
+  } catch (_) {}
+  try {
+    await action.batchPlay([{
+      _obj: nextVisible ? "show" : "hide",
+      null: [{ _ref: "layer", _id: Number(layer.id) }],
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+  } catch (_) {}
+}
+
+async function setActiveLayerLabelColor(action, colorName = OBSERVER_LAYER_LABEL_COLOR) {
+  try {
+    await action.batchPlay([{
+      _obj: "set",
+      _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+      to: {
+        _obj: "layer",
+        color: { _enum: "color", _value: colorName }
+      },
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+  } catch (_) {}
+}
+
+async function resetDefaultColors(action, { whiteForeground = false } = {}) {
+  try {
+    await action.batchPlay([
+      {
+        _obj: "reset",
+        _target: [{ _ref: "color", _property: "colors" }],
+        _options: { dialogOptions: "dontDisplay" }
+      },
+      ...(whiteForeground
+        ? [{
+          _obj: "exchange",
+          _target: [{ _ref: "color", _property: "colors" }],
+          _options: { dialogOptions: "dontDisplay" }
+        }]
+        : [])
+    ], {});
+  } catch (_) {}
+}
+
+async function invertAdjustmentLayerMaskToBlack(action) {
+  try {
+    const selectResult = await action.batchPlay([{
+      _obj: "select",
+      _target: [{ _ref: "channel", _enum: "channel", _value: "mask" }],
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    if (!isBatchPlayErrorResult(selectResult)) {
+      const invertResult = await action.batchPlay([{
+        _obj: "invert",
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (!isBatchPlayErrorResult(invertResult)) return true;
+    }
+  } catch (_) {}
+  return addBlackHideAllMask(action);
+}
+
+async function addBlackHideAllMask(action) {
+  try {
+    const result = await action.batchPlay([{
+      _obj: "make",
+      new: { _class: "channel" },
+      at: { _ref: "channel", _enum: "channel", _value: "mask" },
+      using: { _enum: "userMaskEnabled", _value: "hideAll" },
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    return !isBatchPlayErrorResult(result);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function applyCurvesPoints(action, layerId, points) {
+  const curvesPayload = {
+    _obj: "curves",
+    presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
+    adjustment: [{
+      _obj: "curvesAdjustment",
+      channel: { _ref: "channel", _enum: "channel", _value: "composite" },
+      curve: points.map(([horizontal, vertical]) => ({
+        _obj: "curvePoint",
+        horizontal,
+        vertical
+      }))
+    }]
+  };
+  await selectLayerById(action, layerId);
+  let result = await action.batchPlay([{
+    _obj: "set",
+    _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+    to: curvesPayload,
+    _options: { dialogOptions: "dontDisplay" }
+  }], {});
+  if (isBatchPlayErrorResult(result)) {
+    result = await action.batchPlay([{
+      _obj: "set",
+      _target: [{ _ref: "adjustmentLayer", _id: layerId }],
+      to: curvesPayload,
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+  }
+  return result;
+}
+
+async function toggleExistingTopObserverLayer(action, document, constants, matchNames) {
+  const nameSet = new Set(matchNames.filter(Boolean).map((name) => String(name).trim().toLowerCase()));
+  const existing = toLayerArray(document && document.layers).find(
+    (layer) => layer && nameSet.has(String(layer.name || "").trim().toLowerCase())
+  );
+  if (!existing) return null;
+  const nextVisible = existing.visible === false;
+  await setLayerVisible(action, existing, nextVisible);
+  if (nextVisible) {
+    await moveLayerToDocumentTop(document, existing, constants);
+  }
+  return {
+    toggled: true,
+    visible: nextVisible,
+    layerId: Number(existing.id) || 0,
+    layerName: String(existing.name || "")
+  };
+}
+
+async function moveLayerToDocumentTop(document, layer, constants) {
+  if (!document || !layer) return;
+  const topLayers = toLayerArray(document.layers);
+  const topLayer = topLayers[0] || null;
+  if (!topLayer || Number(topLayer.id) === Number(layer.id)) return;
+  try {
+    await moveLayerRelative(layer, topLayer, constants, "PLACEBEFORE");
+  } catch (_) {}
+}
+
 async function runModalToolAction(actionName, payload, app, document, action, constants) {
   switch (actionName) {
     case "observerLayer": {
-      const observerLayerName = String(payload.layerName || t("host.layers.observerBw", undefined, pickLocaleText("黑白观察层", "B&W Check")));
-      const result = await action.batchPlay([{
+      const groupName = String(payload.layerName || t("host.layers.observerGroup", undefined, pickLocaleText("瑕疵/明暗观察层", "Blemish & Tone Check")));
+      const bwName = t("host.layers.observerBw", undefined, pickLocaleText("瑕疵观察-黑白", "Blemish Check - B&W"));
+      const curvesName = t("host.layers.observerCurves", undefined, pickLocaleText("明暗反差曲线", "Contrast Check Curves"));
+
+      const toggled = await toggleExistingTopObserverLayer(
+        action,
+        document,
+        constants,
+        [groupName, ...OBSERVER_LAYER_NAME_GROUPS.blemishTone]
+      );
+      if (toggled) {
+        return buildToolCommandResponse(
+          actionName,
+          app,
+          toggled.visible
+            ? pickLocaleText("已显示瑕疵/明暗观察层。", "Shown Blemish & Tone check layer.")
+            : pickLocaleText("已隐藏瑕疵/明暗观察层。", "Hidden Blemish & Tone check layer."),
+          { ...toggled, groupId: toggled.layerId }
+        );
+      }
+
+      const bitDepth = getDocumentBitDepth(document);
+      if (bitDepth > 16) {
+        throw new Error(pickLocaleText(
+          "当前文档为 32 位模式，Photoshop 不支持黑白/曲线观察调整层，请先转换为 8 位或 16 位。",
+          "Black & White / Curves check layers are unavailable in 32-bit documents. Convert to 8-bit or 16-bit first."
+        ));
+      }
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      // 1. Black & White with darkened Red channel (-40) to expose skin blemishes,
+      // redness, uneven tone, and AI seam artifacts clearly alongside luminance.
+      const makeBwResult = await action.batchPlay([{
         _obj: "make",
         _target: [{ _ref: "adjustmentLayer" }],
-        using: { _obj: "adjustmentLayer", name: observerLayerName, type: { _obj: "blackAndWhite" } }
+        using: {
+          _obj: "adjustmentLayer",
+          name: bwName,
+          type: { _obj: "blackAndWhite" }
+        },
+        _options: { dialogOptions: "dontDisplay" }
       }], {});
-      const activeLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建黑白观察层。", "Created B&W check layer."), {
-        result,
-        layerName: String((activeLayer && activeLayer.name) || observerLayerName)
-      });
+      assertBatchPlaySucceeded(makeBwResult, "Create Blemish B&W Check Layer");
+      const bwLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const bwLayerId = Number(bwLayer && bwLayer.id) || 0;
+      if (!bwLayerId) {
+        throw new Error(pickLocaleText("黑白观察层创建失败。", "Failed to create B&W check layer."));
+      }
+      await setActiveLayerClippingMask(action, false, bwLayer);
+
+      const bwPayload = {
+        _obj: "blackAndWhite",
+        presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
+        red: -40,
+        yellow: 50,
+        grain: 40,
+        cyan: 60,
+        blue: 20,
+        magenta: 80,
+        useTint: false
+      };
+      await selectLayerById(action, bwLayerId);
+      let bwSetResult = await action.batchPlay([{
+        _obj: "set",
+        _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+        to: bwPayload,
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (isBatchPlayErrorResult(bwSetResult)) {
+        bwSetResult = await action.batchPlay([{
+          _obj: "set",
+          _target: [{ _ref: "adjustmentLayer", _id: bwLayerId }],
+          to: bwPayload,
+          _options: { dialogOptions: "dontDisplay" }
+        }], {});
+      }
+
+      // 2. Contrast boost S-curve above B&W so subtle shadow/highlight patches and blemishes stand out.
+      const makeCurvesResult = await action.batchPlay([{
+        _obj: "make",
+        _target: [{ _ref: "adjustmentLayer" }],
+        using: {
+          _obj: "adjustmentLayer",
+          name: curvesName,
+          type: { _obj: "curves" }
+        },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      assertBatchPlaySucceeded(makeCurvesResult, "Create Contrast Check Curves Layer");
+      const curvesLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const curvesLayerId = Number(curvesLayer && curvesLayer.id) || 0;
+      if (!curvesLayerId) {
+        throw new Error(pickLocaleText("明暗反差曲线层创建失败。", "Failed to create contrast curves layer."));
+      }
+      await setActiveLayerClippingMask(action, false, curvesLayer);
+      const curvesSetResult = await applyCurvesPoints(action, curvesLayerId, [
+        [0, 0],
+        [64, 44],
+        [128, 128],
+        [192, 212],
+        [255, 255]
+      ]);
+
+      const groupLayer = await createLayerGroupFromLayerIds(
+        app.activeDocument,
+        [bwLayerId, curvesLayerId],
+        groupName
+      );
+      const groupId = Number(groupLayer && groupLayer.id) || 0;
+      if (groupId > 0 && groupLayer.layers) {
+        const bottomLayer = findDocumentLayerById(app.activeDocument, bwLayerId);
+        const topLayer = findDocumentLayerById(app.activeDocument, curvesLayerId);
+        if (bottomLayer && topLayer) {
+          await moveLayerRelative(topLayer, bottomLayer, constants, "PLACEBEFORE");
+        }
+        await setLayerClippingMaskById(action, bwLayerId, false, app.activeDocument);
+        await setLayerClippingMaskById(action, curvesLayerId, false, app.activeDocument);
+        await setLayerClippingMaskById(action, groupId, false, app.activeDocument);
+        await moveLayerToDocumentTop(app.activeDocument, groupLayer, constants);
+        await selectLayerById(action, groupId);
+        await setActiveLayerLabelColor(action, OBSERVER_LAYER_LABEL_COLOR);
+      }
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText("已创建瑕疵/明暗观察层组（压暗红通道 + 反差曲线）。", "Created Blemish & Tone check layer group."),
+        {
+          result: [makeBwResult, bwSetResult, makeCurvesResult, curvesSetResult],
+          toggled: false,
+          visible: true,
+          groupId,
+          layerId: groupId,
+          layerName: groupName,
+          layers: { blackAndWhite: bwName, curves: curvesName }
+        }
+      );
     }
     case "saturationObserverLayer": {
       const groupName = String(payload.layerName || t("host.layers.saturationGroup", undefined, pickLocaleText("饱和度观察层", "Saturation Check")));
-      const selectiveName = t("host.layers.saturationSelective", undefined, pickLocaleText("选区颜色 - 饱和度观察", "Saturation Check - Selective Color"));
-      const curvesName = t("host.layers.saturationCurves", undefined, pickLocaleText("曲线 - 饱和度观察", "Saturation Check - Curves"));
-      const colorRanges = [
-        ["reds", -100], ["yellows", -100], ["greens", -100],
-        ["cyans", -100], ["blues", -100], ["magentas", -100],
-        ["whites", 100], ["neutrals", 100], ["blacks", 100]
-      ];
-      const selectiveAdjustment = colorRanges.map(([color, black]) => ({
-        // Photoshop stores each Selective Color range as colorCorrection.
-        // The earlier selectiveColorAdjustmentV2 descriptor was accepted but
-        // silently discarded every CMYK value on current Photoshop builds.
-        _obj: "colorCorrection",
-        cyan: 0,
-        magenta: 0,
-        yellow: 0,
-        black,
-        color: { _enum: "colors", _value: color }
-      }));
+      const selectiveName = t("host.layers.saturationSelective", undefined, pickLocaleText("饱和度观察-可选颜色", "Saturation Check - Selective Color"));
+      const curvesName = t("host.layers.saturationCurves", undefined, pickLocaleText("饱和度观察-曲线", "Saturation Check - Curves"));
+
+      const toggled = await toggleExistingTopObserverLayer(
+        action,
+        document,
+        constants,
+        [groupName, ...OBSERVER_LAYER_NAME_GROUPS.saturation]
+      );
+      if (toggled) {
+        return buildToolCommandResponse(
+          actionName,
+          app,
+          toggled.visible
+            ? pickLocaleText("已显示饱和度观察层。", "Shown Saturation check layer.")
+            : pickLocaleText("已隐藏饱和度观察层。", "Hidden Saturation check layer."),
+          { ...toggled, groupId: toggled.layerId }
+        );
+      }
+
+      const compositeChannel = getDocumentCompositeChannelName(document);
+      if (compositeChannel === "black") {
+        throw new Error(pickLocaleText(
+          "当前文档为灰度模式，无法创建饱和度观察层。",
+          "Saturation check layer requires a color document (not Grayscale)."
+        ));
+      }
+      const bitDepth = getDocumentBitDepth(document);
+      if (bitDepth > 16) {
+        throw new Error(pickLocaleText(
+          "当前文档为 32 位模式，Photoshop 不支持可选颜色调整图层，请先转换为 8 位或 16 位。",
+          "Selective Color adjustment layers are unavailable in 32-bit documents. Convert to 8-bit or 16-bit first."
+        ));
+      }
+
+      // Clear any active selection so the first adjustment layer does not
+      // absorb it into a partial layer mask while the Curves layer stays unmasked.
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      const selectivePayload = buildSelectiveColorSaturationPayload();
       const makeSelectiveResult = await action.batchPlay([{
         _obj: "make",
         _target: [{ _ref: "adjustmentLayer" }],
@@ -1811,66 +2250,100 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           _obj: "adjustmentLayer",
           name: selectiveName,
           type: { _obj: "selectiveColor" }
-        }
+        },
+        _options: { dialogOptions: "dontDisplay" }
       }], {});
+      assertBatchPlaySucceeded(makeSelectiveResult, "Create Selective Color Adjustment Layer");
       const selectiveLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
       const selectiveLayerId = Number(selectiveLayer && selectiveLayer.id) || 0;
-      if (!selectiveLayerId) throw new Error("选区颜色观察层创建失败");
-      // A layer get descriptor exposes the adjustment under the `adjustment`
-      // property. Set that property explicitly on the adjustment-layer
-      // reference so Photoshop persists the custom colorCorrection values.
-      const selectiveTarget = [
-        { _property: "adjustment" },
-        { _ref: "adjustmentLayer", _id: selectiveLayerId }
-      ];
-      const selectiveSet = {
-        _obj: "set",
-        _target: selectiveTarget,
-        to: {
-          _obj: "selectiveColor",
-          presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
-          method: { _enum: "correctionMethod", _value: "absolute" },
-          adjustment: selectiveAdjustment
-        }
-      };
-      let selectiveSetResult;
-      let selectiveSetSucceeded = false;
-      try {
-        selectiveSetResult = await action.batchPlay([selectiveSet], {});
-        selectiveSetSucceeded = true;
-      } catch (error) {
-        selectiveSetResult = [];
+      if (!selectiveLayerId) {
+        throw new Error(pickLocaleText("可选颜色观察层创建失败。", "Failed to create Selective Color check layer."));
       }
-      // Photoshop versions differ in the class name accepted after the
-      // adjustment property. Retry the same descriptor against the layer
-      // class when the adjustment-layer target is rejected or ignored.
-      if (!selectiveSetSucceeded) try {
-        const layerTargetSet = {
-          _obj: "set",
-          _target: [{ _property: "adjustment" }, { _ref: "layer", _id: selectiveLayerId }],
-          to: {
-            _obj: "selectiveColor",
-            presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
-            method: { _enum: "correctionMethod", _value: "absolute" },
-            adjustment: selectiveAdjustment
+      await setActiveLayerClippingMask(action, false, selectiveLayer);
+
+      // Photoshop Actions / Copy-as-JS writes Selective Color parameters via
+      // `set` against `adjustmentLayer` (targetEnum or _id) using the
+      // `colorCorrection` list. Keep the `_property: "adjustment"` layer target
+      // as a last-resort fallback and verify readback after each attempt.
+      const selectiveSetCandidates = [
+        {
+          selectFirst: true,
+          descriptor: {
+            _obj: "set",
+            _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+            to: selectivePayload,
+            _options: { dialogOptions: "dontDisplay" }
           }
-        };
-        const layerTargetResult = await action.batchPlay([layerTargetSet], {});
-        selectiveSetResult = [...(Array.isArray(selectiveSetResult) ? selectiveSetResult : []), ...layerTargetResult];
-      } catch (_) {
-        // Both target forms were rejected; verification below exposes that.
-      }
+        },
+        {
+          selectFirst: false,
+          descriptor: {
+            _obj: "set",
+            _target: [{ _ref: "adjustmentLayer", _id: selectiveLayerId }],
+            to: selectivePayload,
+            _options: { dialogOptions: "dontDisplay" }
+          }
+        },
+        {
+          selectFirst: false,
+          descriptor: {
+            _obj: "set",
+            _target: [{ _property: "adjustment" }, { _ref: "layer", _id: selectiveLayerId }],
+            to: selectivePayload,
+            _options: { dialogOptions: "dontDisplay" }
+          }
+        }
+      ];
+
+      const selectiveSetResult = [];
       let selectiveVerification = null;
-      try {
-        const verificationResult = await action.batchPlay([{
-          _obj: "get",
-          _target: [{ _ref: "layer", _id: selectiveLayerId }],
-          _options: { dialogOptions: "dontDisplay" }
-        }], {});
-        selectiveVerification = verificationResult && verificationResult[0] ? verificationResult[0] : null;
+      let verificationCheck = {
+        hasReadback: false,
+        verified: false,
+        method: "",
+        matchedCount: 0,
+        expectedCount: SATURATION_OBSERVER_COLOR_RANGES.length
+      };
+      let selectiveApplied = false;
+
+      for (const candidate of selectiveSetCandidates) {
+        try {
+          if (candidate.selectFirst) {
+            await selectLayerById(action, selectiveLayerId);
+          }
+          const attemptResult = await action.batchPlay([candidate.descriptor], {});
+          if (Array.isArray(attemptResult)) {
+            selectiveSetResult.push(...attemptResult);
+          }
+          if (isBatchPlayErrorResult(attemptResult)) {
+            continue;
+          }
+          let readback = null;
+          try {
+            const getResult = await action.batchPlay([{
+              _obj: "get",
+              _target: [{ _ref: "layer", _id: selectiveLayerId }],
+              _options: { dialogOptions: "dontDisplay" }
+            }], {});
+            if (!isBatchPlayErrorResult(getResult)) {
+              readback = getResult && getResult[0] ? getResult[0] : null;
+            }
+          } catch (_) {
+            readback = null;
+          }
+          selectiveVerification = readback;
+          verificationCheck = verifySelectiveColorSaturationDescriptor(readback);
+          if (verificationCheck.verified || !verificationCheck.hasReadback) {
+            selectiveApplied = true;
+            break;
+          }
+        } catch (_) {
+          // Try the next target form.
+        }
+      }
+
+      if (selectiveVerification) {
         console.log("[PixelRunner] saturation observer selective-color descriptor", JSON.stringify(selectiveVerification));
-      } catch (error) {
-        console.warn("[PixelRunner] saturation observer descriptor verification unavailable", error);
       }
 
       const makeCurvesResult = await action.batchPlay([{
@@ -1880,30 +2353,45 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           _obj: "adjustmentLayer",
           name: curvesName,
           type: { _obj: "curves" }
-        }
+        },
+        _options: { dialogOptions: "dontDisplay" }
       }], {});
+      assertBatchPlaySucceeded(makeCurvesResult, "Create Curves Adjustment Layer");
       const curvesLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
       const curvesLayerId = Number(curvesLayer && curvesLayer.id) || 0;
-      if (!curvesLayerId) throw new Error("曲线观察层创建失败");
-      const curvesResult = await action.batchPlay([
-        {
+      if (!curvesLayerId) {
+        throw new Error(pickLocaleText("曲线观察层创建失败。", "Failed to create Curves check layer."));
+      }
+      await setActiveLayerClippingMask(action, false, curvesLayer);
+
+      const curvesPayload = {
+        _obj: "curves",
+        presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
+        adjustment: [{
+          _obj: "curvesAdjustment",
+          channel: { _ref: "channel", _enum: "channel", _value: "composite" },
+          curve: [
+            { _obj: "curvePoint", horizontal: 0, vertical: 0 },
+            { _obj: "curvePoint", horizontal: 128, vertical: 128 },
+            { _obj: "curvePoint", horizontal: 255, vertical: 255 }
+          ]
+        }]
+      };
+      await selectLayerById(action, curvesLayerId);
+      let curvesResult = await action.batchPlay([{
+        _obj: "set",
+        _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+        to: curvesPayload,
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (isBatchPlayErrorResult(curvesResult)) {
+        curvesResult = await action.batchPlay([{
           _obj: "set",
           _target: [{ _ref: "adjustmentLayer", _id: curvesLayerId }],
-          to: {
-            _obj: "curves",
-            presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
-            adjustment: [{
-              _obj: "curvesAdjustment",
-              channel: { _ref: "channel", _enum: "channel", _value: "composite" },
-              curve: [
-                { _obj: "curvePoint", horizontal: 0, vertical: 0 },
-                { _obj: "curvePoint", horizontal: 128, vertical: 128 },
-                { _obj: "curvePoint", horizontal: 255, vertical: 255 }
-              ]
-            }]
-          }
-        }
-      ], {});
+          to: curvesPayload,
+          _options: { dialogOptions: "dontDisplay" }
+        }], {});
+      }
 
       const groupLayer = await createLayerGroupFromLayerIds(
         app.activeDocument,
@@ -1917,14 +2405,225 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         if (bottomLayer && topLayer) {
           await moveLayerRelative(topLayer, bottomLayer, constants, "PLACEBEFORE");
         }
+        await setLayerClippingMaskById(action, selectiveLayerId, false, app.activeDocument);
+        await setLayerClippingMaskById(action, curvesLayerId, false, app.activeDocument);
+        await setLayerClippingMaskById(action, groupId, false, app.activeDocument);
+        await moveLayerToDocumentTop(app.activeDocument, groupLayer, constants);
+        await selectLayerById(action, groupId);
+        await setActiveLayerLabelColor(action, OBSERVER_LAYER_LABEL_COLOR);
       }
-      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建饱和度观察层组。", "Created saturation check layer group."), {
+
+      const message = selectiveApplied
+        ? pickLocaleText("已创建饱和度观察层组。", "Created saturation check layer group.")
+        : pickLocaleText(
+          "已创建饱和度观察层组，但可选颜色参数未能自动写入，请在属性面板检查可选颜色设置。",
+          "Created saturation check group, but Selective Color values could not be auto-applied; please check the Properties panel."
+        );
+
+      return buildToolCommandResponse(actionName, app, message, {
         result: [makeSelectiveResult, selectiveSetResult, makeCurvesResult, curvesResult],
         selectiveVerification,
+        selectiveApplied,
+        selectiveVerified: verificationCheck.verified,
+        selectiveMatchedCount: verificationCheck.matchedCount,
+        selectiveMethod: verificationCheck.method || (selectiveApplied ? "absolute" : ""),
+        toggled: false,
+        visible: true,
         groupId,
+        layerId: groupId,
         layerName: groupName,
         layers: { curves: curvesName, selectiveColor: selectiveName }
       });
+    }
+    case "colorCastObserverLayer": {
+      const layerName = String(payload.layerName || t("host.layers.colorCastObserver", undefined, pickLocaleText("偏色观察层", "Color Cast Check")));
+      const toggled = await toggleExistingTopObserverLayer(
+        action,
+        document,
+        constants,
+        [layerName, ...OBSERVER_LAYER_NAME_GROUPS.colorCast]
+      );
+      if (toggled) {
+        return buildToolCommandResponse(
+          actionName,
+          app,
+          toggled.visible
+            ? pickLocaleText("已显示偏色观察层。", "Shown Color Cast check layer.")
+            : pickLocaleText("已隐藏偏色观察层。", "Hidden Color Cast check layer."),
+          toggled
+        );
+      }
+
+      const compositeChannel = getDocumentCompositeChannelName(document);
+      if (compositeChannel === "black") {
+        throw new Error(pickLocaleText(
+          "当前文档为灰度模式，无法创建偏色观察层。",
+          "Color cast check layer requires a color document (not Grayscale)."
+        ));
+      }
+      const bitDepth = getDocumentBitDepth(document);
+      if (bitDepth > 16) {
+        throw new Error(pickLocaleText(
+          "当前文档为 32 位模式，不支持色相/饱和度调整图层，请先转换为 8 位或 16 位。",
+          "Hue/Saturation adjustment layers are unavailable in 32-bit documents. Convert to 8-bit or 16-bit first."
+        ));
+      }
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      const makeResult = await action.batchPlay([{
+        _obj: "make",
+        _target: [{ _ref: "adjustmentLayer" }],
+        using: {
+          _obj: "adjustmentLayer",
+          name: layerName,
+          type: { _obj: "hueSaturation" }
+        },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      assertBatchPlaySucceeded(makeResult, "Create Color Cast Check Layer");
+      const layer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const layerId = Number(layer && layer.id) || 0;
+      if (!layerId) {
+        throw new Error(pickLocaleText("偏色观察层创建失败。", "Failed to create Color Cast check layer."));
+      }
+
+      const boostSaturation = clampNumber(payload.saturation, 20, 100, 75);
+      const hueSatPayload = {
+        _obj: "hueSaturation",
+        presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
+        colorize: false,
+        adjustment: [{
+          _obj: "hueSatAdjustmentV2",
+          hue: 0,
+          saturation: boostSaturation,
+          lightness: 0
+        }]
+      };
+      await selectLayerById(action, layerId);
+      let setResult = await action.batchPlay([{
+        _obj: "set",
+        _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+        to: hueSatPayload,
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (isBatchPlayErrorResult(setResult)) {
+        setResult = await action.batchPlay([{
+          _obj: "set",
+          _target: [{ _ref: "adjustmentLayer", _id: layerId }],
+          to: hueSatPayload,
+          _options: { dialogOptions: "dontDisplay" }
+        }], {});
+      }
+
+      await setLayerClippingMaskById(action, layerId, false, app.activeDocument);
+      await moveLayerToDocumentTop(app.activeDocument, findDocumentLayerById(app.activeDocument, layerId), constants);
+      await selectLayerById(action, layerId);
+      await setActiveLayerLabelColor(action, OBSERVER_LAYER_LABEL_COLOR);
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText("已创建偏色观察层（饱和度 +{value}，放大隐性色偏）。", "Created Color Cast check layer (Saturation +{value}).", { value: boostSaturation }),
+        {
+          result: [makeResult, setResult],
+          toggled: false,
+          visible: true,
+          layerId,
+          layerName,
+          saturation: boostSaturation
+        }
+      );
+    }
+    case "clippingObserverLayer": {
+      const layerName = String(payload.layerName || t("host.layers.clippingObserver", undefined, pickLocaleText("溢出观察层", "Clipping Check")));
+      const toggled = await toggleExistingTopObserverLayer(
+        action,
+        document,
+        constants,
+        [layerName, ...OBSERVER_LAYER_NAME_GROUPS.clipping]
+      );
+      if (toggled) {
+        return buildToolCommandResponse(
+          actionName,
+          app,
+          toggled.visible
+            ? pickLocaleText("已显示溢出观察层。", "Shown Clipping check layer.")
+            : pickLocaleText("已隐藏溢出观察层。", "Hidden Clipping check layer."),
+          toggled
+        );
+      }
+
+      const bitDepth = getDocumentBitDepth(document);
+      if (bitDepth > 16) {
+        throw new Error(pickLocaleText(
+          "当前文档为 32 位模式，不支持阈值调整图层，请先转换为 8 位或 16 位。",
+          "Threshold adjustment layers are unavailable in 32-bit documents. Convert to 8-bit or 16-bit first."
+        ));
+      }
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      const level = clampNumber(payload.level, 1, 255, 250);
+      const makeResult = await action.batchPlay([{
+        _obj: "make",
+        _target: [{ _ref: "adjustmentLayer" }],
+        using: {
+          _obj: "adjustmentLayer",
+          name: layerName,
+          type: { _obj: "thresholdClassEvent", level }
+        },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      assertBatchPlaySucceeded(makeResult, "Create Clipping Check Layer");
+      const layer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const layerId = Number(layer && layer.id) || 0;
+      if (!layerId) {
+        throw new Error(pickLocaleText("溢出观察层创建失败。", "Failed to create Clipping check layer."));
+      }
+
+      await selectLayerById(action, layerId);
+      let setResult = await action.batchPlay([{
+        _obj: "set",
+        _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
+        to: { _obj: "thresholdClassEvent", level },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      if (isBatchPlayErrorResult(setResult)) {
+        setResult = await action.batchPlay([{
+          _obj: "set",
+          _target: [{ _ref: "adjustmentLayer", _id: layerId }],
+          to: { _obj: "thresholdClassEvent", level },
+          _options: { dialogOptions: "dontDisplay" }
+        }], {});
+      }
+
+      await setLayerClippingMaskById(action, layerId, false, app.activeDocument);
+      await moveLayerToDocumentTop(app.activeDocument, findDocumentLayerById(app.activeDocument, layerId), constants);
+      await selectLayerById(action, layerId);
+      await setActiveLayerLabelColor(action, OBSERVER_LAYER_LABEL_COLOR);
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText("已创建溢出观察层（阈值 {level}，右拖查死白、左拖查死黑）。", "Created Clipping check layer (Threshold {level}).", { level }),
+        {
+          result: [makeResult, setResult],
+          toggled: false,
+          visible: true,
+          layerId,
+          layerName,
+          level
+        }
+      );
     }
     case "neutralGrayLayer": {
       const neutralLayerName = t("host.layers.neutralGray", undefined, pickLocaleText("中性灰", "Neutral Gray"));
@@ -1934,9 +2633,188 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         fillNeutral: true,
         opacity: 100
       });
-      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建中性灰图层。", "Created neutral gray layer."), {
+      await resetDefaultColors(action, { whiteForeground: false });
+      return buildToolCommandResponse(actionName, app, pickLocaleText("已创建中性灰图层并重置黑白前景/背景色。", "Created neutral gray layer and reset B&W brush colors."), {
+        layerId: Number(layer && layer.id) || 0,
         layerName: String((layer && layer.name) || neutralLayerName)
       });
+    }
+    case "dodgeBurnCurves": {
+      const bitDepth = getDocumentBitDepth(document);
+      if (bitDepth > 16) {
+        throw new Error(pickLocaleText(
+          "当前文档为 32 位模式，不支持曲线调整图层，请先转换为 8 位或 16 位。",
+          "Curves adjustment layers are unavailable in 32-bit documents. Convert to 8-bit or 16-bit first."
+        ));
+      }
+
+      const groupName = String(payload.layerName || t("host.layers.dodgeBurnGroup", undefined, pickLocaleText("双曲线 D&B", "Dodge & Burn Curves")));
+      const dodgeName = t("host.layers.dodgeCurves", undefined, pickLocaleText("提亮（Dodge）", "Dodge (Lighten)"));
+      const burnName = t("host.layers.burnCurves", undefined, pickLocaleText("压暗（Burn）", "Burn (Darken)"));
+      const anchorLayerId = getActiveLayerId(app);
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      // 1. Burn (Darken) Curves — Luminosity blend mode + inverted black mask
+      const makeBurnResult = await action.batchPlay([{
+        _obj: "make",
+        _target: [{ _ref: "adjustmentLayer" }],
+        using: { _obj: "adjustmentLayer", name: burnName, type: { _obj: "curves" } },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      assertBatchPlaySucceeded(makeBurnResult, "Create Burn Curves Layer");
+      const burnLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const burnLayerId = Number(burnLayer && burnLayer.id) || 0;
+      if (!burnLayerId) throw new Error(pickLocaleText("压暗曲线层创建失败。", "Failed to create Burn curves layer."));
+      await applyCurvesPoints(action, burnLayerId, [[0, 0], [144, 108], [255, 255]]);
+      await setActiveLayerStyle(action, 100, "luminosity");
+      await invertAdjustmentLayerMaskToBlack(action);
+
+      // 2. Dodge (Lighten) Curves — Luminosity blend mode + inverted black mask
+      const makeDodgeResult = await action.batchPlay([{
+        _obj: "make",
+        _target: [{ _ref: "adjustmentLayer" }],
+        using: { _obj: "adjustmentLayer", name: dodgeName, type: { _obj: "curves" } },
+        _options: { dialogOptions: "dontDisplay" }
+      }], {});
+      assertBatchPlaySucceeded(makeDodgeResult, "Create Dodge Curves Layer");
+      const dodgeLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+      const dodgeLayerId = Number(dodgeLayer && dodgeLayer.id) || 0;
+      if (!dodgeLayerId) throw new Error(pickLocaleText("提亮曲线层创建失败。", "Failed to create Dodge curves layer."));
+      await applyCurvesPoints(action, dodgeLayerId, [[0, 0], [112, 148], [255, 255]]);
+      await setActiveLayerStyle(action, 100, "luminosity");
+      await invertAdjustmentLayerMaskToBlack(action);
+
+      const groupLayer = await createLayerGroupFromLayerIds(
+        app.activeDocument,
+        [burnLayerId, dodgeLayerId],
+        groupName
+      );
+      const groupId = Number(groupLayer && groupLayer.id) || 0;
+      if (groupId > 0) {
+        if (anchorLayerId > 0) {
+          const anchorLayer = findDocumentLayerById(app.activeDocument, anchorLayerId);
+          if (anchorLayer && Number(anchorLayer.id) !== groupId) {
+            try {
+              await moveLayerRelative(groupLayer, anchorLayer, constants, "PLACEBEFORE");
+            } catch (_) {}
+          }
+        }
+        const bottomLayer = findDocumentLayerById(app.activeDocument, burnLayerId);
+        const topLayer = findDocumentLayerById(app.activeDocument, dodgeLayerId);
+        if (bottomLayer && topLayer) {
+          await moveLayerRelative(topLayer, bottomLayer, constants, "PLACEBEFORE");
+        }
+        await selectLayerById(action, dodgeLayerId);
+      }
+
+      // Set White as foreground color so user can immediately paint on the black masks.
+      await resetDefaultColors(action, { whiteForeground: true });
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText("已创建双曲线 D&B（明度模式 + 黑色蒙版），已就绪白色画笔前景色。", "Created Dodge & Burn Curves group (Luminosity + black masks, white brush ready)."),
+        {
+          groupId,
+          dodgeLayerId,
+          burnLayerId,
+          layerName: groupName,
+          layers: { dodge: dodgeName, burn: burnName }
+        }
+      );
+    }
+    case "localHighPassSharpen": {
+      const sharpenName = String(payload.layerName || t("host.layers.localSharpen", undefined, pickLocaleText("局部锐化（高反差）", "Local Sharpen (High Pass)")));
+      const radius = clampNumber(payload.radius, 0.5, 20, 2);
+      const saveOptions = constants.SaveOptions || {};
+
+      if (ensureSelectionExists(document)) {
+        try {
+          await clearSelection(action);
+        } catch (_) {}
+      }
+
+      // Temporarily hide top-level observation layers so stamped sharpening only captures real image pixels.
+      const hiddenObservers = findVisibleTopObservationLayers(document);
+      for (const observer of hiddenObservers) {
+        await setLayerVisible(action, observer, false);
+      }
+
+      let tempDoc = null;
+      let sharpenedLayerId = 0;
+      let isSmartObject = false;
+      try {
+        tempDoc = await document.duplicate("PixelRunner Sharpen Stamp Temp", true);
+        const tempLayer = tempDoc && tempDoc.activeLayers && tempDoc.activeLayers[0];
+        if (!tempLayer) {
+          throw new Error(pickLocaleText("局部锐化盖印临时图层不可用。", "Unable to create stamped layer for local sharpening."));
+        }
+        const importedLayer = await tempLayer.duplicate(document);
+        app.activeDocument = document;
+        sharpenedLayerId = Number((importedLayer && importedLayer.id) || getActiveLayerId(app) || 0);
+        if (!(sharpenedLayerId > 0)) {
+          throw new Error(pickLocaleText("局部锐化图层创建失败。", "Failed to create local sharpen layer."));
+        }
+        await selectLayerById(action, sharpenedLayerId);
+        await renameActiveLayer(action, sharpenName);
+        await setActiveLayerClippingMask(action, false, findDocumentLayerById(document, sharpenedLayerId));
+
+        // Convert to Smart Object so High Pass radius remains non-destructively editable.
+        try {
+          const smartRes = await action.batchPlay([{
+            _obj: "newPlacedLayer",
+            _options: { dialogOptions: "dontDisplay" }
+          }], {});
+          if (!isBatchPlayErrorResult(smartRes)) {
+            isSmartObject = true;
+            const smartId = getActiveLayerId(app);
+            if (smartId > 0) sharpenedLayerId = smartId;
+          }
+        } catch (_) {}
+
+        await applyHighPass(action, radius);
+        await setActiveLayerStyle(action, 100, "softLight");
+        await addBlackHideAllMask(action);
+        await resetDefaultColors(action, { whiteForeground: true });
+      } finally {
+        if (tempDoc) {
+          try {
+            await tempDoc.close(saveOptions.DONOTSAVECHANGES);
+          } catch (_) {}
+        }
+        try {
+          app.activeDocument = document;
+        } catch (_) {}
+        for (const observer of hiddenObservers) {
+          await setLayerVisible(action, observer, true);
+        }
+        if (sharpenedLayerId > 0) {
+          try {
+            await selectLayerById(action, sharpenedLayerId);
+          } catch (_) {}
+        }
+      }
+
+      return buildToolCommandResponse(
+        actionName,
+        app,
+        pickLocaleText(
+          "已创建局部锐化层（高反差 {radius}px · 柔光 · 黑蒙版），用白色画笔擦出需要锐化的区域。",
+          "Created Local Sharpen layer (High Pass {radius}px · Soft Light · Black Mask). Paint with white brush to reveal sharpness.",
+          { radius }
+        ),
+        {
+          layerId: sharpenedLayerId,
+          layerName: sharpenName,
+          radius,
+          smartObject: isSmartObject
+        }
+      );
     }
     case "stampVisible": {
       const stampLayerName = String(payload.layerName || t("host.layers.stamp", undefined, pickLocaleText("盖印图层", "Stamp Visible")));
@@ -1968,6 +2846,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
     }
     case "frequencySeparation": {
       const blurRadius = clampNumber(payload.blurRadius ?? payload.radius, 1, 50, 10);
+      const rawBlurMethod = String(payload.blurMethod || "gaussian").trim().toLowerCase();
+      const blurMethod = ["gaussian", "median", "surface"].includes(rawBlurMethod) ? rawBlurMethod : "gaussian";
+      const surfaceThreshold = clampNumber(payload.surfaceThreshold, 2, 255, Math.min(40, Math.max(12, Math.round(blurRadius * 2.2))));
       const createColorAdjust = payload.createColorAdjust !== false;
       const sourceLayerId = getActiveLayerId(app);
       if (!(sourceLayerId > 0)) throw new Error("请先选择一个可复制的图层。");
@@ -2016,12 +2897,18 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       await setActiveLayerLocked(action, false, highLayerObj);
       await ensureLayerVisible(action, highLayerObj);
 
-      // 第3步：低频处理层 → 高斯模糊（此时不锁定，避免干扰应用图像和建组重排）
+      // 第3步：低频处理层 → 按所选模糊方式模糊（高斯模糊 / 中间值 / 表面模糊）
       await selectLayerById(action, lowLayerId);
       try {
         await selectChannel(action, getDocumentCompositeChannelName(document));
       } catch (_) {}
-      await applyGaussianBlur(action, blurRadius);
+      if (blurMethod === "median") {
+        await applyMedianBlur(action, blurRadius);
+      } else if (blurMethod === "surface") {
+        await applySurfaceBlur(action, blurRadius, surfaceThreshold);
+      } else {
+        await applyGaussianBlur(action, blurRadius);
+      }
 
       // 第4步：高频层 → 标准可还原高频分离（8-bit 减去 scale=2 offset=128；16-bit 反相加 scale=2 offset=0；
       // 失败或 32-bit 时自动回退到数学完全等价的反相 50% 正常合并）+ 线性光 100%，与原图严格等价。
@@ -2097,20 +2984,31 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       }
       await selectLayerById(action, lowLayerId);
       await lockActiveLayer(action, findDocumentLayerById(document, lowLayerId));
-      if (groupId > 0) {
+      // Select the high-frequency texture layer by default so user can start retouching immediately.
+      if (highLayerId > 0) {
+        await selectLayerById(action, highLayerId);
+      } else if (groupId > 0) {
         await selectLayerById(action, groupId);
       }
+
+      const blurMethodLabel = blurMethod === "median"
+        ? pickLocaleText("中间值", "Median")
+        : blurMethod === "surface"
+          ? pickLocaleText("表面模糊", "Surface Blur")
+          : pickLocaleText("高斯模糊", "Gaussian Blur");
 
       return buildToolCommandResponse(
         actionName,
         app,
         pickLocaleText(
-          "已创建高低频分离：低频 + 高频 + 颜色辅助层，半径 {radius}px。",
-          "Created Frequency Separation layers (radius {radius}px).",
-          { radius: blurRadius }
+          "已创建高低频分离（{method}，半径 {radius}px），已选中高频层。",
+          "Created Frequency Separation ({method}, radius {radius}px). High-frequency layer selected.",
+          { method: blurMethodLabel, radius: blurRadius }
         ),
         {
         blurRadius,
+        blurMethod,
+        surfaceThreshold: blurMethod === "surface" ? surfaceThreshold : undefined,
         sourceLayerId,
         lowLayerId,
         highLayerId,

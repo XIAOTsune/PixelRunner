@@ -24,6 +24,7 @@ function initializePixelRunnerApp() {
   modules.blendMatch.bindBlendMatchActions();
   modules.spaceFx.bindSpaceFxActions();
   modules.postFx.bindActions();
+  modules.skinRetouch?.bindActions();
   modules.apps.bindAppPicker();
   modules.appDiscovery?.bindActions();
   modules.workspace.bindWorkspaceActions();

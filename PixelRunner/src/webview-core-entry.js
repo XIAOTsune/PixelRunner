@@ -16,6 +16,7 @@ import "./webview/blend-match/gpu/webgl-alignment.js";
 import "./webview/space-fx.js";
 import "./webview/post-fx.js";
 import "./webview/post-fx/webgl-renderer.js";
+import "./webview/skin-retouch.js";
 import "./webview/blend-match.js";
 import "./webview/ratio-offset-correction.js";
 import "./webview/runninghub-errors.js";

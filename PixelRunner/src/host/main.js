@@ -73,6 +73,7 @@ import {
   getPhotoshopDocumentInfo,
   placeResultAndBlendIntoPhotoshop,
   placeResultIntoPhotoshop,
+  placeSkinRetouchGroupIntoPhotoshop,
   runPhotoshopToolAction
 } from "./photoshop-bridge.js";
 import { createHostLicenseEnforcer } from "./license-enforcement.js";
@@ -540,6 +541,12 @@ async function handleBridgeRequest(message, responseTarget) {
         result = await runDeduplicatedPhotoshopPlacement(
           message,
           () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
+        );
+        break;
+      case "photoshop.placeSkinRetouchGroup":
+        result = await runDeduplicatedPhotoshopPlacement(
+          message,
+          () => placeSkinRetouchGroupIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
         );
         break;
       case "photoshop.placeLicensedGlowResult":

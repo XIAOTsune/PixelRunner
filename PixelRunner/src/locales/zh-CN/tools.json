@@ -35,11 +35,18 @@
       "title": "社交平台切图",
       "open": "打开切图",
       "hint": "本地图片或当前 Photoshop 文档 · JPG / PNG"
+    },
+    "skinRetouch": {
+      "title": "智能磨皮",
+      "defaultBadge": "商业精修",
+      "desc": "肤色范围实时可视化 + 三频保边平滑（类混合器画笔）+ 五官边界锐度锁定，输出可编辑蒙版层或高低频组。",
+      "open": "打开智能磨皮",
+      "hint": "本地零耗点 · 支持吸管采样肤色、红膜预览与全分辨率无损输出"
     }
   },
   "groups": {
     "layerAssist": "图层辅助",
-    "layerAssistCount": "4 项预置",
+    "layerAssistCount": "8 项预置",
     "filters": "滤镜与修复",
     "filtersCount": "4 项预置",
     "merge": "合并操作",
@@ -47,20 +54,36 @@
   },
   "items": {
     "observer": {
-      "title": "黑白观察层",
-      "desc": "快速检查画面明暗和反差。"
-    },
-    "neutralGray": {
-      "title": "中性灰图层",
-      "desc": "50% 灰柔光修图辅助层。"
-    },
-    "freqSep": {
-      "title": "高低频",
-      "desc": "分离纹理层和颜色层，便于精修。"
+      "title": "瑕疵/明暗观察",
+      "desc": "压暗红通道黑白 + 反差曲线，查皮肤斑点、光影断层与接缝（再次点击切换显隐）。"
     },
     "saturationObserver": {
       "title": "饱和度观察层",
-      "desc": "快速检查颜色分布和饱和度。"
+      "desc": "可选颜色（绝对模式）+ 曲线，亮度越高代表饱和度越高（再次点击切换显隐）。"
+    },
+    "colorCastObserver": {
+      "title": "偏色观察层",
+      "desc": "拉高饱和度放大隐性色偏，检查肤色发绿、暗部偏青紫（再次点击切换显隐）。"
+    },
+    "clippingObserver": {
+      "title": "溢出观察层",
+      "desc": "阈值检查层（默认 250），右拖查死白高光、左拖查死黑暗部（再次点击切换显隐）。"
+    },
+    "neutralGray": {
+      "title": "中性灰图层",
+      "desc": "50% 灰柔光修图辅助层，自动重置黑白前景/背景色。"
+    },
+    "dodgeBurnCurves": {
+      "title": "双曲线 D&B",
+      "desc": "提亮 + 压暗明度曲线组（反相黑蒙版），就绪白色画笔无损塑形。"
+    },
+    "freqSep": {
+      "title": "高低频",
+      "desc": "分离纹理层与颜色层，支持高斯 / 中间值 / 表面模糊。"
+    },
+    "localSharpen": {
+      "title": "局部锐化层",
+      "desc": "盖印转智能对象 + 高反差柔光 + 黑色蒙版，白画笔擦出眼神光与细节。"
     },
     "gaussianBlur": {
       "title": "高斯模糊",
@@ -224,6 +247,10 @@
     "title": "高低频分离",
     "desc": "将当前图层分离为低频（颜色/光影）和高频（纹理/细节），便于分别精修。",
     "radius": "分离半径",
+    "blurMethod": "低频模糊方式",
+    "blurGaussian": "高斯模糊",
+    "blurMedian": "中间值",
+    "blurSurface": "表面模糊",
     "modeSplit": "分离",
     "modeLow": "低频",
     "modeHigh": "高频",
@@ -272,5 +299,45 @@
     "chooseFolder": "选择导出文件夹",
     "waitingImage": "等待载入图片",
     "export": "导出切片"
+  },
+  "skinRetouch": {
+    "badgeEngine": "三频保边 · 五官保护",
+    "heroNote": "先切「肤色范围」用滑杆或吸管框定磨皮区域，再调光影匀净、瑕疵消除与质感保留；应用时按原图全分辨率输出带蒙版图层。",
+    "previewMeta": "打开面板后会捕获当前画面。",
+    "modeSplit": "分屏",
+    "modeSkinMask": "肤色范围",
+    "modeEdgeProtect": "边界保护",
+    "groupPresets": "一键预设",
+    "presets": {
+      "natural": "自然人像",
+      "commercial": "商业精修",
+      "texture": "质感保留",
+      "deep": "强力匀肤"
+    },
+    "groupSkinRange": "肤色范围与蒙版",
+    "toolPan": "抓手",
+    "toolSampleAdd": "+ 吸管",
+    "toolSampleSub": "− 排除",
+    "toolBrushAdd": "+ 涂抹",
+    "toolBrushSub": "− 擦除",
+    "clearMask": "清空采样",
+    "brushSize": "画笔大小",
+    "skinTolerance": "肤色容差",
+    "skinHueShift": "色相微调",
+    "shadowProtect": "暗部保护",
+    "maskFeather": "蒙版羽化",
+    "groupRetouch": "磨皮与五官保护",
+    "strength": "总强度",
+    "smoothness": "光影匀净（低频）",
+    "blemishRemove": "斑点瑕疵抑制",
+    "textureKeep": "质感保留（高频）",
+    "edgeProtect": "五官边界保护",
+    "toneEvenness": "肤色匀色",
+    "radius": "平滑尺度",
+    "groupOutput": "输出模式",
+    "outputSingle": "单层 + 肤色蒙版",
+    "outputLayered": "高低频分层组",
+    "apply": "输出磨皮结果",
+    "hint": "打开面板后会捕获当前画面，自动忽略顶层观察层，并在本地实时计算磨皮预览。"
   }
 }

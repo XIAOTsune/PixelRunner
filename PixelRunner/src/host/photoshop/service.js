@@ -13,7 +13,11 @@ import {
   getDocumentInfo,
   normalizeBounds
 } from "./document.js";
-import { runToolActionByName } from "./tool-actions.js";
+import {
+  findVisibleTopObservationLayers,
+  runToolActionByName,
+  setLayerVisible
+} from "./tool-actions.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
 
 const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
@@ -1696,6 +1700,13 @@ async function captureDocumentPreviewInternal(options = {}) {
     ? { width: sourceWidth, height: sourceHeight }
     : getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, options.maxPixels);
   return core.executeAsModal(async () => {
+    const hiddenObservers = options.includeObserverLayers === true
+      ? []
+      : findVisibleTopObservationLayers(doc);
+    for (const observer of hiddenObservers) {
+      await setLayerVisible(action, observer, false);
+    }
+    try {
     if (options.generativeFillCapture === true || options.readOnlySelectionCapture === true) {
       if (!selectionBounds || options.captureSelectionMask !== true) {
         throw new Error("创成式填充需要有效的 Photoshop 选区");
@@ -1914,6 +1925,11 @@ async function captureDocumentPreviewInternal(options = {}) {
     } catch (error) {
       if (selectionSnapshotChannelName) await deleteChannelByName(action, selectionSnapshotChannelName);
       throw error;
+    }
+    } finally {
+      for (const observer of hiddenObservers) {
+        await setLayerVisible(action, observer, true);
+      }
     }
   }, { commandName: "PixelRunner Capture Preview" });
 }
@@ -2352,4 +2368,168 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       deleteFileQuietly(placementMaskFile)
     ]);
   }
+}
+
+export async function placeSkinRetouchGroup(payload = {}, runtime = {}) {
+  const options = payload && typeof payload === "object" ? payload : {};
+  const lowDataUrl = String(options.lowDataUrl || "").trim();
+  const highDataUrl = String(options.highDataUrl || "").trim();
+  if (!lowDataUrl || !highDataUrl) {
+    throw new Error("智能磨皮分层输出缺少低频或高频图像数据");
+  }
+  const groupName = String(options.groupName || "像素起子 智能磨皮").trim() || "像素起子 智能磨皮";
+  const lowLayerName = String(options.lowLayerName || "智能磨皮 - 低频平滑").trim();
+  const highLayerName = String(options.highLayerName || "智能磨皮 - 高频质感").trim();
+  const targetDocumentId = Number(options.targetDocumentId || options.sourceDocumentId) || 0;
+  const targetBounds = normalizeBounds(options.targetBounds);
+  const placementMaskDataUrl = String(options.placementMaskDataUrl || "").trim();
+
+  const sharedPlacement = {
+    targetDocumentId,
+    sourceDocumentId: targetDocumentId,
+    targetBounds,
+    fitMode: "stretch",
+    preserveCanvasBounds: true,
+    anchorTransparentCanvas: true,
+    preferTransformBounds: false,
+    applyMask: false,
+    opacity: 100
+  };
+
+  const lowResult = await placeImageFromUrl({
+    ...sharedPlacement,
+    dataUrl: lowDataUrl,
+    blendMode: "normal",
+    layerName: lowLayerName
+  }, runtime);
+  const highResult = await placeImageFromUrl({
+    ...sharedPlacement,
+    dataUrl: highDataUrl,
+    blendMode: "linearLight",
+    layerName: highLayerName
+  }, runtime);
+
+  const lowLayerId = Number(lowResult && lowResult.layerId) || 0;
+  const highLayerId = Number(highResult && highResult.layerId) || 0;
+  if (!(lowLayerId > 0) || !(highLayerId > 0)) {
+    throw new Error("智能磨皮分层回贴失败：未获得高低频图层 ID");
+  }
+
+  const { photoshop, storage } = await ensureDeps();
+  const app = photoshop.app;
+  const core = photoshop.core;
+  const action = photoshop.action;
+  const constants = photoshop.constants || {};
+  const fs = storage.localFileSystem;
+  const formats = storage.formats;
+
+  let maskFile = null;
+  let maskToken = "";
+  let maskInfo = null;
+  if (placementMaskDataUrl) {
+    const parsedMask = parseDataUrl(placementMaskDataUrl);
+    if (parsedMask && parsedMask.base64) {
+      const maskBuffer = base64ToArrayBuffer(parsedMask.base64);
+      maskInfo = await parsePngInfo(maskBuffer);
+      const tempFolder = await fs.getTemporaryFolder();
+      maskFile = await tempFolder.createFile(`pixelrunner-skin-mask-${Date.now()}.png`, { overwrite: true });
+      await maskFile.write(maskBuffer, { format: formats.binary });
+      maskToken = await fs.createSessionToken(maskFile);
+    }
+  }
+
+  let groupId = 0;
+  let appliedMaskMode = "none";
+  const commitGroup = async () => {
+    await core.executeAsModal(async () => {
+      const activeDoc = await activateDocument(app, action, targetDocumentId) || app.activeDocument;
+      if (!activeDoc) throw new Error("No active Photoshop document");
+
+      const findById = (id, list = activeDoc.layers) => {
+        if (!list) return null;
+        for (let i = 0; i < list.length; i += 1) {
+          const layer = list[i];
+          if (Number(layer && layer.id) === Number(id)) return layer;
+          if (layer && layer.layers) {
+            const nested = findById(id, layer.layers);
+            if (nested) return nested;
+          }
+        }
+        return null;
+      };
+
+      const lowLayer = findById(lowLayerId);
+      const highLayer = findById(highLayerId);
+      if (!lowLayer || !highLayer || typeof activeDoc.createLayerGroup !== "function") {
+        return;
+      }
+
+      const groupLayer = await activeDoc.createLayerGroup({
+        name: groupName,
+        fromLayers: [lowLayer, highLayer]
+      });
+      groupId = Number(groupLayer && groupLayer.id) || 0;
+
+      const innerLow = findById(lowLayerId);
+      const innerHigh = findById(highLayerId);
+      if (innerLow && innerHigh && typeof innerHigh.move === "function") {
+        const placeBefore = (constants.ElementPlacement && constants.ElementPlacement.PLACEBEFORE) || "placeBefore";
+        try {
+          await innerHigh.move(innerLow, placeBefore);
+        } catch (_) {}
+      }
+
+      if (groupId > 0 && maskToken && targetBounds) {
+        let maskLayerId = 0;
+        try {
+          await placeSessionToken(action, maskToken);
+          const placedMask = activeDoc.activeLayers && activeDoc.activeLayers[0];
+          maskLayerId = Number(placedMask && placedMask.id) || 0;
+          await alignPlacedLayerToBounds(activeDoc, action, targetBounds, {
+            mode: "stretch",
+            imageSize: maskInfo,
+            applyMask: false,
+            preferTransformBounds: true
+          });
+          await loadSelectionFromActiveLayerTransparency(action);
+          await deleteLayerById(action, maskLayerId);
+          maskLayerId = 0;
+          await selectLayerById(action, groupId);
+          await applyLayerMaskFromSelection(action);
+          appliedMaskMode = "skin-group-mask";
+        } catch (error) {
+          if (maskLayerId > 0) {
+            try {
+              await deleteLayerById(action, maskLayerId);
+            } catch (_) {}
+          }
+          try {
+            await selectLayerById(action, groupId);
+          } catch (_) {}
+        }
+      } else if (groupId > 0) {
+        await selectLayerById(action, groupId);
+      }
+    }, { commandName: "Group PixelRunner Smart Skin Retouch" });
+  };
+
+  try {
+    const enqueuePhotoshopOperation = runtime && typeof runtime.enqueuePhotoshopOperation === "function"
+      ? runtime.enqueuePhotoshopOperation
+      : null;
+    await (enqueuePhotoshopOperation ? enqueuePhotoshopOperation(commitGroup, { stage: "placing" }) : commitGroup());
+  } finally {
+    await deleteFileQuietly(maskFile);
+  }
+
+  return {
+    ok: true,
+    placed: true,
+    groupId,
+    lowLayerId,
+    highLayerId,
+    layerName: groupName,
+    appliedMaskMode,
+    message: `已生成高低频磨皮组：${groupName}`
+  };
 }

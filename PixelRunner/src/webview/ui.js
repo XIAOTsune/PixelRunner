@@ -1903,6 +1903,17 @@
       syncFreqSepRadius();
     }
 
+    let freqSepBlurMethod = "gaussian";
+    document.querySelectorAll("[data-freq-sep-blur-method]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextMethod = String(button.getAttribute("data-freq-sep-blur-method") || "gaussian");
+        freqSepBlurMethod = ["gaussian", "median", "surface"].includes(nextMethod) ? nextMethod : "gaussian";
+        document.querySelectorAll("[data-freq-sep-blur-method]").forEach((item) => {
+          item.classList.toggle("active", item === button);
+        });
+      });
+    });
+
     document.querySelectorAll("[data-freq-sep-preview-mode]").forEach((button) => {
       button.addEventListener("click", () => {
         freqSepPreviewMode = String(button.getAttribute("data-freq-sep-preview-mode") || "split");
@@ -1942,14 +1953,20 @@
         }
 
         const blurRadius = Math.min(50, Math.max(1, Number(freqSepRadiusInput && freqSepRadiusInput.value) || 10));
+        const blurMethodLabel = freqSepBlurMethod === "median"
+          ? "中间值"
+          : freqSepBlurMethod === "surface"
+            ? "表面模糊"
+            : "高斯模糊";
         const payload = {
           action: "frequencySeparation",
           blurRadius,
+          blurMethod: freqSepBlurMethod,
           createColorAdjust: !freqSepColorAdjustToggle || freqSepColorAdjustToggle.checked
         };
 
         freqSepApplyButton.disabled = true;
-        logToWorkspace(`正在创建高低频分离：半径 ${blurRadius}px...`, "info");
+        logToWorkspace(`正在创建高低频分离（${blurMethodLabel} · 半径 ${blurRadius}px）...`, "info");
         try {
           const result = await runtime.callHost("photoshop.runToolAction", [payload], { timeoutMs: 60000 });
           logToWorkspace(result && result.message ? result.message : "已创建高低频分离图层组。", "success");
@@ -1963,19 +1980,26 @@
     }
 
     const toolConfigs = [
-      { id: "btnObserver", payload: { action: "observerLayer", layerName: "黑白观察层" }, pending: "正在创建黑白观察层...", success: (result) => (result && result.message ? result.message : "已创建黑白观察层") },
-      { id: "btnNeutralGray", payload: { action: "neutralGrayLayer" }, pending: "正在创建中性灰图层...", success: (result) => (result && result.message ? result.message : "已创建中性灰图层") },
-      { id: "btnSaturationObserver", payload: { action: "saturationObserverLayer", layerName: "饱和度观察层" }, pending: "正在创建饱和度观察层...", success: (result) => {
-        const verification = result && result.selectiveVerification;
-        if (verification && Array.isArray(verification.adjustment)) {
-          const saved = verification.adjustment[0] || {};
-          logToWorkspace(`已验证选区颜色 descriptor：preset=${saved.presetKind && saved.presetKind._value || "unknown"}，调整组数=${verification.adjustment.length}`, "info");
-        } else if (verification) {
-          logToWorkspace("已读取选区颜色 descriptor，但未发现 adjustment 数组。", "warn");
+      { id: "btnObserver", isObserver: true, payload: { action: "observerLayer" }, pending: "正在切换/创建瑕疵/明暗观察层...", success: (result) => (result && result.message ? result.message : "已创建瑕疵/明暗观察层") },
+      { id: "btnSaturationObserver", isObserver: true, payload: { action: "saturationObserverLayer" }, pending: "正在切换/创建饱和度观察层...", success: (result) => {
+        if (result && !result.toggled) {
+          if (result.selectiveVerified) {
+            logToWorkspace(`可选颜色参数已自动写入并校验通过（绝对模式 · ${result.selectiveMatchedCount || 9}/9 色域），画面越亮代表饱和度越高，可拖动上方曲线增强对比。`, "info");
+          } else if (result.selectiveApplied === false) {
+            logToWorkspace(
+              "可选颜色参数未能自动写入，请在“可选颜色”属性中切换为“绝对”并设置：白/中性/黑的“黑色”为 +100%；红/黄/绿/青/蓝/洋红的“黑色”为 -100%。",
+              "warn"
+            );
+          }
         }
         return (result && result.message ? result.message : "已创建饱和度观察层");
       } },
+      { id: "btnColorCastObserver", isObserver: true, payload: { action: "colorCastObserverLayer" }, pending: "正在切换/创建偏色观察层...", success: (result) => (result && result.message ? result.message : "已创建偏色观察层") },
+      { id: "btnClippingObserver", isObserver: true, payload: { action: "clippingObserverLayer" }, pending: "正在切换/创建溢出观察层...", success: (result) => (result && result.message ? result.message : "已创建溢出观察层") },
+      { id: "btnNeutralGray", payload: { action: "neutralGrayLayer" }, pending: "正在创建中性灰图层...", success: (result) => (result && result.message ? result.message : "已创建中性灰图层") },
+      { id: "btnDodgeBurnCurves", payload: { action: "dodgeBurnCurves" }, pending: "正在创建双曲线 D&B...", success: (result) => (result && result.message ? result.message : "已创建双曲线 D&B") },
       { id: "btnFreqSep", openModal: openFreqSepModal },
+      { id: "btnLocalSharpen", payload: { action: "localHighPassSharpen", radius: 2 }, pending: "正在创建局部锐化层...", success: (result) => (result && result.message ? result.message : "已创建局部锐化层") },
       { id: "btnGaussianBlur", payload: { action: "gaussianBlur", radius: 4 }, pending: "正在打开高斯模糊...", success: (result) => (result && result.message ? result.message : "已打开高斯模糊") },
       { id: "btnSharpen", payload: { action: "sharpen" }, pending: "正在打开锐化...", success: (result) => (result && result.message ? result.message : "已打开锐化") },
       { id: "btnHighPass", payload: { action: "highPass", radius: 2 }, pending: "正在打开高反差保留...", success: (result) => (result && result.message ? result.message : "已打开高反差保留") },
@@ -2000,13 +2024,10 @@
         logToWorkspace(config.pending, "info");
         try {
           const result = await runtime.callHost("photoshop.runToolAction", [config.payload], { timeoutMs: 45000 });
-          logToWorkspace(config.success(result), "success");
-          if (config.id === "btnSaturationObserver") {
-            logToWorkspace(
-              "请在“选区颜色”属性中手动调整：黑色、中性色、白色的“黑色”数值设为 +100%；红色、黄色、绿色、青色、蓝色、洋红色的“黑色”数值设为 -100%。",
-              "info"
-            );
+          if (config.isObserver && result && typeof result.visible === "boolean") {
+            button.classList.toggle("is-observer-active", result.visible);
           }
+          logToWorkspace(config.success(result), "success");
         } catch (error) {
           logToWorkspace(`工具执行失败：${error.message}`, "error");
         } finally {

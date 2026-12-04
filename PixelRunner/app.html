@@ -230,40 +230,86 @@
           <div class="summary-strip" data-i18n="tools.cards.imageSplitter.hint">本地图片或当前 Photoshop 文档 · JPG / PNG</div>
         </section>
 
+        <section class="surface-card tool-studio-card tool-skin-retouch-card">
+          <div class="tool-skin-retouch-launcher">
+            <span class="tool-studio-icon tool-studio-icon-skin" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M12 3c4.2 0 7 3.1 7 7.6 0 4.8-3.1 9.4-7 10.4-3.9-1-7-5.6-7-10.4C5 6.1 7.8 3 12 3Z"></path><path d="M9.2 10.6c.4-.5 1-.8 1.6-.8m2.4 0c.6 0 1.2.3 1.6.8" opacity="0.7"></path><path d="M9.8 15.2c1.2.9 3.2.9 4.4 0" opacity="0.7"></path></svg>
+            </span>
+            <div class="tool-skin-retouch-summary-main">
+              <div class="tool-skin-retouch-header-line">
+                <h3 class="card-title" data-i18n="tools.cards.skinRetouch.title">智能磨皮</h3>
+                <span id="skinRetouchPresetBadge" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
+                <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
+              </div>
+              <p class="subtle-note" data-i18n="tools.cards.skinRetouch.desc">肤色范围实时可视化 + 三频保边平滑（类混合器画笔）+ 五官边界锐度锁定，输出可编辑蒙版层或高低频组。</p>
+            </div>
+            <button id="btnOpenSkinRetouchPanel" class="primary-btn skin-retouch-open-btn" type="button" data-i18n="tools.cards.skinRetouch.open">打开智能磨皮</button>
+          </div>
+          <div id="skinRetouchQuickHint" class="summary-strip" data-i18n="tools.cards.skinRetouch.hint">本地零耗点 · 支持吸管采样肤色、红膜预览与全分辨率无损输出</div>
+        </section>
+
         <div class="tool-group-grid">
           <section class="surface-card layer-assist-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
-              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">4 项预置</span>
+              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">8 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
-                  <h4 data-i18n="tools.items.observer.title">黑白观察层</h4>
-                  <p data-i18n="tools.items.observer.desc">用于快速检查明暗和反差。</p>
+                  <h4 data-i18n="tools.items.observer.title">瑕疵/明暗观察</h4>
+                  <p data-i18n="tools.items.observer.desc">压暗红通道黑白 + 反差曲线，查皮肤斑点、光影断层与接缝（再次点击切换显隐）。</p>
                 </div>
-                <button id="btnObserver" class="mini-btn" type="button" title="创建黑白观察层。用于快速检查明暗和反差。" data-i18n="common.actions.create">创建</button>
-              </article>
-              <article class="tool-item layer-quick-item" tabindex="0">
-                <div>
-                  <h4 data-i18n="tools.items.neutralGray.title">中性灰图层</h4>
-                  <p data-i18n="tools.items.neutralGray.desc">预留 50% 灰加柔光的修图入口。</p>
-                </div>
-                <button id="btnNeutralGray" class="mini-btn" type="button" title="创建中性灰图层。预留 50% 灰加柔光的修图入口。" data-i18n="common.actions.create">创建</button>
-              </article>
-              <article class="tool-item layer-quick-item" tabindex="0">
-                <div>
-                  <h4 data-i18n="tools.items.freqSep.title">高低频</h4>
-                  <p data-i18n="tools.items.freqSep.desc">分离为纹理层和颜色层，便于精修。</p>
-                </div>
-                <button id="btnFreqSep" class="mini-btn" type="button" title="创建高低频。分离为纹理层和颜色层，便于精修。" data-i18n="common.actions.create">创建</button>
+                <button id="btnObserver" class="mini-btn" type="button" title="创建或切换瑕疵/明暗观察层。" data-i18n="common.actions.create">创建</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.saturationObserver.title">饱和度观察层</h4>
-                  <p data-i18n="tools.items.saturationObserver.desc">快速检查颜色分布和饱和度。</p>
+                  <p data-i18n="tools.items.saturationObserver.desc">可选颜色（绝对模式）+ 曲线，亮度越高代表饱和度越高（再次点击切换显隐）。</p>
                 </div>
-                <button id="btnSaturationObserver" class="mini-btn" type="button" title="创建饱和度观察层。快速检查颜色分布和饱和度。" data-i18n="common.actions.create">创建</button>
+                <button id="btnSaturationObserver" class="mini-btn" type="button" title="创建或切换饱和度观察层。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.colorCastObserver.title">偏色观察层</h4>
+                  <p data-i18n="tools.items.colorCastObserver.desc">拉高饱和度放大隐性色偏，检查肤色发绿、暗部偏青紫（再次点击切换显隐）。</p>
+                </div>
+                <button id="btnColorCastObserver" class="mini-btn" type="button" title="创建或切换偏色观察层。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.clippingObserver.title">溢出观察层</h4>
+                  <p data-i18n="tools.items.clippingObserver.desc">阈值检查层（默认 250），右拖查死白高光、左拖查死黑暗部（再次点击切换显隐）。</p>
+                </div>
+                <button id="btnClippingObserver" class="mini-btn" type="button" title="创建或切换溢出观察层。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.neutralGray.title">中性灰图层</h4>
+                  <p data-i18n="tools.items.neutralGray.desc">50% 灰柔光修图辅助层，自动重置黑白前景/背景色。</p>
+                </div>
+                <button id="btnNeutralGray" class="mini-btn" type="button" title="创建中性灰图层并重置黑白前景/背景色。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.dodgeBurnCurves.title">双曲线 D&amp;B</h4>
+                  <p data-i18n="tools.items.dodgeBurnCurves.desc">提亮 + 压暗明度曲线组（反相黑蒙版），就绪白色画笔无损塑形。</p>
+                </div>
+                <button id="btnDodgeBurnCurves" class="mini-btn" type="button" title="创建双曲线 D&amp;B 提亮/压暗组。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.freqSep.title">高低频</h4>
+                  <p data-i18n="tools.items.freqSep.desc">分离纹理层与颜色层，支持高斯 / 中间值 / 表面模糊。</p>
+                </div>
+                <button id="btnFreqSep" class="mini-btn" type="button" title="创建高低频分离。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.localSharpen.title">局部锐化层</h4>
+                  <p data-i18n="tools.items.localSharpen.desc">盖印转智能对象 + 高反差柔光 + 黑色蒙版，白画笔擦出眼神光与细节。</p>
+                </div>
+                <button id="btnLocalSharpen" class="mini-btn" type="button" title="创建局部高反差锐化层。" data-i18n="common.actions.create">创建</button>
               </article>
             </div>
           </section>
@@ -1537,6 +1583,161 @@
     </section>
   </div>
 
+  <div id="skinRetouchModal" class="overlay-modal">
+    <div id="skinRetouchBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card post-fx-modal-card skin-retouch-modal-card" aria-labelledby="skinRetouchTitle">
+      <div class="card-head">
+        <div>
+          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
+          <h3 id="skinRetouchTitle" class="card-title" data-i18n="tools.cards.skinRetouch.title">智能磨皮</h3>
+        </div>
+        <button id="skinRetouchModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+
+      <div class="post-fx-modal-hero">
+        <div class="post-fx-modal-badges">
+          <span id="skinRetouchPreviewState" class="status-chip" data-i18n="tools.preview.waitingCapture">等待捕获</span>
+          <span id="skinRetouchPresetBadgeModal" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
+          <span class="status-chip" data-i18n="tools.skinRetouch.badgeEngine">三频保边 · 五官保护</span>
+        </div>
+        <p class="subtle-note" data-i18n="tools.skinRetouch.heroNote">先切「肤色范围」用滑杆或吸管框定磨皮区域，再调光影匀净、瑕疵消除与质感保留；应用时按原图全分辨率输出带蒙版图层。</p>
+      </div>
+
+      <div class="post-fx-workbench skin-retouch-workbench">
+        <div id="skinRetouchInlinePreview" class="post-fx-inline-preview" hidden>
+          <figure class="post-fx-preview-tile">
+            <div id="skinRetouchPreviewViewport" class="post-fx-preview-viewport skin-retouch-preview-viewport" data-tool="pan">
+              <canvas id="skinRetouchResultCanvas" class="post-fx-result-canvas skin-retouch-result-canvas" aria-label="智能磨皮实时预览"></canvas>
+              <div class="post-fx-preview-zoom-tools studio-hud-pill" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
+                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-skin-retouch-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
+                <button id="skinRetouchZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-skin-retouch-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
+                <button class="mini-btn post-fx-preview-tool-btn" type="button" data-skin-retouch-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
+              </div>
+              <div class="post-fx-preview-tools studio-hud-pill skin-retouch-mode-pill" aria-label="预览视图">
+                <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-skin-retouch-preview-mode="effect" aria-pressed="true" data-i18n="tools.preview.modeEffect">效果</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="split" aria-pressed="false" data-i18n="tools.skinRetouch.modeSplit">分屏</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="skinMask" aria-pressed="false" data-i18n="tools.skinRetouch.modeSkinMask">肤色范围</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="edgeProtect" aria-pressed="false" data-i18n="tools.skinRetouch.modeEdgeProtect">边界保护</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="original" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.modeOriginal" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
+              </div>
+            </div>
+            <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
+          </figure>
+          <div id="skinRetouchPreviewMeta" class="post-fx-preview-meta" data-i18n="tools.skinRetouch.previewMeta">打开面板后会捕获当前画面。</div>
+        </div>
+
+        <div class="post-fx-controls-panel skin-retouch-controls-panel">
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.skinRetouch.groupPresets">一键预设</div>
+            <div class="skin-retouch-preset-row" role="group" aria-label="智能磨皮预设">
+              <button class="mini-btn" type="button" data-skin-retouch-preset="natural" aria-pressed="false" data-i18n="tools.skinRetouch.presets.natural">自然人像</button>
+              <button class="mini-btn active" type="button" data-skin-retouch-preset="commercial" aria-pressed="true" data-i18n="tools.skinRetouch.presets.commercial">商业精修</button>
+              <button class="mini-btn" type="button" data-skin-retouch-preset="texture" aria-pressed="false" data-i18n="tools.skinRetouch.presets.texture">质感保留</button>
+              <button class="mini-btn" type="button" data-skin-retouch-preset="deep" aria-pressed="false" data-i18n="tools.skinRetouch.presets.deep">强力匀肤</button>
+            </div>
+          </div>
+
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.skinRetouch.groupSkinRange">肤色范围与蒙版</div>
+            <div class="skin-retouch-tool-bar">
+              <div class="studio-segmented skin-retouch-tool-switch" role="group" aria-label="画布交互工具">
+                <button class="studio-segmented-btn is-active" type="button" data-skin-retouch-tool="pan" aria-pressed="true" data-i18n="tools.skinRetouch.toolPan">抓手</button>
+                <button class="studio-segmented-btn" type="button" data-skin-retouch-tool="sampleAdd" aria-pressed="false" data-i18n="tools.skinRetouch.toolSampleAdd">+ 吸管</button>
+                <button class="studio-segmented-btn" type="button" data-skin-retouch-tool="sampleSub" aria-pressed="false" data-i18n="tools.skinRetouch.toolSampleSub">− 排除</button>
+                <button class="studio-segmented-btn" type="button" data-skin-retouch-tool="brushAdd" aria-pressed="false" data-i18n="tools.skinRetouch.toolBrushAdd">+ 涂抹</button>
+                <button class="studio-segmented-btn" type="button" data-skin-retouch-tool="brushSub" aria-pressed="false" data-i18n="tools.skinRetouch.toolBrushSub">− 擦除</button>
+              </div>
+              <button id="btnSkinRetouchClearMask" class="mini-btn" type="button" disabled data-i18n="tools.skinRetouch.clearMask">清空采样</button>
+            </div>
+
+            <div id="skinRetouchBrushSizeRow" class="skin-retouch-brush-row" hidden>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.brushSize">画笔大小</span><span id="skinRetouchBrushSizeValue" class="studio-param-value">36px</span></span>
+                <input id="skinRetouchBrushSizeInput" class="field-input glow-strength-slider" type="range" min="8" max="100" step="1" value="36" data-default="36" />
+              </label>
+            </div>
+
+            <div id="skinRetouchSampleList" class="skin-retouch-sample-list"></div>
+
+            <div class="space-fx-slider-stack">
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.skinTolerance">肤色容差</span><span id="skinRetouchToleranceValue" class="studio-param-value">55%</span></span>
+                <input id="skinRetouchToleranceInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="55" data-default="55" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.skinHueShift">色相微调</span><span id="skinRetouchHueShiftValue" class="studio-param-value">0°</span></span>
+                <input id="skinRetouchHueShiftInput" class="field-input glow-strength-slider" type="range" min="-40" max="40" step="1" value="0" data-default="0" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.shadowProtect">暗部保护</span><span id="skinRetouchShadowProtectValue" class="studio-param-value">40%</span></span>
+                <input id="skinRetouchShadowProtectInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="40" data-default="40" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.maskFeather">蒙版羽化</span><span id="skinRetouchFeatherValue" class="studio-param-value">8px</span></span>
+                <input id="skinRetouchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="24" step="1" value="8" data-default="8" />
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.skinRetouch.groupRetouch">磨皮与五官保护</div>
+            <div class="space-fx-slider-stack">
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.strength">总强度</span><span id="skinRetouchStrengthValue" class="studio-param-value">88%</span></span>
+                <input id="skinRetouchStrengthInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="88" data-default="88" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.smoothness">光影匀净（低频）</span><span id="skinRetouchSmoothnessValue" class="studio-param-value">74%</span></span>
+                <input id="skinRetouchSmoothnessInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="74" data-default="74" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.blemishRemove">斑点瑕疵抑制</span><span id="skinRetouchBlemishValue" class="studio-param-value">70%</span></span>
+                <input id="skinRetouchBlemishInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="70" data-default="70" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.textureKeep">质感保留（高频）</span><span id="skinRetouchTextureValue" class="studio-param-value">78%</span></span>
+                <input id="skinRetouchTextureInput" class="field-input glow-strength-slider" type="range" min="0" max="130" step="1" value="78" data-default="78" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.edgeProtect">五官边界保护</span><span id="skinRetouchEdgeProtectValue" class="studio-param-value">82%</span></span>
+                <input id="skinRetouchEdgeProtectInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="82" data-default="82" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.toneEvenness">肤色匀色</span><span id="skinRetouchToneEvenValue" class="studio-param-value">52%</span></span>
+                <input id="skinRetouchToneEvenInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="52" data-default="52" />
+              </label>
+              <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.radius">平滑尺度</span><span id="skinRetouchRadiusValue" class="studio-param-value">18px</span></span>
+                <input id="skinRetouchRadiusInput" class="field-input glow-strength-slider" type="range" min="4" max="48" step="1" value="18" data-default="18" />
+              </label>
+            </div>
+          </div>
+
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.skinRetouch.groupOutput">输出模式</div>
+            <div class="studio-segmented skin-retouch-output-switch" role="group" aria-label="磨皮输出模式">
+              <button class="studio-segmented-btn is-active" type="button" data-skin-retouch-output="single" aria-pressed="true" data-i18n="tools.skinRetouch.outputSingle">单层 + 肤色蒙版</button>
+              <button class="studio-segmented-btn" type="button" data-skin-retouch-output="layered" aria-pressed="false" data-i18n="tools.skinRetouch.outputLayered">高低频分层组</button>
+            </div>
+          </div>
+
+          <div class="studio-action-footer post-fx-control-grid">
+            <div class="studio-action-secondary-row">
+              <button id="btnSkinRetouchRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+              <button id="btnSkinRetouchReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+            </div>
+            <div class="studio-action-primary-row">
+              <button id="btnSkinRetouchCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+              <button id="btnSkinRetouchApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.skinRetouch.apply">输出磨皮结果</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="skinRetouchHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.skinRetouch.hint">打开面板后会捕获当前画面，自动忽略顶层观察层，并在本地实时计算磨皮预览。</div>
+    </section>
+  </div>
+
   <div id="glowModal" class="overlay-modal">
     <div id="glowBackdrop" class="overlay-backdrop"></div>
     <section class="overlay-card studio-modal-card glow-modal-card">
@@ -1705,6 +1906,14 @@
           </span>
           <input id="freqSepRadiusInput" class="field-input" type="range" min="1" max="50" step="1" value="10" />
         </label>
+        <div class="freq-sep-method-row">
+          <span class="field-label" data-i18n="tools.freqSep.blurMethod">低频模糊方式</span>
+          <div class="freq-sep-method-modes" role="group" aria-label="低频模糊方式">
+            <button class="mini-btn active" type="button" data-freq-sep-blur-method="gaussian" data-i18n="tools.freqSep.blurGaussian">高斯模糊</button>
+            <button class="mini-btn" type="button" data-freq-sep-blur-method="median" data-i18n="tools.freqSep.blurMedian">中间值</button>
+            <button class="mini-btn" type="button" data-freq-sep-blur-method="surface" data-i18n="tools.freqSep.blurSurface">表面模糊</button>
+          </div>
+        </div>
       </div>
 
       <div id="freqSepPreviewPanel" class="freq-sep-preview-panel">

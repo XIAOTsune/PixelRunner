@@ -6743,15 +6743,16 @@ button.prompt-history-item:focus-visible {
     line-height: 1.3;
   }
 
-  #viewTools .tool-list:not(.compact-tool-list) {
+  #viewTools .tool-list:not(.compact-tool-list):not(.layer-quick-list) {
     grid-template-columns: 1fr;
   }
 
-  #viewTools .compact-tool-list {
+  #viewTools .compact-tool-list,
+  #viewTools .layer-quick-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  #viewTools .tool-item:not(.compact-tool-item) {
+  #viewTools .tool-item:not(.compact-tool-item):not(.layer-quick-item) {
     width: 100%;
   }
 
@@ -6989,6 +6990,163 @@ button.prompt-history-item:focus-visible {
 #viewTools .layer-quick-item .mini-btn:hover,
 #viewTools .compact-tool-item .mini-btn:hover {
   box-shadow: 0 3px 0 var(--btn-edge);
+}
+
+#viewTools .layer-quick-item .mini-btn.is-observer-active {
+  border-color: var(--accent, #22d3ee);
+  color: var(--accent, #22d3ee);
+}
+
+.freq-sep-method-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.freq-sep-method-modes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.freq-sep-method-modes .mini-btn.active {
+  border-color: var(--accent, #22d3ee);
+  color: var(--accent, #22d3ee);
+}
+
+/* ── Smart Skin Retouch Card & Studio Modal ── */
+.tool-skin-retouch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tool-skin-retouch-launcher {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tool-skin-retouch-summary-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.tool-skin-retouch-header-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.tool-studio-icon-skin {
+  color: #f472b6;
+  background: rgba(244, 114, 182, 0.14);
+  border: 1px solid rgba(244, 114, 182, 0.28);
+}
+
+.skin-retouch-preview-viewport[data-tool="sampleAdd"],
+.skin-retouch-preview-viewport[data-tool="sampleSub"],
+.skin-retouch-preview-viewport[data-tool="brushAdd"],
+.skin-retouch-preview-viewport[data-tool="brushSub"] {
+  cursor: crosshair;
+}
+
+.skin-retouch-result-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.skin-retouch-mode-pill {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.skin-retouch-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.skin-retouch-preset-row .mini-btn.active {
+  border-color: var(--accent, #22d3ee);
+  color: var(--accent, #22d3ee);
+}
+
+.skin-retouch-tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.skin-retouch-tool-switch {
+  flex: 1;
+  min-width: 0;
+}
+
+.skin-retouch-brush-row {
+  margin-bottom: 6px;
+}
+
+.skin-retouch-sample-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+  min-height: 22px;
+  align-items: center;
+}
+
+.skin-retouch-empty-samples {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.skin-sample-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  cursor: pointer;
+}
+
+.skin-sample-chip.is-include {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.skin-sample-chip.is-exclude {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.skin-sample-chip.is-paint {
+  cursor: default;
+  border-color: rgba(244, 114, 182, 0.45);
+}
+
+.skin-sample-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  flex-shrink: 0;
+}
+
+.skin-retouch-output-switch {
+  width: 100%;
 }
 
 @media (max-width: 640px) {
