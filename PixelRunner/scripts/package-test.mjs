@@ -241,23 +241,6 @@ const REQUIRED_RELEASE_FILES = [
   "app.html",
   "dist/app.bundle.js",
   "dist/core.bundle.js",
-  "dist/skin-retouch.worker.js",
-  "assets/skin-retouch/face-api.min.js",
-  "assets/skin-retouch/tiny_face_detector_model-weights_manifest.json",
-  "assets/skin-retouch/tiny_face_detector_model-shard1",
-  "assets/skin-retouch/face_landmark_68_tiny_model-weights_manifest.json",
-  "assets/skin-retouch/face_landmark_68_tiny_model-shard1",
-  "assets/skin-retouch/ai/skin-smooth-512-gpu.json",
-  "assets/skin-retouch/ai/skin-smooth-512-gpu.bin",
-  "assets/skin-retouch/ai/skin-blemish-768-gpu.json",
-  "assets/skin-retouch/ai/skin-blemish-768-gpu.bin",
-  "assets/skin-retouch/ai/skin-inpaint-128-gpu.json",
-  "assets/skin-retouch/ai/skin-inpaint-128-gpu.bin",
-  "assets/skin-retouch/ai/fflate.LICENSE",
-  "assets/skin-retouch/ai/tf.min.js",
-  "assets/skin-retouch/ai/model.LICENSE",
-  "assets/skin-retouch/ai/tensorflow.LICENSE",
-  "assets/skin-retouch/ai/NOTICE.txt",
   "dist/host.bundle.js"
 ];
 

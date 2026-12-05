@@ -78,13 +78,6 @@ async function main() {
   });
 
   await assertBundleMatches({
-    name: "dist/skin-retouch.worker.js",
-    entryPoint: path.join(rootDir, "src", "webview", "skin-retouch", "render-worker.js"),
-    outfile: path.join(rootDir, "dist", "skin-retouch.worker.js"),
-    buildOptions: { format: "iife" }
-  });
-
-  await assertBundleMatches({
     name: "dist/host.bundle.js",
     entryPoint: path.join(rootDir, "src", "host-entry.js"),
     outfile: path.join(rootDir, "dist", "host.bundle.js"),

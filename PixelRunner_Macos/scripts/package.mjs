@@ -52,6 +52,8 @@ export async function packageMacos(){
   const destination=path.join(root,"out",`PixelRunner-Desktop-${displayVersion}-macOS`),files=path.join(destination,"files");
   // Validate all native components before creating anything advertised as installable.
   await fs.mkdir(files,{recursive:true});
+  const payload=path.join(files,"plugin");
+  await fs.rm(payload,{recursive:true,force:true});
   const payloadFiles=[];
   async function collect(directory,prefix=""){
     for(const entry of await fs.readdir(directory,{withFileTypes:true})){
@@ -62,7 +64,7 @@ export async function packageMacos(){
     }
   }
   await collect(source);
-  for(const file of payloadFiles){const target=path.join(files,"plugin",file.name);await fs.mkdir(path.dirname(target),{recursive:true});await fs.copyFile(file.filename,target);}
+  for(const file of payloadFiles){const target=path.join(payload,file.name);await fs.mkdir(path.dirname(target),{recursive:true});await fs.copyFile(file.filename,target);}
   const modes=new Map();
   for(const [sourceName,target]of [["install.command","mac_点我安装.command"],["uninstall.command","mac_卸载（保留资料）.command"]]){
     await fs.writeFile(path.join(destination,target),(await fs.readFile(path.join(root,"installer",sourceName),"utf8")).replace(/\r\n/g,"\n"));modes.set(target,0o100755);

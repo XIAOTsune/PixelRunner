@@ -11,8 +11,7 @@ import {
   ensureActiveDocument,
   findOpenDocumentById,
   getDocumentInfo,
-  normalizeBounds,
-  STANDARD_PIXEL_COLOR_PROFILE
+  normalizeBounds
 } from "./document.js";
 import {
   findVisibleTopObservationLayers,
@@ -25,7 +24,6 @@ const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
 const DEFAULT_UPLOAD_HARD_LIMIT_BYTES = 10_000_000;
 const DEFAULT_UPLOAD_QUALITY_STEPS = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 let captureDocumentPreviewInFlight = null;
-const stagedSkinRetouchPixels = new Map();
 
 function getUrlHost(value) {
   const text = String(value || "").trim();
@@ -1663,76 +1661,6 @@ export async function deleteSelectionSnapshot(options = {}) {
   return { ok: true, deleted, documentId, channelName };
 }
 
-async function readSkinRetouchPlane(pixels, bounds, targetSize, mask = false) {
-  const image = pixels && pixels.imageData;
-  if (!image) throw new Error("Photoshop 未返回选区像素");
-  const data = await image.getData({ chunky: true, fullRange: true });
-  const components = mask ? 1 : Number(image.components);
-  const { width, height } = image;
-  if (data.length !== width * height * components || (!mask && components !== 3 && components !== 4)) {
-    throw new Error("Photoshop 返回了无效的选区像素格式");
-  }
-
-  const pyramid = Math.pow(2, Number(pixels.level) || 0);
-  const actual = normalizeBounds(pixels.sourceBounds);
-  const source = actual
-    ? { left: actual.left * pyramid, right: actual.right * pyramid, top: actual.top * pyramid, bottom: actual.bottom * pyramid }
-    : bounds;
-  const matches = width === targetSize.width && height === targetSize.height
-    && boundsNearlyEqual(source, bounds, pyramid - 1);
-  if (matches && data instanceof Uint8Array) return { data, components };
-
-  const outComponents = mask ? 1 : 4;
-  const out = new Uint8Array(targetSize.width * targetSize.height * outComponents);
-  const scale = data instanceof Uint16Array ? 255 / 65535 : data instanceof Float32Array ? 255 : 1;
-  const stepX = (bounds.right - bounds.left) / targetSize.width;
-  const stepY = (bounds.bottom - bounds.top) / targetSize.height;
-  for (let y = 0; y < targetSize.height; y += 1) {
-    const sy = Math.floor((bounds.top + (y + 0.5) * stepY - source.top) * height / (source.bottom - source.top));
-    if (sy < 0 || sy >= height) continue;
-    for (let x = 0; x < targetSize.width; x += 1) {
-      const sx = Math.floor((bounds.left + (x + 0.5) * stepX - source.left) * width / (source.right - source.left));
-      if (sx < 0 || sx >= width) continue;
-      const from = (sy * width + sx) * components;
-      const to = (y * targetSize.width + x) * outComponents;
-      if (mask) out[to] = Math.round(Math.max(0, Math.min(255, data[from] * scale)));
-      else {
-        out[to] = data[from];
-        out[to + 1] = data[from + 1];
-        out[to + 2] = data[from + 2];
-        out[to + 3] = components === 4 ? data[from + 3] : 255;
-      }
-    }
-  }
-  return { data: out, components: outComponents };
-}
-
-async function captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize, fullResolution, selectionOnly) {
-  const options = { documentID: docInfo.documentId, sourceBounds: captureBounds };
-  // Omitting targetSize for a native read avoids unintended resampling.
-  if (!fullResolution) options.targetSize = targetSize;
-  let pixels;
-  let selection;
-  try {
-    selection = await getSelectionPixels(imaging, options);
-    const mask = await readSkinRetouchPlane(selection, captureBounds, targetSize, true);
-    selection.imageData.dispose();
-    selection = null;
-    const selectionBase64 = arrayBufferToBase64(mask.data);
-    if (selectionOnly) return { selectionBase64 };
-    pixels = await getPixelsWithFallback(imaging, { ...options, applyAlpha: false });
-    const rgb = await readSkinRetouchPlane(pixels, captureBounds, targetSize);
-    return {
-      pixelBase64: arrayBufferToBase64(rgb.data),
-      components: rgb.components,
-      selectionBase64
-    };
-  } finally {
-    pixels?.imageData?.dispose();
-    selection?.imageData?.dispose();
-  }
-}
-
 async function captureDocumentPreviewInternal(options = {}) {
   console.log("[PixelRunner/Photoshop] captureDocumentPreview:start", options);
   const deps = await ensureDeps();
@@ -1744,8 +1672,7 @@ async function captureDocumentPreviewInternal(options = {}) {
   const doc = app && app.activeDocument;
   if (!doc) throw new Error("No active Photoshop document");
 
-  const skinRetouchSelection = options.skinRetouchSelection === true;
-  if (!imaging || typeof imaging.getPixels !== "function" || (!skinRetouchSelection && typeof imaging.encodeImageData !== "function")) {
+  if (!imaging || typeof imaging.getPixels !== "function" || typeof imaging.encodeImageData !== "function") {
     throw new Error("Photoshop imaging API is unavailable");
   }
 
@@ -1755,7 +1682,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     throw new Error("Photoshop 当前文档已发生变化，请重新获取选区");
   }
   const expectedSelectionBounds = normalizeBounds(options.expectedSelectionBounds);
-  if (expectedSelectionBounds && !boundsNearlyEqual(docInfo.selectionBounds, expectedSelectionBounds, skinRetouchSelection ? 0 : 1)) {
+  if (expectedSelectionBounds && !boundsNearlyEqual(docInfo.selectionBounds, expectedSelectionBounds)) {
     throw new Error("Photoshop 当前选区已发生变化，请重新获取选区");
   }
   const maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(options.maxDimension) || 1536)));
@@ -1763,16 +1690,11 @@ async function captureDocumentPreviewInternal(options = {}) {
   const ignoreSelection = options.ignoreSelection === true || options.captureFullDocument === true;
   const rawSelectionBounds = ignoreSelection ? null : normalizeBounds(docInfo.selectionBounds);
   const selectionBounds = rawSelectionBounds ? clampBoundsToDocument(rawSelectionBounds, docInfo) : null;
-  if (skinRetouchSelection && !selectionBounds) {
-    return { ok: false, needsSelection: true, documentId: docInfo.documentId };
-  }
   const selectionPadding = selectionBounds ? Math.max(0, Math.min(4096, Math.floor(Number(options.selectionPadding) || 0))) : 0;
-  const rawCropBounds = normalizeBounds(options.cropBounds);
-  const cropBounds = rawCropBounds ? clampBoundsToDocument(rawCropBounds, docInfo) : null;
   const contextBounds = selectionBounds
     ? expandBoundsWithinDocument(selectionBounds, selectionPadding, docInfo)
     : clampBoundsToDocument(null, docInfo);
-  const captureBounds = cropBounds || contextBounds;
+  const captureBounds = contextBounds;
   const sourceWidth = Math.max(1, Number(captureBounds.right) - Number(captureBounds.left));
   const sourceHeight = Math.max(1, Number(captureBounds.bottom) - Number(captureBounds.top));
   const targetSize = options.fullResolution === true
@@ -1786,24 +1708,6 @@ async function captureDocumentPreviewInternal(options = {}) {
       await setLayerVisible(action, observer, false);
     }
     try {
-    if (skinRetouchSelection) {
-      const current = getDocumentInfo(app.activeDocument);
-      if (current.documentId !== docInfo.documentId || !boundsNearlyEqual(current.selectionBounds, docInfo.selectionBounds, 0)) {
-        throw new Error("Photoshop 文档或选区已变化，请重新读取选区");
-      }
-      return {
-        ok: true,
-        document: docInfo,
-        documentId: docInfo.documentId,
-        selectionBounds,
-        contextBounds,
-        captureBounds,
-        width: targetSize.width,
-        height: targetSize.height,
-        ...await captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize,
-          options.fullResolution === true, options.selectionOnly === true)
-      };
-    }
     if (options.generativeFillCapture === true || options.readOnlySelectionCapture === true) {
       if (!selectionBounds || options.captureSelectionMask !== true) {
         throw new Error("创成式填充需要有效的 Photoshop 选区");
@@ -2465,307 +2369,4 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       deleteFileQuietly(placementMaskFile)
     ]);
   }
-}
-
-function releaseSkinRetouchTransfer(transferId) {
-  const transfer = stagedSkinRetouchPixels.get(transferId);
-  if (transfer) clearTimeout(transfer.timer);
-  stagedSkinRetouchPixels.delete(transferId);
-  return transfer;
-}
-
-export function stageSkinRetouchPixels(payload) {
-  const { transferId, width, height, top, layered } = payload;
-  if (typeof transferId !== "string" || !transferId || transferId.length > 100) {
-    throw new Error("智能磨皮像素传输缺少标识");
-  }
-  if (payload.cancel) {
-    releaseSkinRetouchTransfer(transferId);
-    return { ok: true };
-  }
-  if (![width, height, top].every(Number.isInteger) || width < 1 || height < 1 || top < 0) {
-    throw new Error("智能磨皮像素分段坐标无效");
-  }
-  const mask = new Uint8Array(base64ToArrayBuffer(payload.maskBase64));
-  const primary = new Uint8Array(base64ToArrayBuffer(payload.pixelBase64));
-  const high = layered ? new Uint8Array(base64ToArrayBuffer(payload.highPixelBase64)) : null;
-  const rows = mask.length / width;
-  if (!Number.isInteger(rows) || rows < 1 || top + rows > height
-    || primary.length !== mask.length * 4 || (high && high.length !== primary.length)) {
-    throw new Error("智能磨皮像素分段尺寸不一致");
-  }
-  let transfer = stagedSkinRetouchPixels.get(transferId);
-  if (!transfer && top === 0) {
-    const total = width * height;
-    transfer = {
-      width, height, nextRow: 0,
-      primary: new Uint8Array(total * 4),
-      high: layered ? new Uint8Array(total * 4) : null,
-      mask: new Uint8Array(total),
-      timer: 0
-    };
-    stagedSkinRetouchPixels.set(transferId, transfer);
-  }
-  if (!transfer || transfer.nextRow !== top || transfer.width !== width || transfer.height !== height
-    || Boolean(transfer.high) !== Boolean(high)) {
-    throw new Error("智能磨皮像素分段已过期或顺序不一致");
-  }
-  transfer.primary.set(primary, top * width * 4);
-  transfer.high?.set(high, top * width * 4);
-  transfer.mask.set(mask, top * width);
-  transfer.nextRow += rows;
-  clearTimeout(transfer.timer);
-  transfer.timer = setTimeout(() => releaseSkinRetouchTransfer(transferId), 180000);
-  return { ok: true };
-}
-
-export async function placeSkinRetouchPixels(payload, runtime = {}) {
-  const bounds = normalizeBounds(payload.targetBounds);
-  const documentId = Number(payload.targetDocumentId);
-  if (!(documentId > 0) || !bounds || !Object.values(bounds).every(Number.isInteger)) {
-    throw new Error("智能磨皮缺少有效的 Photoshop 回贴坐标");
-  }
-  const { width, height } = getBoundsSize(bounds);
-  const targetBounds = { left: bounds.left, top: bounds.top };
-  const total = width * height;
-  const transfer = payload.transferId ? releaseSkinRetouchTransfer(payload.transferId) : null;
-  if (payload.transferId && (!transfer || transfer.width !== width || transfer.height !== height || transfer.nextRow !== height)) {
-    throw new Error("智能磨皮像素传输未完成");
-  }
-  const primary = transfer?.primary || new Uint8Array(base64ToArrayBuffer(payload.pixelBase64));
-  const high = transfer?.high || (payload.highPixelBase64 ? new Uint8Array(base64ToArrayBuffer(payload.highPixelBase64)) : null);
-  const mask = transfer?.mask || new Uint8Array(base64ToArrayBuffer(payload.maskBase64));
-  if (primary.length !== total * 4 || (high && high.length !== total * 4) || mask.length !== total) {
-    throw new Error("智能磨皮图层与蒙版尺寸不一致");
-  }
-  if (!mask.some((value) => value > 0)) throw new Error("选区内没有可磨皮的肤色，可用肤色吸管或画笔补选");
-
-  const { photoshop } = await ensureDeps();
-  const { app, action, core, imaging, constants } = photoshop;
-  const commandName = "像素起子 智能磨皮";
-  const layerName = String(payload.layerName || commandName);
-  const commit = () => core.executeAsModal(async (executionContext) => {
-    const doc = await activateDocument(app, action, documentId);
-    if (!doc || Number(doc.id) !== documentId || bounds.left < 0 || bounds.top < 0
-      || bounds.right > Number(doc.width) || bounds.bottom > Number(doc.height)) {
-      throw new Error("Photoshop 文档已变化，请重新读取选区");
-    }
-    const history = await executionContext.hostControl.suspendHistory({ documentID: documentId, name: commandName });
-    let committed = false;
-    try {
-      const writeLayer = async (data, name, blendMode) => {
-        const imageData = await imaging.createImageDataFromBuffer(data, {
-          width, height, components: 4, colorSpace: "RGB", colorProfile: STANDARD_PIXEL_COLOR_PROFILE
-        });
-        try {
-          const layer = await doc.createLayer({ name, ...(blendMode ? { blendMode } : {}) });
-          await imaging.putPixels({ documentID: documentId, layerID: layer.id, imageData, targetBounds });
-          return layer;
-        } finally {
-          imageData.dispose();
-        }
-      };
-      const lowLayer = await writeLayer(primary, high ? "智能磨皮 - 低频平滑" : layerName);
-      let output = lowLayer;
-      if (high) {
-        const highLayer = await writeLayer(high, "智能磨皮 - 高频质感", constants.BlendMode.LINEARLIGHT);
-        output = await doc.createLayerGroup({ name: layerName, fromLayers: [lowLayer, highLayer] });
-        output.blendMode = constants.BlendMode.NORMAL;
-        await highLayer.move(lowLayer, constants.ElementPlacement.PLACEBEFORE);
-      }
-      await selectLayerById(action, output.id);
-      // Start with an empty mask so absolute placement leaves the rest of the canvas black.
-      const [maskResult] = await action.batchPlay([{
-        _obj: "make",
-        new: { _class: "channel" },
-        at: { _ref: "channel", _enum: "channel", _value: "mask" },
-        using: { _enum: "userMaskEnabled", _value: "hideAll" }
-      }], {});
-      if (maskResult?._obj === "error") {
-        throw new Error(maskResult.message || "Photoshop 无法创建磨皮图层蒙版");
-      }
-      const imageData = await imaging.createImageDataFromBuffer(mask, {
-        width, height, components: 1, colorSpace: "Grayscale", colorProfile: "Gray Gamma 2.2"
-      });
-      try {
-        await imaging.putLayerMask({
-          documentID: documentId, layerID: output.id, imageData, targetBounds, replace: false
-        });
-      } finally {
-        imageData.dispose();
-      }
-      committed = true;
-      return { ok: true, placed: true, layerId: output.id, layerName, appliedMaskMode: "skin-selection" };
-    } finally {
-      await executionContext.hostControl.resumeHistory(history, committed);
-    }
-  }, { commandName });
-
-  return typeof runtime.enqueuePhotoshopOperation === "function"
-    ? runtime.enqueuePhotoshopOperation(commit, { stage: "placing" })
-    : commit();
-}
-
-export async function placeSkinRetouchGroup(payload = {}, runtime = {}) {
-  const options = payload && typeof payload === "object" ? payload : {};
-  const lowDataUrl = String(options.lowDataUrl || "").trim();
-  const highDataUrl = String(options.highDataUrl || "").trim();
-  if (!lowDataUrl || !highDataUrl) {
-    throw new Error("智能磨皮分层输出缺少低频或高频图像数据");
-  }
-  const groupName = String(options.groupName || "像素起子 智能磨皮").trim() || "像素起子 智能磨皮";
-  const lowLayerName = String(options.lowLayerName || "智能磨皮 - 低频平滑").trim();
-  const highLayerName = String(options.highLayerName || "智能磨皮 - 高频质感").trim();
-  const targetDocumentId = Number(options.targetDocumentId || options.sourceDocumentId) || 0;
-  const targetBounds = normalizeBounds(options.targetBounds);
-  const placementMaskDataUrl = String(options.placementMaskDataUrl || "").trim();
-
-  const sharedPlacement = {
-    targetDocumentId,
-    sourceDocumentId: targetDocumentId,
-    targetBounds,
-    fitMode: "stretch",
-    preserveCanvasBounds: true,
-    anchorTransparentCanvas: true,
-    preferTransformBounds: false,
-    applyMask: false,
-    opacity: 100
-  };
-
-  const lowResult = await placeImageFromUrl({
-    ...sharedPlacement,
-    dataUrl: lowDataUrl,
-    blendMode: "normal",
-    layerName: lowLayerName
-  }, runtime);
-  const highResult = await placeImageFromUrl({
-    ...sharedPlacement,
-    dataUrl: highDataUrl,
-    blendMode: "linearLight",
-    layerName: highLayerName
-  }, runtime);
-
-  const lowLayerId = Number(lowResult && lowResult.layerId) || 0;
-  const highLayerId = Number(highResult && highResult.layerId) || 0;
-  if (!(lowLayerId > 0) || !(highLayerId > 0)) {
-    throw new Error("智能磨皮分层回贴失败：未获得高低频图层 ID");
-  }
-
-  const { photoshop, storage } = await ensureDeps();
-  const app = photoshop.app;
-  const core = photoshop.core;
-  const action = photoshop.action;
-  const constants = photoshop.constants || {};
-  const fs = storage.localFileSystem;
-  const formats = storage.formats;
-
-  let maskFile = null;
-  let maskToken = "";
-  let maskInfo = null;
-  if (placementMaskDataUrl) {
-    const parsedMask = parseDataUrl(placementMaskDataUrl);
-    if (parsedMask && parsedMask.base64) {
-      const maskBuffer = base64ToArrayBuffer(parsedMask.base64);
-      maskInfo = await parsePngInfo(maskBuffer);
-      const tempFolder = await fs.getTemporaryFolder();
-      maskFile = await tempFolder.createFile(`pixelrunner-skin-mask-${Date.now()}.png`, { overwrite: true });
-      await maskFile.write(maskBuffer, { format: formats.binary });
-      maskToken = await fs.createSessionToken(maskFile);
-    }
-  }
-
-  let groupId = 0;
-  let appliedMaskMode = "none";
-  const commitGroup = async () => {
-    await core.executeAsModal(async () => {
-      const activeDoc = await activateDocument(app, action, targetDocumentId) || app.activeDocument;
-      if (!activeDoc) throw new Error("No active Photoshop document");
-
-      const findById = (id, list = activeDoc.layers) => {
-        if (!list) return null;
-        for (let i = 0; i < list.length; i += 1) {
-          const layer = list[i];
-          if (Number(layer && layer.id) === Number(id)) return layer;
-          if (layer && layer.layers) {
-            const nested = findById(id, layer.layers);
-            if (nested) return nested;
-          }
-        }
-        return null;
-      };
-
-      const lowLayer = findById(lowLayerId);
-      const highLayer = findById(highLayerId);
-      if (!lowLayer || !highLayer || typeof activeDoc.createLayerGroup !== "function") {
-        return;
-      }
-
-      const groupLayer = await activeDoc.createLayerGroup({
-        name: groupName,
-        fromLayers: [lowLayer, highLayer]
-      });
-      groupId = Number(groupLayer && groupLayer.id) || 0;
-
-      const innerLow = findById(lowLayerId);
-      const innerHigh = findById(highLayerId);
-      if (innerLow && innerHigh && typeof innerHigh.move === "function") {
-        const placeBefore = (constants.ElementPlacement && constants.ElementPlacement.PLACEBEFORE) || "placeBefore";
-        try {
-          await innerHigh.move(innerLow, placeBefore);
-        } catch (_) {}
-      }
-
-      if (groupId > 0 && maskToken && targetBounds) {
-        let maskLayerId = 0;
-        try {
-          await placeSessionToken(action, maskToken);
-          const placedMask = activeDoc.activeLayers && activeDoc.activeLayers[0];
-          maskLayerId = Number(placedMask && placedMask.id) || 0;
-          await alignPlacedLayerToBounds(activeDoc, action, targetBounds, {
-            mode: "stretch",
-            imageSize: maskInfo,
-            applyMask: false,
-            preferTransformBounds: true
-          });
-          await loadSelectionFromActiveLayerTransparency(action);
-          await deleteLayerById(action, maskLayerId);
-          maskLayerId = 0;
-          await selectLayerById(action, groupId);
-          await applyLayerMaskFromSelection(action);
-          appliedMaskMode = "skin-group-mask";
-        } catch (error) {
-          if (maskLayerId > 0) {
-            try {
-              await deleteLayerById(action, maskLayerId);
-            } catch (_) {}
-          }
-          try {
-            await selectLayerById(action, groupId);
-          } catch (_) {}
-        }
-      } else if (groupId > 0) {
-        await selectLayerById(action, groupId);
-      }
-    }, { commandName: "Group PixelRunner Smart Skin Retouch" });
-  };
-
-  try {
-    const enqueuePhotoshopOperation = runtime && typeof runtime.enqueuePhotoshopOperation === "function"
-      ? runtime.enqueuePhotoshopOperation
-      : null;
-    await (enqueuePhotoshopOperation ? enqueuePhotoshopOperation(commitGroup, { stage: "placing" }) : commitGroup());
-  } finally {
-    await deleteFileQuietly(maskFile);
-  }
-
-  return {
-    ok: true,
-    placed: true,
-    groupId,
-    lowLayerId,
-    highLayerId,
-    layerName: groupName,
-    appliedMaskMode,
-    message: `已生成高低频磨皮组：${groupName}`
-  };
 }

@@ -7062,269 +7062,6 @@ button.prompt-history-item:focus-visible {
   color: var(--accent, #22d3ee);
 }
 
-/* ── Smart Skin Retouch Card & Studio Modal ── */
-.tool-skin-retouch-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.tool-skin-retouch-launcher {
-  display: flex;
-  align-items: center;
-  flex-direction: row;
-  gap: 7px;
-}
-
-.tool-skin-retouch-summary-main {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  gap: 2px;
-}
-
-.tool-skin-retouch-header-line {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-.tool-studio-icon-skin {
-  color: #f472b6;
-  background: rgba(244, 114, 182, 0.14);
-  border: 1px solid rgba(244, 114, 182, 0.28);
-}
-
-.skin-retouch-preview-viewport[data-tool="sampleAdd"],
-.skin-retouch-preview-viewport[data-tool="sampleSub"],
-.skin-retouch-preview-viewport[data-tool="brushAdd"],
-.skin-retouch-preview-viewport[data-tool="brushSub"] {
-  cursor: crosshair;
-}
-
-.post-fx-result-canvas.skin-retouch-result-canvas {
-  display: block;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  transform-origin: center center;
-  will-change: transform;
-}
-
-.skin-retouch-preview-viewport .skin-retouch-mode-pill {
-  left: 6px;
-  right: auto;
-  top: 6px;
-  max-width: calc(100% - 12px);
-  flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
-  border-radius: 10px;
-}
-
-.skin-retouch-preview-viewport .skin-retouch-mode-pill .post-fx-preview-mode-btn {
-  min-width: 0;
-  min-height: 24px;
-  padding: 0 7px;
-  font-size: 10.5px;
-}
-
-.skin-retouch-preview-viewport .post-fx-preview-zoom-tools {
-  top: auto;
-  left: auto;
-  right: 6px;
-  bottom: 6px;
-  padding: 3px;
-  gap: 3px;
-}
-
-.skin-retouch-preview-viewport .post-fx-preview-zoom-tools .post-fx-preview-tool-btn,
-.skin-retouch-preview-viewport .post-fx-preview-zoom-tools .studio-zoom-readout,
-.skin-retouch-preview-viewport .post-fx-preview-zoom-tools .post-fx-preview-mode-btn {
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 7px;
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
-.skin-retouch-split-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 24px;
-  margin-left: -12px;
-  z-index: 3;
-  cursor: ew-resize;
-  touch-action: none;
-  user-select: none;
-}
-
-.skin-retouch-split-handle::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1.5px;
-  margin-left: -0.75px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.65);
-}
-
-.skin-retouch-split-knob {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 24px;
-  height: 24px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 700;
-  color: #10141c;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(16, 20, 28, 0.25);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-  transition: transform 0.14s ease, background-color 0.14s ease;
-}
-
-.skin-retouch-split-handle:hover .skin-retouch-split-knob,
-.skin-retouch-split-handle.is-dragging .skin-retouch-split-knob {
-  transform: translate(-50%, -50%) scale(1.1);
-  background: #f5d28c;
-}
-
-.skin-retouch-split-tag {
-  position: absolute;
-  bottom: 38px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  font-size: 10px;
-  line-height: 1.2;
-  color: rgba(255, 255, 255, 0.92);
-  background: rgba(10, 14, 20, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.skin-retouch-split-tag.is-left {
-  right: calc(50% + 7px);
-}
-
-.skin-retouch-split-tag.is-right {
-  left: calc(50% + 7px);
-}
-
-.skin-retouch-brush-cursor {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 1.5px solid rgba(90, 232, 165, 0.92);
-  background: rgba(90, 232, 165, 0.12);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
-  z-index: 4;
-  transform: translate(-50%, -50%);
-}
-
-.skin-retouch-brush-cursor.is-erase {
-  border-color: rgba(255, 110, 134, 0.95);
-  background: rgba(255, 110, 134, 0.14);
-}
-
-.skin-retouch-preset-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.skin-retouch-preset-row .mini-btn.active {
-  border-color: var(--accent, #22d3ee);
-  color: var(--accent, #22d3ee);
-}
-
-.skin-retouch-tool-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
-}
-
-.skin-retouch-tool-switch {
-  flex: 1;
-  min-width: 0;
-}
-
-.skin-retouch-brush-row {
-  margin-bottom: 6px;
-}
-
-.skin-retouch-sample-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-bottom: 8px;
-  min-height: 22px;
-  align-items: center;
-}
-
-.skin-retouch-empty-samples {
-  font-size: 11px;
-  opacity: 0.78;
-}
-
-.skin-sample-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: inherit;
-  cursor: pointer;
-}
-
-.skin-sample-chip.is-include {
-  border-color: rgba(52, 211, 153, 0.45);
-}
-
-.skin-sample-chip.is-exclude {
-  border-color: rgba(248, 113, 113, 0.45);
-}
-
-.skin-sample-chip.is-paint {
-  cursor: default;
-  border-color: rgba(244, 114, 182, 0.45);
-}
-
-.skin-sample-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  flex-shrink: 0;
-}
-
-.skin-retouch-output-switch {
-  width: 100%;
-}
-
 @media (max-width: 640px) {
   #viewTools .layer-quick-list,
   #viewTools .compact-tool-list {
@@ -10221,11 +9958,6 @@ body[data-theme-style="cream"] .theme-opacity-range::-webkit-slider-thumb {
   --studio-accent-border: rgba(99, 214, 123, 0.56);
 }
 
-.tool-skin-retouch-card {
-  --studio-accent: #f472b6;
-  --studio-accent-border: rgba(244, 114, 182, 0.56);
-}
-
 .tool-studio-icon {
   flex: 0 0 26px;
   width: 26px;
@@ -10252,8 +9984,7 @@ body[data-theme-style="cream"] .theme-opacity-range::-webkit-slider-thumb {
 #viewTools .tool-studio-card .glow-open-btn,
 #viewTools .tool-studio-card .space-fx-open-btn,
 #viewTools .tool-studio-card .post-fx-open-btn,
-#viewTools .tool-studio-card .blend-match-open-btn,
-#viewTools .tool-studio-card .skin-retouch-open-btn {
+#viewTools .tool-studio-card .blend-match-open-btn {
   flex: 0 0 auto;
   width: auto;
   min-width: 82px;
@@ -10268,8 +9999,7 @@ body[data-theme-style="cream"] .theme-opacity-range::-webkit-slider-thumb {
 .tool-studio-card .tool-glow-summary-main,
 .tool-studio-card .tool-space-fx-summary-main,
 .tool-studio-card .tool-post-fx-summary-main,
-.tool-studio-card .tool-blend-match-summary-main,
-.tool-studio-card .tool-skin-retouch-summary-main {
+.tool-studio-card .tool-blend-match-summary-main {
   flex: 1 1 auto;
   min-width: 0;
   gap: 2px;
@@ -10278,8 +10008,7 @@ body[data-theme-style="cream"] .theme-opacity-range::-webkit-slider-thumb {
 .tool-studio-card .tool-glow-header-line,
 .tool-studio-card .tool-space-fx-header-line,
 .tool-studio-card .tool-post-fx-header-line,
-.tool-studio-card .tool-blend-match-header-line,
-.tool-studio-card .tool-skin-retouch-header-line {
+.tool-studio-card .tool-blend-match-header-line {
   gap: 4px;
   margin-bottom: 0;
 }

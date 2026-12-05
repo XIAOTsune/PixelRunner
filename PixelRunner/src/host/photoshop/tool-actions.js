@@ -1919,6 +1919,18 @@ function verifySelectiveColorSaturationDescriptor(layerDescriptor) {
   };
 }
 
+async function readSelectiveColorSaturation(action, layerId) {
+  try {
+    const result = await action.batchPlay([{
+      _obj: "get",
+      _target: [{ _ref: "layer", _id: layerId }],
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    if (!isBatchPlayErrorResult(result)) return result?.[0] ?? null;
+  } catch (_) {}
+  return null;
+}
+
 const OBSERVER_LAYER_LABEL_COLOR = "violet";
 
 const OBSERVER_LAYER_NAME_GROUPS = Object.freeze({
@@ -2303,7 +2315,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         using: {
           _obj: "adjustmentLayer",
           name: selectiveName,
-          type: { _obj: "selectiveColor" }
+          type: selectivePayload
         },
         _options: { dialogOptions: "dontDisplay" }
       }], {});
@@ -2315,89 +2327,26 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       }
       await setActiveLayerClippingMask(action, false, selectiveLayer);
 
-      // Photoshop Actions / Copy-as-JS writes Selective Color parameters via
-      // `set` against `adjustmentLayer` (targetEnum or _id) using the
-      // `colorCorrection` list. Keep the `_property: "adjustment"` layer target
-      // as a last-resort fallback and verify readback after each attempt.
-      const selectiveSetCandidates = [
-        {
-          selectFirst: true,
-          descriptor: {
-            _obj: "set",
-            _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
-            to: selectivePayload,
-            _options: { dialogOptions: "dontDisplay" }
-          }
-        },
-        {
-          selectFirst: false,
-          descriptor: {
+      let selectiveVerification = await readSelectiveColorSaturation(action, selectiveLayerId);
+      let verificationCheck = verifySelectiveColorSaturationDescriptor(selectiveVerification);
+      let selectiveApplied = verificationCheck.verified || !verificationCheck.hasReadback;
+      let selectiveSetResult = [];
+      // Retry against the adjustment layer ID if the host created a default
+      // layer despite the settings supplied to make.
+      if (!selectiveApplied) {
+        try {
+          selectiveSetResult = await action.batchPlay([{
             _obj: "set",
             _target: [{ _ref: "adjustmentLayer", _id: selectiveLayerId }],
             to: selectivePayload,
             _options: { dialogOptions: "dontDisplay" }
+          }], {});
+          if (!isBatchPlayErrorResult(selectiveSetResult)) {
+            selectiveVerification = await readSelectiveColorSaturation(action, selectiveLayerId);
+            verificationCheck = verifySelectiveColorSaturationDescriptor(selectiveVerification);
+            selectiveApplied = verificationCheck.verified || !verificationCheck.hasReadback;
           }
-        },
-        {
-          selectFirst: false,
-          descriptor: {
-            _obj: "set",
-            _target: [{ _property: "adjustment" }, { _ref: "layer", _id: selectiveLayerId }],
-            to: selectivePayload,
-            _options: { dialogOptions: "dontDisplay" }
-          }
-        }
-      ];
-
-      const selectiveSetResult = [];
-      let selectiveVerification = null;
-      let verificationCheck = {
-        hasReadback: false,
-        verified: false,
-        method: "",
-        matchedCount: 0,
-        expectedCount: SATURATION_OBSERVER_COLOR_RANGES.length
-      };
-      let selectiveApplied = false;
-
-      for (const candidate of selectiveSetCandidates) {
-        try {
-          if (candidate.selectFirst) {
-            await selectLayerById(action, selectiveLayerId);
-          }
-          const attemptResult = await action.batchPlay([candidate.descriptor], {});
-          if (Array.isArray(attemptResult)) {
-            selectiveSetResult.push(...attemptResult);
-          }
-          if (isBatchPlayErrorResult(attemptResult)) {
-            continue;
-          }
-          let readback = null;
-          try {
-            const getResult = await action.batchPlay([{
-              _obj: "get",
-              _target: [{ _ref: "layer", _id: selectiveLayerId }],
-              _options: { dialogOptions: "dontDisplay" }
-            }], {});
-            if (!isBatchPlayErrorResult(getResult)) {
-              readback = getResult && getResult[0] ? getResult[0] : null;
-            }
-          } catch (_) {
-            readback = null;
-          }
-          selectiveVerification = readback;
-          verificationCheck = verifySelectiveColorSaturationDescriptor(readback);
-          if (verificationCheck.verified || !verificationCheck.hasReadback) {
-            selectiveApplied = true;
-            break;
-          }
-        } catch (_) {
-          // Try the next target form.
-        }
-      }
-
-      if (selectiveVerification) {
-        console.log("[PixelRunner] saturation observer selective-color descriptor", JSON.stringify(selectiveVerification));
+        } catch (_) {}
       }
 
       const makeCurvesResult = await action.batchPlay([{
@@ -2417,35 +2366,6 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         throw new Error(pickLocaleText("曲线观察层创建失败。", "Failed to create Curves check layer."));
       }
       await setActiveLayerClippingMask(action, false, curvesLayer);
-
-      const curvesPayload = {
-        _obj: "curves",
-        presetKind: { _enum: "presetKindType", _value: "presetKindCustom" },
-        adjustment: [{
-          _obj: "curvesAdjustment",
-          channel: { _ref: "channel", _enum: "channel", _value: "composite" },
-          curve: [
-            { _obj: "curvePoint", horizontal: 0, vertical: 0 },
-            { _obj: "curvePoint", horizontal: 128, vertical: 128 },
-            { _obj: "curvePoint", horizontal: 255, vertical: 255 }
-          ]
-        }]
-      };
-      await selectLayerById(action, curvesLayerId);
-      let curvesResult = await action.batchPlay([{
-        _obj: "set",
-        _target: [{ _ref: "adjustmentLayer", _enum: "ordinal", _value: "targetEnum" }],
-        to: curvesPayload,
-        _options: { dialogOptions: "dontDisplay" }
-      }], {});
-      if (isBatchPlayErrorResult(curvesResult)) {
-        curvesResult = await action.batchPlay([{
-          _obj: "set",
-          _target: [{ _ref: "adjustmentLayer", _id: curvesLayerId }],
-          to: curvesPayload,
-          _options: { dialogOptions: "dontDisplay" }
-        }], {});
-      }
 
       const groupLayer = await createLayerGroupFromLayerIds(
         app.activeDocument,
@@ -2475,7 +2395,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         );
 
       return buildToolCommandResponse(actionName, app, message, {
-        result: [makeSelectiveResult, selectiveSetResult, makeCurvesResult, curvesResult],
+        result: [makeSelectiveResult, selectiveSetResult, makeCurvesResult],
         selectiveVerification,
         selectiveApplied,
         selectiveVerified: verificationCheck.verified,

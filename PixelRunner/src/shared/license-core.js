@@ -11,15 +11,13 @@ export const LICENSE_FEATURES = Object.freeze({
   glow: "实时辉光",
   spaceFx: "空间特效",
   postFx: "镜头与后期",
-  blendMatch: "对齐与校色",
-  skinRetouch: "智能磨皮"
+  blendMatch: "对齐与校色"
 });
 
-// Keep retired entitlements parseable so licenses issued before the local
-// upscaler was removed remain valid for the features they still include.
+// Keep retired entitlements parseable so previously issued licenses remain valid.
 // Retired features are intentionally omitted from LICENSE_FEATURES so new
 // issuers and the UI cannot grant or advertise them.
-const LEGACY_LICENSE_FEATURE_IDS = new Set(["localUpscale"]);
+const LEGACY_LICENSE_FEATURE_IDS = new Set(["localUpscale", "skinRetouch"]);
 
 // Unified activation policy: a single valid activation code unlocks all
 // built-in paid features (no per-feature separate activation). Keep legacy

@@ -5,8 +5,8 @@ function createMockPhotoshop({
   mode = "RGBColorMode",
   bitsPerChannel = 8,
   hasSelection = false,
-  rejectTargetEnum = false,
-  silentDiscardTargetEnum = false
+  discardSettingsOnMake = false,
+  rejectExplicitSet = false
 } = {}) {
   let nextId = 100;
   const commands = [];
@@ -120,7 +120,9 @@ function createMockPhotoshop({
           layerDescriptors.set(layer.id, {
             id: layer.id,
             name: layer.name,
-            adjustment: [{ _obj: typeObj, presetKind: { _enum: "presetKindType", _value: "presetKindDefault" } }]
+            adjustment: [!discardSettingsOnMake && desc.using.type.colorCorrection
+              ? desc.using.type
+              : { _obj: typeObj, presetKind: { _enum: "presetKindType", _value: "presetKindDefault" } }]
           });
           results.push({ layerID: layer.id });
           continue;
@@ -128,17 +130,9 @@ function createMockPhotoshop({
 
         if (obj === "set" && desc.to && desc.to._obj === "selectiveColor") {
           const target = Array.isArray(desc._target) ? desc._target : [desc._target];
-          const isTargetEnum = target.length === 1 && target[0]?._ref === "adjustmentLayer" && target[0]?._value === "targetEnum";
-          if (isTargetEnum && rejectTargetEnum) {
-            results.push({ _obj: "error", result: -128, message: "targetEnum rejected by mock" });
-            continue;
-          }
-          const layerId = isTargetEnum
-            ? doc.activeLayers[0]?.id
-            : (target.find((t) => t && t._id)?._id || doc.activeLayers[0]?.id);
-          if (isTargetEnum && silentDiscardTargetEnum) {
-            // Simulate Photoshop accepting `set` without persisting colorCorrection.
-            results.push({});
+          const layerId = target.length === 1 && target[0]?._ref === "adjustmentLayer" ? target[0]._id : 0;
+          if (!layerId || rejectExplicitSet) {
+            results.push({ _obj: "error", result: -25920, message: "The command Set is not currently available." });
             continue;
           }
           // Only persist if the descriptor follows real Photoshop Action Manager schema!
@@ -213,9 +207,9 @@ function createMockPhotoshop({
   assert.equal(res.selectiveMethod, "absolute");
   assert.equal(ctx.document.selection, null, "Active selection should be cleared before creating observation layers");
 
-  const selectiveSets = ctx.commands.filter((c) => c._obj === "set" && c.to && c.to._obj === "selectiveColor");
-  assert.equal(selectiveSets.length, 1, "Primary targetEnum set should succeed on first attempt");
-  const payload = selectiveSets[0].to;
+  assert.equal(ctx.commands.filter((c) => c._obj === "set" && c.to?._obj).length, 1,
+    "Only the group color label uses Set on the normal creation path");
+  const payload = ctx.commands.find((c) => c._obj === "make" && c.using?.type?._obj === "selectiveColor").using.type;
   assert.equal(payload.adjustment, undefined, "Must use colorCorrection key instead of adjustment");
   assert.equal(payload.method._enum, "correctionMethod");
   assert.equal(payload.method._value, "absolute");
@@ -248,28 +242,39 @@ function createMockPhotoshop({
   assert.equal(ctx.document.layers[0].id, res.groupId, "Saturation check group must be placed at top of document");
   assert.equal(ctx.document.layers[0].layers[0].kind, "curves", "Curves layer should be above Selective Color inside group");
   assert.equal(ctx.document.layers[0].layers[1].kind, "selectiveColor", "Selective Color layer should be below Curves inside group");
+
+  const hidden = await runToolActionByName({ action: "saturationObserverLayer" }, ctx);
+  const shown = await runToolActionByName({ action: "saturationObserverLayer" }, ctx);
+  assert.equal(hidden.groupId, res.groupId);
+  assert.equal(hidden.visible, false);
+  assert.equal(shown.groupId, res.groupId);
+  assert.equal(shown.visible, true);
+  assert.equal(ctx.commands.filter((c) => c._obj === "make").length, 2);
 }
 
-// 2. Fallback when primary targetEnum returns BatchPlay error object
+// 2. A host that creates the layer but silently ignores settings can retry by ID.
 {
-  const ctx = createMockPhotoshop({ rejectTargetEnum: true });
+  const ctx = createMockPhotoshop({ bitsPerChannel: 16, discardSettingsOnMake: true });
   const res = await runToolActionByName({ action: "saturationObserverLayer" }, ctx);
   assert.equal(res.selectiveApplied, true);
   assert.equal(res.selectiveVerified, true);
   const selectiveSets = ctx.commands.filter((c) => c._obj === "set" && c.to && c.to._obj === "selectiveColor");
-  assert.equal(selectiveSets.length, 2, "Should fall back from targetEnum to explicit adjustmentLayer _id");
-  assert.equal(selectiveSets[1]._target[0]._ref, "adjustmentLayer");
-  assert.ok(selectiveSets[1]._target[0]._id > 0);
+  assert.equal(selectiveSets.length, 1, "Retry only the explicit adjustment layer ID");
+  assert.equal(selectiveSets[0]._target[0]._ref, "adjustmentLayer");
+  assert.ok(selectiveSets[0]._target[0]._id > 0);
 }
 
-// 3. Fallback when primary targetEnum silently discards values (readback verification detects mismatch)
+// 3. A rejected retry keeps the existing warning and never sends the invalid
+// layer adjustment property Set that produces the Photoshop dialog.
 {
-  const ctx = createMockPhotoshop({ silentDiscardTargetEnum: true });
+  const ctx = createMockPhotoshop({ discardSettingsOnMake: true, rejectExplicitSet: true });
   const res = await runToolActionByName({ action: "saturationObserverLayer" }, ctx);
-  assert.equal(res.selectiveApplied, true);
-  assert.equal(res.selectiveVerified, true);
+  assert.equal(res.selectiveApplied, false);
+  assert.equal(res.selectiveVerified, false);
   const selectiveSets = ctx.commands.filter((c) => c._obj === "set" && c.to && c.to._obj === "selectiveColor");
-  assert.equal(selectiveSets.length, 2, "Readback mismatch should trigger retry with fallback target");
+  assert.equal(selectiveSets.length, 1);
+  assert.equal(selectiveSets[0]._target[0]._ref, "adjustmentLayer");
+  assert.match(res.message, /未能自动写入|could not be auto-applied/i);
 }
 
 // 4. Reject Grayscale and 32-bit documents cleanly

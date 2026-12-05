@@ -73,9 +73,6 @@ import {
   getPhotoshopDocumentInfo,
   placeResultAndBlendIntoPhotoshop,
   placeResultIntoPhotoshop,
-  placeSkinRetouchGroupIntoPhotoshop,
-  placeSkinRetouchPixelsIntoPhotoshop,
-  stageSkinRetouchPixelsForPhotoshop,
   runPhotoshopToolAction
 } from "./photoshop-bridge.js";
 import { createHostLicenseEnforcer } from "./license-enforcement.js";
@@ -526,18 +523,6 @@ async function handleBridgeRequest(message, responseTarget) {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
         });
         break;
-      case "photoshop.captureLicensedSkinRetouchPreview":
-      case "photoshop.captureLicensedSkinRetouchSource":
-        result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
-          ...(message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {}),
-          fullResolution: message.method === "photoshop.captureLicensedSkinRetouchSource",
-          skinRetouchSelection: true,
-          ignoreSelection: false,
-          captureFullDocument: false
-        }]), {
-          priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
-        });
-        break;
       case "photoshop.deleteSelectionSnapshot":
         result = await enqueuePhotoshopBridgeOperation(message, () => deletePhotoshopSelectionSnapshot(message.args), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
@@ -557,12 +542,6 @@ async function handleBridgeRequest(message, responseTarget) {
           () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
         );
         break;
-      case "photoshop.placeSkinRetouchGroup":
-        result = await runDeduplicatedPhotoshopPlacement(
-          message,
-          () => placeSkinRetouchGroupIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
-        );
-        break;
       case "photoshop.placeLicensedGlowResult":
       case "photoshop.placeLicensedSpaceFxResult":
       case "photoshop.placeLicensedPostFxResult":
@@ -570,21 +549,6 @@ async function handleBridgeRequest(message, responseTarget) {
           message,
           () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
         );
-        break;
-      case "photoshop.placeLicensedSkinRetouchGroup":
-      case "photoshop.placeLicensedSkinRetouchResult":
-        result = await runDeduplicatedPhotoshopPlacement(message, () => {
-          const runtime = createPhotoshopPlacementRuntime(message);
-          if (message.args?.[0]?.pixelBase64 || message.args?.[0]?.transferId) {
-            return placeSkinRetouchPixelsIntoPhotoshop(message.args, runtime);
-          }
-          return message.method === "photoshop.placeLicensedSkinRetouchGroup"
-            ? placeSkinRetouchGroupIntoPhotoshop(message.args, runtime)
-            : placeResultIntoPhotoshop(message.args, runtime);
-        });
-        break;
-      case "photoshop.stageLicensedSkinRetouchPixels":
-        result = await stageSkinRetouchPixelsForPhotoshop(message.args);
         break;
       case "photoshop.placeResultWithBlendMatch":
         result = await runDeduplicatedPhotoshopPlacement(

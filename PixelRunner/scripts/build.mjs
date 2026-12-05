@@ -45,13 +45,6 @@ const webviewConfig = {
   globalName: "PixelRunnerWebviewBundle"
 };
 
-const skinRetouchWorkerConfig = {
-  ...sharedOptions,
-  entryPoints: [path.join(rootDir, "src", "webview", "skin-retouch", "render-worker.js")],
-  outfile: path.join(distDir, "skin-retouch.worker.js"),
-  format: "iife"
-};
-
 const hostConfig = {
   ...sharedOptions,
   entryPoints: [path.join(rootDir, "src", networkPanel ? "host-network-panel-entry.js" : "host-entry.js")],
@@ -81,11 +74,9 @@ async function runBuild() {
   if (watchMode) {
     const coreContext = await context(coreConfig);
     const webviewContext = await context(webviewConfig);
-    const skinRetouchWorkerContext = await context(skinRetouchWorkerConfig);
     const hostContext = await context(hostConfig);
     await coreContext.watch();
     await webviewContext.watch();
-    await skinRetouchWorkerContext.watch();
     await hostContext.watch();
     console.log("Watching PixelRunner bundles...");
     return;
@@ -94,7 +85,6 @@ async function runBuild() {
   await cleanBundleArtifacts();
   await build(coreConfig);
   await build(webviewConfig);
-  await build(skinRetouchWorkerConfig);
   await build(hostConfig);
   if (releaseMode && obfuscateRelease) {
     // Only the isolated product core is transformed. Host glue, manifest-facing

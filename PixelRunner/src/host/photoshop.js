@@ -3,10 +3,7 @@ import {
   deleteSelectionSnapshot,
   getActiveDocumentInfo,
   placeImageFromUrl,
-  placeSkinRetouchGroup,
-  placeSkinRetouchPixels,
-  runToolAction,
-  stageSkinRetouchPixels
+  runToolAction
 } from "./photoshop/service.js";
 
 (function initPixelRunnerHostPhotoshop(global) {
@@ -16,9 +13,6 @@ import {
     captureDocumentPreview,
     deleteSelectionSnapshot,
     runToolAction,
-    placeImageFromUrl,
-    placeSkinRetouchGroup,
-    placeSkinRetouchPixels,
-    stageSkinRetouchPixels
+    placeImageFromUrl
   };
 })(window);

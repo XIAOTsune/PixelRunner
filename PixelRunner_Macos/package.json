@@ -18,7 +18,6 @@
     "package:source": "node scripts/package-source.mjs"
   },
   "dependencies": {
-    "fflate": "0.8.2",
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
