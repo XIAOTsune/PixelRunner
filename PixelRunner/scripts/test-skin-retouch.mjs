@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { captureDocumentPreview, placeSkinRetouchPixels, stageSkinRetouchPixels } from "../src/host/photoshop/service.js";
+import { createFaceProtectionRegions, projectFaceProtectionRegions, rasterizeFaceProtection } from "../src/webview/skin-retouch/face-protection.js";
 import {
   buildPlacementMaskImageData,
   computeSkinMask,
@@ -273,7 +275,285 @@ const portrait = createSyntheticPortrait();
   assert.ok(c0.effect.data.length === portrait.data.length);
 }
 
-// 4. UI preview canvas visibility, paid-zone placement, 1:1 loupe, split handle, brush cursor & slider count
+// Isolated coarse grain and broader blotches should fade while a smooth ramp keeps its shape.
+{
+  const width = 240;
+  const height = 160;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const clean = new Uint8ClampedArray(data.length);
+  const colors = [196, 145, 114];
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      const shading = x * 0.13 + y * 0.035 + 5 * Math.cos(x / 60);
+      const pore = (x + y) % 2 ? 3 : -3;
+      const grain = 28 * Math.exp(-((x - 74) ** 2 + (y - 80) ** 2) / 4);
+      const blotch = 23 * Math.exp(-((x - 168) ** 2 + (y - 80) ** 2) / 190);
+      for (let c = 0; c < 3; c += 1) {
+        clean[offset + c] = colors[c] + shading + pore;
+        data[offset + c] = colors[c] + shading + pore + grain + blotch;
+      }
+      clean[offset + 3] = data[offset + 3] = 255;
+    }
+  }
+  const { effect } = renderSkinRetouch({ width, height, data }, {
+    strength: 95, smoothness: 80, blemishRemove: 85, textureKeep: 80, radius: 36
+  }, { referenceLongEdge: 1600 });
+  const red = (bytes, x, y) => bytes[(y * width + x) * 4];
+  const deviation = (bytes, x) => Math.abs(red(bytes, x, 80) - red(clean, x, 80));
+  assert.ok(deviation(effect.data, 74) < 0.35 * deviation(data, 74), "Coarse bright grain must not be restored by the high band");
+  assert.ok(deviation(effect.data, 168) < 0.6 * deviation(data, 168), "Broader blotches should soften");
+  assert.ok(deviation(effect.data, 40) <= 2 && deviation(effect.data, 41) <= 2, "The naturally smooth ramp needs little correction");
+  assert.ok(Math.abs(red(effect.data, 40, 80) - red(effect.data, 41, 80)) >= 4, "Even pores should remain visible");
+}
+
+// Default settings should separate dense coarse texture from soft facial contours.
+{
+  const width = 420;
+  const height = 250;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const channels = [202, 151, 123];
+  const lipColor = [8, -13, -8];
+  const contour = [];
+  const textureProjection = (x, y) => Math.sin(2 * Math.PI * x / 9) * Math.sin(2 * Math.PI * y / 10);
+  const pores = (x, y) => (x + y) % 2 ? 1 : -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const shading = 0.025 * x + 0.018 * y;
+      const fine = 2.7 * pores(x, y);
+      const grain = x < 180 ? 7.8 * textureProjection(x, y)
+        + 4.2 * Math.sin(2 * Math.PI * (x + y) / 12) * Math.sin(2 * Math.PI * (x - y) / 15) : 0;
+      const foldDistance = y - 139 - 3 * Math.sin(x / 23);
+      const lipDistance = y - 182 - 2 * Math.sin(x / 18);
+      const stepDistance = y - 65 - 6 * Math.sin((x - 240) / 22);
+      const fold = x > 207 ? -25 * Math.exp(-Math.pow(foldDistance / 3.1, 2)) : 0;
+      const lip = x > 207 ? 1 / (1 + Math.exp(-lipDistance / 1.5)) : 0;
+      const softStep = x > 207 ? 18 * (1 / (1 + Math.exp(-stepDistance / 1.6)) - 0.5) : 0;
+      const offset = (y * width + x) * 4;
+      for (let c = 0; c < 3; c += 1) {
+        data[offset + c] = channels[c] + shading + fine + grain + fold + softStep + lip * lipColor[c];
+      }
+      data[offset + 3] = 255;
+      if (x >= 234 && x <= 384 && (Math.abs(foldDistance) < 4 || Math.abs(lipDistance) < 3)) {
+        contour.push(offset);
+      }
+    }
+  }
+  const source = { width, height, data };
+  const options = { referenceLongEdge: 1600 };
+  const output = renderSkinRetouch(source, {}, { ...options, wantUnmasked: true });
+  const tiled = await renderSkinRetouchTiledAsync(source, {}, { ...options, tileSize: 128, nativeMask: true });
+  const compareTexture = (pixels, left, right, top, bottom) => {
+    let fine = 0;
+    let grain = 0;
+    for (let y = top; y < bottom; y += 1) {
+      for (let x = left; x < right; x += 1) {
+        const response = pixels[(y * width + x) * 4] - channels[0] - 0.025 * x - 0.018 * y;
+        fine += response * pores(x, y);
+        grain += response * textureProjection(x, y);
+      }
+    }
+    return { fine, grain };
+  };
+  const before = compareTexture(data, 26, 152, 26, 214);
+  const after = compareTexture(output.effect.data, 26, 152, 26, 214);
+  assert.ok(after.grain < 0.40 * before.grain, "Default retouch must attenuate repetitive mid-scale grain");
+  assert.ok(after.fine > 0.58 * before.fine, "Fine pores should survive among coarse grains");
+  const cleanBefore = compareTexture(data, 230, 390, 12, 44);
+  const cleanAfter = compareTexture(output.effect.data, 230, 390, 12, 44);
+  assert.ok(cleanAfter.fine > 0.78 * cleanBefore.fine, "Already even pores should keep most of their contrast");
+
+  for (const offset of contour) {
+    for (let c = 0; c < 3; c += 1) {
+      assert.ok(Math.abs(output.effect.data[offset + c] - data[offset + c]) <= 1,
+        "Warm, moderate-contrast folds and lip edges should stay sharp");
+    }
+  }
+  for (let i = 0; i < width * height; i += 1) {
+    const coverage = tiled.maskBytes[i] / 255;
+    for (let c = 0; c < 3; c += 1) {
+      const offset = i * 4 + c;
+      const original = data[offset];
+      const composited = Math.round(original + (tiled.retouchedUnmasked.data[offset] - original) * coverage);
+      assert.ok(Math.abs(composited - output.effect.data[offset]) <= 1,
+        "Native layer plus its mask should reconstruct the preview across tile edges");
+    }
+  }
+}
+
+// Full feature interiors must keep original pixels even when they match skin
+// color or are explicitly painted into a broad Photoshop selection.
+{
+  const width = 260;
+  const height = 210;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const selectionMask = new Float32Array(width * height).fill(1);
+  const paintMask = new Float32Array(width * height).fill(1);
+  const landmarks = Array.from({ length: 68 }, () => ({ x: 130, y: 106 }));
+  const ellipse = (start, count, cx, cy, rx, ry, tilt) => {
+    for (let i = 0; i < count; i += 1) {
+      const angle = i * 2 * Math.PI / count;
+      const x = rx * Math.cos(angle);
+      landmarks[start + i] = { x: cx + x, y: cy + ry * Math.sin(angle) + tilt * x };
+    }
+  };
+  ellipse(36, 6, 105, 69, 19, 9, -0.26);
+  ellipse(42, 6, 160, 54, 19, 9, -0.26);
+  ellipse(48, 12, 137, 133, 32, 13, -0.22);
+  landmarks[30] = { x: 130, y: 96 };
+  ellipse(31, 5, 130, 104, 13, 4, -0.26);
+  const regions = createFaceProtectionRegions(landmarks);
+  assert.equal(regions.length, 4);
+  const protection = rasterizeFaceProtection(regions, width, height, 0, 0);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const grain = 10 * Math.sin(x * 0.69) * Math.sin(y * 0.63);
+      const specular = 13 * Math.exp(-((x - 131) ** 2 + (y - 135) ** 2) / 14);
+      data.set([203 + grain + specular, 152 + grain + specular, 124 + grain + specular, 255], (y * width + x) * 4);
+    }
+  }
+  const source = { width, height, data };
+  const options = { selectionMask, paintMask, referenceLongEdge: 1600 };
+  const unprotected = renderSkinRetouch(source, {}, options);
+  const protectedRender = renderSkinRetouch(source, {}, { ...options, faceRegions: regions });
+  const tiled = await renderSkinRetouchTiledAsync(source, {}, {
+    ...options, faceRegions: regions, nativeMask: true, tileSize: 64
+  });
+  let protectedChangesPrevented = 0;
+  for (let i = 0; i < protection.length; i += 1) {
+    if (protection[i] !== 1) continue;
+    assert.equal(protectedRender.effectiveMask[i], 0);
+    assert.equal(tiled.maskBytes[i], 0);
+    const offset = i * 4;
+    assert.deepEqual(protectedRender.effect.data.subarray(offset, offset + 4), data.subarray(offset, offset + 4));
+    if (Math.abs(unprotected.effect.data[offset] - data[offset]) > 1) protectedChangesPrevented += 1;
+  }
+  assert.ok(protectedChangesPrevented > 600, "Region protection must preserve warm eye and lip pixels the skin mask admits");
+  assert.equal(protection[170 * width + 47], 0);
+  assert.ok(protectedRender.effectiveMask[170 * width + 47] > 0.9, "The neighboring cheek should still get the effect");
+
+  const base = { width, height, bounds: { left: 200, top: 100, right: 200 + width, bottom: 100 + height } };
+  const crop = { width: 100, height: 100, bounds: { left: 283, top: 140, right: 383, bottom: 240 } };
+  const cropRegions = projectFaceProtectionRegions(regions, base, crop);
+  const cropProtection = rasterizeFaceProtection(cropRegions, crop.width, crop.height, 0, 0);
+  const sameCrop = rasterizeFaceProtection(regions, crop.width, crop.height, 83, 40);
+  assert.deepEqual(cropProtection, sameCrop, "Loupe and tile masks must keep the same absolute feature coordinates");
+}
+
+// Selection coverage is a hard limit for both preview and native placement.
+{
+  const { width, height } = portrait;
+  const selectionMask = new Float32Array(width * height);
+  const paintMask = new Float32Array(width * height).fill(1);
+  for (let y = 65; y < 125; y += 1) {
+    for (let x = 45; x < 115; x += 1) {
+      if (Math.hypot(x - 80, y - 95) > 30 || (x > 84 && x < 91 && y > 90 && y < 100)) continue;
+      selectionMask[y * width + x] = x < 58 ? 0.35 : 1;
+    }
+  }
+  const params = { strength: 95, smoothness: 75, blemishRemove: 90, radius: 36 };
+  const reference = renderSkinRetouch(portrait, params, { selectionMask, paintMask, wantUnmasked: true });
+  const result = await renderSkinRetouchTiledAsync(portrait, params, {
+    selectionMask, paintMask, nativeMask: true, tileSize: 64, concurrency: 3,
+    renderTile: async (_worker, source, tileParams, options) => renderSkinRetouch(source, tileParams, options)
+  });
+  for (let i = 0; i < selectionMask.length; i += 1) {
+    assert.ok(reference.effectiveMask[i] <= selectionMask[i] + 1e-6, "Paint and feathering must stay inside the lasso coverage");
+    assert.ok(Math.abs(result.maskBytes[i] - Math.round(reference.effectiveMask[i] * 255)) <= 1);
+    if (selectionMask[i] === 0) {
+      assert.equal(result.maskBytes[i], 0, "Lasso holes and pixels outside must stay fully masked");
+      const offset = i * 4;
+      assert.deepEqual(reference.effect.data.subarray(offset, offset + 4), portrait.data.subarray(offset, offset + 4));
+    }
+  }
+  assert.ok(result.maskBytes[92 * width + 62] > 150);
+}
+
+// The native crop bridge aligns actual Photoshop bounds and writes an editable mask in one history step.
+{
+  const selectionBounds = { left: 3, top: 2, right: 5, bottom: 4 };
+  const cropBounds = { left: 2, top: 1, right: 6, bottom: 5 };
+  const doc = { id: 7, width: 20, height: 18, layers: [], selection: { bounds: null } };
+  const calls = [];
+  let failMask = false;
+  const image = (data, width, height, components) => ({
+    width, height, components, colorSpace: "RGB", colorProfile: "sRGB IEC61966-2.1", componentSize: 8,
+    getData: async () => data,
+    dispose() {}
+  });
+  const photoshop = {
+    app: { activeDocument: doc, documents: [doc] },
+    constants: {},
+    action: { batchPlay: async () => [] },
+    core: { executeAsModal: async (callback) => callback({ hostControl: {
+      suspendHistory: async () => 91,
+      resumeHistory: async (id, commit) => calls.push({ id, commit })
+    } }) },
+    imaging: {
+      getSelection: async () => ({
+        imageData: image(Uint8Array.of(255, 128, 0, 255), 2, 2, 1),
+        sourceBounds: selectionBounds
+      }),
+      getPixels: async (options) => {
+        calls.push({ capture: options.sourceBounds });
+        return { imageData: image(new Uint8Array(16 * 3).fill(100), 4, 4, 3), sourceBounds: cropBounds };
+      },
+      createImageDataFromBuffer: async (data, options) => ({ data, ...options, dispose() {} }),
+      putPixels: async ({ targetBounds }) => calls.push({ pixels: targetBounds }),
+      putLayerMask: async ({ targetBounds, imageData, replace }) => {
+        calls.push({ mask: targetBounds, coverage: imageData.data[6], replace });
+        if (failMask) throw new Error("Mask write failed");
+      }
+    }
+  };
+  doc.createLayer = async () => ({ id: 8 });
+  const previousRequire = globalThis.require;
+  globalThis.require = (name) => name === "photoshop" ? photoshop : { storage: {} };
+  try {
+    assert.equal((await captureDocumentPreview({ skinRetouchSelection: true })).needsSelection, true);
+    assert.deepEqual(calls, [], "No selection must not trigger a whole-document capture");
+    doc.selection.bounds = selectionBounds;
+    const capture = await captureDocumentPreview({ skinRetouchSelection: true, fullResolution: true, selectionPadding: 1 });
+    assert.deepEqual(capture.captureBounds, cropBounds);
+    assert.deepEqual([...Buffer.from(capture.selectionBase64, "base64")], [
+      0, 0, 0, 0,
+      0, 255, 128, 0,
+      0, 0, 255, 0,
+      0, 0, 0, 0
+    ]);
+    const payload = {
+      targetBounds: cropBounds, targetDocumentId: doc.id, maskBase64: capture.selectionBase64,
+      pixelBase64: Buffer.alloc(16 * 4, 255).toString("base64")
+    };
+    assert.equal((await placeSkinRetouchPixels(payload)).appliedMaskMode, "skin-selection");
+    assert.deepEqual(calls.slice(-3), [
+      { pixels: { left: 2, top: 1 } },
+      { mask: { left: 2, top: 1 }, coverage: 128, replace: false },
+      { id: 91, commit: true }
+    ]);
+    const transferId = "test-native-selected-strips";
+    const coverage = Buffer.from(capture.selectionBase64, "base64");
+    for (let top = 0; top < 4; top += 2) {
+      stageSkinRetouchPixels({
+        transferId, width: 4, height: 4, top,
+        pixelBase64: Buffer.alloc(8 * 4, 255).toString("base64"),
+        maskBase64: coverage.subarray(top * 4, top * 4 + 8).toString("base64")
+      });
+    }
+    const stagedPayload = { transferId, targetBounds: cropBounds, targetDocumentId: doc.id };
+    assert.equal((await placeSkinRetouchPixels(stagedPayload)).placed, true);
+    assert.deepEqual(calls.at(-2), { mask: { left: 2, top: 1 }, coverage: 128, replace: false });
+    await assert.rejects(placeSkinRetouchPixels(stagedPayload), /像素传输未完成/);
+    failMask = true;
+    await assert.rejects(placeSkinRetouchPixels(payload), /Mask write failed/);
+    assert.deepEqual(calls.at(-1), { id: 91, commit: false }, "An incomplete mask write must roll back its layers");
+  } finally {
+    if (previousRequire === undefined) delete globalThis.require;
+    else globalThis.require = previousRequire;
+  }
+}
+
+// UI preview canvas visibility, paid-zone placement, 1:1 loupe, split handle, brush cursor & slider count
 {
   const appHtml = await readFile(new URL("../app.html", import.meta.url), "utf8");
   const skinJs = await readFile(new URL("../src/webview/skin-retouch.js", import.meta.url), "utf8");

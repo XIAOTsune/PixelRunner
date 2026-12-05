@@ -1,20 +1,12 @@
-// Local Smart Skin Retouch engine:
-// 1. YCbCr chromatic skin-range mask with +/- eyedropper samples, shadow protection,
-//    optional user paint strokes, and fast box feathering.
-// 2. High-frequency edge energy gate (Sobel gradient + local variance) to lock eyes,
-//    lashes, brows, lips, nostrils, and hair strands crisp.
-// 3. Three-band frequency separation using O(1) integral-image Guided Filter
-//    (He et al., halo-free edge-preserving smoothing that mimics Mixer Brush on low/mid tones)
-//    + targeted mid-frequency blemish/redness anomaly suppression
-//    + controllable chrominance tone evenness
-//    + fine micro-texture (1-3px pore detail) recovery.
+// Local skin retouch using selection-constrained, adaptive frequency separation.
+import { rasterizeFaceProtection } from "./face-protection.js";
 
 export const SKIN_RETOUCH_PRESETS = Object.freeze([
   {
     id: "natural",
     label: "自然人像",
     labelEn: "Natural Portrait",
-    description: "柔和匀净局部光影，完整保留真实毛孔与五官锐度。",
+    description: "柔和整理局部光影，保留自然毛孔与五官锐度。",
     descriptionEn: "Gentle tone smoothing while preserving natural pores and crisp features.",
     params: {
       strength: 75,
@@ -34,7 +26,7 @@ export const SKIN_RETOUCH_PRESETS = Object.freeze([
     id: "commercial",
     label: "商业精修",
     labelEn: "Commercial Beauty",
-    description: "类似商业高低频 + 混合器画笔手感，去斑匀光同时锁住质感与边界。",
+    description: "压低粗颗粒和局部色斑，保留皮肤的细腻质感与面部结构。",
     descriptionEn: "Commercial frequency-separation polish with balanced smoothness and texture.",
     params: {
       strength: 88,
@@ -54,8 +46,8 @@ export const SKIN_RETOUCH_PRESETS = Object.freeze([
     id: "texture",
     label: "质感保留",
     labelEn: "Texture First",
-    description: "重点匀平大块暗沉与红斑，几乎 100% 保留细微肌理与毛孔。",
-    descriptionEn: "Evens out blotches and redness while keeping nearly full pore texture.",
+    description: "淡化局部色斑和粗颗粒，保留更多细微肌理与毛孔。",
+    descriptionEn: "Softens blotches and coarse grain while retaining more fine pores.",
     params: {
       strength: 72,
       smoothness: 46,
@@ -189,7 +181,7 @@ export function boxFilterFloat(src, width, height, radius, scratch = null, dst =
   const r = Math.max(0, Math.round(radius));
   const total = width * height;
   const out = dst && dst.length === total ? dst : new Float32Array(total);
-  if (r <= 0 || width <= 1 || height <= 1) {
+  if (r <= 0) {
     out.set(src);
     return out;
   }
@@ -297,22 +289,46 @@ function guidedFilterChannels(guide, channels, width, height, radius, eps) {
   return results;
 }
 
-/**
- * 2D Structure-Tensor Feature Edge Gate in [0, 1]:
- * Computes the multi-scale structure tensor J = Box([gx^2, gx*gy; gx*gy, gy^2]) on luminance
- * and chromaticity (R - G).
- * - On thin hair strands, lower eyelashes, eyelid creases, eyebrows, nostril rims, lip contours,
- *   jawlines, and white nails: both sides of a thin strand share the SAME squared orientation
- *   (gx^2, gy^2, gx*gy), so lambda1 >> lambda2 and anisotropy C = (l1 - l2)/(l1 + l2) ~ 0.9 -> PROTECTED!
- * - On isolated round pimples, acne spots, chin bumps, and dark specks: radial gradients span
- *   all angles equally, so lambda1 ~ lambda2 and anisotropy C ~ 0 -> UNPROTECTED so spot-healer erases them!
- */
-export function computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scaleFactor = 1) {
+function getEdgeRadii(scale) {
+  return {
+    prefilter: Math.max(1, Math.round(1.5 * scale)),
+    fine: Math.max(2, Math.round(3 * scale)),
+    structure: Math.max(4, Math.round(6 * scale)),
+    collar: Math.max(2, Math.round(3 * scale)),
+    shoulder: Math.max(2, Math.round(4.5 * scale))
+  };
+}
+
+function maxFilterFloat(source, width, height, radius, scratch) {
+  const result = new Float32Array(source.length);
+  const queue = new Int32Array(Math.max(width, height));
+  const filterLine = (input, output, offset, length, stride) => {
+    let head = 0;
+    let end = 0;
+    for (let i = 0; i < length + radius; i += 1) {
+      while (end > head && queue[head] < i - 2 * radius) head += 1;
+      if (i < length) {
+        const value = input[offset + i * stride];
+        while (end > head && input[offset + queue[end - 1] * stride] <= value) end -= 1;
+        queue[end++] = i;
+      }
+      if (i >= radius) output[offset + (i - radius) * stride] = input[offset + queue[head] * stride];
+    }
+  };
+  for (let y = 0; y < height; y += 1) filterLine(source, scratch, y * width, width, 1);
+  for (let x = 0; x < width; x += 1) filterLine(scratch, result, x, height, width);
+  return result;
+}
+
+// Fine luminance and wider luminance/chroma tensors detect coherent contours
+// even when individual gradients along a fold or lip edge are weak.
+export function computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scaleFactor = 1, pixelScale = 1) {
   const total = width * height;
   if (width < 3 || height < 3) return new Float32Array(total);
 
   const scratch = new Float32Array(total);
-  const sSqrt = Math.sqrt(Math.max(0.35, scaleFactor));
+  const scale = Math.sqrt(scaleFactor) * pixelScale;
+  const radii = getEdgeRadii(scale);
 
   // Fine 1px structure tensor catches thin 1-3px forehead hair strands, lower eyelashes, eye catchlights
   const fxx = new Float32Array(total);
@@ -320,13 +336,12 @@ export function computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scale
   const fxy = new Float32Array(total);
 
   // Structural scale (slightly pre-smoothed) catches softer nostrils, eyelids, jawlines, nails & lips
-  const structR = Math.max(1, Math.round(1.5 * sSqrt));
-  const lumaStruct = boxFilterFloat(luma, width, height, structR, scratch);
+  const lumaStruct = boxFilterFloat(luma, width, height, radii.prefilter, scratch);
   const chromaRG = new Float32Array(total);
   for (let i = 0; i < total; i += 1) {
     chromaRG[i] = rCh[i] - gCh[i];
   }
-  const chromaStruct = boxFilterFloat(chromaRG, width, height, structR, scratch);
+  const chromaStruct = boxFilterFloat(chromaRG, width, height, radii.prefilter, scratch);
 
   const sxx = new Float32Array(total);
   const syy = new Float32Array(total);
@@ -364,16 +379,14 @@ export function computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scale
   }
 
   // Integrate fine tensor over compact window (captures thin hair strands & short lower lashes)
-  const fineTensorR = Math.max(2, Math.round(3.0 * sSqrt));
-  const jFxx = boxFilterFloat(fxx, width, height, fineTensorR, scratch);
-  const jFyy = boxFilterFloat(fyy, width, height, fineTensorR, scratch);
-  const jFxy = boxFilterFloat(fxy, width, height, fineTensorR, scratch);
+  const jFxx = boxFilterFloat(fxx, width, height, radii.fine, scratch);
+  const jFyy = boxFilterFloat(fyy, width, height, radii.fine, scratch);
+  const jFxy = boxFilterFloat(fxy, width, height, radii.fine, scratch);
 
   // Integrate structural tensor over wider window (round pimples become isotropic l1 ~= l2 -> C ~= 0!)
-  const structTensorR = Math.max(4, Math.round(6.0 * sSqrt));
-  const jSxx = boxFilterFloat(sxx, width, height, structTensorR, scratch);
-  const jSyy = boxFilterFloat(syy, width, height, structTensorR, scratch);
-  const jSxy = boxFilterFloat(sxy, width, height, structTensorR, scratch);
+  const jSxx = boxFilterFloat(sxx, width, height, radii.structure, scratch);
+  const jSyy = boxFilterFloat(syy, width, height, radii.structure, scratch);
+  const jSxy = boxFilterFloat(sxy, width, height, radii.structure, scratch);
 
   const gate = new Float32Array(total);
   const epsT = 1e-6;
@@ -383,115 +396,34 @@ export function computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scale
     const fDiff = jFxx[i] - jFyy[i];
     const fDisc = Math.sqrt(fDiff * fDiff + 4 * jFxy[i] * jFxy[i]);
     const fL1 = Math.max(0, 0.5 * (fTrace + fDisc));
-    const fL2 = Math.max(0, 0.5 * (fTrace - fDisc));
-    const fCoh = (fL1 - fL2) / (fL1 + fL2 + epsT);
-    // Anisotropy-weighted dominant edge strength (high on thin strands/lashes, near 0 on round dots!)
-    const fineLinear = Math.sqrt(fL1) * (0.25 + 0.75 * fCoh * fCoh);
+    const fCoh = fDisc / (fTrace + epsT);
+    const fineLinear = Math.sqrt(fL1) * smoothstep(0.44, 0.86, fCoh);
 
     // Structural tensor eigenvalues -> nostrils, lip contours, jawlines, nails, eye borders
     const sTrace = jSxx[i] + jSyy[i];
     const sDiff = jSxx[i] - jSyy[i];
     const sDisc = Math.sqrt(sDiff * sDiff + 4 * jSxy[i] * jSxy[i]);
     const sL1 = Math.max(0, 0.5 * (sTrace + sDisc));
-    const sL2 = Math.max(0, 0.5 * (sTrace - sDisc));
-    const sCoh = (sL1 - sL2) / (sL1 + sL2 + epsT);
-    const structLinear = Math.sqrt(sL1) * (sCoh * sCoh);
+    const sCoh = sDisc / (sTrace + epsT);
+    const structLinear = Math.sqrt(sL1) * smoothstep(0.46, 0.84, sCoh) * Math.max(0.8, scale);
 
     // Also keep very high-contrast crisp local borders (e.g. bright eye catchlight next to dark pupil)
     const rawFineMag = Math.sqrt(fxx[i] + fyy[i]);
-    const crispBorder = rawFineMag > 0.22 ? rawFineMag * 1.15 : 0;
-
-    const combined = Math.max(
-      fineLinear * 2.15,
-      structLinear * 2.75,
-      crispBorder
+    gate[i] = Math.max(
+      smoothstep(0.030, 0.075, fineLinear),
+      smoothstep(0.009, 0.026, structLinear),
+      smoothstep(0.18, 0.29, rawFineMag)
     );
-    gate[i] = smoothstep(0.088, 0.22, combined);
   }
 
-  // Soft 1-2px dilation keeps the exact halo-free transition rim around lashes, hair, and nostrils
-  const softRadius = Math.max(1, Math.round(1.5 * sSqrt));
-  const softened = boxFilterFloat(gate, width, height, softRadius, scratch);
-  for (let i = 0; i < total; i += 1) {
-    gate[i] = Math.max(gate[i], Math.min(1, softened[i] * 1.35));
-  }
   return gate;
-}
-
-/**
- * Two-scale normalized convolution inpainting: fills pixels with low `weight` (non-skin borders
- * OR detected blemishes) using ONLY high-weight neighboring clean skin pixels.
- */
-function normalizedSkinInpaint(rCh, gCh, bCh, weight, width, height, rSmall, rLarge) {
-  const total = width * height;
-  const scratch = new Float32Array(total);
-  const wR = new Float32Array(total);
-  const wG = new Float32Array(total);
-  const wB = new Float32Array(total);
-  const wBuf = new Float32Array(total);
-
-  for (let i = 0; i < total; i += 1) {
-    const w = Math.max(0.0004, weight[i]);
-    wBuf[i] = w;
-    wR[i] = rCh[i] * w;
-    wG[i] = gCh[i] * w;
-    wB[i] = bCh[i] * w;
-  }
-
-  const sumW1 = boxFilterFloat(wBuf, width, height, rSmall, scratch);
-  const sumR1 = boxFilterFloat(wR, width, height, rSmall, scratch);
-  const sumG1 = boxFilterFloat(wG, width, height, rSmall, scratch);
-  const sumB1 = boxFilterFloat(wB, width, height, rSmall, scratch);
-
-  const pass1R = new Float32Array(total);
-  const pass1G = new Float32Array(total);
-  const pass1B = new Float32Array(total);
-  const pass1W = new Float32Array(total);
-  for (let i = 0; i < total; i += 1) {
-    const w = weight[i];
-    const inv = sumW1[i] > 0.0005 ? 1 / sumW1[i] : 0;
-    const fR = inv > 0 ? sumR1[i] * inv : rCh[i];
-    const fG = inv > 0 ? sumG1[i] * inv : gCh[i];
-    const fB = inv > 0 ? sumB1[i] * inv : bCh[i];
-    pass1R[i] = rCh[i] * w + fR * (1 - w);
-    pass1G[i] = gCh[i] * w + fG * (1 - w);
-    pass1B[i] = bCh[i] * w + fB * (1 - w);
-    const nextW = Math.min(1, Math.max(w, smoothstep(0.02, 0.25, sumW1[i])));
-    pass1W[i] = Math.max(0.0004, nextW);
-    wR[i] = pass1R[i] * pass1W[i];
-    wG[i] = pass1G[i] * pass1W[i];
-    wB[i] = pass1B[i] * pass1W[i];
-  }
-
-  const sumW2 = boxFilterFloat(pass1W, width, height, rLarge, scratch);
-  const sumR2 = boxFilterFloat(wR, width, height, rLarge, scratch);
-  const sumG2 = boxFilterFloat(wG, width, height, rLarge, scratch);
-  const sumB2 = boxFilterFloat(wB, width, height, rLarge, scratch);
-
-  const outR = new Float32Array(total);
-  const outG = new Float32Array(total);
-  const outB = new Float32Array(total);
-  for (let i = 0; i < total; i += 1) {
-    const w = weight[i];
-    const inv = sumW2[i] > 0.0005 ? 1 / sumW2[i] : 0;
-    const fR = inv > 0 ? sumR2[i] * inv : pass1R[i];
-    const fG = inv > 0 ? sumG2[i] * inv : pass1G[i];
-    const fB = inv > 0 ? sumB2[i] * inv : pass1B[i];
-    const filledR = pass1R[i] * pass1W[i] + fR * (1 - pass1W[i]);
-    const filledG = pass1G[i] * pass1W[i] + fG * (1 - pass1W[i]);
-    const filledB = pass1B[i] * pass1W[i] + fB * (1 - pass1W[i]);
-    outR[i] = rCh[i] * w + filledR * (1 - w);
-    outG[i] = gCh[i] * w + filledG * (1 - w);
-    outB[i] = bCh[i] * w + filledB * (1 - w);
-  }
-  return { outR, outG, outB };
 }
 
 /**
  * Compute continuous skin mask in [0, 1] using rotated YCbCr skin ellipse,
  * optional +/- user color samples, shadow protection, optional paint overlay, and feathering.
  */
-export function computeSkinMask(rgba, width, height, params, paintMask = null, scaleFactor = 1) {
+export function computeSkinMask(rgba, width, height, params, paintMask = null, scaleFactor = 1, pixelScale = 1) {
   const total = width * height;
   const rawMask = new Float32Array(total);
 
@@ -604,11 +536,11 @@ export function computeSkinMask(rgba, width, height, params, paintMask = null, s
     rawMask[i] = skinScore < 0 ? 0 : skinScore > 1 ? 1 : skinScore;
   }
 
-  // Macro-scale lip exclusion: lips form a LARGE connected high-redness region (high Cr & R-G
-  // even after macro box-averaging), whereas red pimples/acne are small isolated spots whose macro
-  // surround stays normal cheek skin. Automatically protects lips & lip gloss without blocking acne removal!
-  const lipRadius = Math.max(8, Math.round(14 * Math.sqrt(Math.max(0.35, scaleFactor))));
-  if (width > lipRadius * 3 && height > lipRadius * 3) {
+  // A broad red region can be lip pigment even where a gloss highlight
+  // itself matches the skin color range.
+  const lipRadius = Math.max(2, Math.round(Math.max(8, 14 * Math.sqrt(scaleFactor)) * pixelScale));
+  const lipAllowance = new Float32Array(total).fill(1);
+  {
     const crMap = new Float32Array(total);
     const rgMap = new Float32Array(total);
     for (let i = 0; i < total; i += 1) {
@@ -633,12 +565,13 @@ export function computeSkinMask(rgba, width, height, params, paintMask = null, s
       const glossInsideLip = macroLip * smoothstep(155, 200, y);
       const lipGuard = Math.max(localLip * macroLip, glossInsideLip);
       if (lipGuard > 0.001) {
-        rawMask[i] *= (1 - lipGuard * 0.96);
+        lipAllowance[i] = 1 - lipGuard * 0.96;
+        rawMask[i] *= lipAllowance[i];
       }
     }
   }
 
-  const featherRadius = Math.round(params.maskFeather * Math.min(2.4, Math.sqrt(Math.max(0.35, scaleFactor))));
+  const featherRadius = Math.round(params.maskFeather * Math.sqrt(scaleFactor) * pixelScale);
   if (featherRadius <= 0) return rawMask;
 
   // Edge-guided mask matting (He et al.): keeps mask silky-smooth inside skin while staying
@@ -671,6 +604,9 @@ export function computeSkinMask(rgba, width, height, params, paintMask = null, s
       feathered[i] *= darkGuard * (y > 215 ? chromaGuard : 1);
     }
   }
+  // Mask feathering may borrow skin coverage next to the mouth. Keep the
+  // pigment and lip-gloss exclusion as an upper bound on that coverage.
+  for (let i = 0; i < total; i += 1) feathered[i] = Math.min(feathered[i], lipAllowance[i]);
   return feathered;
 }
 
@@ -710,446 +646,279 @@ export function sampleAverageRgbAtNormalized(sourceImageData, nx, ny, halfWindow
   };
 }
 
-/**
- * Create a mutable multi-stage analysis cache for live interactive preview rendering.
- * Reuses structure-tensor edgeGate, skin mask, spot-healed base, and guided smooth layers across
- * slider drags so strength / blemish / texture sliders run at ~15-25ms (near 60fps).
- */
 export function createSkinRetouchCache() {
+  return { source: null, geometry: "", features: null, analysisKey: "", analysis: null };
+}
+
+function getRadii(params, referenceLongEdge, pixelScale) {
+  const scale = clamp(referenceLongEdge / 1600, 0.35, 4, 1);
+  const root = Math.sqrt(scale);
+  const fine = Math.max(1, Math.round(0.95 * root * pixelScale));
+  const grain = Math.max(fine + 1, Math.round(4.25 * root * pixelScale));
+  const spotSupport = Math.max(2, Math.round(5 * root * pixelScale));
+  const spot = Math.max(grain + spotSupport, Math.round(params.radius * 0.64 * Math.pow(scale, 0.8) * pixelScale));
   return {
-    sourceRef: null,
-    width: 0,
-    height: 0,
-    longEdge: 0,
-    rCh: null,
-    gCh: null,
-    bCh: null,
-    luma: null,
-    edgeGate: null,
-    skinKey: "",
-    skinMask: null,
-    fineR: null,
-    fineG: null,
-    fineB: null,
-    blemishMap: null,
-    healedR: null,
-    healedG: null,
-    healedB: null,
-    healedLuma: null,
-    smoothKey: "",
-    smoothR: null,
-    smoothG: null,
-    smoothB: null
+    scale,
+    fine,
+    grain,
+    spot,
+    tone: Math.max(spot + 2, Math.round(params.radius * Math.pow(scale, 0.88) * pixelScale)),
+    texture: Math.max(2, Math.round(5 * root * pixelScale)),
+    selection: Math.round(params.maskFeather * root * pixelScale * 0.65)
   };
 }
 
-/**
- * Core three-band edge-preserving skin retouch render on an ImageData-like object
- * `{ width, height, data: Uint8ClampedArray }`.
- *
- * Returns:
- * - `effect`: full composited result (masked to skin & protected features)
- * - `retouchedUnmasked`: full retouched RGB (ideal for single-layer + real PS Layer Mask output!)
- * - `lowLayer`: smoothed low-frequency RGB (for layered PS output)
- * - `highLayer`: 128-centered Linear Light high-frequency texture RGB (for layered PS output)
- * - `skinMask`: Float32Array [0, 1] skin range mask
- * - `edgeGate`: Float32Array [0, 1] feature/edge protection map
- * - `effectiveMask`: Float32Array [0, 1] final blend mask (skinMask * (1 - edgeProtect * edgeGate))
- */
+export function getSkinRetouchHalo(rawParams, referenceLongEdge, pixelScale = 1) {
+  const params = normalizeSkinRetouchParams(rawParams);
+  const radii = getRadii(params, referenceLongEdge, pixelScale);
+  // Skin classification and contour protection feed every weighted blur.
+  const root = Math.sqrt(radii.scale) * pixelScale;
+  const skinSupport = Math.max(2, Math.round(Math.max(8, 14 * Math.sqrt(radii.scale)) * pixelScale))
+    + 2 * Math.min(18, Math.max(2, Math.round(params.maskFeather * root)));
+  const edge = getEdgeRadii(root);
+  const edgeSupport = Math.max(edge.fine, edge.prefilter + edge.structure) + 1 + edge.collar + edge.shoulder;
+  const filterSupport = Math.max(radii.tone, radii.grain + radii.texture);
+  return Math.max(radii.selection, Math.max(skinSupport, edgeSupport) + filterSupport);
+}
+
+function analyzeFeatures(source, radii, pixelScale, faceRegions, offsetX, offsetY) {
+  const { width, height, data } = source;
+  const total = width * height;
+  const rgb = [new Float32Array(total), new Float32Array(total), new Float32Array(total)];
+  const luma = new Float32Array(total);
+  const [r, g, b] = rgb;
+  for (let i = 0; i < total; i += 1) {
+    const offset = i * 4;
+    r[i] = data[offset] / 255;
+    g[i] = data[offset + 1] / 255;
+    b[i] = data[offset + 2] / 255;
+    luma[i] = 0.299 * r[i] + 0.587 * g[i] + 0.114 * b[i];
+  }
+  const edges = computeFeatureEdgeGate(luma, r, g, b, width, height, radii.scale, pixelScale);
+  const edgeRadii = getEdgeRadii(Math.sqrt(radii.scale) * pixelScale);
+  const scratch = new Float32Array(total);
+  // Expand confident contours before feathering to cover gaps along lashes
+  // and curved lines. Keep the original edge response for color sampling.
+  const collar = maxFilterFloat(edges, width, height, edgeRadii.collar, scratch);
+  for (let i = 0; i < total; i += 1) collar[i] = smoothstep(0.64, 1, collar[i]);
+  const edgeGate = boxFilterFloat(collar, width, height, edgeRadii.shoulder, scratch);
+  for (let i = 0; i < total; i += 1) edgeGate[i] = Math.max(edges[i], edgeGate[i]);
+  const faceProtection = rasterizeFaceProtection(faceRegions, width, height, offsetX, offsetY);
+  return { rgb, luma, edges, edgeGate, faceProtection };
+}
+
+function analyzeSkin(source, params, features, radii, pixelScale, paintMask) {
+  const { width, height, data } = source;
+  const { rgb, luma, edges, faceProtection } = features;
+  const total = width * height;
+  const skinMask = computeSkinMask(data, width, height, params, paintMask, radii.scale, pixelScale);
+  const weight = new Float32Array(total);
+  for (let i = 0; i < total; i += 1) {
+    const faceAllow = faceProtection ? 1 - faceProtection[i] : 1;
+    weight[i] = skinMask[i] * (1 - edges[i]) * faceAllow * (data[i * 4 + 3] / 255);
+  }
+
+  const scratch = new Float32Array(total);
+  const weighted = new Float32Array(total);
+  const scales = [radii.fine, radii.grain, radii.spot, radii.tone];
+  const means = scales.map((radius) => boxFilterFloat(weight, width, height, radius, scratch));
+  const bands = scales.map(() => []);
+  // Normalized convolution excludes hair, lips and background from neighborhood colors.
+  for (const channel of rgb) {
+    for (let i = 0; i < total; i += 1) weighted[i] = weight[i] * channel[i];
+    for (let level = 0; level < scales.length; level += 1) {
+      const band = boxFilterFloat(weighted, width, height, scales[level], scratch);
+      const mean = means[level];
+      // Give the center sample more weight at the finest scale so the
+      // high band carries less of the 3–5 pixel surface grain.
+      const blurMix = level === 0 ? 0.88 : 1;
+      for (let i = 0; i < total; i += 1) {
+        // Fade out the estimate when the kernel barely contains usable skin.
+        const w = mean[i];
+        band[i] = channel[i] + (band[i] - w * channel[i]) * blurMix / Math.max(0.1, w);
+      }
+      bands[level].push(band);
+    }
+  }
+
+  const [fine, grain, spot, tone] = bands;
+  const [fineR, fineG, fineB] = fine;
+  const [grainR, grainG, grainB] = grain;
+  const [spotR, spotG, spotB] = spot;
+  const blemish = new Float32Array(total);
+  const grainSignal = new Float32Array(total);
+  const grainEnergy = new Float32Array(total);
+  const fineDetail = new Float32Array(total);
+  for (let i = 0; i < total; i += 1) {
+    const fineY = 0.299 * fineR[i] + 0.587 * fineG[i] + 0.114 * fineB[i];
+    const grainY = 0.299 * grainR[i] + 0.587 * grainG[i] + 0.114 * grainB[i];
+    const spotY = 0.299 * spotR[i] + 0.587 * spotG[i] + 0.114 * spotB[i];
+    const grainRed = grainR[i] - grainG[i];
+    const grainBlue = grainB[i] - grainY;
+    const grainDelta = Math.max(
+      Math.abs(fineY - grainY),
+      Math.abs(fineR[i] - fineG[i] - grainRed),
+      Math.abs(fineB[i] - fineY - grainBlue)
+    );
+    grainSignal[i] = grainDelta;
+    grainEnergy[i] = Math.min(0.035, grainDelta) * weight[i];
+    const spotRed = spotR[i] - spotG[i];
+    const spotBlue = spotB[i] - spotY;
+    const midDelta = Math.max(
+      Math.abs(grainY - spotY),
+      Math.abs(grainRed - spotRed) * 1.08,
+      Math.abs(grainBlue - spotBlue) * 0.8,
+      Math.abs(fineY - spotY) * 0.85,
+      Math.abs(fineR[i] - fineG[i] - spotRed),
+      Math.abs(fineB[i] - fineY - spotBlue) * 0.72
+    );
+    blemish[i] = smoothstep(0.007, 0.052, midDelta);
+    fineDetail[i] = Math.min(0.021, Math.abs(luma[i] - fineY)) * weight[i];
+  }
+  const textureWeight = boxFilterFloat(weight, width, height, radii.texture, scratch);
+  const textureLevel = boxFilterFloat(fineDetail, width, height, radii.texture, scratch);
+  const grainLevel = boxFilterFloat(grainEnergy, width, height, radii.texture, scratch);
+  for (let i = 0; i < total; i += 1) {
+    const neighborhood = Math.max(0.1, textureWeight[i]);
+    textureLevel[i] /= neighborhood;
+    // A field of small bumps stays detectable even between its stronger peaks.
+    grainSignal[i] = Math.max(
+      smoothstep(0.002, 0.019, grainSignal[i]),
+      smoothstep(0.0025, 0.011, grainLevel[i] / neighborhood)
+    );
+  }
+  return { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage: means[2], toneCoverage: means[3] };
+}
+
 export function renderSkinRetouch(source, rawParams = {}, options = {}) {
-  const width = Math.max(1, Number(source && source.width) || 1);
-  const height = Math.max(1, Number(source && source.height) || 1);
-  const srcData = source.data;
+  const { width, height, data: srcData } = source;
   const total = width * height;
   const params = normalizeSkinRetouchParams(rawParams);
-  const paintMask = options.paintMask || null;
-  const paintVersion = Number(options.paintVersion) || 0;
-  const originX = Math.floor(Number(options.originX) || 0);
-  const originY = Math.floor(Number(options.originY) || 0);
-  const cache = options.cache && typeof options.cache === "object" ? options.cache : null;
-  const includeLayers = options.includeLayers === true;
-  const wantEffect = options.wantEffect !== false;
-  const wantUnmasked = options.wantUnmasked === true || includeLayers;
-  const wantLowHigh = options.wantLowHigh === true || includeLayers;
-
-  // Scale spatial radii proportionally relative to a 1600px reference long edge so
-  // preview, 1:1 local crops, and full-resolution Photoshop output match visually!
-  const longEdge = Math.max(1, Number(options.referenceLongEdge) || Math.max(width, height));
-  const scaleFactor = clamp(longEdge / 1600, 0.35, 4.0, 1);
-
-  const edgeProtectWeight = (params.edgeProtect / 100) * 0.98;
-  const strengthFactor = params.strength / 100;
-  const smoothnessFactor = params.smoothness / 100;
-  const blemishFactor = params.blemishRemove / 100;
-  const textureFactor = params.textureKeep / 100;
-  const toneEvenFactor = (params.toneEvenness / 100) * 0.80;
-
-  // Level 0 Cache: RGB/Luma extraction + 2D Structure Tensor edgeGate (invariant across all sliders)
-  const hitL0 = Boolean(
-    cache &&
-    cache.sourceRef === srcData &&
-    cache.width === width &&
-    cache.height === height &&
-    cache.longEdge === longEdge &&
-    cache.edgeGate
-  );
-  let rCh;
-  let gCh;
-  let bCh;
-  let luma;
-  let edgeGate;
-  if (hitL0) {
-    rCh = cache.rCh;
-    gCh = cache.gCh;
-    bCh = cache.bCh;
-    luma = cache.luma;
-    edgeGate = cache.edgeGate;
-  } else {
-    rCh = new Float32Array(total);
-    gCh = new Float32Array(total);
-    bCh = new Float32Array(total);
-    luma = new Float32Array(total);
-    for (let i = 0; i < total; i += 1) {
-      const idx = i * 4;
-      const r = srcData[idx] / 255;
-      const g = srcData[idx + 1] / 255;
-      const b = srcData[idx + 2] / 255;
-      rCh[i] = r;
-      gCh[i] = g;
-      bCh[i] = b;
-      luma[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-    }
-    edgeGate = computeFeatureEdgeGate(luma, rCh, gCh, bCh, width, height, scaleFactor);
-    if (cache) {
-      cache.sourceRef = srcData;
-      cache.width = width;
-      cache.height = height;
-      cache.longEdge = longEdge;
-      cache.rCh = rCh;
-      cache.gCh = gCh;
-      cache.bCh = bCh;
-      cache.luma = luma;
-      cache.edgeGate = edgeGate;
-      cache.skinKey = "";
-      cache.smoothKey = "";
-    }
+  const paintMask = options.paintMask?.length === total ? options.paintMask : null;
+  const selectionMask = options.selectionMask;
+  if (selectionMask && selectionMask.length !== total) throw new Error("Invalid skin retouch selection dimensions");
+  const cache = options.cache;
+  const referenceLongEdge = Number(options.referenceLongEdge) || Math.max(width, height);
+  const pixelScale = clamp(options.pixelScale, 0.001, 1, 1);
+  const radii = getRadii(params, referenceLongEdge, pixelScale);
+  const { faceRegions, offsetX = 0, offsetY = 0 } = options;
+  const geometry = cache && JSON.stringify([width, height, referenceLongEdge, pixelScale, faceRegions, offsetX, offsetY]);
+  if (cache && (cache.source !== srcData || cache.geometry !== geometry)) {
+    Object.assign(cache, createSkinRetouchCache(), { source: srcData, geometry });
+  }
+  const features = cache?.features || analyzeFeatures(source, radii, pixelScale, faceRegions, offsetX, offsetY);
+  if (cache) cache.features = features;
+  const analysisKey = cache && JSON.stringify([
+    params.skinTolerance, params.skinHueShift, params.shadowProtect, params.maskFeather,
+    params.radius, options.paintVersion, params.includeSamples, params.excludeSamples
+  ]);
+  const analysis = cache?.analysisKey === analysisKey && cache?.analysis
+    ? cache.analysis
+    : analyzeSkin(source, params, features, radii, pixelScale, paintMask);
+  if (cache) {
+    cache.analysisKey = analysisKey;
+    cache.analysis = analysis;
   }
 
-  // Level 1 Cache: Skin mask + boundary inpainting + micro-low + blemish detection + spot healing
-  const skinKey = cache
-    ? `${params.skinTolerance}|${params.skinHueShift}|${params.shadowProtect}|${params.maskFeather}|${params.radius}|${paintMask ? paintVersion : -1}|${JSON.stringify(params.includeSamples)}|${JSON.stringify(params.excludeSamples)}`
-    : "";
-  const hitL1 = Boolean(hitL0 && cache && cache.skinKey === skinKey && cache.healedR);
-
-  let skinMask;
-  let fineR;
-  let fineG;
-  let fineB;
-  let blemishMap;
-  let healedR;
-  let healedG;
-  let healedB;
-  let healedLuma;
-
-  if (hitL1) {
-    skinMask = cache.skinMask;
-    fineR = cache.fineR;
-    fineG = cache.fineG;
-    fineB = cache.fineB;
-    blemishMap = cache.blemishMap;
-    healedR = cache.healedR;
-    healedG = cache.healedG;
-    healedB = cache.healedB;
-    healedLuma = cache.healedLuma;
-  } else {
-    skinMask = computeSkinMask(srcData, width, height, params, paintMask, scaleFactor);
-
-    // Stage A — Halo-free skin-boundary inpainting: extend clean skin tones across non-skin borders
-    const borderWeight = new Float32Array(total);
-    for (let i = 0; i < total; i += 1) {
-      borderWeight[i] = skinMask[i] * (1 - 0.90 * edgeGate[i]);
-    }
-    const inpaintR1 = Math.max(4, Math.round(7 * Math.min(2.6, Math.sqrt(Math.max(0.35, scaleFactor)))));
-    const inpaintR2 = Math.max(10, Math.round(20 * Math.min(2.8, Math.pow(Math.max(0.35, scaleFactor), 0.75))));
-    const { outR: cleanR, outG: cleanG, outB: cleanB } = normalizedSkinInpaint(
-      rCh,
-      gCh,
-      bCh,
-      borderWeight,
-      width,
-      height,
-      inpaintR1,
-      inpaintR2
-    );
-
-    // Band 0 — Linear micro-pore separation (1-3px true micro-pores; preserves full pore energy in orig - fine!)
-    const fineRadius = Math.max(1, Math.round(1.5 * Math.min(2.2, Math.sqrt(scaleFactor))));
-    const scratch = new Float32Array(total);
-    fineR = boxFilterFloat(cleanR, width, height, fineRadius, scratch);
-    fineG = boxFilterFloat(cleanG, width, height, fineRadius, scratch);
-    fineB = boxFilterFloat(cleanB, width, height, fineRadius, scratch);
-
-    // Stage B — Content-Aware Spot & Blemish Healing Pass (Spot-Healing Brush style)
-    const spotRadius = Math.max(3, Math.round(clamp(params.radius * 0.45, 5, 13, 8) * Math.min(2.8, Math.pow(scaleFactor, 0.85))));
-    const surR1 = boxFilterFloat(cleanR, width, height, spotRadius, scratch);
-    const surG1 = boxFilterFloat(cleanG, width, height, spotRadius, scratch);
-    const surB1 = boxFilterFloat(cleanB, width, height, spotRadius, scratch);
-    const surR = boxFilterFloat(surR1, width, height, spotRadius, scratch);
-    const surG = boxFilterFloat(surG1, width, height, spotRadius, scratch);
-    const surB = boxFilterFloat(surB1, width, height, spotRadius, scratch);
-
-    blemishMap = new Float32Array(total);
-    const healWeight = new Float32Array(total);
-    for (let i = 0; i < total; i += 1) {
-      const cR = cleanR[i];
-      const cG = cleanG[i];
-      const cB = cleanB[i];
-      const fR = fineR[i];
-      const fG = fineG[i];
-      const fB = fineB[i];
-      const sR = surR[i];
-      const sG = surG[i];
-      const sB = surB[i];
-
-      const cY = 0.299 * cR + 0.587 * cG + 0.114 * cB;
-      const fY = 0.299 * fR + 0.587 * fG + 0.114 * fB;
-      const sY = 0.299 * sR + 0.587 * sG + 0.114 * sB;
-
-      const dY = fY - sY;
-      const dRawY = cY - sY;
-      const dRed = (fR - fG) - (sR - sG);
-      const dRawRed = (cR - cG) - (sR - sG);
-      const darkSpot = Math.min(dY, dRawY) < -0.008 ? smoothstep(0.008, 0.046, -Math.min(dY, dRawY)) : 0;
-      const brightBump = dY > 0.014 ? smoothstep(0.014, 0.066, dY) * 0.85 : 0;
-      const redVal = Math.max(dRed, dRawRed);
-      const redSpot = redVal > 0.007 ? smoothstep(0.007, 0.044, redVal) : 0;
-      const dCb = (fB - fY) - (sB - sY);
-      const dCr = (fR - fY) - (sR - sY);
-      const dChroma = Math.sqrt(dCb * dCb + dCr * dCr);
-      const chromaSpot = dChroma > 0.014 ? smoothstep(0.014, 0.054, dChroma) * 0.85 : 0;
-
-      const bScore = Math.min(1, Math.max(darkSpot, brightBump, redSpot, chromaSpot)) * (1 - edgeGate[i]);
-      blemishMap[i] = bScore;
-      healWeight[i] = borderWeight[i] * (1 - 0.96 * bScore);
-    }
-
-    const bDilateR = Math.max(1, Math.round(1.5 * Math.sqrt(Math.max(0.35, scaleFactor))));
-    const blemishSoft = boxFilterFloat(blemishMap, width, height, bDilateR, scratch);
-    for (let i = 0; i < total; i += 1) {
-      const b = Math.max(blemishMap[i], Math.min(1, blemishSoft[i] * 1.45)) * (1 - edgeGate[i]);
-      blemishMap[i] = b;
-      healWeight[i] = borderWeight[i] * (1 - 0.96 * b);
-    }
-
-    const healR1 = Math.max(3, Math.round(spotRadius * 0.85));
-    const healR2 = Math.max(7, Math.round(spotRadius * 1.85));
-    const healed = normalizedSkinInpaint(cleanR, cleanG, cleanB, healWeight, width, height, healR1, healR2);
-    healedR = healed.outR;
-    healedG = healed.outG;
-    healedB = healed.outB;
-    healedLuma = new Float32Array(total);
-    for (let i = 0; i < total; i += 1) {
-      healedLuma[i] = 0.299 * healedR[i] + 0.587 * healedG[i] + 0.114 * healedB[i];
-    }
-
-    if (cache) {
-      cache.skinKey = skinKey;
-      cache.skinMask = skinMask;
-      cache.fineR = fineR;
-      cache.fineG = fineG;
-      cache.fineB = fineB;
-      cache.blemishMap = blemishMap;
-      cache.healedR = healedR;
-      cache.healedG = healedG;
-      cache.healedB = healedB;
-      cache.healedLuma = healedLuma;
-      cache.smoothKey = "";
-    }
-  }
-
-  // Level 2 Cache: Commercial edge-preserving low/mid tone smoothing on ALREADY-HEALED skin
-  const smoothKey = cache ? `${skinKey}|${params.smoothness}|${params.edgeProtect}|${params.radius}` : "";
-  const hitL2 = Boolean(hitL1 && cache && cache.smoothKey === smoothKey && cache.smoothR);
-  let smoothR;
-  let smoothG;
-  let smoothB;
-  if (hitL2) {
-    smoothR = cache.smoothR;
-    smoothG = cache.smoothG;
-    smoothB = cache.smoothB;
-  } else {
-    const midRadius = Math.max(5, Math.round(params.radius * Math.min(3.0, Math.pow(scaleFactor, 0.88))));
-    const edgeTightness = 1 - (params.edgeProtect / 100) * 0.35;
-    const midEps = (0.0065 + smoothnessFactor * 0.017) * edgeTightness;
-    [smoothR, smoothG, smoothB] = guidedFilterChannels(
-      healedLuma,
-      [healedR, healedG, healedB],
-      width,
-      height,
-      midRadius,
-      midEps
-    );
-    if (cache) {
-      cache.smoothKey = smoothKey;
-      cache.smoothR = smoothR;
-      cache.smoothG = smoothG;
-      cache.smoothB = smoothB;
-    }
-  }
-
-  // 6. Reconstruct retouched pixels per-pixel with healed base + luminance-dominant pores + micro-grain
-  const effectData = wantEffect ? new Uint8ClampedArray(total * 4) : null;
-  const unmaskedData = wantUnmasked ? new Uint8ClampedArray(total * 4) : null;
-  const lowData = wantLowHigh ? new Uint8ClampedArray(total * 4) : null;
-  const highData = wantLowHigh ? new Uint8ClampedArray(total * 4) : null;
+  const { rgb, luma, edgeGate, faceProtection } = features;
+  const { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage, toneCoverage } = analysis;
+  const [origR, origG, origB] = rgb;
+  const [fineR, fineG, fineB] = fine;
+  const [spotR, spotG, spotB] = spot;
+  const [toneR, toneG, toneB] = tone;
+  const effect = options.wantEffect === false ? null : new Uint8ClampedArray(total * 4);
+  const unmasked = options.wantUnmasked || options.includeLayers ? new Uint8ClampedArray(total * 4) : null;
+  const low = options.wantLowHigh || options.includeLayers ? new Uint8ClampedArray(total * 4) : null;
+  const high = low ? new Uint8ClampedArray(total * 4) : null;
   const effectiveMask = new Float32Array(total);
+  const selectionFeather = selectionMask && radii.selection > 0
+    ? boxFilterFloat(selectionMask, width, height, radii.selection)
+    : selectionMask;
 
-  const baseMidKeep = 1 - smoothnessFactor * 0.78;
-  // Normal skin pore amplitude ceiling; sharp pimple/dot spikes above this are soft-limited
-  const poreAmplitudeCap = Math.max(0.010, 0.026 - blemishFactor * 0.013);
-  const spikeCompress = 1 - blemishFactor * 0.88;
-  const grainScale = 0.0085 * Math.min(1.15, textureFactor) * blemishFactor;
+  const strength = params.strength / 100;
+  const smoothness = params.smoothness / 100;
+  const healing = params.blemishRemove / 100;
+  const texture = params.textureKeep / 100;
+  const toneEvenness = params.toneEvenness / 100;
+  const edgeProtection = Math.min(1, params.edgeProtect / 76);
+  const sourceChannels = [origR, origG, origB];
+  const fineChannels = [fineR, fineG, fineB];
+  const spotChannels = [spotR, spotG, spotB];
+  const toneChannels = [toneR, toneG, toneB];
 
-  for (let y = 0; y < height; y += 1) {
-    const gy = originY + y;
-    const rowOff = y * width;
-    for (let x = 0; x < width; x += 1) {
-      const i = rowOff + x;
-      const idx = i * 4;
-      const origR = rCh[i];
-      const origG = gCh[i];
-      const origB = bCh[i];
-      const alpha = srcData[idx + 3];
+  for (let i = 0; i < total; i += 1) {
+    const offset = i * 4;
+    const alpha = srcData[offset + 3];
+    // Inward feather only. The original Photoshop coverage is a hard upper bound.
+    const selection = selectionMask ? Math.min(selectionMask[i], selectionFeather[i]) : 1;
+    const contourAllow = 1 - edgeProtection * smoothstep(0.08, 0.85, edgeGate[i]);
+    const edgeAllow = faceProtection ? Math.min(contourAllow, 1 - faceProtection[i]) : contourAllow;
+    const mask = alpha === 255 ? selection * skinMask[i] * edgeAllow : 0;
+    effectiveMask[i] = mask;
+    const layerBlend = selection > 0 && edgeAllow > 0 ? strength : 0;
+    if (effect) effect[offset + 3] = alpha;
+    if (unmasked) unmasked[offset + 3] = alpha;
+    if (low) low[offset + 3] = high[offset + 3] = alpha;
 
-      const fR = fineR[i];
-      const fG = fineG[i];
-      const fB = fineB[i];
+    const fineY = 0.299 * fineR[i] + 0.587 * fineG[i] + 0.114 * fineB[i];
+    const spotY = 0.299 * spotR[i] + 0.587 * spotG[i] + 0.114 * spotB[i];
+    const toneY = 0.299 * toneR[i] + 0.587 * toneG[i] + 0.114 * toneB[i];
+    const dY = toneY - spotY;
+    const broadChroma = Math.max(
+      Math.abs(toneR[i] - spotR[i] - dY),
+      Math.abs(toneB[i] - spotB[i] - dY)
+    );
+    const broadSupport = smoothstep(0.30, 0.72, toneCoverage[i]);
+    const broadMix = broadSupport * Math.max(
+      smoothness * 0.76 * smoothstep(0.006, 0.044, Math.abs(dY)),
+      healing * 0.82 * blemish[i] * smoothstep(0.006, 0.024, Math.abs(dY))
+    );
+    const chromaMix = broadSupport * toneEvenness * 0.85 * smoothstep(0.005, 0.032, broadChroma);
+    const grainMix = Math.min(1, (healing * 1.34 + smoothness * 0.25) * grainSignal[i]);
+    const spotMix = smoothstep(0.24, 0.68, spotCoverage[i])
+      * Math.min(1, (healing * 1.38 + smoothness * 0.34) * blemish[i]);
 
-      const hldR = healedR[i];
-      const hldG = healedG[i];
-      const hldB = healedB[i];
+    // Use the local pore energy for the knee, with a bounded tail for isolated spikes.
+    const detail = luma[i] - fineY;
+    const cap = Math.max(0.0105, Math.min(0.022, 0.004 + textureLevel[i] * 1.12)
+      * (1 - 0.26 * healing * grainSignal[i]));
+    const magnitude = Math.abs(detail);
+    const excess = Math.max(0, magnitude - cap);
+    const limited = magnitude <= cap ? detail
+      : Math.sign(detail) * (cap + excess / (1 + excess * (24 + healing * 100)));
+    const detailMix = texture * (1 - healing * Math.max(0.64 * blemish[i], 0.06 * grainSignal[i]));
 
-      const sR = smoothR[i];
-      const sG = smoothG[i];
-      const sB = smoothB[i];
-
-      const blemishAnomaly = blemishMap[i];
-
-      // Blend between original fine base and spot-healed clean skin according to blemishFactor * blemishAnomaly
-      const healMix = Math.min(1, blemishFactor * 1.18 * blemishAnomaly);
-      const cleanBaseR = fR + (hldR - fR) * healMix;
-      const cleanBaseG = fG + (hldG - fG) * healMix;
-      const cleanBaseB = fB + (hldB - fB) * healMix;
-
-      // Smooth medium-scale unevenness toward `smooth`, pulling even harder on healed blemishes
-      const midKeep = Math.max(0, baseMidKeep * (1 - blemishFactor * 0.90 * blemishAnomaly));
-      let baseR = sR + (cleanBaseR - sR) * midKeep;
-      let baseG = sG + (cleanBaseG - sG) * midKeep;
-      let baseB = sB + (cleanBaseB - sB) * midKeep;
-
-      // Chromatic tone evenness (keeps luminance 3D shading while evening mottled skin tone & redness)
-      const localToneEven = Math.min(0.95, toneEvenFactor + blemishFactor * 0.65 * blemishAnomaly);
-      if (localToneEven > 0.001) {
-        const baseY = 0.299 * baseR + 0.587 * baseG + 0.114 * baseB;
-        const smoothY = 0.299 * sR + 0.587 * sG + 0.114 * sB;
-        const targetR = baseY + (sR - smoothY);
-        const targetG = baseY + (sG - smoothY);
-        const targetB = baseY + (sB - smoothY);
-        baseR += (targetR - baseR) * localToneEven;
-        baseG += (targetG - baseG) * localToneEven;
-        baseB += (targetB - baseB) * localToneEven;
-      }
-
-      // Luminance-dominant micro-pore detail (72% luma + 28% RGB): eliminates chroma noise & red pore
-      // mottling while keeping real micro-pores crisp; spike limiter prevents dark specks from returning.
-      const rawHR = origR - fR;
-      const rawHG = origG - fG;
-      const rawHB = origB - fB;
-      const rawHY = 0.299 * rawHR + 0.587 * rawHG + 0.114 * rawHB;
-      const cleanHR = rawHY * 0.72 + rawHR * 0.28;
-      const cleanHG = rawHY * 0.72 + rawHG * 0.28;
-      const cleanHB = rawHY * 0.72 + rawHB * 0.28;
-
-      const limitH = (val) => {
-        const mag = Math.abs(val);
-        if (mag <= poreAmplitudeCap) return val;
-        return (val < 0 ? -1 : 1) * (poreAmplitudeCap + (mag - poreAmplitudeCap) * spikeCompress);
-      };
-      const hR = limitH(cleanHR);
-      const hG = limitH(cleanHG);
-      const hB = limitH(cleanHB);
-      const localTextureKeep = textureFactor * (1 - blemishFactor * 0.90 * blemishAnomaly);
-
-      // Subtle tile-invariant micro-pore grain on healed acne spots so healed regions blend naturally
-      let microGrain = 0;
-      if (blemishAnomaly > 0.18 && grainScale > 0.0005) {
-        const gx = originX + x;
-        let hash = ((gx * 374761393) ^ (gy * 668265263)) | 0;
-        hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
-        const n1 = ((hash ^ (hash >>> 16)) & 0xff) / 255;
-        const n2 = (((hash >>> 8) ^ (hash >>> 21)) & 0xff) / 255;
-        microGrain = (n1 + n2 - 1) * grainScale * blemishAnomaly;
-      }
-
-      const retR = Math.max(0, Math.min(1, baseR + hR * localTextureKeep + microGrain));
-      const retG = Math.max(0, Math.min(1, baseG + hG * localTextureKeep + microGrain));
-      const retB = Math.max(0, Math.min(1, baseB + hB * localTextureKeep + microGrain));
-
-      const edgeAllow = 1 - edgeProtectWeight * edgeGate[i];
-      const maskW = Math.max(0, Math.min(1, skinMask[i] * edgeAllow));
-      effectiveMask[i] = maskW;
-
-      if (effectData) {
-        const blendW = maskW * strengthFactor;
-        const outR = origR + (retR - origR) * blendW;
-        const outG = origG + (retG - origG) * blendW;
-        const outB = origB + (retB - origB) * blendW;
-        effectData[idx] = Math.round(outR * 255);
-        effectData[idx + 1] = Math.round(outG * 255);
-        effectData[idx + 2] = Math.round(outB * 255);
-        effectData[idx + 3] = alpha;
-      }
-
-      if (unmaskedData || lowData) {
-        const layerW = edgeAllow * strengthFactor;
-        const uR = origR + (retR - origR) * layerW;
-        const uG = origG + (retG - origG) * layerW;
-        const uB = origB + (retB - origB) * layerW;
-        if (unmaskedData) {
-          unmaskedData[idx] = Math.round(uR * 255);
-          unmaskedData[idx + 1] = Math.round(uG * 255);
-          unmaskedData[idx + 2] = Math.round(uB * 255);
-          unmaskedData[idx + 3] = alpha;
-        }
-        if (lowData && highData) {
-          const lR = Math.max(0, Math.min(1, origR + (baseR - origR) * layerW));
-          const lG = Math.max(0, Math.min(1, origG + (baseG - origG) * layerW));
-          const lB = Math.max(0, Math.min(1, origB + (baseB - origB) * layerW));
-          lowData[idx] = Math.round(lR * 255);
-          lowData[idx + 1] = Math.round(lG * 255);
-          lowData[idx + 2] = Math.round(lB * 255);
-          lowData[idx + 3] = alpha;
-
-          const hfR = Math.max(0, Math.min(1, 0.5 + (uR - lR) * 0.5));
-          const hfG = Math.max(0, Math.min(1, 0.5 + (uG - lG) * 0.5));
-          const hfB = Math.max(0, Math.min(1, 0.5 + (uB - lB) * 0.5));
-          highData[idx] = Math.round(hfR * 255);
-          highData[idx + 1] = Math.round(hfG * 255);
-          highData[idx + 2] = Math.round(hfB * 255);
-          highData[idx + 3] = alpha;
-        }
+    for (let c = 0; c < 3; c += 1) {
+      const orig = sourceChannels[c][i];
+      const fineColor = fineChannels[c][i];
+      const grainColor = grain[c][i];
+      const spotColor = spotChannels[c][i];
+      const toneDelta = toneChannels[c][i] - spotColor;
+      const base = fineColor + (grainColor - fineColor) * grainMix + (spotColor - grainColor) * spotMix
+        + dY * broadMix + (toneDelta - dY) * Math.max(chromaMix, broadMix);
+      const chromaDetail = clamp(orig - fineColor - detail, -cap, cap) * 0.24;
+      const retouched = clamp(base + (limited + chromaDetail) * detailMix, 0, 1);
+      const u = orig + (retouched - orig) * layerBlend;
+      // Match the selected preview and editable layer mask. Empty mask pixels carry original RGB.
+      if (effect) effect[offset + c] = Math.round((orig + (u - orig) * mask) * 255);
+      if (unmasked) unmasked[offset + c] = Math.round((selection > 0 ? u : orig) * 255);
+      if (low) {
+        const l = clamp(orig + (base - orig) * layerBlend, 0, 1);
+        low[offset + c] = Math.round((selection > 0 ? l : orig) * 255);
+        high[offset + c] = selection > 0 ? Math.round((0.5 + (u - l) * 0.5) * 255) : 128;
       }
     }
   }
 
+  const image = (data) => data ? { width, height, data } : null;
   return {
     width,
     height,
     params,
-    effect: effectData ? { width, height, data: effectData } : null,
-    retouchedUnmasked: unmaskedData ? { width, height, data: unmaskedData } : null,
-    lowLayer: lowData ? { width, height, data: lowData } : null,
-    highLayer: highData ? { width, height, data: highData } : null,
+    effect: image(effect),
+    retouchedUnmasked: image(unmasked),
+    lowLayer: image(low),
+    highLayer: image(high),
     skinMask,
     edgeGate,
     effectiveMask
@@ -1157,149 +926,142 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
 }
 
 /**
- * Low-memory tiled async full-resolution renderer for large Photoshop documents (e.g. 24MP-60MP).
- * Uses mathematically exact halo overlap so tiles stitch with zero visible seams, keeps peak
- * renderer heap ~13x smaller (preventing WebView2 OOM crashes), yields between tiles for responsive
- * progress updates, and outputs a compact 4-corner-anchored placement mask.
+ * Render bounded tiles on the main thread or through the caller's worker pool.
+ * Discard each tile's halo so tile boundaries have the same support as a single pass.
  */
 export async function renderSkinRetouchTiledAsync(source, rawParams = {}, options = {}) {
-  const width = Math.max(1, Number(source && source.width) || 1);
-  const height = Math.max(1, Number(source && source.height) || 1);
-  const srcData = source.data;
+  const { width, height, data } = source;
+  const total = width * height;
   const params = normalizeSkinRetouchParams(rawParams);
-  const paintMask = options.paintMask || null;
+  const paintMask = options.paintMask?.length === total ? options.paintMask : null;
+  const selectionMask = options.selectionMask;
+  if (selectionMask && selectionMask.length !== total) throw new Error("Invalid skin retouch selection dimensions");
   const layered = (options.outputMode || params.outputMode) === "layered";
-  const tileSize = Math.max(64, Math.min(2048, Math.floor(Number(options.tileSize) || 1024)));
-  const maskMaxDim = Math.max(64, Math.min(4096, Math.floor(Number(options.maskMaxDim) || 1800)));
-  const onProgress = typeof options.onProgress === "function" ? options.onProgress : null;
-
+  const tileSize = Math.round(clamp(options.tileSize, 64, 2048, 768));
   const longEdge = Math.max(width, height);
-  const scaleFactor = clamp(longEdge / 1600, 0.35, 4.0, 1);
-  const fineRadius = Math.max(1, Math.round(1.6 * Math.min(2.2, Math.sqrt(scaleFactor))));
-  const spotRadius = Math.max(3, Math.round(clamp(params.radius * 0.42, 4, 12, 7) * Math.min(2.8, Math.pow(scaleFactor, 0.85))));
-  const midRadius = Math.max(5, Math.round(params.radius * Math.min(3.0, Math.pow(scaleFactor, 0.88))));
-  const inpaintR2 = Math.max(10, Math.round(20 * Math.min(2.8, Math.pow(Math.max(0.35, scaleFactor), 0.75))));
-  const featherRadius = Math.round(params.maskFeather * Math.min(2.4, Math.sqrt(Math.max(0.35, scaleFactor))));
-  // Support radius of inpainting + 3-band guided filters + guided mask matting
-  const halo = Math.min(260, Math.max(48, Math.ceil(2 * midRadius + 2 * spotRadius + 2 * fineRadius + inpaintR2 + featherRadius + 12)));
-
-  const maskScale = longEdge > maskMaxDim ? maskMaxDim / longEdge : 1;
+  const referenceLongEdge = Number(options.referenceLongEdge) || longEdge;
+  const halo = getSkinRetouchHalo(params, referenceLongEdge);
+  const tileOptions = {
+    referenceLongEdge, faceRegions: options.faceRegions,
+    wantEffect: false, wantUnmasked: !layered, wantLowHigh: layered
+  };
+  const maskMaxDim = Math.round(clamp(options.maskMaxDim, 64, 4096, 1800));
+  const maskScale = Math.min(1, maskMaxDim / longEdge);
   const maskW = Math.max(1, Math.round(width * maskScale));
   const maskH = Math.max(1, Math.round(height * maskScale));
-  const maskAccum = new Float32Array(maskW * maskH);
-  const maskCount = new Uint32Array(maskW * maskH);
-
-  const unmaskedData = layered ? null : new Uint8ClampedArray(width * height * 4);
-  const lowData = layered ? new Uint8ClampedArray(width * height * 4) : null;
-  const highData = layered ? new Uint8ClampedArray(width * height * 4) : null;
-
+  const maskBytes = options.nativeMask ? new Uint8Array(total) : null;
+  const maskAccum = maskBytes ? null : new Float32Array(maskW * maskH);
+  const maskCount = maskBytes ? null : new Uint32Array(maskW * maskH);
+  const primary = new Uint8ClampedArray(total * 4);
+  const high = layered ? new Uint8ClampedArray(total * 4) : null;
   const tilesX = Math.ceil(width / tileSize);
-  const tilesY = Math.ceil(height / tileSize);
-  const totalTiles = tilesX * tilesY;
-  let completedTiles = 0;
+  const totalTiles = tilesX * Math.ceil(height / tileSize);
+  const maxTilePixels = Math.min(width, tileSize + 2 * halo) * Math.min(height, tileSize + 2 * halo);
+  const tileWorkingBytes = maxTilePixels * 144;
+  const concurrency = options.renderTile
+    ? Math.min(totalTiles, Math.max(1, Math.floor(256 * 1024 * 1024 / tileWorkingBytes)), Math.round(clamp(options.concurrency, 1, 4, 1)))
+    : 1;
+  let next = 0;
+  let finished = 0;
+  let failure;
 
-  for (let ty = 0; ty < tilesY; ty += 1) {
-    const y0 = ty * tileSize;
-    const y1 = Math.min(height, y0 + tileSize);
-    const padY0 = Math.max(0, y0 - halo);
-    const padY1 = Math.min(height, y1 + halo);
-    const padH = padY1 - padY0;
-
-    for (let tx = 0; tx < tilesX; tx += 1) {
-      const x0 = tx * tileSize;
+  async function renderTiles(workerIndex) {
+    while (next < totalTiles && !failure) {
+      const index = next++;
+      const x0 = (index % tilesX) * tileSize;
+      const y0 = Math.floor(index / tilesX) * tileSize;
       const x1 = Math.min(width, x0 + tileSize);
-      const padX0 = Math.max(0, x0 - halo);
-      const padX1 = Math.min(width, x1 + halo);
-      const padW = padX1 - padX0;
-
-      // Extract padded tile RGBA & optional paintMask slice
-      const tileRgba = new Uint8ClampedArray(padW * padH * 4);
-      let tilePaint = null;
-      if (paintMask && paintMask.length === width * height) {
-        tilePaint = new Float32Array(padW * padH);
-      }
-      for (let py = 0; py < padH; py += 1) {
-        const srcRowStart = ((padY0 + py) * width + padX0) * 4;
-        tileRgba.set(srcData.subarray(srcRowStart, srcRowStart + padW * 4), py * padW * 4);
-        if (tilePaint) {
-          const pRowStart = (padY0 + py) * width + padX0;
-          tilePaint.set(paintMask.subarray(pRowStart, pRowStart + padW), py * padW);
-        }
+      const y1 = Math.min(height, y0 + tileSize);
+      let hasSelection = !selectionMask;
+      for (let y = y0; y < y1 && !hasSelection; y += 1) {
+        hasSelection = selectionMask.subarray(y * width + x0, y * width + x1).some((value) => value > 0);
       }
 
-      const tileResult = renderSkinRetouch(
-        { width: padW, height: padH, data: tileRgba },
-        params,
-        {
-          paintMask: tilePaint,
-          referenceLongEdge: longEdge,
-          originX: padX0,
-          originY: padY0,
-          wantEffect: false,
-          wantUnmasked: !layered,
-          wantLowHigh: layered
+      if (hasSelection) {
+        const padX = Math.max(0, x0 - halo);
+        const padY = Math.max(0, y0 - halo);
+        const padW = Math.min(width, x1 + halo) - padX;
+        const padH = Math.min(height, y1 + halo) - padY;
+        const tile = { width: padW, height: padH, data: new Uint8ClampedArray(padW * padH * 4) };
+        const tilePaint = paintMask ? new Float32Array(padW * padH) : null;
+        const tileSelection = selectionMask ? new Float32Array(padW * padH) : null;
+        for (let y = 0; y < padH; y += 1) {
+          const start = (padY + y) * width + padX;
+          tile.data.set(data.subarray(start * 4, (start + padW) * 4), y * padW * 4);
+          if (tilePaint) tilePaint.set(paintMask.subarray(start, start + padW), y * padW);
+          if (tileSelection) tileSelection.set(selectionMask.subarray(start, start + padW), y * padW);
         }
-      );
-
-      // Copy strictly the interior [x0..x1, y0..y1] pixels into full output buffers
-      const innerW = x1 - x0;
-      const innerH = y1 - y0;
-      const offsetX = x0 - padX0;
-      const offsetY = y0 - padY0;
-
-      for (let iy = 0; iy < innerH; iy += 1) {
-        const srcOff = ((offsetY + iy) * padW + offsetX) * 4;
-        const dstOff = ((y0 + iy) * width + x0) * 4;
-        const rowBytes = innerW * 4;
-        if (unmaskedData && tileResult.retouchedUnmasked) {
-          unmaskedData.set(tileResult.retouchedUnmasked.data.subarray(srcOff, srcOff + rowBytes), dstOff);
+        const renderOptions = { ...tileOptions, paintMask: tilePaint, selectionMask: tileSelection, offsetX: padX, offsetY: padY };
+        let result;
+        try {
+          result = options.renderTile
+            ? await options.renderTile(workerIndex, tile, params, renderOptions)
+            : renderSkinRetouch(tile, params, renderOptions);
+        } catch (error) {
+          failure = error;
+          throw error;
         }
-        if (lowData && highData && tileResult.lowLayer && tileResult.highLayer) {
-          lowData.set(tileResult.lowLayer.data.subarray(srcOff, srcOff + rowBytes), dstOff);
-          highData.set(tileResult.highLayer.data.subarray(srcOff, srcOff + rowBytes), dstOff);
+        const tilePrimary = layered ? result.lowLayer.data : result.retouchedUnmasked.data;
+        for (let y = y0; y < y1; y += 1) {
+          const start = (y - padY) * padW + x0 - padX;
+          const dst = y * width + x0;
+          const end = start + (x1 - x0);
+          primary.set(tilePrimary.subarray(start * 4, end * 4), dst * 4);
+          if (high) high.set(result.highLayer.data.subarray(start * 4, end * 4), dst * 4);
+          if (maskBytes) {
+            for (let i = start; i < end; i += 1) {
+              maskBytes[dst + i - start] = Math.round(result.effectiveMask[i] * 255);
+            }
+          } else {
+            const maskRow = Math.floor(y * maskH / height) * maskW;
+            for (let x = x0; x < x1; x += 1) {
+              const bin = maskRow + Math.floor(x * maskW / width);
+              maskAccum[bin] += result.effectiveMask[start + x - x0];
+            }
+          }
         }
-
-        // Accumulate into compact downsampled placement mask
-        const my = Math.min(maskH - 1, Math.floor(((y0 + iy) * maskH) / height));
-        const maskRow = my * maskW;
-        const tileMaskRow = (offsetY + iy) * padW + offsetX;
-        for (let ix = 0; ix < innerW; ix += 1) {
-          const mx = Math.min(maskW - 1, Math.floor(((x0 + ix) * maskW) / width));
-          const mi = maskRow + mx;
-          maskAccum[mi] += tileResult.effectiveMask[tileMaskRow + ix];
-          maskCount[mi] += 1;
+      } else {
+        // A tile entirely outside the selection needs no frequency analysis.
+        for (let y = y0; y < y1; y += 1) {
+          const start = (y * width + x0) * 4;
+          const end = (y * width + x1) * 4;
+          primary.set(data.subarray(start, end), start);
+          if (high) {
+            for (let i = start; i < end; i += 4) {
+              high[i] = high[i + 1] = high[i + 2] = 128;
+              high[i + 3] = data[i + 3];
+            }
+          }
         }
       }
-
-      completedTiles += 1;
-      if (onProgress) {
-        onProgress({
-          completedTiles,
-          totalTiles,
-          percent: Math.round((completedTiles / totalTiles) * 100)
-        });
-      }
-
-      // Yield to browser event loop between tiles so WebView2 stays responsive and GC can reclaim tile scratch
-      if (completedTiles < totalTiles && typeof setTimeout === "function") {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
+      finished += 1;
+      options.onProgress?.({ completedTiles: finished, totalTiles, percent: Math.round(finished * 100 / totalTiles) });
+      if (next < totalTiles && !options.renderTile) await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
 
-  const compactMask = new Float32Array(maskW * maskH);
-  for (let i = 0; i < compactMask.length; i += 1) {
-    compactMask[i] = maskCount[i] > 0 ? maskAccum[i] / maskCount[i] : 0;
-  }
-  const placementMask = buildPlacementMaskImageData(compactMask, maskW, maskH);
+  const tasks = await Promise.allSettled(Array.from({ length: concurrency }, (_, index) => renderTiles(index)));
+  const rejected = tasks.find((task) => task.status === "rejected");
+  if (rejected) throw rejected.reason;
 
+  let placementMask = null;
+  if (maskAccum) {
+    // Include unselected/skipped pixels when averaging down to the legacy compact mask.
+    for (let y = 0; y < height; y += 1) {
+      const row = Math.floor(y * maskH / height) * maskW;
+      for (let x = 0; x < width; x += 1) maskCount[row + Math.floor(x * maskW / width)] += 1;
+    }
+    for (let i = 0; i < maskAccum.length; i += 1) maskAccum[i] /= maskCount[i];
+    placementMask = buildPlacementMaskImageData(maskAccum, maskW, maskH);
+  }
   return {
     width,
     height,
     params,
-    retouchedUnmasked: unmaskedData ? { width, height, data: unmaskedData } : null,
-    lowLayer: lowData ? { width, height, data: lowData } : null,
-    highLayer: highData ? { width, height, data: highData } : null,
+    retouchedUnmasked: layered ? null : { width, height, data: primary },
+    lowLayer: layered ? { width, height, data: primary } : null,
+    highLayer: layered ? { width, height, data: high } : null,
+    maskBytes,
     placementMask
   };
 }
@@ -1315,7 +1077,7 @@ export function renderSkinRetouchOverlay(source, renderResult, overlayMode = "sk
   const srcData = source.data;
   const total = width * height;
   const out = new Uint8ClampedArray(total * 4);
-  const mask = overlayMode === "edgeProtect" ? renderResult.edgeGate : renderResult.skinMask;
+  const mask = overlayMode === "edgeProtect" ? renderResult.edgeGate : renderResult.effectiveMask;
 
   for (let i = 0; i < total; i += 1) {
     const idx = i * 4;

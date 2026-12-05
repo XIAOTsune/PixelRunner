@@ -1,0 +1,12 @@
+The face detector and 68-point landmark detector run locally in PixelRunner.
+
+face-api.js 0.22.2 and its Tiny Face Detector and Face Landmark 68 Tiny weights
+Copyright (c) 2018 Vincent Mühler
+Source: https://github.com/justadudewhohacks/face-api.js/tree/0.22.2
+Distribution: https://www.npmjs.com/package/face-api.js/v/0.22.2
+See face-api.LICENSE for the MIT license.
+
+The upstream browser bundle includes TensorFlow.js Core 1.7.0
+Copyright (c) Google LLC
+Source: https://github.com/tensorflow/tfjs/tree/tfjs-v1.7.0
+See tensorflow.LICENSE for the Apache License, Version 2.0.

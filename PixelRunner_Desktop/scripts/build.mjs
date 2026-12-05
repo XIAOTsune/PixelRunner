@@ -33,6 +33,7 @@ const options={bundle:true,charset:"utf8",sourcemap:true,logLevel:"info",nodePat
 await build({...options,entryPoints:[path.join(root,"src/host/main.js")],outfile:path.join(output,"dist/host.bundle.js"),external:["uxp","photoshop","pixelrunner-window.uxpaddon"],plugins:[hostAdapter]});
 for(const [entry,name]of [["webview-core-entry.js","core.bundle.js"],["webview-entry.js","app.bundle.js"]])await build({...options,entryPoints:[path.join(shared,"src",entry)],outfile:path.join(output,"dist",name),define:{PIXELRUNNER_DISPLAY_VERSION:JSON.stringify(displayVersion)},plugins:[settingsAdapter]});
 await build({...options,entryPoints:[path.join(root,"src/renderer/native-bridge.js")],outfile:path.join(output,"dist/native-bridge.js")});
+await build({...options,entryPoints:[path.join(shared,"src/webview/skin-retouch/render-worker.js")],outfile:path.join(output,"dist/skin-retouch.worker.js")});
 for(const name of ["manifest.json","index.html"])await fs.copyFile(path.join(root,"plugin",name),path.join(output,name));
 for(const name of ["assets","icons","video","pages"])await fs.cp(path.join(shared,name),path.join(output,name),{recursive:true});
 for(const name of ["app.css","LICENSE"])await fs.copyFile(path.join(shared,name),path.join(output,name));

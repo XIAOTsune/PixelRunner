@@ -32,6 +32,7 @@ const METHOD_FEATURES = Object.freeze({
   "photoshop.captureLicensedSkinRetouchSource": "skinRetouch",
   "photoshop.placeLicensedSkinRetouchResult": "skinRetouch",
   "photoshop.placeLicensedSkinRetouchGroup": "skinRetouch",
+  "photoshop.stageLicensedSkinRetouchPixels": "skinRetouch",
   "photoshop.placeSkinRetouchGroup": "skinRetouch",
   "photoshop.placeResultWithBlendMatch": "blendMatch"
 });

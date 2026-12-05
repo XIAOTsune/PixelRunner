@@ -75,6 +75,14 @@ export async function placeSkinRetouchGroupIntoPhotoshop(args = [], runtime = {}
   return photoshopService.placeSkinRetouchGroup(payload, runtime);
 }
 
+export async function placeSkinRetouchPixelsIntoPhotoshop(args = [], runtime = {}) {
+  return getPhotoshopService().placeSkinRetouchPixels(args[0], runtime);
+}
+
+export async function stageSkinRetouchPixelsForPhotoshop(args = []) {
+  return getPhotoshopService().stageSkinRetouchPixels(args[0]);
+}
+
 export async function cacheResultForPhotoshop(args = []) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const url = String(payload.url || "").trim();

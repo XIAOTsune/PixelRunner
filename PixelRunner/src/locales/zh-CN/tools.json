@@ -39,9 +39,9 @@
     "skinRetouch": {
       "title": "智能磨皮",
       "defaultBadge": "商业精修",
-      "desc": "肤色范围实时可视化 + 三频保边平滑（类混合器画笔）+ 五官边界锐度锁定，输出可编辑蒙版层或高低频组。",
+      "desc": "在 Photoshop 圈选皮肤后，淡化粗颗粒和局部色斑，保留细腻肤质与面部光影。",
       "open": "打开智能磨皮",
-      "hint": "本地零耗点 · 支持吸管采样肤色、红膜预览与全分辨率无损输出"
+      "hint": "支持套索与选框 · 原尺寸输出可编辑蒙版"
     }
   },
   "groups": {
@@ -320,14 +320,19 @@
     "export": "导出切片"
   },
   "skinRetouch": {
-    "badgeEngine": "三频保边 · 五官保护",
-    "heroNote": "先切「肤色范围」用滑杆或吸管框定磨皮区域，再调光影匀净、瑕疵消除与质感保留；应用时按原图全分辨率输出带蒙版图层。",
-    "previewMeta": "打开面板后会捕获当前画面。",
+    "badgeEngine": "纹理均衡 · 五官保护",
+    "heroNote": "先在 Photoshop 用套索或选框圈出皮肤。需要缩小磨皮范围时，可用吸管或画笔微调蒙版。",
+    "previewMeta": "选区预览",
+    "waitingSelection": "等待选区",
+    "readSelection": "读取选区",
+    "readingSelection": "正在读取选区",
+    "selectionReady": "已读取 Photoshop 选区，可调整力度后输出。",
+    "noSkin": "选区内没有检测到可磨皮的肤色。可用肤色吸管或画笔补选。",
     "modeSplit": "分屏",
     "modeSkinMask": "肤色范围",
     "modeEdgeProtect": "边界保护",
     "loupe100": "1:1 细节",
-    "loupeFull": "返回全图",
+    "loupeFull": "返回选区",
     "loupeTitle": "截取当前视角中心的原图 1:1 真实像素局部，清晰查看毛孔与瑕疵",
     "groupPresets": "一键预设",
     "presets": {
@@ -357,9 +362,9 @@
     "toneEvenness": "肤色匀色",
     "radius": "平滑尺度",
     "groupOutput": "输出模式",
-    "outputSingle": "单层 + 肤色蒙版",
+    "outputSingle": "单层 + 蒙版",
     "outputLayered": "高低频分层组",
     "apply": "输出磨皮结果",
-    "hint": "打开面板后会捕获当前画面，自动忽略顶层观察层，并在本地实时计算磨皮预览。"
+    "hint": "先在 Photoshop 用套索或选框圈出皮肤，再点击「读取选区」。"
   }
 }

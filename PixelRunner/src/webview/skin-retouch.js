@@ -8,14 +8,18 @@ import {
   renderSkinRetouchTiledAsync,
   sampleAverageRgbAtNormalized
 } from "./skin-retouch/renderer.js";
+import { createSkinRetouchWorkers } from "./skin-retouch/workers.js";
+import { detectSkinRetouchRegions } from "./skin-retouch/face-landmarks.js";
+import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js";
 
 (function initSkinRetouchModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
-  const PREVIEW_CAPTURE_MAX_DIMENSION = 1280;
+  const PREVIEW_CAPTURE_MAX_DIMENSION = 1100;
+  const SELECTION_PADDING = 144;
+  // Keep raw, lossless pixel messages well below the native bridge's message limit.
+  const TRANSFER_PIXEL_LIMIT = 8_000_000;
   const LOUPE_CROP_SIZE = 1024;
-  const APPLY_TILE_SIZE = 1024;
-  const APPLY_MASK_MAX_DIM = 1800;
-  const APPLY_JPEG_QUALITY = 0.96;
+  const workers = createSkinRetouchWorkers();
   const PREVIEW_MAX_SCALE = 16;
   const PREVIEW_DEBOUNCE_MS = 45;
   const FAST_SLIDER_DEBOUNCE_MS = 16;
@@ -25,7 +29,10 @@ import {
     open: false,
     spaceComparePreviousMode: null,
     captured: null,
-    sourceImage: null,
+    selectionMask: null,
+    faceRegions: [],
+    capturing: false,
+    applying: false,
     sourceImageData: null,
     previewCache: createSkinRetouchCache(),
     loupe: {
@@ -33,6 +40,7 @@ import {
       loading: false,
       cropBounds: null,
       sourceImageData: null,
+      selectionMask: null,
       lastRender: null,
       cache: createSkinRetouchCache()
     },
@@ -73,53 +81,50 @@ import {
     return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
   }
 
-  function loadImage(dataUrl) {
-    return new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error("无法读取 Photoshop 预览图像"));
-      image.src = dataUrl;
-    });
+  function decodeBytes(base64) {
+    if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(base64);
+    const binary = global.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
   }
 
-  function imageToImageData(image) {
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, image.naturalWidth || image.width || 1);
-    canvas.height = Math.max(1, image.naturalHeight || image.height || 1);
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("当前环境不支持 Canvas 预览");
-    try {
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      return context.getImageData(0, 0, canvas.width, canvas.height);
-    } finally {
-      canvas.width = 0;
-      canvas.height = 0;
+  function encodeBytes(bytes) {
+    const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (typeof view.toBase64 === "function") return view.toBase64();
+    let binary = "";
+    for (let i = 0; i < view.length; i += 0x8000) {
+      binary += String.fromCharCode(...view.subarray(i, i + 0x8000));
     }
+    return global.btoa(binary);
   }
 
-  function rgbaLikeToDataUrl(rgbaLike, mimeType = "image/png", quality = APPLY_JPEG_QUALITY) {
-    const canvas = document.createElement("canvas");
-    canvas.width = rgbaLike.width;
-    canvas.height = rgbaLike.height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("当前环境不支持 Canvas 输出");
-    const pixelData = rgbaLike.data instanceof Uint8ClampedArray
-      ? rgbaLike.data
-      : new Uint8ClampedArray(rgbaLike.data);
-    const imgData = new ImageData(pixelData, rgbaLike.width, rgbaLike.height);
-    try {
-      context.putImageData(imgData, 0, 0);
-      return mimeType === "image/jpeg"
-        ? canvas.toDataURL("image/jpeg", quality)
-        : canvas.toDataURL("image/png");
-    } finally {
-      canvas.width = 0;
-      canvas.height = 0;
+  function decodeCapture(capture) {
+    const { width, height, components } = capture;
+    const pixels = decodeBytes(capture.pixelBase64);
+    const coverage = decodeBytes(capture.selectionBase64);
+    capture.pixelBase64 = "";
+    capture.selectionBase64 = "";
+    const total = width * height;
+    if (![3, 4].includes(components) || pixels.length !== total * components || coverage.length !== total) {
+      throw new Error("Photoshop 返回的选区图像与蒙版尺寸不一致");
     }
+    const rgba = components === 4 ? new Uint8ClampedArray(pixels.buffer) : new Uint8ClampedArray(total * 4);
+    const selectionMask = new Float32Array(total);
+    for (let i = 0; i < total; i += 1) {
+      selectionMask[i] = coverage[i] / 255;
+      if (components === 3) {
+        rgba[i * 4] = pixels[i * 3];
+        rgba[i * 4 + 1] = pixels[i * 3 + 1];
+        rgba[i * 4 + 2] = pixels[i * 3 + 2];
+        rgba[i * 4 + 3] = 255;
+      }
+    }
+    return { source: new ImageData(rgba, width, height), selectionMask };
   }
 
   function resamplePaintMask(paintMask, srcW, srcH, dstW, dstH) {
-    if (!paintMask || !state.hasPaint) return null;
+    if (!paintMask) return null;
     if (srcW === dstW && srcH === dstH) return new Float32Array(paintMask);
     // Encode [-1, 1] into RGBA canvas (0..255 centered at 128) for fast hardware bilinear scaling
     const srcCanvas = document.createElement("canvas");
@@ -159,16 +164,22 @@ import {
     }
   }
 
-  function getOriginalDimensions() {
-    const fallbackW = Number(state.sourceImageData && state.sourceImageData.width) || 1;
-    const fallbackH = Number(state.sourceImageData && state.sourceImageData.height) || 1;
-    const docInfo = state.captured && state.captured.document && typeof state.captured.document === "object"
-      ? state.captured.document
-      : {};
-    return {
-      width: Math.max(1, Number(docInfo.width) || Number(state.captured && state.captured.originalWidth) || fallbackW),
-      height: Math.max(1, Number(docInfo.height) || Number(state.captured && state.captured.originalHeight) || fallbackH)
-    };
+  function getCaptureSize(bounds = state.captured.captureBounds) {
+    return { width: bounds.right - bounds.left, height: bounds.bottom - bounds.top };
+  }
+
+  function getProjectedFaceRegions(width, height, bounds = state.captured.captureBounds) {
+    if (!state.faceRegions.length) return [];
+    return projectFaceProtectionRegions(state.faceRegions, {
+      width: state.sourceImageData.width,
+      height: state.sourceImageData.height,
+      bounds: state.captured.captureBounds
+    }, { width, height, bounds });
+  }
+
+  function getDocumentLongEdge() {
+    const { width, height } = state.captured.document;
+    return Math.max(width, height);
   }
 
   function getActiveSourceImageData() {
@@ -181,16 +192,18 @@ import {
     return state.loupe.active ? state.loupe.lastRender : state.lastRender;
   }
 
-  function extractPaintMaskForBounds(paintMask, srcW, srcH, cropBounds, origW, origH, dstW, dstH) {
+  function extractPaintMaskForBounds(paintMask, srcW, srcH, cropBounds, dstW, dstH) {
     if (!paintMask || !state.hasPaint || !cropBounds) return null;
     const out = new Float32Array(dstW * dstH);
     const cropW = Math.max(1, cropBounds.right - cropBounds.left);
     const cropH = Math.max(1, cropBounds.bottom - cropBounds.top);
+    const region = state.captured.captureBounds;
+    const size = getCaptureSize(region);
     const maxSrcX = Math.max(0, srcW - 1);
     const maxSrcY = Math.max(0, srcH - 1);
     for (let y = 0; y < dstH; y += 1) {
-      const ny = (cropBounds.top + ((y + 0.5) / dstH) * cropH) / Math.max(1, origH);
-      const sy = clamp(ny * maxSrcY, 0, maxSrcY, 0);
+      const ny = (cropBounds.top - region.top + ((y + 0.5) / dstH) * cropH) / size.height;
+      const sy = clamp(ny * srcH - 0.5, 0, maxSrcY, 0);
       const y0 = Math.floor(sy);
       const y1 = Math.min(maxSrcY, y0 + 1);
       const wy = sy - y0;
@@ -198,8 +211,8 @@ import {
       const row1 = y1 * srcW;
       const dstRow = y * dstW;
       for (let x = 0; x < dstW; x += 1) {
-        const nx = (cropBounds.left + ((x + 0.5) / dstW) * cropW) / Math.max(1, origW);
-        const sx = clamp(nx * maxSrcX, 0, maxSrcX, 0);
+        const nx = (cropBounds.left - region.left + ((x + 0.5) / dstW) * cropW) / size.width;
+        const sx = clamp(nx * srcW - 0.5, 0, maxSrcX, 0);
         const x0 = Math.floor(sx);
         const x1 = Math.min(maxSrcX, x0 + 1);
         const wx = sx - x0;
@@ -216,6 +229,7 @@ import {
     state.loupe.loading = false;
     state.loupe.cropBounds = null;
     state.loupe.sourceImageData = null;
+    state.loupe.selectionMask = null;
     state.loupe.lastRender = null;
     state.loupe.cache = createSkinRetouchCache();
   }
@@ -223,12 +237,12 @@ import {
   function syncLoupeButton() {
     const btn = getById("btnSkinRetouchLoupe");
     if (!btn) return;
-    const orig = getOriginalDimensions();
-    const alreadyNative = Math.max(orig.width, orig.height) <= PREVIEW_CAPTURE_MAX_DIMENSION + 2;
+    const source = state.sourceImageData;
+    const alreadyNative = source && source.width === getCaptureSize().width && source.height === getCaptureSize().height;
     const t = modules.i18n && typeof modules.i18n.t === "function" ? modules.i18n.t : null;
     const label100 = (t && t("tools.skinRetouch.loupe100")) || "1:1 细节";
-    const labelFull = (t && t("tools.skinRetouch.loupeFull")) || "返回全图";
-    btn.disabled = !state.sourceImageData || state.loupe.loading || alreadyNative;
+    const labelFull = (t && t("tools.skinRetouch.loupeFull")) || "返回选区";
+    btn.disabled = !source || state.loupe.loading || state.capturing || state.applying || alreadyNative;
     btn.classList.toggle("active", state.loupe.active);
     btn.setAttribute("aria-pressed", state.loupe.active ? "true" : "false");
     btn.textContent = state.loupe.loading ? "抓取中..." : (state.loupe.active ? labelFull : label100);
@@ -250,16 +264,21 @@ import {
     node.dataset.status = type;
   }
 
-  function getFullBounds(captured, width, height) {
-    const docInfo = captured && captured.document && typeof captured.document === "object"
-      ? captured.document
-      : {};
-    return {
-      left: 0,
-      top: 0,
-      right: Math.max(1, Number(docInfo.width) || Number(captured && captured.originalWidth) || Number(width) || 1),
-      bottom: Math.max(1, Number(docInfo.height) || Number(captured && captured.originalHeight) || Number(height) || 1)
-    };
+  function t(key, fallback) {
+    return modules.i18n?.t?.(`tools.skinRetouch.${key}`, undefined, fallback) || fallback;
+  }
+
+  function syncOperationButtons() {
+    const busy = state.capturing || state.applying || state.loupe.loading;
+    const recaptureBtn = getById("btnSkinRetouchRecapture");
+    const applyBtn = getById("btnSkinRetouchApply");
+    if (recaptureBtn) recaptureBtn.disabled = busy;
+    if (applyBtn) applyBtn.disabled = busy || !state.lastRender;
+    for (const id of ["btnSkinRetouchCancel", "skinRetouchModalClose"]) {
+      const btn = getById(id);
+      if (btn) btn.disabled = state.applying;
+    }
+    syncLoupeButton();
   }
 
   function readParams() {
@@ -531,12 +550,13 @@ import {
     let targetNy = ny;
     let radiusScale = 1;
     if (state.loupe.active && state.loupe.cropBounds) {
-      const orig = getOriginalDimensions();
+      const region = state.captured.captureBounds;
+      const orig = getCaptureSize(region);
       const bounds = state.loupe.cropBounds;
       const cropW = Math.max(1, bounds.right - bounds.left);
       const cropH = Math.max(1, bounds.bottom - bounds.top);
-      targetNx = clamp((bounds.left + nx * cropW) / orig.width, 0, 1, 0.5);
-      targetNy = clamp((bounds.top + ny * cropH) / orig.height, 0, 1, 0.5);
+      targetNx = clamp((bounds.left - region.left + nx * cropW) / orig.width, 0, 1, 0.5);
+      targetNy = clamp((bounds.top - region.top + ny * cropH) / orig.height, 0, 1, 0.5);
       radiusScale = clamp(Math.max(cropW, cropH) / Math.max(orig.width, orig.height), 0.15, 1, 0.4);
     }
     const w = state.sourceImageData.width;
@@ -631,9 +651,9 @@ import {
     drawPreviewCanvas();
   }
 
-  function renderPreviewNow() {
+  async function renderPreviewNow() {
     const activeSource = getActiveSourceImageData();
-    if (!activeSource) return;
+    if (!state.open || !activeSource || state.applying || state.capturing) return;
     if (state.previewBusy) {
       state.pendingPreview = true;
       return;
@@ -643,53 +663,56 @@ import {
     const params = readParams();
     state.params = params;
     const startedAt = performance.now();
-    const isLoupe = Boolean(state.loupe.active && state.loupe.sourceImageData && state.loupe.cropBounds);
-    const orig = getOriginalDimensions();
+    const isLoupe = state.loupe.active;
+    const region = getCaptureSize();
+    const options = {
+      selectionMask: isLoupe ? state.loupe.selectionMask : state.selectionMask,
+      faceRegions: isLoupe
+        ? getProjectedFaceRegions(activeSource.width, activeSource.height, state.loupe.cropBounds)
+        : state.faceRegions,
+      paintMask: state.hasPaint && isLoupe
+        ? extractPaintMaskForBounds(state.paintMask, state.sourceImageData.width, state.sourceImageData.height,
+            state.loupe.cropBounds, activeSource.width, activeSource.height)
+        : state.paintMask,
+      paintVersion: state.paintVersion,
+      referenceLongEdge: getDocumentLongEdge(),
+      pixelScale: isLoupe ? 1 : Math.max(activeSource.width / region.width, activeSource.height / region.height)
+    };
 
     try {
-      const activePaintMask = state.hasPaint && state.paintMask
-        ? isLoupe
-          ? extractPaintMaskForBounds(
-              state.paintMask,
-              state.sourceImageData.width,
-              state.sourceImageData.height,
-              state.loupe.cropBounds,
-              orig.width,
-              orig.height,
-              activeSource.width,
-              activeSource.height
-            )
-          : state.paintMask
-        : null;
-      const result = renderSkinRetouch(activeSource, params, {
-        paintMask: activePaintMask,
-        paintVersion: state.paintVersion,
-        cache: isLoupe ? state.loupe.cache : state.previewCache,
-        referenceLongEdge: isLoupe ? Math.max(orig.width, orig.height) : undefined,
-        originX: isLoupe && state.loupe.cropBounds ? state.loupe.cropBounds.left : 0,
-        originY: isLoupe && state.loupe.cropBounds ? state.loupe.cropBounds.top : 0,
-        includeLayers: false
-      });
-      if (jobId === state.renderJob) {
-        if (isLoupe) state.loupe.lastRender = result;
-        else state.lastRender = result;
-        drawPreviewCanvas();
-        const elapsed = Math.round(performance.now() - startedAt);
-        setBadge(isLoupe ? "1:1 真实细节" : "预览就绪", "success");
-        if (isLoupe) {
-          const b = state.loupe.cropBounds;
-          setMeta(`1:1 细节 ${result.width}×${result.height}（坐标 ${b.left},${b.top} · 原图 ${orig.width}×${orig.height}）· 耗时 ${elapsed}ms · 空格对比 / L 返回全图`);
-        } else {
-          setMeta(`预览 ${result.width}×${result.height}（原图 ${orig.width}×${orig.height}）· 耗时 ${elapsed}ms · 双击放大 / 空格对比 / L 1:1细节`);
+      let result;
+      let usesWorker = workers.available;
+      if (usesWorker) {
+        try {
+          result = await workers.preview(activeSource, params, options);
+        } catch (error) {
+          if (jobId !== state.renderJob) return;
+          usesWorker = false;
+          workers.disable();
+          console.warn("[PixelRunner] Skin retouch worker unavailable", error);
         }
-        const applyBtn = getById("btnSkinRetouchApply");
-        if (applyBtn) applyBtn.disabled = false;
       }
+      if (!result) {
+        result = renderSkinRetouch(activeSource, params, {
+          ...options, cache: isLoupe ? state.loupe.cache : state.previewCache
+        });
+      }
+      if (jobId !== state.renderJob || !state.open || activeSource !== getActiveSourceImageData()) return;
+      if (isLoupe) state.loupe.lastRender = result;
+      else state.lastRender = result;
+      drawPreviewCanvas();
+      const elapsed = Math.round(performance.now() - startedAt);
+      const backend = usesWorker ? "Worker" : "CPU";
+      setBadge(isLoupe ? "1:1 细节" : "预览就绪", "success");
+      setMeta(`${isLoupe ? "1:1 局部" : "选区预览"} ${result.width}×${result.height} · ${backend} · ${elapsed}ms`);
     } catch (error) {
-      setBadge("预览失败", "error");
-      setStatus(`智能磨皮预览计算失败：${error.message}`, "error");
+      if (jobId === state.renderJob) {
+        setBadge("预览失败", "error");
+        setStatus(`智能磨皮预览计算失败：${error.message}`, "error");
+      }
     } finally {
       state.previewBusy = false;
+      syncOperationButtons();
       if (state.pendingPreview) {
         state.pendingPreview = false;
         schedulePreview(16);
@@ -698,263 +721,249 @@ import {
   }
 
   async function toggleDetailLoupe() {
-    if (!state.captured || !state.sourceImageData || state.loupe.loading) return;
+    if (!state.captured || state.loupe.loading || state.capturing || state.applying) return;
     if (state.loupe.active) {
+      state.renderJob += 1;
       state.loupe.active = false;
       resetPreviewTransform();
-      syncLoupeButton();
-      renderPreviewNow();
-      setStatus("已返回全图快速预览。可放大定位目标区域后再次点击「1:1 细节」查看原图像素。", "info");
+      syncOperationButtons();
+      void renderPreviewNow();
       return;
     }
 
-    if (!modules.runtime.isPluginRuntime()) {
-      setStatus("浏览器预览模式下无法抓取 Photoshop 原图局部。", "warn");
-      return;
-    }
-    if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
+    const region = state.captured.captureBounds;
+    const size = getCaptureSize(region);
+    if (state.sourceImageData.width === size.width && state.sourceImageData.height === size.height) return;
 
-    const orig = getOriginalDimensions();
-    if (Math.max(orig.width, orig.height) <= PREVIEW_CAPTURE_MAX_DIMENSION + 2) {
-      setStatus("当前图像本身已处于 1:1 原始分辨率预览。", "info");
-      return;
-    }
-
-    // Center the 1:1 native crop around whatever point is currently at the center of the preview viewport
-    let centerNx = 0.5;
-    let centerNy = 0.5;
     const viewport = getById("skinRetouchPreviewViewport");
-    if (viewport) {
-      const rect = viewport.getBoundingClientRect();
-      const pt = getCanvasNormalizedPoint({
-        clientX: rect.left + rect.width / 2,
-        clientY: rect.top + rect.height / 2
-      });
-      if (pt) {
-        centerNx = pt.nx;
-        centerNy = pt.ny;
-      }
-    }
-
-    const cropW = Math.min(orig.width, LOUPE_CROP_SIZE);
-    const cropH = Math.min(orig.height, LOUPE_CROP_SIZE);
-    const left = Math.max(0, Math.min(orig.width - cropW, Math.round(centerNx * orig.width - cropW / 2)));
-    const top = Math.max(0, Math.min(orig.height - cropH, Math.round(centerNy * orig.height - cropH / 2)));
-    const cropBounds = { left, top, right: left + cropW, bottom: top + cropH };
+    const rect = viewport?.getBoundingClientRect();
+    const center = rect && getCanvasNormalizedPoint({
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2
+    });
+    const width = Math.min(size.width, LOUPE_CROP_SIZE);
+    const height = Math.min(size.height, LOUPE_CROP_SIZE);
+    const left = clamp(Math.round(region.left + (center?.nx ?? 0.5) * size.width - width / 2), region.left, region.right - width);
+    const top = clamp(Math.round(region.top + (center?.ny ?? 0.5) * size.height - height / 2), region.top, region.bottom - height);
+    const cropBounds = { left, top, right: left + width, bottom: top + height };
+    const previous = state.captured;
 
     state.loupe.loading = true;
-    syncLoupeButton();
-    setBadge("抓取 1:1", "pending");
-    setStatus(`正在抓取当前视角中心的 1:1 真实像素局部（${cropW}×${cropH}）...`, "info");
+    state.renderJob += 1;
+    syncOperationButtons();
+    setBadge("读取 1:1", "pending");
     try {
-      const loupeCaptured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchPreview", [{
-        cropBounds,
-        maxDimension: Math.max(LOUPE_CROP_SIZE, 1200),
-        quality: 95,
-        ignoreSelection: true,
-        captureFullDocument: true,
-        expectedDocumentId: Number(state.captured && state.captured.documentId) || 0
+      const capture = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchSource", [{
+        cropBounds, expectedDocumentId: previous.documentId, expectedSelectionBounds: previous.selectionBounds
       }], { timeoutMs: 60000 });
-      if (!loupeCaptured || !String(loupeCaptured.dataUrl || "").trim()) {
-        throw new Error("Photoshop 未返回 1:1 细节局部图像");
-      }
-      const loupeImg = await loadImage(loupeCaptured.dataUrl);
-      const loupeData = imageToImageData(loupeImg);
-      state.loupe.cropBounds = cropBounds;
-      state.loupe.sourceImageData = loupeData;
-      state.loupe.lastRender = null;
-      state.loupe.cache = createSkinRetouchCache();
-      state.loupe.active = true;
+      if (!state.open || previous !== state.captured) return;
+      const { source, selectionMask } = decodeCapture(capture);
+      Object.assign(state.loupe, {
+        active: true, cropBounds, sourceImageData: source, selectionMask, lastRender: null,
+        cache: createSkinRetouchCache()
+      });
       resetPreviewTransform();
-      renderPreviewNow();
-      setStatus("已进入 1:1 真实像素细节视图（滑杆半径与最终全分辨率输出完全一致）。再点一次可返回全图。", "success");
+      drawPreviewCanvas();
+      void renderPreviewNow();
     } catch (error) {
-      setBadge("抓取失败", "error");
-      setStatus(`抓取 1:1 细节失败：${error.message}`, "error");
+      if (!state.open || previous !== state.captured) return;
+      setBadge("读取失败", "error");
+      setStatus(`读取 1:1 局部失败：${error.message}`, "error");
     } finally {
       state.loupe.loading = false;
-      syncLoupeButton();
+      syncOperationButtons();
     }
   }
 
   function schedulePreview(delay = PREVIEW_DEBOUNCE_MS) {
-    if (state.previewTimer) {
-      clearTimeout(state.previewTimer);
-      state.previewTimer = 0;
-    }
+    clearTimeout(state.previewTimer);
     state.previewTimer = setTimeout(() => {
       state.previewTimer = 0;
-      renderPreviewNow();
+      void renderPreviewNow();
     }, delay);
   }
 
   async function recapture() {
-    if (!modules.runtime.isPluginRuntime()) {
-      setStatus("浏览器预览模式下可查看界面，不会捕获或写回 Photoshop。", "warn");
-      return;
-    }
+    if (!modules.runtime.isPluginRuntime() || state.capturing || state.applying || state.loupe.loading) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
+    state.capturing = true;
+    state.renderJob += 1;
+    workers.close(-1);
+    state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
+    state.faceRegions = [];
+    state.previewCache = createSkinRetouchCache();
+    state.paintMask = null;
+    state.paintVersion += 1;
+    state.hasPaint = false;
+    clearLoupeState();
     const inlinePreview = getById("skinRetouchInlinePreview");
-    const applyBtn = getById("btnSkinRetouchApply");
-    if (applyBtn) applyBtn.disabled = true;
-    setBadge("正在捕获", "pending");
-    setStatus("正在从 Photoshop 捕获当前画面（自动忽略顶层观察层）...", "info");
+    if (inlinePreview) inlinePreview.hidden = true;
+    syncControls();
+    syncOperationButtons();
+    setBadge(t("readingSelection", "正在读取选区"), "pending");
+    setStatus(t("readingSelection", "正在读取选区"), "info");
     try {
       const captured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchPreview", [{
-        maxDimension: PREVIEW_CAPTURE_MAX_DIMENSION,
-        quality: 92,
-        ignoreSelection: true,
-        captureFullDocument: true
+        maxDimension: PREVIEW_CAPTURE_MAX_DIMENSION, maxPixels: 720000, selectionPadding: SELECTION_PADDING
       }], { timeoutMs: 60000 });
-      if (!captured || !String(captured.dataUrl || "").trim()) {
-        throw new Error("Photoshop 未返回预览图像");
+      if (!state.open) return;
+      if (captured?.needsSelection) {
+        setBadge(t("waitingSelection", "等待选区"), "warn");
+        setStatus(t("hint", "先在 Photoshop 用套索或选框圈出皮肤，再点击「读取选区」。"), "warn");
+        return;
       }
-      const image = await loadImage(captured.dataUrl);
-      const imageData = imageToImageData(image);
+      const { source, selectionMask } = decodeCapture(captured);
       state.captured = captured;
-      state.sourceImage = image;
-      state.sourceImageData = imageData;
-      state.previewCache = createSkinRetouchCache();
-      clearLoupeState();
-      state.paintMask = null;
-      state.paintVersion += 1;
-      state.hasPaint = false;
-      state.lastRender = null;
+      state.sourceImageData = source;
+      state.selectionMask = selectionMask;
       if (inlinePreview) inlinePreview.hidden = false;
       resetPreviewTransform();
-      syncControls();
-      renderPreviewNow();
-      setStatus("已捕获当前画布。可先放大到面部后点「1:1 细节」看真实毛孔，或切「肤色范围」微调蒙版。", "success");
+      drawPreviewCanvas();
+      const faceRegions = await detectSkinRetouchRegions(source);
+      if (!state.open || state.captured !== captured) return;
+      state.faceRegions = faceRegions;
+      setStatus(t("selectionReady", "已读取 Photoshop 选区，可调整力度后输出。"), "success");
+      schedulePreview(0);
     } catch (error) {
-      setBadge("捕获失败", "error");
-      setStatus(`捕获当前图像失败：${error.message}`, "error");
+      if (!state.open) return;
+      setBadge("读取失败", "error");
+      setStatus(`读取 Photoshop 选区失败：${error.message}`, "error");
+    } finally {
+      state.capturing = false;
+      syncOperationButtons();
     }
   }
 
-  async function captureFullResolution() {
-    const captured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchSource", [{
-      fullResolution: true,
-      quality: 96,
-      ignoreSelection: true,
-      captureFullDocument: true,
-      expectedDocumentId: Number(state.captured && state.captured.documentId) || 0
-    }], { timeoutMs: 180000 });
-    if (!captured || !String(captured.dataUrl || "").trim()) {
-      throw new Error("Photoshop 未返回原始尺寸图像");
+  async function captureSelectionAtNativeSize(preview) {
+    const bounds = preview.captureBounds;
+    const { width, height } = getCaptureSize(bounds);
+    const rowsPerCapture = Math.min(height, Math.max(1, Math.floor(TRANSFER_PIXEL_LIMIT / width)));
+    const source = rowsPerCapture < height ? new ImageData(width, height) : null;
+    const selectionMask = source ? new Float32Array(width * height) : null;
+    for (let y = 0; y < height; y += rowsPerCapture) {
+      const rows = Math.min(rowsPerCapture, height - y);
+      const capture = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchSource", [{
+        expectedDocumentId: preview.documentId,
+        expectedSelectionBounds: preview.selectionBounds,
+        cropBounds: { ...bounds, top: bounds.top + y, bottom: bounds.top + y + rows }
+      }], { timeoutMs: 180000 });
+      if (capture.document.width !== preview.document.width || capture.document.height !== preview.document.height) {
+        throw new Error("Photoshop 文档尺寸已变化，请重新读取选区");
+      }
+      const strip = decodeCapture(capture);
+      if (strip.source.width !== width || strip.source.height !== rows) {
+        throw new Error("Photoshop 返回的原始选区尺寸不完整");
+      }
+      if (!source) return strip;
+      source.data.set(strip.source.data, y * width * 4);
+      selectionMask.set(strip.selectionMask, y * width);
     }
-    const expected = getFullBounds(state.captured);
-    const actual = getFullBounds(captured);
-    if (expected.right !== actual.right || expected.bottom !== actual.bottom) {
-      throw new Error("Photoshop 文档尺寸已变化，请重新捕获后再应用");
+    return { source, selectionMask };
+  }
+
+  async function placeSelectionPixels(result, preview, params) {
+    const { width, height } = result;
+    const layered = params.outputMode === "layered";
+    const primary = (layered ? result.lowLayer : result.retouchedUnmasked).data;
+    const high = result.highLayer?.data;
+    const preset = getSkinRetouchPresets().find((item) => item.id === params.preset);
+    const target = {
+      targetDocumentId: preview.documentId,
+      targetBounds: preview.captureBounds,
+      layerName: `像素起子 智能磨皮 - ${preset?.label || "自定义"}`
+    };
+    const method = layered ? "photoshop.placeLicensedSkinRetouchGroup" : "photoshop.placeLicensedSkinRetouchResult";
+    const timeout = { timeoutMs: 180000 };
+    const encodeStrip = (start, end) => ({
+      pixelBase64: encodeBytes(primary.subarray(start * 4, end * 4)),
+      highPixelBase64: high ? encodeBytes(high.subarray(start * 4, end * 4)) : "",
+      maskBase64: encodeBytes(result.maskBytes.subarray(start, end))
+    });
+    if (width * height <= TRANSFER_PIXEL_LIMIT) {
+      return modules.runtime.callHost(method, [{ ...target, ...encodeStrip(0, width * height) }], timeout);
     }
-    return captured;
+    const stage = "photoshop.stageLicensedSkinRetouchPixels";
+    const transferId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const rows = Math.max(1, Math.floor(TRANSFER_PIXEL_LIMIT / width));
+    try {
+      for (let top = 0; top < height; top += rows) {
+        await modules.runtime.callHost(stage, [{
+          transferId, width, height, layered, top,
+          ...encodeStrip(top * width, Math.min(top + rows, height) * width)
+        }], timeout);
+      }
+      return await modules.runtime.callHost(method, [{ ...target, transferId }], timeout);
+    } catch (error) {
+      await modules.runtime.callHost(stage, [{ transferId, cancel: true }], { timeoutMs: 5000 }).catch(() => {});
+      throw error;
+    }
   }
 
   async function apply() {
-    if (!state.captured || !state.sourceImageData) {
-      setStatus("请先捕获图像并生成预览。", "warn");
-      return;
-    }
-    if (!modules.runtime.isPluginRuntime()) {
-      setStatus("浏览器预览模式下不会写回 Photoshop。", "warn");
-      return;
-    }
+    if (state.applying || state.capturing || state.loupe.loading || !state.lastRender) return;
+    if (!modules.runtime.isPluginRuntime()) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
-    const applyBtn = getById("btnSkinRetouchApply");
-    if (applyBtn) applyBtn.disabled = true;
-    setBadge("正在应用", "pending");
-    setStatus("正在读取原始尺寸图像并执行全分辨率三频保边磨皮...", "info");
+    const params = readParams();
+    const preview = state.captured;
+    const paintMask = state.hasPaint ? state.paintMask.slice() : null;
+    const previewW = state.sourceImageData.width;
+    const previewH = state.sourceImageData.height;
+    state.applying = true;
+    state.renderJob += 1;
+    workers.close(-1);
+    syncOperationButtons();
+    setBadge("正在读取", "pending");
+    setStatus("正在读取选区的原始像素…", "info");
     try {
-      let fullCapture = await captureFullResolution();
-      const targetDocId = fullCapture.documentId;
-      const bounds = getFullBounds(fullCapture, fullCapture.width, fullCapture.height);
-      let fullImage = await loadImage(fullCapture.dataUrl);
-      // Release large base64 strings immediately after decode to keep WebView2 heap low
-      fullCapture = null;
-      let fullSource = imageToImageData(fullImage);
-      fullImage = null;
-
-      const fullW = fullSource.width;
-      const fullH = fullSource.height;
-      const params = readParams();
-      let fullPaintMask = resamplePaintMask(
-        state.paintMask,
-        state.sourceImageData.width,
-        state.sourceImageData.height,
-        fullW,
-        fullH
-      );
-
-      setBadge("渲染 0%", "pending");
-      setStatus("正在按原始分辨率分块渲染磨皮：0%...", "info");
-      const fullResult = await renderSkinRetouchTiledAsync(fullSource, params, {
-        paintMask: fullPaintMask,
-        outputMode: params.outputMode,
-        tileSize: APPLY_TILE_SIZE,
-        maskMaxDim: APPLY_MASK_MAX_DIM,
+      const { source, selectionMask } = await captureSelectionAtNativeSize(preview);
+      const { width, height } = source;
+      const renderOptions = {
+        selectionMask,
+        faceRegions: getProjectedFaceRegions(width, height),
+        paintMask: resamplePaintMask(paintMask, previewW, previewH, width, height),
+        referenceLongEdge: getDocumentLongEdge(),
+        nativeMask: true,
         onProgress: ({ percent }) => {
           setBadge(`渲染 ${percent}%`, "pending");
-          setStatus(`正在按原始分辨率分块渲染磨皮：${percent}%...`, "info");
+          setStatus(`正在处理选区原始像素 · ${percent}%`, "info");
         }
-      });
-      fullSource = null;
-      fullPaintMask = null;
+      };
+      let result;
+      if (workers.available) {
+        try {
+          result = await renderSkinRetouchTiledAsync(source, params, {
+            ...renderOptions,
+            concurrency: Math.max(1, (global.navigator?.hardwareConcurrency || 2) - 1),
+            renderTile: workers.tile
+          });
+        } catch (error) {
+          workers.disable();
+          console.warn("[PixelRunner] Skin retouch workers failed; retrying on CPU", error);
+        }
+      }
+      if (!result) result = await renderSkinRetouchTiledAsync(source, params, renderOptions);
+      workers.dispose();
+      if (!result.maskBytes.some((value) => value > 0)) {
+        throw new Error(t("noSkin", "选区内没有检测到可磨皮的肤色。可用肤色吸管或画笔补选。"));
+      }
 
-      const preset = getSkinRetouchPresets().find((item) => item.id === params.preset) || { label: "自定义" };
+      const layered = params.outputMode === "layered";
       setBadge("正在回贴", "pending");
-      setStatus("正在回贴到 Photoshop 并生成可编辑肤色图层蒙版...", "info");
-      const placementMaskDataUrl = rgbaLikeToDataUrl(fullResult.placementMask, "image/png");
-      fullResult.placementMask = null;
-
-      let response = null;
-      if (params.outputMode === "layered") {
-        const lowDataUrl = rgbaLikeToDataUrl(fullResult.lowLayer, "image/jpeg", APPLY_JPEG_QUALITY);
-        fullResult.lowLayer = null;
-        const highDataUrl = rgbaLikeToDataUrl(fullResult.highLayer, "image/jpeg", APPLY_JPEG_QUALITY);
-        fullResult.highLayer = null;
-        response = await modules.runtime.callHost("photoshop.placeLicensedSkinRetouchGroup", [{
-          lowDataUrl,
-          highDataUrl,
-          placementMaskDataUrl,
-          targetDocumentId: targetDocId,
-          sourceDocumentId: targetDocId,
-          targetBounds: bounds,
-          groupName: `像素起子 智能磨皮 - ${preset.label}`,
-          lowLayerName: "智能磨皮 - 低频平滑",
-          highLayerName: "智能磨皮 - 高频质感"
-        }], { timeoutMs: 180000 });
-      } else {
-        const dataUrl = rgbaLikeToDataUrl(fullResult.retouchedUnmasked, "image/jpeg", APPLY_JPEG_QUALITY);
-        fullResult.retouchedUnmasked = null;
-        response = await modules.runtime.callHost("photoshop.placeLicensedSkinRetouchResult", [{
-          dataUrl,
-          placementMaskDataUrl,
-          targetDocumentId: targetDocId,
-          sourceDocumentId: targetDocId,
-          targetBounds: bounds,
-          fitMode: "stretch",
-          preserveCanvasBounds: true,
-          anchorTransparentCanvas: false,
-          preferTransformBounds: false,
-          applyMask: true,
-          opacity: 100,
-          blendMode: "normal",
-          layerName: `像素起子 智能磨皮 - ${preset.label}`
-        }], { timeoutMs: 180000 });
-      }
-
-      const modeText = params.outputMode === "layered" ? "高低频分层组 + 统一肤色蒙版" : "无损结果层 + 肤色蒙版";
+      setStatus("正在创建 Photoshop 图层与选区蒙版…", "info");
+      const response = await placeSelectionPixels(result, preview, params);
+      if (!response?.placed) throw new Error("Photoshop 未确认磨皮图层已生成");
+      const selected = getCaptureSize(preview.selectionBounds);
       setBadge("已应用", "success");
-      setStatus(response && response.message ? response.message : `已输出智能磨皮（${modeText}）。`, "success");
-      setMeta(`已按 ${fullW}×${fullH} 全分辨率生成 ${modeText}。`);
-      if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
-        modules.ui.logToWorkspace(`智能磨皮已应用：${preset.label}（${modeText} · ${fullW}×${fullH}）。`, "success");
-      }
+      setStatus(layered ? "已生成高低频图层组与蒙版。" : "已生成磨皮图层与蒙版。", "success");
+      setMeta(`已按 ${selected.width}×${selected.height} 选区原始分辨率输出。`);
+      modules.ui?.logToWorkspace?.(`智能磨皮已应用 · ${selected.width}×${selected.height} 选区。`, "success");
     } catch (error) {
       setBadge("应用失败", "error");
       setStatus(`智能磨皮应用失败：${error.message}`, "error");
     } finally {
-      if (applyBtn) applyBtn.disabled = false;
+      workers.dispose();
+      state.applying = false;
+      syncOperationButtons();
     }
   }
 
@@ -1011,7 +1020,11 @@ import {
   }
 
   function closeModal() {
+    if (state.applying) return;
     state.open = false;
+    state.renderJob += 1;
+    clearTimeout(state.previewTimer);
+    workers.dispose();
     state.isDraggingSplit = false;
     state.previewCache = createSkinRetouchCache();
     clearLoupeState();
@@ -1020,6 +1033,10 @@ import {
       setPreviewMode(state.spaceComparePreviousMode);
       state.spaceComparePreviousMode = null;
     }
+    state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
+    state.faceRegions = [];
+    state.paintMask = null;
+    state.hasPaint = false;
     modules.workspace.setModalOpen("skinRetouchModal", false);
   }
 

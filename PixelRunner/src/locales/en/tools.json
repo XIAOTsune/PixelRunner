@@ -39,9 +39,9 @@
     "skinRetouch": {
       "title": "Smart Skin Retouch",
       "defaultBadge": "Commercial",
-      "desc": "Live skin-range mask + edge-preserving three-band smoothing + crisp facial feature protection, output with real PS mask.",
+      "desc": "Select skin in Photoshop to soften coarse texture and blotches while keeping fine pores and facial shading.",
       "open": "Open Retouch",
-      "hint": "100% local · Eyedropper skin selection, mask overlay & full-res non-destructive output"
+      "hint": "Lasso and marquee support · Full-resolution editable mask"
     }
   },
   "groups": {
@@ -320,14 +320,19 @@
     "export": "Export Tiles"
   },
   "skinRetouch": {
-    "badgeEngine": "3-Band Edge-Aware · Feature Lock",
-    "heroNote": "Preview the Skin Mask with sliders or eyedropper first, then tune tone smoothing, blemish removal, and pore retention. Outputs at full resolution with an editable mask.",
-    "previewMeta": "Captures active document when opened.",
+    "badgeEngine": "Balanced Texture · Feature Protection",
+    "heroNote": "Select skin in Photoshop with a lasso or marquee. Refine the mask with the eyedropper or brush as needed.",
+    "previewMeta": "Selection preview",
+    "waitingSelection": "Waiting for selection",
+    "readSelection": "Read Selection",
+    "readingSelection": "Reading selection",
+    "selectionReady": "Photoshop selection loaded. Adjust the effect and apply.",
+    "noSkin": "No skin detected inside the selection. Add skin with the eyedropper or brush.",
     "modeSplit": "Split",
     "modeSkinMask": "Skin Mask",
     "modeEdgeProtect": "Edge Lock",
     "loupe100": "1:1 Detail",
-    "loupeFull": "Full View",
+    "loupeFull": "Back to Selection",
     "loupeTitle": "Capture a native 1:1 crop at the current view center to inspect real pores and blemishes",
     "groupPresets": "Presets",
     "presets": {
@@ -360,6 +365,6 @@
     "outputSingle": "Single Layer + Mask",
     "outputLayered": "Low/High Group + Mask",
     "apply": "Apply Retouch",
-    "hint": "Captures the active canvas locally (auto-hiding observation layers) for real-time skin retouch preview."
+    "hint": "Select skin with a Photoshop lasso or marquee, then click Read Selection."
   }
 }
