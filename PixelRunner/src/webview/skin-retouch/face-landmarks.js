@@ -20,7 +20,7 @@ async function loadModels() {
   return api;
 }
 
-export async function detectSkinRetouchRegions(source) {
+export async function detectSkinRetouchFaces(source) {
   if (Math.min(source.width, source.height) < 64) return [];
   models ||= loadModels();
   const canvas = document.createElement("canvas");
@@ -41,7 +41,10 @@ export async function detectSkinRetouchRegions(source) {
       inputSize: 320,
       scoreThreshold: 0.42
     })).withFaceLandmarks(true);
-    return detections.flatMap(({ landmarks }) => createFaceProtectionRegions(landmarks.positions));
+    return detections.map(({ detection, landmarks }) => {
+      const { x, y, width, height } = detection.box;
+      return { box: { x, y, width, height }, regions: createFaceProtectionRegions(landmarks.positions) };
+    });
   } catch (error) {
     console.warn("[PixelRunner] Face landmarks unavailable; keeping local contour protection", error);
     return [];

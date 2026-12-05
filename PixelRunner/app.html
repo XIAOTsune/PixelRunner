@@ -229,7 +229,7 @@
                 <span id="skinRetouchPresetBadge" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
                 <span class="status-chip license-tool-status" data-license-status-for="skinRetouch" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.skinRetouch.desc">在 Photoshop 圈选皮肤后，淡化粗颗粒和局部色斑，保留细腻肤质与面部光影。</p>
+              <p class="subtle-note" data-i18n="tools.cards.skinRetouch.desc">圈选脸部或局部皮肤，淡化痘印和粗颗粒，保留肤质与面部光影。</p>
             </div>
             <button id="btnOpenSkinRetouchPanel" class="primary-btn skin-retouch-open-btn" type="button" data-license-feature="skinRetouch" data-i18n="tools.cards.skinRetouch.open">打开智能磨皮</button>
           </div>
@@ -1607,7 +1607,7 @@
           <span id="skinRetouchPresetBadgeModal" class="status-chip" data-i18n="tools.cards.skinRetouch.defaultBadge">商业精修</span>
           <span class="status-chip" data-i18n="tools.skinRetouch.badgeEngine">纹理均衡 · 五官保护</span>
         </div>
-        <p class="subtle-note" data-i18n="tools.skinRetouch.heroNote">先在 Photoshop 用套索或选框圈出皮肤。需要缩小磨皮范围时，可用吸管或画笔微调蒙版。</p>
+        <p class="subtle-note" data-i18n="tools.skinRetouch.heroNote">整脸用矩形选框，局部用套索。读取后可在「磨皮范围」检查蒙版。</p>
       </div>
 
       <div class="post-fx-workbench skin-retouch-workbench">
@@ -1630,7 +1630,7 @@
               <div class="post-fx-preview-tools studio-hud-pill skin-retouch-mode-pill" aria-label="预览视图">
                 <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-skin-retouch-preview-mode="effect" aria-pressed="true" data-i18n="tools.preview.modeEffect">效果</button>
                 <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="split" aria-pressed="false" data-i18n="tools.skinRetouch.modeSplit">分屏</button>
-                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="skinMask" aria-pressed="false" data-i18n="tools.skinRetouch.modeSkinMask">肤色范围</button>
+                <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="skinMask" aria-pressed="false" data-i18n="tools.skinRetouch.modeSkinMask">磨皮范围</button>
                 <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="edgeProtect" aria-pressed="false" data-i18n="tools.skinRetouch.modeEdgeProtect">边界保护</button>
                 <button class="mini-btn post-fx-preview-mode-btn" type="button" data-skin-retouch-preview-mode="original" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.modeOriginal" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
               </div>
@@ -1693,12 +1693,12 @@
                 <input id="skinRetouchBlemishInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="70" data-default="70" />
               </label>
               <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.smoothness">光影匀净（低频）</span><span id="skinRetouchSmoothnessValue" class="studio-param-value">74%</span></span>
-                <input id="skinRetouchSmoothnessInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="74" data-default="74" />
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.smoothness">光影匀净（低频）</span><span id="skinRetouchSmoothnessValue" class="studio-param-value">65%</span></span>
+                <input id="skinRetouchSmoothnessInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="65" data-default="65" />
               </label>
               <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.textureKeep">质感保留（高频）</span><span id="skinRetouchTextureValue" class="studio-param-value">78%</span></span>
-                <input id="skinRetouchTextureInput" class="field-input glow-strength-slider" type="range" min="0" max="130" step="1" value="78" data-default="78" />
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.textureKeep">质感保留（高频）</span><span id="skinRetouchTextureValue" class="studio-param-value">90%</span></span>
+                <input id="skinRetouchTextureInput" class="field-input glow-strength-slider" type="range" min="0" max="130" step="1" value="90" data-default="90" />
               </label>
             </div>
           </div>
@@ -1714,6 +1714,7 @@
           <div class="studio-action-footer post-fx-control-grid">
             <div class="studio-action-secondary-row">
               <button id="btnSkinRetouchRecapture" class="secondary-btn" type="button" data-i18n="tools.skinRetouch.readSelection">读取选区</button>
+              <button id="btnSkinRetouchAi" class="mini-btn" type="button" disabled aria-pressed="false" data-i18n="tools.skinRetouch.aiRetouch">AI 精修</button>
               <button id="btnSkinRetouchReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
             </div>
             <div class="studio-action-primary-row">
@@ -1724,7 +1725,7 @@
         </div>
       </div>
 
-      <div id="skinRetouchHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.skinRetouch.hint">先在 Photoshop 用套索或选框圈出皮肤，再点击「读取选区」。</div>
+      <div id="skinRetouchHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.skinRetouch.hint">在 Photoshop 框住整张脸，或用套索圈出要修的局部，然后点击「读取选区」。</div>
     </section>
   </div>
 

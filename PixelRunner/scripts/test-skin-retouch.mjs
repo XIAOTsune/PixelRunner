@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { captureDocumentPreview, placeSkinRetouchPixels, stageSkinRetouchPixels } from "../src/host/photoshop/service.js";
-import { createFaceProtectionRegions, projectFaceProtectionRegions, rasterizeFaceProtection } from "../src/webview/skin-retouch/face-protection.js";
+import { createFaceProtectionRegions, getSelectedRetouchFace, projectFaceProtectionRegions, rasterizeFaceProtection } from "../src/webview/skin-retouch/face-protection.js";
+import { getNeuralCrop, projectNeuralSkinRetouch } from "../src/webview/skin-retouch/neural-retouch.js";
 import {
   buildPlacementMaskImageData,
   computeSkinMask,
@@ -12,6 +13,84 @@ import {
   renderSkinRetouchTiledAsync,
   sampleAverageRgbAtNormalized
 } from "../src/webview/skin-retouch/renderer.js";
+
+// Local healing must respond to both dark and red marks without flattening a continuous shadow.
+{
+  const width = 256;
+  const height = 224;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const shade = 23 * Math.tanh((x - 166) / 8);
+      const pores = 3 * Math.sin(x * 2.2) * Math.cos(y * 2.1);
+      const red = Math.exp(-((x - 100) ** 2 + (y - 90) ** 2) / 32);
+      const dark = 32 * Math.exp(-((x - 123) ** 2 + (y - 151) ** 2) / 38);
+      const base = shade + pores - dark;
+      data.set([205 + base + 12 * red, 156 + base - 22 * red, 131 + base - 13 * red, 255], (y * width + x) * 4);
+    }
+  }
+  const source = { width, height, data };
+  const render = (blemishRemove) => renderSkinRetouch(source, {
+    blemishRemove, smoothness: 0, textureKeep: 100
+  }, { referenceLongEdge: 1600 }).effect;
+  const untreated = render(0);
+  const treated = render(70);
+  const lightness = ([r, g, b]) => 0.299 * r + 0.587 * g + 0.114 * b;
+  const redness = ([r, g]) => r - g;
+  const contrast = (image, measure, x1, y1, x2, y2) => Math.abs(
+    measure(getRgb(image, x1, y1)) - measure(getRgb(image, x2, y2))
+  );
+  assert.ok(contrast(treated, redness, 100, 90, 100, 108) < 0.45 * contrast(untreated, redness, 100, 90, 100, 108));
+  assert.ok(contrast(treated, lightness, 123, 151, 123, 131) < 0.45 * contrast(untreated, lightness, 123, 151, 123, 131));
+  assert.ok(Math.abs(contrast(treated, lightness, 176, 115, 156, 115)
+    - contrast(untreated, lightness, 176, 115, 156, 115)) <= 2);
+}
+
+// A small selection on either face should select its scale even when it misses the face-box center.
+{
+  const faces = [
+    { box: { x: -4, y: 10, width: 28, height: 40 } },
+    { box: { x: 45, y: 20, width: 19, height: 26 } }
+  ];
+  const selection = new Float32Array(80 * 60);
+  assert.equal(getSelectedRetouchFace(faces, selection, 80, 60), null);
+  selection[46 * 80 + 23] = 1;
+  assert.equal(getSelectedRetouchFace(faces, selection, 80, 60), faces[0]);
+  selection[25 * 80 + 52] = 1;
+  assert.equal(getSelectedRetouchFace(faces, selection, 80, 60), null);
+}
+
+// A projected model map must stay within the selection and match the native tiled result.
+{
+  const source = createSyntheticPortrait();
+  const { width, height } = source;
+  const selectionMask = new Float32Array(width * height).fill(1);
+  selectionMask[90 * width + 92] = 0;
+  const bounds = { left: 300, top: 200, right: 620, bottom: 520 };
+  const crop = getNeuralCrop(source, { x: 52, y: 50, width: 70, height: 80 });
+  const maps = {
+    crop,
+    blend: { size: 4, data: new Float32Array(4 * 4 * 3).fill(0.67) },
+    blemishes: { size: 4, data: new Float32Array(4 * 4).fill(0.8) }
+  };
+  const frame = { width, height, bounds };
+  const neural = projectNeuralSkinRetouch(maps, frame, frame);
+  const options = { selectionMask, neural, wantUnmasked: true };
+  const reference = renderSkinRetouch(source, {}, { selectionMask });
+  const treated = renderSkinRetouch(source, {}, options);
+  assert.deepEqual(getRgb(treated.effect, 92, 90), getRgb(source, 92, 90));
+  assert.notDeepEqual(getRgb(reference.effect, 95, 95), getRgb(treated.effect, 95, 95));
+  assert.deepEqual(getRgb(reference.effect, 10, 10), getRgb(treated.effect, 10, 10));
+  const tiled = await renderSkinRetouchTiledAsync(source, {}, { ...options, nativeMask: true, tileSize: 64 });
+  assert.equal(tiled.maskBytes[90 * width + 92], 0);
+  assert.deepEqual(getRgb(tiled.retouchedUnmasked, 95, 95), getRgb(treated.retouchedUnmasked, 95, 95));
+  const detail = projectNeuralSkinRetouch(maps, frame, {
+    width: 80, height: 80, bounds: { left: 380, top: 280, right: 460, bottom: 360 }
+  });
+  assert.equal(detail.left, crop.left * 2 - 80);
+  assert.equal(detail.top, crop.top * 2 - 80);
+  assert.equal(detail.width, crop.edge * 2);
+}
 
 function createSyntheticPortrait(width = 160, height = 160) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -397,14 +476,19 @@ const portrait = createSyntheticPortrait();
       landmarks[start + i] = { x: cx + x, y: cy + ry * Math.sin(angle) + tilt * x };
     }
   };
+  for (let i = 0; i < 5; i += 1) {
+    landmarks[17 + i] = { x: 75 + i * 10, y: 49 - i * 2 };
+    landmarks[22 + i] = { x: 143 + i * 10, y: 34 - i * 2 };
+  }
   ellipse(36, 6, 105, 69, 19, 9, -0.26);
   ellipse(42, 6, 160, 54, 19, 9, -0.26);
   ellipse(48, 12, 137, 133, 32, 13, -0.22);
   landmarks[30] = { x: 130, y: 96 };
   ellipse(31, 5, 130, 104, 13, 4, -0.26);
   const regions = createFaceProtectionRegions(landmarks);
-  assert.equal(regions.length, 4);
+  assert.equal(regions.length, 6);
   const protection = rasterizeFaceProtection(regions, width, height, 0, 0);
+  assert.equal(protection[45 * width + 95], 1, "Eyebrows should be protected at their landmarks");
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const grain = 10 * Math.sin(x * 0.69) * Math.sin(y * 0.63);

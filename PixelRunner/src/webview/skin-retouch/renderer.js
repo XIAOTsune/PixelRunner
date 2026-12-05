@@ -30,9 +30,9 @@ export const SKIN_RETOUCH_PRESETS = Object.freeze([
     descriptionEn: "Commercial frequency-separation polish with balanced smoothness and texture.",
     params: {
       strength: 88,
-      smoothness: 74,
+      smoothness: 65,
       blemishRemove: 70,
-      textureKeep: 78,
+      textureKeep: 90,
       edgeProtect: 82,
       toneEvenness: 52,
       radius: 18,
@@ -87,9 +87,9 @@ export const SKIN_RETOUCH_PRESETS = Object.freeze([
 export const SKIN_RETOUCH_DEFAULTS = Object.freeze({
   preset: "commercial",
   strength: 88,
-  smoothness: 74,
+  smoothness: 65,
   blemishRemove: 70,
-  textureKeep: 78,
+  textureKeep: 90,
   edgeProtect: 82,
   toneEvenness: 52,
   radius: 18,
@@ -664,6 +664,7 @@ function getRadii(params, referenceLongEdge, pixelScale) {
     spot,
     tone: Math.max(spot + 2, Math.round(params.radius * Math.pow(scale, 0.88) * pixelScale)),
     texture: Math.max(2, Math.round(5 * root * pixelScale)),
+    healing: Math.max(2, Math.round(spot * 0.76)),
     selection: Math.round(params.maskFeather * root * pixelScale * 0.65)
   };
 }
@@ -677,7 +678,7 @@ export function getSkinRetouchHalo(rawParams, referenceLongEdge, pixelScale = 1)
     + 2 * Math.min(18, Math.max(2, Math.round(params.maskFeather * root)));
   const edge = getEdgeRadii(root);
   const edgeSupport = Math.max(edge.fine, edge.prefilter + edge.structure) + 1 + edge.collar + edge.shoulder;
-  const filterSupport = Math.max(radii.tone, radii.grain + radii.texture);
+  const filterSupport = Math.max(radii.tone, radii.grain + radii.texture, radii.grain + radii.healing);
   return Math.max(radii.selection, Math.max(skinSupport, edgeSupport) + filterSupport);
 }
 
@@ -705,6 +706,63 @@ function analyzeFeatures(source, radii, pixelScale, faceRegions, offsetX, offset
   for (let i = 0; i < total; i += 1) edgeGate[i] = Math.max(edges[i], edgeGate[i]);
   const faceProtection = rasterizeFaceProtection(faceRegions, width, height, offsetX, offsetY);
   return { rgb, luma, edges, edgeGate, faceProtection };
+}
+
+function sampleNeuralMap({ data, size }, x, y, channels, channel = 0) {
+  const sx = clamp(x * size - 0.5, 0, size - 1);
+  const sy = clamp(y * size - 0.5, 0, size - 1);
+  const left = Math.floor(sx);
+  const top = Math.floor(sy);
+  const right = Math.min(size - 1, left + 1);
+  const bottom = Math.min(size - 1, top + 1);
+  const fx = sx - left;
+  const fy = sy - top;
+  const a = data[(top * size + left) * channels + channel];
+  const b = data[(top * size + right) * channels + channel];
+  const c = data[(bottom * size + left) * channels + channel];
+  const d = data[(bottom * size + right) * channels + channel];
+  return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
+}
+
+function findLocalBlemishes(width, height, radius, fine, grain, spot, weight) {
+  const [fineR, fineG, fineB] = fine;
+  const [grainR, grainG, grainB] = grain;
+  const [spotR, spotG, spotB] = spot;
+  const lightConfidence = new Uint8Array(width * height);
+  const redConfidence = new Uint8Array(width * height);
+  const diagonal = Math.max(1, Math.round(radius * Math.SQRT1_2));
+  const directions = [radius, radius * width, diagonal * (width + 1), diagonal * (width - 1)];
+
+  // Both sides of an isolated mark should agree on the direction of the correction.
+  // Directional changes along a facial contour generally have support on only one side.
+  for (let y = radius; y < height - radius; y += 1) {
+    for (let x = radius; x < width - radius; x += 1) {
+      const i = y * width + x;
+      if (weight[i] < 0.15) continue;
+      const fineY = 0.299 * fineR[i] + 0.587 * fineG[i] + 0.114 * fineB[i];
+      const spotY = 0.299 * spotR[i] + 0.587 * spotG[i] + 0.114 * spotB[i];
+      const fineRed = fineR[i] - fineG[i];
+      const lumaCandidate = smoothstep(0.008, 0.045, spotY - fineY);
+      const redCandidate = smoothstep(0.006, 0.035, fineRed - (spotR[i] - spotG[i]));
+      if (!lumaCandidate && !redCandidate) continue;
+
+      let lumaSupport = 0;
+      let redSupport = 0;
+      for (const step of directions) {
+        const a = i - step;
+        const b = i + step;
+        const reliable = smoothstep(0.16, 0.6, Math.min(weight[a], weight[b]));
+        if (!reliable) continue;
+        const lumaA = 0.299 * grainR[a] + 0.587 * grainG[a] + 0.114 * grainB[a];
+        const lumaB = 0.299 * grainR[b] + 0.587 * grainG[b] + 0.114 * grainB[b];
+        lumaSupport += reliable * smoothstep(0.004, 0.026, Math.min(lumaA, lumaB) - fineY);
+        redSupport += reliable * smoothstep(0.003, 0.020, fineRed - Math.max(grainR[a] - grainG[a], grainR[b] - grainG[b]));
+      }
+      lightConfidence[i] = Math.round(255 * lumaCandidate * smoothstep(1.55, 3.05, lumaSupport));
+      redConfidence[i] = Math.round(255 * redCandidate * smoothstep(1.55, 3.05, redSupport));
+    }
+  }
+  return { lightConfidence, redConfidence };
 }
 
 function analyzeSkin(source, params, features, radii, pixelScale, paintMask) {
@@ -787,7 +845,8 @@ function analyzeSkin(source, params, features, radii, pixelScale, paintMask) {
       smoothstep(0.0025, 0.011, grainLevel[i] / neighborhood)
     );
   }
-  return { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage: means[2], toneCoverage: means[3] };
+  const localBlemishes = findLocalBlemishes(width, height, radii.healing, fine, grain, spot, weight);
+  return { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage: means[2], toneCoverage: means[3], ...localBlemishes };
 }
 
 export function renderSkinRetouch(source, rawParams = {}, options = {}) {
@@ -801,7 +860,7 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
   const referenceLongEdge = Number(options.referenceLongEdge) || Math.max(width, height);
   const pixelScale = clamp(options.pixelScale, 0.001, 1, 1);
   const radii = getRadii(params, referenceLongEdge, pixelScale);
-  const { faceRegions, offsetX = 0, offsetY = 0 } = options;
+  const { faceRegions, neural, offsetX = 0, offsetY = 0 } = options;
   const geometry = cache && JSON.stringify([width, height, referenceLongEdge, pixelScale, faceRegions, offsetX, offsetY]);
   if (cache && (cache.source !== srcData || cache.geometry !== geometry)) {
     Object.assign(cache, createSkinRetouchCache(), { source: srcData, geometry });
@@ -821,9 +880,11 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
   }
 
   const { rgb, luma, edgeGate, faceProtection } = features;
-  const { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage, toneCoverage } = analysis;
+  const { skinMask, fine, grain, spot, tone, blemish, grainSignal, textureLevel, spotCoverage, toneCoverage,
+    lightConfidence, redConfidence } = analysis;
   const [origR, origG, origB] = rgb;
   const [fineR, fineG, fineB] = fine;
+  const [grainR, grainG, grainB] = grain;
   const [spotR, spotG, spotB] = spot;
   const [toneR, toneG, toneB] = tone;
   const effect = options.wantEffect === false ? null : new Uint8ClampedArray(total * 4);
@@ -855,6 +916,7 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
     const edgeAllow = faceProtection ? Math.min(contourAllow, 1 - faceProtection[i]) : contourAllow;
     const mask = alpha === 255 ? selection * skinMask[i] * edgeAllow : 0;
     effectiveMask[i] = mask;
+    const maskValue = effect ? Math.round(mask * 255) / 255 : 0;
     const layerBlend = selection > 0 && edgeAllow > 0 ? strength : 0;
     if (effect) effect[offset + 3] = alpha;
     if (unmasked) unmasked[offset + 3] = alpha;
@@ -869,14 +931,43 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
       Math.abs(toneB[i] - spotB[i] - dY)
     );
     const broadSupport = smoothstep(0.30, 0.72, toneCoverage[i]);
-    const broadMix = broadSupport * Math.max(
-      smoothness * 0.76 * smoothstep(0.006, 0.044, Math.abs(dY)),
-      healing * 0.82 * blemish[i] * smoothstep(0.006, 0.024, Math.abs(dY))
-    );
+    const broadMix = broadSupport * smoothness * 0.76 * smoothstep(0.006, 0.044, Math.abs(dY));
     const chromaMix = broadSupport * toneEvenness * 0.85 * smoothstep(0.005, 0.032, broadChroma);
     const grainMix = Math.min(1, (healing * 1.34 + smoothness * 0.25) * grainSignal[i]);
-    const spotMix = smoothstep(0.24, 0.68, spotCoverage[i])
-      * Math.min(1, (healing * 1.38 + smoothness * 0.34) * blemish[i]);
+    const spotSupport = smoothstep(0.24, 0.68, spotCoverage[i]);
+    let neuralX = 0;
+    let neuralY = 0;
+    let neuralWeight = 0;
+    if (neural && mask > 0) {
+      neuralX = (i % width + offsetX + 0.5 - neural.left) / neural.width;
+      neuralY = (Math.floor(i / width) + offsetY + 0.5 - neural.top) / neural.height;
+      neuralWeight = smoothstep(0, 0.07, Math.min(neuralX, neuralY, 1 - neuralX, 1 - neuralY));
+    }
+    const detectedMark = neuralWeight > 0 && healing > 0
+      ? neuralWeight * smoothstep(0.35, 0.50, sampleNeuralMap(neural.blemishes, neuralX, neuralY, 1))
+      : 0;
+    const markMix = healing * detectedMark;
+    const spotMix = spotSupport * Math.min(1, Math.max((healing * 0.46 + smoothness * 0.48) * blemish[i], markMix));
+    const toneChromaMix = Math.max(chromaMix, broadMix);
+    const healingSupport = healing * spotSupport;
+    const localLight = lightConfidence[i] / 255;
+    const localRed = redConfidence[i] / 255;
+    let lumaCorrection = 0;
+    if (localLight > 0 && healingSupport > 0) {
+      const grainY = 0.299 * grainR[i] + 0.587 * grainG[i] + 0.114 * grainB[i];
+      const baseY = fineY + (grainY - fineY) * grainMix + (spotY - grainY) * spotMix + dY * broadMix;
+      lumaCorrection = clamp(spotY - baseY, 0, 0.18) * Math.min(1, healingSupport * localLight * 1.60);
+    }
+    let redCorrection = 0;
+    if (localRed > 0 && healingSupport > 0) {
+      const fineRed = fineR[i] - fineG[i];
+      const grainRed = grainR[i] - grainG[i];
+      const spotRed = spotR[i] - spotG[i];
+      const toneRed = toneR[i] - toneG[i];
+      const baseRed = fineRed + (grainRed - fineRed) * grainMix + (spotRed - grainRed) * spotMix
+        + (toneRed - spotRed) * toneChromaMix;
+      redCorrection = clamp(baseRed - spotRed, 0, 0.12) * Math.min(1, healingSupport * localRed * 1.75);
+    }
 
     // Use the local pore energy for the knee, with a bounded tail for isolated spikes.
     const detail = luma[i] - fineY;
@@ -886,7 +977,8 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
     const excess = Math.max(0, magnitude - cap);
     const limited = magnitude <= cap ? detail
       : Math.sign(detail) * (cap + excess / (1 + excess * (24 + healing * 100)));
-    const detailMix = texture * (1 - healing * Math.max(0.64 * blemish[i], 0.06 * grainSignal[i]));
+    const poreDetail = detail + (limited - detail) * Math.max(healing, smoothness) * grainSignal[i];
+    const detailMix = texture * (1 - healing * Math.max(0.58 * Math.max(localLight, localRed), 0.06 * grainSignal[i], 0.85 * detectedMark));
 
     for (let c = 0; c < 3; c += 1) {
       const orig = sourceChannels[c][i];
@@ -894,14 +986,21 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
       const grainColor = grain[c][i];
       const spotColor = spotChannels[c][i];
       const toneDelta = toneChannels[c][i] - spotColor;
-      const base = fineColor + (grainColor - fineColor) * grainMix + (spotColor - grainColor) * spotMix
-        + dY * broadMix + (toneDelta - dY) * Math.max(chromaMix, broadMix);
+      let base = fineColor + (grainColor - fineColor) * grainMix + (spotColor - grainColor) * spotMix
+        + dY * broadMix + (toneDelta - dY) * toneChromaMix + lumaCorrection
+        + (c === 0 ? -0.701 : 0.299) * redCorrection;
+      if (neuralWeight > 0 && smoothness > 0) {
+        const blend = sampleNeuralMap(neural.blend, neuralX, neuralY, 3, c);
+        // ABPN remaps the base layer; the source's high-frequency detail is added below.
+        base += (2 * blend - 1) * fineColor * (1 - fineColor) * neuralWeight * smoothness;
+      }
       const chromaDetail = clamp(orig - fineColor - detail, -cap, cap) * 0.24;
-      const retouched = clamp(base + (limited + chromaDetail) * detailMix, 0, 1);
+      const retouched = clamp(base + (poreDetail + chromaDetail) * detailMix, 0, 1);
       const u = orig + (retouched - orig) * layerBlend;
       // Match the selected preview and editable layer mask. Empty mask pixels carry original RGB.
-      if (effect) effect[offset + c] = Math.round((orig + (u - orig) * mask) * 255);
-      if (unmasked) unmasked[offset + c] = Math.round((selection > 0 ? u : orig) * 255);
+      const layerValue = Math.round(u * 255);
+      if (effect) effect[offset + c] = Math.round(srcData[offset + c] + (layerValue - srcData[offset + c]) * maskValue);
+      if (unmasked) unmasked[offset + c] = layerValue;
       if (low) {
         const l = clamp(orig + (base - orig) * layerBlend, 0, 1);
         low[offset + c] = Math.round((selection > 0 ? l : orig) * 255);
@@ -942,7 +1041,7 @@ export async function renderSkinRetouchTiledAsync(source, rawParams = {}, option
   const referenceLongEdge = Number(options.referenceLongEdge) || longEdge;
   const halo = getSkinRetouchHalo(params, referenceLongEdge);
   const tileOptions = {
-    referenceLongEdge, faceRegions: options.faceRegions,
+    referenceLongEdge, faceRegions: options.faceRegions, neural: options.neural,
     wantEffect: false, wantUnmasked: !layered, wantLowHigh: layered
   };
   const maskMaxDim = Math.round(clamp(options.maskMaxDim, 64, 4096, 1800));

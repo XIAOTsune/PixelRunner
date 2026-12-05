@@ -1,18 +1,35 @@
-// The 68-point layout lists the lower nose, eyes and outer lip in contour order.
+// The 68-point layout lists brows, lower nose, eyes and outer lip in contour order.
 export function createFaceProtectionRegions(landmarks) {
   if (landmarks.length !== 68 || landmarks.some(({ x, y }) => !Number.isFinite(x) || !Number.isFinite(y))) return [];
   const region = (points, width, padding, feather) => ({
-    points,
+    points: points.map(({ x, y }) => ({ x, y })),
     padding: width * padding,
     feather: width * feather
   });
   const span = (a, b) => Math.hypot(landmarks[a].x - landmarks[b].x, landmarks[a].y - landmarks[b].y);
   return [
+    region(landmarks.slice(17, 22), span(17, 21), 0.12, 0.16),
+    region(landmarks.slice(22, 27), span(22, 26), 0.12, 0.16),
     region(landmarks.slice(36, 42), span(36, 39), 0.22, 0.24),
     region(landmarks.slice(42, 48), span(42, 45), 0.22, 0.24),
     region(landmarks.slice(48, 60), span(48, 54), 0.14, 0.16),
     region([...landmarks.slice(31, 36), landmarks[30]], span(31, 35), 0.16, 0.22)
   ].filter(({ padding }) => padding > 0);
+}
+
+export function getSelectedRetouchFace(faces, selection, width, height) {
+  const selected = faces.filter(({ box }) => {
+    const left = Math.max(0, Math.floor(box.x));
+    const top = Math.max(0, Math.floor(box.y));
+    const right = Math.min(width, Math.ceil(box.x + box.width));
+    const bottom = Math.min(height, Math.ceil(box.y + box.height));
+    if (right <= left) return false;
+    for (let y = top; y < bottom; y += 1) {
+      if (selection.subarray(y * width + left, y * width + right).some((coverage) => coverage > 0.25)) return true;
+    }
+    return false;
+  });
+  return selected.length === 1 ? selected[0] : null;
 }
 
 export function projectFaceProtectionRegions(regions, source, target) {

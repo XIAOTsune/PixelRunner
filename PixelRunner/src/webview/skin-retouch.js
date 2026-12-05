@@ -9,8 +9,9 @@ import {
   sampleAverageRgbAtNormalized
 } from "./skin-retouch/renderer.js";
 import { createSkinRetouchWorkers } from "./skin-retouch/workers.js";
-import { detectSkinRetouchRegions } from "./skin-retouch/face-landmarks.js";
-import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js";
+import { detectSkinRetouchFaces } from "./skin-retouch/face-landmarks.js";
+import { getSelectedRetouchFace, projectFaceProtectionRegions } from "./skin-retouch/face-protection.js";
+import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } from "./skin-retouch/neural-retouch.js";
 
 (function initSkinRetouchModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -31,6 +32,11 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     captured: null,
     selectionMask: null,
     faceRegions: [],
+    faceLongEdge: null,
+    neuralCrop: null,
+    neuralMaps: null,
+    neuralBusy: false,
+    neuralEnabled: false,
     capturing: false,
     applying: false,
     sourceImageData: null,
@@ -177,9 +183,19 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     }, { width, height, bounds });
   }
 
-  function getDocumentLongEdge() {
+  function getRetouchReferenceEdge() {
+    // Preserve the existing radius calibration for a portrait where the face fills about two thirds of the image.
+    if (state.faceLongEdge) return state.faceLongEdge / 0.65;
     const { width, height } = state.captured.document;
     return Math.max(width, height);
+  }
+
+  function getProjectedNeuralMaps(width, height, bounds = state.captured.captureBounds) {
+    return state.neuralEnabled ? projectNeuralSkinRetouch(state.neuralMaps, {
+      width: state.sourceImageData.width,
+      height: state.sourceImageData.height,
+      bounds: state.captured.captureBounds
+    }, { width, height, bounds }) : null;
   }
 
   function getActiveSourceImageData() {
@@ -242,7 +258,7 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     const t = modules.i18n && typeof modules.i18n.t === "function" ? modules.i18n.t : null;
     const label100 = (t && t("tools.skinRetouch.loupe100")) || "1:1 细节";
     const labelFull = (t && t("tools.skinRetouch.loupeFull")) || "返回选区";
-    btn.disabled = !source || state.loupe.loading || state.capturing || state.applying || alreadyNative;
+    btn.disabled = !source || state.loupe.loading || state.capturing || state.applying || state.neuralBusy || alreadyNative;
     btn.classList.toggle("active", state.loupe.active);
     btn.setAttribute("aria-pressed", state.loupe.active ? "true" : "false");
     btn.textContent = state.loupe.loading ? "抓取中..." : (state.loupe.active ? labelFull : label100);
@@ -269,11 +285,18 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
   }
 
   function syncOperationButtons() {
-    const busy = state.capturing || state.applying || state.loupe.loading;
+    const busy = state.capturing || state.applying || state.loupe.loading || state.neuralBusy;
     const recaptureBtn = getById("btnSkinRetouchRecapture");
     const applyBtn = getById("btnSkinRetouchApply");
+    const neuralBtn = getById("btnSkinRetouchAi");
+    const hasPreview = Boolean(getActiveLastRender());
     if (recaptureBtn) recaptureBtn.disabled = busy;
-    if (applyBtn) applyBtn.disabled = busy || !state.lastRender;
+    if (applyBtn) applyBtn.disabled = busy || !hasPreview;
+    if (neuralBtn) {
+      neuralBtn.disabled = busy || !state.captured || !hasPreview;
+      neuralBtn.classList.toggle("active", state.neuralEnabled);
+      neuralBtn.setAttribute("aria-pressed", String(state.neuralEnabled));
+    }
     for (const id of ["btnSkinRetouchCancel", "skinRetouchModalClose"]) {
       const btn = getById(id);
       if (btn) btn.disabled = state.applying;
@@ -667,15 +690,16 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     const region = getCaptureSize();
     const options = {
       selectionMask: isLoupe ? state.loupe.selectionMask : state.selectionMask,
-      faceRegions: isLoupe
-        ? getProjectedFaceRegions(activeSource.width, activeSource.height, state.loupe.cropBounds)
-        : state.faceRegions,
+      faceRegions: getProjectedFaceRegions(activeSource.width, activeSource.height,
+        isLoupe ? state.loupe.cropBounds : state.captured.captureBounds),
       paintMask: state.hasPaint && isLoupe
         ? extractPaintMaskForBounds(state.paintMask, state.sourceImageData.width, state.sourceImageData.height,
             state.loupe.cropBounds, activeSource.width, activeSource.height)
         : state.paintMask,
       paintVersion: state.paintVersion,
-      referenceLongEdge: getDocumentLongEdge(),
+      referenceLongEdge: getRetouchReferenceEdge(),
+      neural: getProjectedNeuralMaps(activeSource.width, activeSource.height,
+        isLoupe ? state.loupe.cropBounds : state.captured.captureBounds),
       pixelScale: isLoupe ? 1 : Math.max(activeSource.width / region.width, activeSource.height / region.height)
     };
 
@@ -702,7 +726,7 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
       else state.lastRender = result;
       drawPreviewCanvas();
       const elapsed = Math.round(performance.now() - startedAt);
-      const backend = usesWorker ? "Worker" : "CPU";
+      const backend = state.neuralEnabled ? "WebGL2 AI" : usesWorker ? "Worker" : "CPU";
       setBadge(isLoupe ? "1:1 细节" : "预览就绪", "success");
       setMeta(`${isLoupe ? "1:1 局部" : "选区预览"} ${result.width}×${result.height} · ${backend} · ${elapsed}ms`);
     } catch (error) {
@@ -721,7 +745,7 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
   }
 
   async function toggleDetailLoupe() {
-    if (!state.captured || state.loupe.loading || state.capturing || state.applying) return;
+    if (!state.captured || state.loupe.loading || state.capturing || state.applying || state.neuralBusy) return;
     if (state.loupe.active) {
       state.renderJob += 1;
       state.loupe.active = false;
@@ -783,14 +807,60 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     }, delay);
   }
 
+  async function toggleNeuralRetouch() {
+    if (!state.open || !state.captured || state.neuralBusy || state.capturing || state.applying || state.loupe.loading) return;
+    if (state.neuralMaps) {
+      state.neuralEnabled = !state.neuralEnabled;
+    } else {
+      if (!state.neuralCrop) {
+        setStatus(t("aiNeedsFace", "AI 精修需要识别到一张完整的脸。请用矩形选框圈住整张脸，再读取选区。"), "warn");
+        return;
+      }
+      const capture = state.captured;
+      const isCurrent = () => state.open && state.captured === capture;
+      state.neuralBusy = true;
+      syncOperationButtons();
+      setBadge(t("aiAnalyzing", "AI 正在分析脸部"), "pending");
+      setStatus(t("aiAnalyzing", "AI 正在分析脸部"));
+      try {
+        const maps = await analyzeNeuralSkinRetouch(state.sourceImageData, state.neuralCrop, isCurrent);
+        if (!maps || !isCurrent()) return;
+        state.neuralMaps = maps;
+        state.neuralEnabled = true;
+      } catch (error) {
+        if (!isCurrent()) return;
+        console.warn("[PixelRunner] Skin retouch AI unavailable", error);
+        setBadge(t("aiFallback", "常规磨皮"));
+        setStatus(t("aiUnavailable", "此环境无法运行 AI 精修，当前预览使用常规磨皮。"), "warn");
+        return;
+      } finally {
+        state.neuralBusy = false;
+        syncOperationButtons();
+        if (state.open && !isCurrent()) void recapture();
+      }
+    }
+    state.renderJob += 1;
+    state.lastRender = null;
+    state.loupe.lastRender = null;
+    const message = state.neuralEnabled
+      ? t("aiReady", "AI 精修已启用。可继续调整匀肤和祛痘去斑，再输出可编辑图层。")
+      : t("aiFallback", "常规磨皮");
+    setStatus(message);
+    syncOperationButtons();
+    schedulePreview(0);
+  }
+
   async function recapture() {
-    if (!modules.runtime.isPluginRuntime() || state.capturing || state.applying || state.loupe.loading) return;
+    if (!modules.runtime.isPluginRuntime() || state.capturing || state.applying || state.loupe.loading || state.neuralBusy) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     state.capturing = true;
     state.renderJob += 1;
     workers.close(-1);
     state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
     state.faceRegions = [];
+    state.faceLongEdge = null;
+    state.neuralCrop = state.neuralMaps = null;
+    state.neuralEnabled = false;
     state.previewCache = createSkinRetouchCache();
     state.paintMask = null;
     state.paintVersion += 1;
@@ -809,7 +879,7 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
       if (!state.open) return;
       if (captured?.needsSelection) {
         setBadge(t("waitingSelection", "等待选区"), "warn");
-        setStatus(t("hint", "先在 Photoshop 用套索或选框圈出皮肤，再点击「读取选区」。"), "warn");
+        setStatus(t("hint", "在 Photoshop 框住整张脸，或用套索圈出要修的局部，然后点击「读取选区」。"), "warn");
         return;
       }
       const { source, selectionMask } = decodeCapture(captured);
@@ -819,10 +889,19 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
       if (inlinePreview) inlinePreview.hidden = false;
       resetPreviewTransform();
       drawPreviewCanvas();
-      const faceRegions = await detectSkinRetouchRegions(source);
+      const faces = await detectSkinRetouchFaces(source);
       if (!state.open || state.captured !== captured) return;
-      state.faceRegions = faceRegions;
-      setStatus(t("selectionReady", "已读取 Photoshop 选区，可调整力度后输出。"), "success");
+      state.faceRegions = faces.flatMap(({ regions }) => regions);
+      const face = getSelectedRetouchFace(faces, selectionMask, source.width, source.height);
+      if (face) {
+        const region = getCaptureSize();
+        const previewScale = Math.max(source.width / region.width, source.height / region.height);
+        state.faceLongEdge = Math.max(face.box.width, face.box.height) / previewScale;
+        if (Math.min(face.box.width, face.box.height) / previewScale >= 100) {
+          state.neuralCrop = getNeuralCrop(source, face.box);
+        }
+      }
+      setStatus(t("selectionReady", "已读取选区。可检查磨皮范围，或对整张脸启用 AI 精修。"), "success");
       schedulePreview(0);
     } catch (error) {
       if (!state.open) return;
@@ -900,7 +979,7 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
   }
 
   async function apply() {
-    if (state.applying || state.capturing || state.loupe.loading || !state.lastRender) return;
+    if (state.applying || state.capturing || state.loupe.loading || state.neuralBusy || !getActiveLastRender()) return;
     if (!modules.runtime.isPluginRuntime()) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     const params = readParams();
@@ -920,8 +999,9 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
       const renderOptions = {
         selectionMask,
         faceRegions: getProjectedFaceRegions(width, height),
+        neural: getProjectedNeuralMaps(width, height),
         paintMask: resamplePaintMask(paintMask, previewW, previewH, width, height),
-        referenceLongEdge: getDocumentLongEdge(),
+        referenceLongEdge: getRetouchReferenceEdge(),
         nativeMask: true,
         onProgress: ({ percent }) => {
           setBadge(`渲染 ${percent}%`, "pending");
@@ -1035,6 +1115,9 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     }
     state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
     state.faceRegions = [];
+    state.faceLongEdge = null;
+    state.neuralCrop = state.neuralMaps = null;
+    state.neuralEnabled = false;
     state.paintMask = null;
     state.hasPaint = false;
     modules.workspace.setModalOpen("skinRetouchModal", false);
@@ -1052,6 +1135,8 @@ import { projectFaceProtectionRegions } from "./skin-retouch/face-protection.js"
     });
     const recaptureBtn = getById("btnSkinRetouchRecapture");
     if (recaptureBtn) recaptureBtn.addEventListener("click", () => void recapture());
+    const neuralBtn = getById("btnSkinRetouchAi");
+    if (neuralBtn) neuralBtn.addEventListener("click", () => void toggleNeuralRetouch());
     const resetBtn = getById("btnSkinRetouchReset");
     if (resetBtn) resetBtn.addEventListener("click", resetAll);
     const clearMaskBtn = getById("btnSkinRetouchClearMask");

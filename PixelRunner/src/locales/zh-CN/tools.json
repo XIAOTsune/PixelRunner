@@ -39,7 +39,7 @@
     "skinRetouch": {
       "title": "智能磨皮",
       "defaultBadge": "商业精修",
-      "desc": "在 Photoshop 圈选皮肤后，淡化粗颗粒和局部色斑，保留细腻肤质与面部光影。",
+      "desc": "圈选脸部或局部皮肤，淡化痘印和粗颗粒，保留肤质与面部光影。",
       "open": "打开智能磨皮",
       "hint": "支持套索与选框 · 原尺寸输出可编辑蒙版"
     }
@@ -321,15 +321,21 @@
   },
   "skinRetouch": {
     "badgeEngine": "纹理均衡 · 五官保护",
-    "heroNote": "先在 Photoshop 用套索或选框圈出皮肤。需要缩小磨皮范围时，可用吸管或画笔微调蒙版。",
+    "heroNote": "整脸用矩形选框，局部用套索。读取后可在「磨皮范围」检查蒙版。",
     "previewMeta": "选区预览",
     "waitingSelection": "等待选区",
     "readSelection": "读取选区",
     "readingSelection": "正在读取选区",
-    "selectionReady": "已读取 Photoshop 选区，可调整力度后输出。",
+    "selectionReady": "已读取选区。可检查磨皮范围，或对整张脸启用 AI 精修。",
+    "aiRetouch": "AI 精修",
+    "aiNeedsFace": "AI 精修需要识别到一张完整的脸。请用矩形选框圈住整张脸，再读取选区。",
+    "aiAnalyzing": "AI 正在分析脸部",
+    "aiReady": "AI 精修已启用。可继续调整匀肤和祛痘去斑，再输出可编辑图层。",
+    "aiFallback": "常规磨皮",
+    "aiUnavailable": "此环境无法运行 AI 精修，当前预览使用常规磨皮。",
     "noSkin": "选区内没有检测到可磨皮的肤色。可用肤色吸管或画笔补选。",
     "modeSplit": "分屏",
-    "modeSkinMask": "肤色范围",
+    "modeSkinMask": "磨皮范围",
     "modeEdgeProtect": "边界保护",
     "loupe100": "1:1 细节",
     "loupeFull": "返回选区",
@@ -365,6 +371,6 @@
     "outputSingle": "单层 + 蒙版",
     "outputLayered": "高低频分层组",
     "apply": "输出磨皮结果",
-    "hint": "先在 Photoshop 用套索或选框圈出皮肤，再点击「读取选区」。"
+    "hint": "在 Photoshop 框住整张脸，或用套索圈出要修的局部，然后点击「读取选区」。"
   }
 }

@@ -1,0 +1,22 @@
+PixelRunner AI skin retouch assets
+
+The two converted neural networks are from ellyxeo/skin-retouch-gpu,
+revision 27853792fc20e63354b60b270bee03e2c787b9e9, under Apache License 2.0.
+https://huggingface.co/ellyxeo/skin-retouch-gpu/tree/27853792fc20e63354b60b270bee03e2c787b9e9
+
+The original ABPN skin retouch model is damo/cv_unet_skin-retouching.
+Copyright of the original weights belongs to Alibaba, Inc. and its affiliates.
+https://modelscope.cn/models/damo/cv_unet_skin-retouching
+
+PixelRunner converts the LiteRT graphs to JSON and stores their weights in a
+little-endian float16 binary. The supplied weights were already rounded to
+float16 precision. See model.LICENSE and scripts/convert-skin-retouch-webgl.py.
+
+tf.min.js is TensorFlow.js 4.22.0, copyright Google LLC and TensorFlow.js authors,
+under Apache License 2.0. See tensorflow.LICENSE.
+https://github.com/tensorflow/tfjs/tree/tfjs-v4.22.0
+PixelRunner names the UMD export PixelRunnerRetouchTf and isolates the internal
+global TensorFlow engine and registry from face-api.js. It replaces the
+Regenerator installation's dynamic Function fallback with a direct globalThis
+assignment and removes the source map reference. The browser build loads under
+the workspace Content Security Policy without enabling eval.

@@ -39,7 +39,7 @@
     "skinRetouch": {
       "title": "Smart Skin Retouch",
       "defaultBadge": "Commercial",
-      "desc": "Select skin in Photoshop to soften coarse texture and blotches while keeping fine pores and facial shading.",
+      "desc": "Select a face or an area of skin to fade blemishes and coarse grain while keeping fine pores and facial shading.",
       "open": "Open Retouch",
       "hint": "Lasso and marquee support · Full-resolution editable mask"
     }
@@ -321,15 +321,21 @@
   },
   "skinRetouch": {
     "badgeEngine": "Balanced Texture · Feature Protection",
-    "heroNote": "Select skin in Photoshop with a lasso or marquee. Refine the mask with the eyedropper or brush as needed.",
+    "heroNote": "Use a marquee for the whole face or a lasso for a smaller area. Open Retouch Mask to check coverage.",
     "previewMeta": "Selection preview",
     "waitingSelection": "Waiting for selection",
     "readSelection": "Read Selection",
     "readingSelection": "Reading selection",
-    "selectionReady": "Photoshop selection loaded. Adjust the effect and apply.",
+    "selectionReady": "Selection loaded. Check the retouch mask or enable AI Retouch for a full face.",
+    "aiRetouch": "AI Retouch",
+    "aiNeedsFace": "AI Retouch needs one complete face. Use a rectangular marquee around the whole face, then click Read Selection.",
+    "aiAnalyzing": "AI is analyzing the face",
+    "aiReady": "AI Retouch is active. Adjust smoothing and blemish healing, then export editable layers.",
+    "aiFallback": "Standard retouch",
+    "aiUnavailable": "AI Retouch is unavailable in this environment. The preview uses standard retouch.",
     "noSkin": "No skin detected inside the selection. Add skin with the eyedropper or brush.",
     "modeSplit": "Split",
-    "modeSkinMask": "Skin Mask",
+    "modeSkinMask": "Retouch Mask",
     "modeEdgeProtect": "Edge Lock",
     "loupe100": "1:1 Detail",
     "loupeFull": "Back to Selection",
@@ -365,6 +371,6 @@
     "outputSingle": "Single Layer + Mask",
     "outputLayered": "Low/High Group + Mask",
     "apply": "Apply Retouch",
-    "hint": "Select skin with a Photoshop lasso or marquee, then click Read Selection."
+    "hint": "Use a marquee around the face or a lasso around a smaller area in Photoshop, then click Read Selection."
   }
 }
