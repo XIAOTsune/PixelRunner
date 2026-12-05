@@ -68,6 +68,7 @@
     "javascript-obfuscator": "^5.4.7"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "tweetnacl": "^1.0.3"
   }
 }

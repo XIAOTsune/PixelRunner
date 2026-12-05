@@ -1707,7 +1707,7 @@ async function readSkinRetouchPlane(pixels, bounds, targetSize, mask = false) {
   return { data: out, components: outComponents };
 }
 
-async function captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize, fullResolution) {
+async function captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize, fullResolution, selectionOnly) {
   const options = { documentID: docInfo.documentId, sourceBounds: captureBounds };
   // Omitting targetSize for a native read avoids unintended resampling.
   if (!fullResolution) options.targetSize = targetSize;
@@ -1718,12 +1718,14 @@ async function captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetS
     const mask = await readSkinRetouchPlane(selection, captureBounds, targetSize, true);
     selection.imageData.dispose();
     selection = null;
+    const selectionBase64 = arrayBufferToBase64(mask.data);
+    if (selectionOnly) return { selectionBase64 };
     pixels = await getPixelsWithFallback(imaging, { ...options, applyAlpha: false });
     const rgb = await readSkinRetouchPlane(pixels, captureBounds, targetSize);
     return {
       pixelBase64: arrayBufferToBase64(rgb.data),
       components: rgb.components,
-      selectionBase64: arrayBufferToBase64(mask.data)
+      selectionBase64
     };
   } finally {
     pixels?.imageData?.dispose();
@@ -1798,7 +1800,8 @@ async function captureDocumentPreviewInternal(options = {}) {
         captureBounds,
         width: targetSize.width,
         height: targetSize.height,
-        ...await captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize, options.fullResolution === true)
+        ...await captureSkinRetouchPixels(imaging, docInfo, captureBounds, targetSize,
+          options.fullResolution === true, options.selectionOnly === true)
       };
     }
     if (options.generativeFillCapture === true || options.readOnlySelectionCapture === true) {

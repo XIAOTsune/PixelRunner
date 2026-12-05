@@ -35,9 +35,11 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
     faceLongEdge: null,
     neuralCrop: null,
     neuralMaps: null,
-    neuralBusy: false,
+    neuralJob: null,
+    neuralWatch: 0,
     neuralEnabled: false,
     capturing: false,
+    captureJob: 0,
     applying: false,
     sourceImageData: null,
     previewCache: createSkinRetouchCache(),
@@ -258,7 +260,7 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
     const t = modules.i18n && typeof modules.i18n.t === "function" ? modules.i18n.t : null;
     const label100 = (t && t("tools.skinRetouch.loupe100")) || "1:1 细节";
     const labelFull = (t && t("tools.skinRetouch.loupeFull")) || "返回选区";
-    btn.disabled = !source || state.loupe.loading || state.capturing || state.applying || state.neuralBusy || alreadyNative;
+    btn.disabled = !source || state.loupe.loading || state.capturing || state.applying || Boolean(state.neuralJob) || alreadyNative;
     btn.classList.toggle("active", state.loupe.active);
     btn.setAttribute("aria-pressed", state.loupe.active ? "true" : "false");
     btn.textContent = state.loupe.loading ? "抓取中..." : (state.loupe.active ? labelFull : label100);
@@ -285,12 +287,12 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
   }
 
   function syncOperationButtons() {
-    const busy = state.capturing || state.applying || state.loupe.loading || state.neuralBusy;
+    const busy = state.capturing || state.applying || state.loupe.loading || Boolean(state.neuralJob);
     const recaptureBtn = getById("btnSkinRetouchRecapture");
     const applyBtn = getById("btnSkinRetouchApply");
     const neuralBtn = getById("btnSkinRetouchAi");
     const hasPreview = Boolean(getActiveLastRender());
-    if (recaptureBtn) recaptureBtn.disabled = busy;
+    if (recaptureBtn) recaptureBtn.disabled = state.capturing || state.applying || state.loupe.loading;
     if (applyBtn) applyBtn.disabled = busy || !hasPreview;
     if (neuralBtn) {
       neuralBtn.disabled = busy || !state.captured || !hasPreview;
@@ -745,7 +747,7 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
   }
 
   async function toggleDetailLoupe() {
-    if (!state.captured || state.loupe.loading || state.capturing || state.applying || state.neuralBusy) return;
+    if (!state.captured || state.loupe.loading || state.capturing || state.applying || state.neuralJob) return;
     if (state.loupe.active) {
       state.renderJob += 1;
       state.loupe.active = false;
@@ -807,8 +809,105 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
     }, delay);
   }
 
+  function stopNeuralRetouch() {
+    state.neuralJob?.abort();
+    state.neuralJob = null;
+    clearTimeout(state.neuralWatch);
+  }
+
+  async function isPhotoshopCaptureCurrent(capture) {
+    const current = await modules.runtime.callHost("photoshop.getActiveDocumentInfo", [], { timeoutMs: 5000 });
+    return Number(current.documentId) === Number(capture.documentId)
+      && current.width === capture.document.width && current.height === capture.document.height
+      && ["left", "top", "right", "bottom"].every((key) => current.selectionBounds?.[key] === capture.selectionBounds[key]);
+  }
+
+  async function isPhotoshopSelectionCurrent(capture, selection) {
+    if (!await isPhotoshopCaptureCurrent(capture)) return false;
+    const latest = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchPreview", [{
+      maxDimension: PREVIEW_CAPTURE_MAX_DIMENSION, maxPixels: 720000, cropBounds: capture.captureBounds,
+      expectedDocumentId: capture.documentId, expectedSelectionBounds: capture.selectionBounds, selectionOnly: true
+    }], { timeoutMs: 15000 });
+    const mask = decodeBytes(latest?.selectionBase64 || "");
+    return latest?.ok && latest.documentId === capture.documentId && mask.length === selection.length
+      && !mask.some((value, i) => Math.abs(value - selection[i] * 255) > 0.5);
+  }
+
+  function invalidateNeuralCapture(capture) {
+    if (!state.open || state.captured !== capture) return;
+    stopNeuralRetouch();
+    state.renderJob += 1;
+    workers.close(-1);
+    state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
+    state.neuralMaps = state.neuralCrop = null;
+    state.neuralEnabled = false;
+    state.previewCache = createSkinRetouchCache();
+    clearLoupeState();
+    const preview = getById("skinRetouchInlinePreview");
+    if (preview) preview.hidden = true;
+    const message = t("aiCaptureChanged", "Photoshop 文档或选区已变化，请重新读取选区。");
+    setBadge(message, "warn");
+    setStatus(message, "warn");
+    syncOperationButtons();
+  }
+
+  function watchNeuralCapture(capture) {
+    clearTimeout(state.neuralWatch);
+    const poll = async () => {
+      if (state.captured !== capture || (!state.neuralJob && !state.neuralMaps)) return;
+      if (!state.capturing && !state.applying && !state.loupe.loading) {
+        const current = await isPhotoshopCaptureCurrent(capture).catch(() => null);
+        if (state.captured !== capture) return;
+        if (current === false) {
+          invalidateNeuralCapture(capture);
+          return;
+        }
+      }
+      state.neuralWatch = setTimeout(poll, 1200);
+    };
+    state.neuralWatch = setTimeout(poll, 1200);
+  }
+
+  function getPartialRepairMessage(maps) {
+    if (!maps || maps.repairs.length === maps.repairCount) return "";
+    return t("aiRepairPartial", "已修补 {done}/{count} 处。其余候选沿用常规去瑕。")
+      .replace("{done}", maps.repairs.length).replace("{count}", maps.repairCount);
+  }
+
+  async function readNativeRepairCrop(capture, source, patch) {
+    const frame = capture.captureBounds;
+    const sx = (frame.right - frame.left) / source.width;
+    const sy = (frame.bottom - frame.top) / source.height;
+    const left = frame.left + patch.left * sx;
+    const top = frame.top + patch.top * sy;
+    const width = patch.edge * sx;
+    const height = patch.edge * sy;
+    const cropBounds = {
+      left: Math.max(frame.left, Math.floor(left) - 1),
+      top: Math.max(frame.top, Math.floor(top) - 1),
+      right: Math.min(frame.right, Math.ceil(left + width) + 1),
+      bottom: Math.min(frame.bottom, Math.ceil(top + height) + 1)
+    };
+    let native;
+    try {
+      native = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchSource", [{
+        expectedDocumentId: capture.documentId, expectedSelectionBounds: capture.selectionBounds, cropBounds
+      }], { timeoutMs: 15000 });
+    } catch (error) {
+      if (await isPhotoshopCaptureCurrent(capture).catch(() => null) === false) error.staleCapture = true;
+      throw error;
+    }
+    if (!native?.ok || native.document?.width !== capture.document.width || native.document?.height !== capture.document.height) {
+      throw Object.assign(new Error("Photoshop document or selection changed"), { staleCapture: true });
+    }
+    if (!Object.keys(cropBounds).every((key) => native.captureBounds?.[key] === cropBounds[key])) {
+      throw new Error("Photoshop returned an unexpected inpainting crop");
+    }
+    return { source: decodeCapture(native).source, crop: { left: left - cropBounds.left, top: top - cropBounds.top, width, height } };
+  }
+
   async function toggleNeuralRetouch() {
-    if (!state.open || !state.captured || state.neuralBusy || state.capturing || state.applying || state.loupe.loading) return;
+    if (!state.open || !state.captured || state.neuralJob || state.capturing || state.applying || state.loupe.loading) return;
     if (state.neuralMaps) {
       state.neuralEnabled = !state.neuralEnabled;
     } else {
@@ -817,43 +916,68 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
         return;
       }
       const capture = state.captured;
-      const isCurrent = () => state.open && state.captured === capture;
-      state.neuralBusy = true;
+      const source = state.sourceImageData;
+      const selection = state.selectionMask;
+      const controller = new AbortController();
+      const isCurrent = () => state.open && state.captured === capture && !controller.signal.aborted;
+      state.neuralJob = controller;
+      watchNeuralCapture(capture);
       syncOperationButtons();
       setBadge(t("aiAnalyzing", "AI 正在分析脸部"), "pending");
       setStatus(t("aiAnalyzing", "AI 正在分析脸部"));
       try {
-        const maps = await analyzeNeuralSkinRetouch(state.sourceImageData, state.neuralCrop, isCurrent);
+        const maps = await analyzeNeuralSkinRetouch(source, state.neuralCrop, isCurrent, {
+          signal: controller.signal, selectionMask: selection, faceRegions: state.faceRegions,
+          readRepairSource: (patch) => readNativeRepairCrop(capture, source, patch)
+        });
         if (!maps || !isCurrent()) return;
+        if (!await isPhotoshopSelectionCurrent(capture, selection)) {
+          invalidateNeuralCapture(capture);
+          return;
+        }
+        if (!isCurrent()) return;
         state.neuralMaps = maps;
         state.neuralEnabled = true;
       } catch (error) {
         if (!isCurrent()) return;
+        if (error.staleCapture) {
+          invalidateNeuralCapture(capture);
+          return;
+        }
         console.warn("[PixelRunner] Skin retouch AI unavailable", error);
         setBadge(t("aiFallback", "常规磨皮"));
         setStatus(t("aiUnavailable", "此环境无法运行 AI 精修，当前预览使用常规磨皮。"), "warn");
         return;
       } finally {
-        state.neuralBusy = false;
-        syncOperationButtons();
-        if (state.open && !isCurrent()) void recapture();
+        if (state.neuralJob === controller) {
+          state.neuralJob = null;
+          syncOperationButtons();
+        }
       }
     }
     state.renderJob += 1;
     state.lastRender = null;
     state.loupe.lastRender = null;
-    const message = state.neuralEnabled
-      ? t("aiReady", "AI 精修已启用。可继续调整匀肤和祛痘去斑，再输出可编辑图层。")
-      : t("aiFallback", "常规磨皮");
-    setStatus(message);
+    const done = state.neuralMaps?.repairs.length ?? 0;
+    const partial = getPartialRepairMessage(state.neuralMaps);
+    if (!state.neuralEnabled) setStatus(t("aiFallback", "常规磨皮"));
+    else if (partial) setStatus(partial, "warn");
+    else if (done) {
+      setStatus(t("aiRepairReady", "已生成 {done} 处局部修补。用「祛痘去斑」调整修补量。").replace("{done}", done));
+    } else {
+      setStatus(t("aiRepairNone", "AI 匀肤已启用。当前选区没有符合条件的局部修补候选。"));
+    }
     syncOperationButtons();
     schedulePreview(0);
   }
 
   async function recapture() {
-    if (!modules.runtime.isPluginRuntime() || state.capturing || state.applying || state.loupe.loading || state.neuralBusy) return;
+    if (!modules.runtime.isPluginRuntime() || state.capturing || state.applying || state.loupe.loading) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
+    const captureJob = ++state.captureJob;
+    const isCurrent = () => state.open && state.captureJob === captureJob;
     state.capturing = true;
+    stopNeuralRetouch();
     state.renderJob += 1;
     workers.close(-1);
     state.captured = state.sourceImageData = state.selectionMask = state.lastRender = null;
@@ -876,7 +1000,7 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
       const captured = await modules.runtime.callHost("photoshop.captureLicensedSkinRetouchPreview", [{
         maxDimension: PREVIEW_CAPTURE_MAX_DIMENSION, maxPixels: 720000, selectionPadding: SELECTION_PADDING
       }], { timeoutMs: 60000 });
-      if (!state.open) return;
+      if (!isCurrent()) return;
       if (captured?.needsSelection) {
         setBadge(t("waitingSelection", "等待选区"), "warn");
         setStatus(t("hint", "在 Photoshop 框住整张脸，或用套索圈出要修的局部，然后点击「读取选区」。"), "warn");
@@ -890,7 +1014,7 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
       resetPreviewTransform();
       drawPreviewCanvas();
       const faces = await detectSkinRetouchFaces(source);
-      if (!state.open || state.captured !== captured) return;
+      if (!isCurrent() || state.captured !== captured) return;
       state.faceRegions = faces.flatMap(({ regions }) => regions);
       const face = getSelectedRetouchFace(faces, selectionMask, source.width, source.height);
       if (face) {
@@ -904,12 +1028,14 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
       setStatus(t("selectionReady", "已读取选区。可检查磨皮范围，或对整张脸启用 AI 精修。"), "success");
       schedulePreview(0);
     } catch (error) {
-      if (!state.open) return;
+      if (!isCurrent()) return;
       setBadge("读取失败", "error");
       setStatus(`读取 Photoshop 选区失败：${error.message}`, "error");
     } finally {
-      state.capturing = false;
-      syncOperationButtons();
+      if (state.captureJob === captureJob) {
+        state.capturing = false;
+        syncOperationButtons();
+      }
     }
   }
 
@@ -979,7 +1105,7 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
   }
 
   async function apply() {
-    if (state.applying || state.capturing || state.loupe.loading || state.neuralBusy || !getActiveLastRender()) return;
+    if (state.applying || state.capturing || state.loupe.loading || state.neuralJob || !getActiveLastRender()) return;
     if (!modules.runtime.isPluginRuntime()) return;
     if (modules.license && !modules.license.requireFeature("skinRetouch")) return;
     const params = readParams();
@@ -994,6 +1120,10 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
     setBadge("正在读取", "pending");
     setStatus("正在读取选区的原始像素…", "info");
     try {
+      if (state.neuralEnabled && !await isPhotoshopSelectionCurrent(preview, state.selectionMask)) {
+        invalidateNeuralCapture(preview);
+        return;
+      }
       const { source, selectionMask } = await captureSelectionAtNativeSize(preview);
       const { width, height } = source;
       const renderOptions = {
@@ -1034,7 +1164,9 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
       if (!response?.placed) throw new Error("Photoshop 未确认磨皮图层已生成");
       const selected = getCaptureSize(preview.selectionBounds);
       setBadge("已应用", "success");
-      setStatus(layered ? "已生成高低频图层组与蒙版。" : "已生成磨皮图层与蒙版。", "success");
+      const placementStatus = layered ? "已生成高低频图层组与蒙版。" : "已生成磨皮图层与蒙版。";
+      const partial = state.neuralEnabled ? getPartialRepairMessage(state.neuralMaps) : "";
+      setStatus(partial ? `${placementStatus} ${partial}` : placementStatus, partial ? "warn" : "success");
       setMeta(`已按 ${selected.width}×${selected.height} 选区原始分辨率输出。`);
       modules.ui?.logToWorkspace?.(`智能磨皮已应用 · ${selected.width}×${selected.height} 选区。`, "success");
     } catch (error) {
@@ -1102,6 +1234,9 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
   function closeModal() {
     if (state.applying) return;
     state.open = false;
+    state.captureJob += 1;
+    state.capturing = false;
+    stopNeuralRetouch();
     state.renderJob += 1;
     clearTimeout(state.previewTimer);
     workers.dispose();
@@ -1133,6 +1268,11 @@ import { analyzeNeuralSkinRetouch, getNeuralCrop, projectNeuralSkinRetouch } fro
       const node = getById(id);
       if (node) node.addEventListener("click", closeModal);
     });
+    const closeIfOpen = () => {
+      if (state.open) closeModal();
+    };
+    getById("nativeClose")?.addEventListener("click", closeIfOpen);
+    global.addEventListener("pagehide", closeIfOpen);
     const recaptureBtn = getById("btnSkinRetouchRecapture");
     if (recaptureBtn) recaptureBtn.addEventListener("click", () => void recapture());
     const neuralBtn = getById("btnSkinRetouchAi");

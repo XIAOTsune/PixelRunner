@@ -19,7 +19,7 @@ async function collect(directory,prefix){
 }
 await collect(project,"PixelRunner_Macos");
 for(const directory of ["src","native","assets","icons","pages","video"])await collect(path.join(workspace,"PixelRunner",directory),`PixelRunner/${directory}`);
-for(const file of ["manifest.json","package.json","package-lock.json","LICENSE","Adobe域名拦截.ps1","index.html","app.html","style.css","app.css","sound-player.html","scripts/build.mjs","scripts/build-network-panel.mjs","scripts/package-test.mjs"])zip.addFile(path.join(workspace,"PixelRunner",file),`${basename}/PixelRunner/${file}`,{mode:0o100644});
+for(const file of ["manifest.json","package.json","package-lock.json","LICENSE","Adobe域名拦截.ps1","index.html","app.html","style.css","app.css","sound-player.html","scripts/build.mjs","scripts/build-network-panel.mjs","scripts/package-test.mjs","scripts/convert-skin-retouch-webgl.py"])zip.addFile(path.join(workspace,"PixelRunner",file),`${basename}/PixelRunner/${file}`,{mode:0o100644});
 await collect(path.join(workspace,"PixelRunner_Desktop/src"),"PixelRunner_Desktop/src");
 for(const file of ["adapt-settings.mjs","legacy-fixture.mjs"])zip.addFile(path.join(workspace,"PixelRunner_Desktop/scripts",file),`${basename}/PixelRunner_Desktop/scripts/${file}`,{mode:0o100644});
 for(const file of ["native-websocket.test.mjs","persistent-storage.test.mjs"])zip.addFile(path.join(workspace,"PixelRunner_Desktop/tests",file),`${basename}/PixelRunner_Desktop/tests/${file}`,{mode:0o100644});

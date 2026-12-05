@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { captureDocumentPreview, placeSkinRetouchPixels, stageSkinRetouchPixels } from "../src/host/photoshop/service.js";
 import { createFaceProtectionRegions, getSelectedRetouchFace, projectFaceProtectionRegions, rasterizeFaceProtection } from "../src/webview/skin-retouch/face-protection.js";
 import { getNeuralCrop, projectNeuralSkinRetouch } from "../src/webview/skin-retouch/neural-retouch.js";
+import { findInpaintingCandidates, INPAINT_SIZE, makeInpaintingInput, packInpaintingPatch } from "../src/webview/skin-retouch/inpainting.js";
 import {
   buildPlacementMaskImageData,
   computeSkinMask,
@@ -160,6 +161,79 @@ function getRgb(img, x, y) {
 }
 
 const portrait = createSyntheticPortrait();
+
+// The patch geometry is canonical. It crosses the x=64 tile split, a lasso
+// hole and transparent source pixels. The loupe projects the same patch.
+{
+  const width = 160;
+  const height = 160;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i += 1) pixels.set([194, 141, 113, 255], i * 4);
+  for (let y = 92; y < 102; y += 1) {
+    for (let x = 60; x < 72; x += 1) pixels.set([180, 75, 72, 255], (y * width + x) * 4);
+  }
+  const source = { width, height, data: pixels };
+  const selectionMask = new Float32Array(width * height).fill(1);
+  const paintMask = new Float32Array(width * height);
+  const hole = 96 * width + 63;
+  const transparent = 94 * width + 65;
+  const handMask = 97 * width + 67;
+  selectionMask[hole] = 0;
+  pixels[transparent * 4 + 3] = 130;
+  paintMask[handMask] = -1;
+  const size = 128;
+  const probs = new Float32Array(size * size);
+  for (let y = 74; y < 80; y += 1) {
+    probs.fill(0.68, y * size + 48, y * size + 52);
+    probs.fill(0.54, y * size + 54, y * size + 57);
+  }
+  const crop = { left: 0, top: 0, edge: width };
+  const blemishes = { data: probs, size };
+  const candidates = findInpaintingCandidates(blemishes, crop, source, { selectionMask });
+  assert.equal(candidates.length, 1, "Overlapping expanded marks share one inference crop");
+  const inputPixels = new Uint8ClampedArray(INPAINT_SIZE ** 2 * 4).fill(255);
+  const input = makeInpaintingInput(inputPixels, candidates[0].alpha);
+  const center = candidates[0].alpha.findIndex((alpha) => alpha === 255) * 4;
+  assert.deepEqual([...input.slice(center, center + 4)], [0, 0, 0, 0], "Holes are zero RGB with a zero known mask");
+  assert.deepEqual([...input.slice(0, 4)], [1, 1, 1, 1], "Known RGB is normalized to [-1, 1]");
+  const prediction = new Float32Array(INPAINT_SIZE ** 2 * 3);
+  for (let i = 0; i < prediction.length; i += 3) prediction.set([0.79, 0.38, 0.17], i);
+  const patch = packInpaintingPatch(candidates[0], prediction);
+  const frame = { width, height, bounds: { left: 100, top: 200, right: 260, bottom: 360 } };
+  const blend = { size: 2, data: new Float32Array(12).fill(0.5) };
+  const maps = { crop, blend, blemishes, repairs: [patch, { ...patch, left: patch.left + 2 }] };
+  const neural = projectNeuralSkinRetouch(maps, frame, frame);
+  const loupe = projectNeuralSkinRetouch(maps, frame,
+    { width: 40, height: 40, bounds: { left: 150, top: 280, right: 190, bottom: 320 } });
+  assert.equal(loupe.repairs[0].left, patch.left - 50);
+  assert.equal(loupe.repairs[0].top, patch.top - 80);
+  const options = { selectionMask, paintMask, neural, wantUnmasked: true };
+  const params = { strength: 100, smoothness: 0, blemishRemove: 100 };
+  const rendered = renderSkinRetouch(source, params, options);
+  const prior = renderSkinRetouch(source, params, { ...options, neural: { ...neural, repairs: [] } });
+  assert.ok(rendered.effect.data[(98 * width + 64) * 4] > prior.effect.data[(98 * width + 64) * 4] + 12);
+  for (const i of [hole, transparent, handMask]) {
+    assert.deepEqual(rendered.effect.data.slice(i * 4, i * 4 + 4), prior.effect.data.slice(i * 4, i * 4 + 4));
+  }
+  const tiled = await renderSkinRetouchTiledAsync(source, params, { ...options, nativeMask: true, tileSize: 64 });
+  assert.deepEqual(tiled.retouchedUnmasked.data, rendered.retouchedUnmasked.data, "Inpainting is invariant across output tiles");
+  const layered = await renderSkinRetouchTiledAsync(source, params, { ...options, outputMode: "layered", nativeMask: true, tileSize: 64 });
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (!tiled.maskBytes[i / 4]) continue;
+    for (let c = 0; c < 3; c += 1) {
+      const composed = layered.lowLayer.data[i + c] + 2 * layered.highLayer.data[i + c] - 255;
+      assert.ok(Math.abs(composed - tiled.retouchedUnmasked.data[i + c]) <= 2);
+    }
+  }
+  const without = { ...options, neural: { ...neural, repairs: [] } };
+  assert.deepEqual(renderSkinRetouch(source, { ...params, blemishRemove: 0 }, options).effect.data,
+    renderSkinRetouch(source, { ...params, blemishRemove: 0 }, without).effect.data);
+  assert.deepEqual(renderSkinRetouch(source, { ...params, strength: 0 }, options).effect.data, pixels);
+  const excluded = findInpaintingCandidates(blemishes, crop, source, { faceRegions: [{
+    points: [{ x: 50, y: 87 }, { x: 80, y: 87 }, { x: 80, y: 104 }, { x: 50, y: 104 }], padding: 1, feather: 3
+  }] });
+  assert.equal(excluded.length, 0, "Candidates covered by feature protection have no repair inference");
+}
 
 // 1. Skin color mask detects skin, rejects cool background & deep dark eye lashes, supports exclude eyedropper
 {

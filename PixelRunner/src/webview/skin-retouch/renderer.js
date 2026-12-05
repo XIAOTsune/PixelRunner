@@ -1,5 +1,6 @@
 // Local skin retouch using selection-constrained, adaptive frequency separation.
 import { rasterizeFaceProtection } from "./face-protection.js";
+import { sampleInpaintingPatch } from "./inpainting.js";
 
 export const SKIN_RETOUCH_PRESETS = Object.freeze([
   {
@@ -906,6 +907,9 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
   const fineChannels = [fineR, fineG, fineB];
   const spotChannels = [spotR, spotG, spotB];
   const toneChannels = [toneR, toneG, toneB];
+  const repairs = strength > 0 && healing > 0 ? neural?.repairs : null;
+  const repairSample = new Float32Array(4);
+  let rowRepairs = [];
 
   for (let i = 0; i < total; i += 1) {
     const offset = i * 4;
@@ -914,10 +918,27 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
     const selection = selectionMask ? Math.min(selectionMask[i], selectionFeather[i]) : 1;
     const contourAllow = 1 - edgeProtection * smoothstep(0.08, 0.85, edgeGate[i]);
     const edgeAllow = faceProtection ? Math.min(contourAllow, 1 - faceProtection[i]) : contourAllow;
-    const mask = alpha === 255 ? selection * skinMask[i] * edgeAllow : 0;
+    const originalMask = alpha === 255 ? selection * skinMask[i] * edgeAllow : 0;
+    const x = i % width + offsetX + 0.5;
+    const y = Math.floor(i / width) + offsetY + 0.5;
+    if (repairs?.length && i % width === 0) {
+      rowRepairs = repairs.filter((patch) => y >= patch.top && y < patch.top + patch.height);
+    }
+    repairSample[3] = 0;
+    if (alpha === 255 && selection > 0) {
+      for (const patch of rowRepairs) sampleInpaintingPatch(patch, x, y, repairSample);
+    }
+    const repairPaint = paintMask && repairSample[3] ? 1 + Math.min(0, paintMask[i]) : 1;
+    const repairCoverage = healing * (2 - healing) * repairSample[3] / 255 * repairPaint;
+    const repairMask = repairCoverage > 0
+      ? selection * (1 - (faceProtection?.[i] || 0)) * smoothstep(0.07, 0.18, luma[i])
+      : 0;
+    const repairWeight = repairMask * repairCoverage;
+    const mask = repairWeight > 0 ? originalMask * (1 - repairCoverage) + repairWeight : originalMask;
+    const repairMix = mask > 0 ? repairWeight / mask : 0;
     effectiveMask[i] = mask;
     const maskValue = effect ? Math.round(mask * 255) / 255 : 0;
-    const layerBlend = selection > 0 && edgeAllow > 0 ? strength : 0;
+    const layerBlend = selection > 0 && (edgeAllow > 0 || repairWeight > 0) ? strength : 0;
     if (effect) effect[offset + 3] = alpha;
     if (unmasked) unmasked[offset + 3] = alpha;
     if (low) low[offset + 3] = high[offset + 3] = alpha;
@@ -939,8 +960,8 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
     let neuralY = 0;
     let neuralWeight = 0;
     if (neural && mask > 0) {
-      neuralX = (i % width + offsetX + 0.5 - neural.left) / neural.width;
-      neuralY = (Math.floor(i / width) + offsetY + 0.5 - neural.top) / neural.height;
+      neuralX = (x - neural.left) / neural.width;
+      neuralY = (y - neural.top) / neural.height;
       neuralWeight = smoothstep(0, 0.07, Math.min(neuralX, neuralY, 1 - neuralX, 1 - neuralY));
     }
     const detectedMark = neuralWeight > 0 && healing > 0
@@ -995,14 +1016,19 @@ export function renderSkinRetouch(source, rawParams = {}, options = {}) {
         base += (2 * blend - 1) * fineColor * (1 - fineColor) * neuralWeight * smoothness;
       }
       const chromaDetail = clamp(orig - fineColor - detail, -cap, cap) * 0.24;
-      const retouched = clamp(base + (poreDetail + chromaDetail) * detailMix, 0, 1);
+      const conventional = clamp(base + (poreDetail + chromaDetail) * detailMix, 0, 1);
+      const repaired = repairSample[c];
+      // Put the prediction in the low layer and fade the source detail by the
+      // same amount. Linear Light then reconstructs the same replacement.
+      const retouched = conventional + (repaired - conventional) * repairMix;
       const u = orig + (retouched - orig) * layerBlend;
       // Match the selected preview and editable layer mask. Empty mask pixels carry original RGB.
       const layerValue = Math.round(u * 255);
       if (effect) effect[offset + c] = Math.round(srcData[offset + c] + (layerValue - srcData[offset + c]) * maskValue);
       if (unmasked) unmasked[offset + c] = layerValue;
       if (low) {
-        const l = clamp(orig + (base - orig) * layerBlend, 0, 1);
+        const lowBase = base + (repaired - base) * repairMix;
+        const l = clamp(orig + (lowBase - orig) * layerBlend, 0, 1);
         low[offset + c] = Math.round((selection > 0 ? l : orig) * 255);
         high[offset + c] = selection > 0 ? Math.round((0.5 + (u - l) * 0.5) * 255) : 128;
       }
@@ -1090,7 +1116,15 @@ export async function renderSkinRetouchTiledAsync(source, rawParams = {}, option
           if (tilePaint) tilePaint.set(paintMask.subarray(start, start + padW), y * padW);
           if (tileSelection) tileSelection.set(selectionMask.subarray(start, start + padW), y * padW);
         }
-        const renderOptions = { ...tileOptions, paintMask: tilePaint, selectionMask: tileSelection, offsetX: padX, offsetY: padY };
+        const neural = tileOptions.neural;
+        const tileNeural = neural?.repairs?.length ? {
+          ...neural,
+          repairs: neural.repairs.filter(({ left, top, width, height }) =>
+            left < padX + padW && left + width > padX && top < padY + padH && top + height > padY)
+        } : neural;
+        const renderOptions = {
+          ...tileOptions, neural: tileNeural, paintMask: tilePaint, selectionMask: tileSelection, offsetX: padX, offsetY: padY
+        };
         let result;
         try {
           result = options.renderTile

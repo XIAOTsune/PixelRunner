@@ -8,9 +8,21 @@ The original ABPN skin retouch model is damo/cv_unet_skin-retouching.
 Copyright of the original weights belongs to Alibaba, Inc. and its affiliates.
 https://modelscope.cn/models/damo/cv_unet_skin-retouching
 
-PixelRunner converts the LiteRT graphs to JSON and stores their weights in a
-little-endian float16 binary. The supplied weights were already rounded to
-float16 precision. See model.LICENSE and scripts/convert-skin-retouch-webgl.py.
+The inpainting weights are the inpainting_net state in joint_20210926.pth
+from the same ModelScope project (revision b011563a12af3b2eb02469081892128c15a97edb).
+The ModelScope model card identifies the release as Apache License 2.0.
+https://modelscope.cn/models/damo/cv_unet_skin-retouching/files
+The conversion follows the Apache-2.0 ModelScope RetouchingNet implementation
+at commit 60f17a49d694c4e0da62bf63bfd9945f18c085ec. PixelRunner exports only
+the inpainting network, folds inference BatchNorm into convolution, and uses
+a 128 x 128 input instead of the original 512 x 512 window.
+https://github.com/modelscope/modelscope/tree/60f17a49d694c4e0da62bf63bfd9945f18c085ec/modelscope/models/cv/skin_retouching
+
+PixelRunner converts the graphs to JSON. It stores the detection weights
+as gzip-compressed FP16 and quantizes the smoothing and inpainting kernels
+to signed INT8 per output channel before gzip compression. Biases remain FP16.
+The runtime decodes weights to float32 for WebGL2. See model.LICENSE and
+scripts/convert-skin-retouch-webgl.py for the pinned source hashes.
 
 tf.min.js is TensorFlow.js 4.22.0, copyright Google LLC and TensorFlow.js authors,
 under Apache License 2.0. See tensorflow.LICENSE.
@@ -20,3 +32,7 @@ global TensorFlow engine and registry from face-api.js. It replaces the
 Regenerator installation's dynamic Function fallback with a direct globalThis
 assignment and removes the source map reference. The browser build loads under
 the workspace Content Security Policy without enabling eval.
+
+The app bundle uses fflate 0.8.2 (MIT, copyright Arjun Barrett) to unpack
+local weights. See fflate.LICENSE.
+https://github.com/101arrowz/fflate/tree/v0.8.2
