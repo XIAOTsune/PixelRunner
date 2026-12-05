@@ -85,11 +85,49 @@ async function assertExternalReference(filePath) {
   );
 }
 
+async function assertCategoryNameRecovery() {
+  let seq = 0;
+  globalThis.window = {
+    PixelRunnerModules: {
+      runtime: {
+        createId: (prefix) => `${prefix}-${++seq}`
+      }
+    }
+  };
+  await import("../src/webview/state.js");
+  const { normalizeTemplateCategoryList } = globalThis.window.PixelRunnerModules.state;
+
+  // 1. Missing templateCategories recovers all built-in official category names from template.categoryId
+  const builtinRecovered = normalizeTemplateCategoryList([], [
+    { id: "t1", title: "T1", content: "C1", categoryId: "tplcat-1779326366496-xfnkno" },
+    { id: "t2", title: "T2", content: "C2", categoryId: "tplcat-retouch-refine" },
+    { id: "t3", title: "T3", content: "C3", categoryId: "tplcat-1791456104657-s2ras3" }
+  ]);
+  assert.equal(builtinRecovered.find((c) => c.id === "tplcat-1779326366496-xfnkno")?.name, "人像");
+  assert.equal(builtinRecovered.find((c) => c.id === "tplcat-retouch-refine")?.name, "精修增强");
+  assert.equal(builtinRecovered.find((c) => c.id === "tplcat-1791456104657-s2ras3")?.name, "半合成");
+
+  // 2. Existing "导入分类" placeholders are healed both from built-in map and from incoming real names
+  const healed = normalizeTemplateCategoryList(
+    [
+      { id: "tplcat-1779326366496-xfnkno", name: "导入分类" },
+      { id: "tplcat-custom-1", name: "导入分类" },
+      { id: "tplcat-custom-1", name: "摄影棚布光" },
+      { id: "tplcat-1779326961693-u6zuo0", name: "我的自定义场景" }
+    ],
+    []
+  );
+  assert.equal(healed.find((c) => c.id === "tplcat-1779326366496-xfnkno")?.name, "人像");
+  assert.equal(healed.find((c) => c.id === "tplcat-custom-1")?.name, "摄影棚布光");
+  assert.equal(healed.find((c) => c.id === "tplcat-1779326961693-u6zuo0")?.name, "我的自定义场景");
+}
+
 const fixturePath = path.join(rootDir, "tests", "fixtures", "pixelrunner-bundle-v2.json");
 assertV2Bundle(await readBundle(fixturePath));
 assertMixedBundleFallback();
 assertV2AppAliasesArePreserved();
 assertTemplateOnlyImport();
+await assertCategoryNameRecovery();
 
 if (process.argv[2]) await assertExternalReference(path.resolve(process.argv[2]));
 console.log("Bundle compatibility tests passed.");

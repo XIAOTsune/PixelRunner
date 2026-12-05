@@ -89,7 +89,15 @@ export function parseTransferPackageText(text, options = {}) {
   return {
     kind: "templates",
     apps: [],
-    templateCategories: isObject(parsed) && Array.isArray(parsed.templateCategories) ? parsed.templateCategories : [],
+    templateCategories: isObject(parsed)
+      ? Array.isArray(parsed.templateCategories)
+        ? parsed.templateCategories
+        : Array.isArray(parsed.promptTemplateCategories)
+          ? parsed.promptTemplateCategories
+          : Array.isArray(parsed.categories)
+            ? parsed.categories
+            : []
+      : [],
     templates: isObject(parsed) && Array.isArray(parsed.templates) ? parsed.templates : parsed,
     quickEntries: []
   };

@@ -101,6 +101,33 @@ function mergeKeyList(current,original,targetKeys,{keyring=LICENSE_PUBLIC_KEYS}=
         ||"";
       result[key]=JSON.stringify({...source,...local,version:2,profiles,activeApiProfileId});continue;
     }
+    if(key==="pixelrunner.promptTemplateCategories.v1"){
+      const existingList=Array.isArray(parse(current[key]))?parse(current[key]):[];
+      const incomingList=Array.isArray(parse(original[key]))?parse(original[key]):[];
+      if(incomingList.length){
+        const byId=new Map();
+        const mergedList=[];
+        for(const item of existingList){
+          if(!item||typeof item!=="object"||!item.id)continue;
+          byId.set(String(item.id),mergedList.length);
+          mergedList.push({...item});
+        }
+        for(const item of incomingList){
+          if(!item||typeof item!=="object"||!item.id)continue;
+          const id=String(item.id);
+          const incomingName=String(item.name||"").trim();
+          if(!byId.has(id)){
+            byId.set(id,mergedList.length);
+            mergedList.push({...item});
+          }else if(incomingName&&incomingName!=="导入分类"){
+            const idx=byId.get(id);
+            const curName=String(mergedList[idx]?.name||"").trim();
+            if(!curName||curName==="导入分类")mergedList[idx]={...mergedList[idx],name:incomingName};
+          }
+        }
+        result[key]=JSON.stringify(mergedList);continue;
+      }
+    }
     const incoming=parse(original[key]),existing=parse(current[key]);
     if(incoming!==null&&typeof incoming==="object"){
       result[key]=JSON.stringify(mergeValue(existing,incoming));

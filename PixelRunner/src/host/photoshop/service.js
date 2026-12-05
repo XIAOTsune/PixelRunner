@@ -1690,10 +1690,12 @@ async function captureDocumentPreviewInternal(options = {}) {
   const rawSelectionBounds = ignoreSelection ? null : normalizeBounds(docInfo.selectionBounds);
   const selectionBounds = rawSelectionBounds ? clampBoundsToDocument(rawSelectionBounds, docInfo) : null;
   const selectionPadding = selectionBounds ? Math.max(0, Math.min(4096, Math.floor(Number(options.selectionPadding) || 0))) : 0;
+  const rawCropBounds = normalizeBounds(options.cropBounds);
+  const cropBounds = rawCropBounds ? clampBoundsToDocument(rawCropBounds, docInfo) : null;
   const contextBounds = selectionBounds
     ? expandBoundsWithinDocument(selectionBounds, selectionPadding, docInfo)
     : clampBoundsToDocument(null, docInfo);
-  const captureBounds = contextBounds;
+  const captureBounds = cropBounds || contextBounds;
   const sourceWidth = Math.max(1, Number(captureBounds.right) - Number(captureBounds.left));
   const sourceHeight = Math.max(1, Number(captureBounds.bottom) - Number(captureBounds.top));
   const targetSize = options.fullResolution === true
@@ -1851,9 +1853,9 @@ async function captureDocumentPreviewInternal(options = {}) {
 
           const encodeOptions = {
             imageData: pixels.imageData,
-            base64: true,
-            format: captureFormat
+            base64: true
           };
+          if (captureFormat === "png") encodeOptions.format = "png";
           const encoded = await imaging.encodeImageData(encodeOptions);
           base64 = extractEncodedBase64(encoded);
           if (captureFormat === "png") previewQuality = 0;

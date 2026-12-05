@@ -348,15 +348,24 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   }
 
   function sanitizeTemplatesForBundle(templates) {
-    return normalizeTemplateListWithFallback(templates).map((template) => ({
-      id: template.id,
-      title: template.title,
-      content: template.content,
-      categoryId: template.categoryId,
-      createdAt: template.createdAt,
-      updatedAt: template.updatedAt
-      ,favorite: template.favorite === true
-    }));
+    const categoryNameById = new Map(
+      (Array.isArray(modules.state.state.templateCategories) ? modules.state.state.templateCategories : [])
+        .filter((item) => item && item.id && String(item.name || "").trim() && String(item.name || "").trim() !== "导入分类")
+        .map((item) => [String(item.id), String(item.name).trim()])
+    );
+    return normalizeTemplateListWithFallback(templates).map((template) => {
+      const categoryName = categoryNameById.get(String(template.categoryId || ""));
+      return {
+        id: template.id,
+        title: template.title,
+        content: template.content,
+        categoryId: template.categoryId,
+        ...(categoryName ? { categoryName } : {}),
+        createdAt: template.createdAt,
+        updatedAt: template.updatedAt,
+        favorite: template.favorite === true
+      };
+    });
   }
 
   function sanitizeQuickEntriesForBundle(entries) {
@@ -423,9 +432,80 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     return normalizeTemplateListWithFallback(modules.runtime.readJsonText(raw, []));
   }
 
+  async function recoverPlaceholderCategoriesFromAuxiliaryStores(categories) {
+    const list = Array.isArray(categories) ? categories : [];
+    const missingIds = new Set(
+      list
+        .filter((item) => item && item.id && String(item.name || "").trim() === "导入分类")
+        .map((item) => String(item.id))
+    );
+    if (missingIds.size === 0) return list;
+
+    const recoveredNames = new Map();
+    const collect = (entries) => {
+      (Array.isArray(entries) ? entries : []).forEach((item) => {
+        const id = String(item && (item.id || item.categoryId) || "").trim();
+        const name = String(item && (item.name || item.title || item.label) || "").trim();
+        if (id && missingIds.has(id) && name && name !== "导入分类" && !recoveredNames.has(id)) {
+          recoveredNames.set(id, name);
+        }
+      });
+    };
+
+    try {
+      if (modules.runtime && typeof modules.runtime.loadWorkspaceBackup === "function") {
+        const backup = await modules.runtime.loadWorkspaceBackup();
+        if (backup && Array.isArray(backup.templateCategories)) collect(backup.templateCategories);
+      }
+    } catch (_) {}
+
+    if (recoveredNames.size < missingIds.size) {
+      try {
+        const bundles = await loadPromptBundles();
+        for (const bundle of bundles) {
+          if (!bundle || !bundle.content) continue;
+          const parsed = modules.runtime.readJsonText(bundle.content, null);
+          if (!parsed || typeof parsed !== "object") continue;
+          collect(parsed.templateCategories || parsed.promptTemplateCategories || parsed.categories);
+          if (recoveredNames.size >= missingIds.size) break;
+        }
+      } catch (_) {}
+    }
+
+    if (recoveredNames.size === 0) return list;
+    return list.map((item) => {
+      const id = String(item && item.id || "");
+      const recovered = recoveredNames.get(id);
+      return recovered && String(item.name || "").trim() === "导入分类"
+        ? { ...item, name: recovered }
+        : item;
+    });
+  }
+
   async function loadTemplateCategoriesFromStorage(templates = []) {
     const raw = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.PROMPT_TEMPLATE_CATEGORIES, getPluginStorageOptions());
-    return modules.state.normalizeTemplateCategoryList(modules.runtime.readJsonText(raw, []), templates);
+    const stored = modules.runtime.readJsonText(raw, []);
+    const storedArr = Array.isArray(stored) ? stored : [];
+    let normalized = modules.state.normalizeTemplateCategoryList(storedArr, templates);
+    normalized = await recoverPlaceholderCategoriesFromAuxiliaryStores(normalized);
+
+    // If stored categories were missing or contained "导入分类" placeholders that we successfully
+    // repaired to real names, write the repaired list back so future restarts and snapshots stay clean.
+    const storedNameById = new Map(storedArr.filter((item) => item && item.id).map((item) => [String(item.id), String(item.name || "").trim()]));
+    const repaired = normalized.some((item) => {
+      const id = String(item && item.id || "");
+      if (!id || id === getDefaultCategoryId()) return false;
+      const nextName = String(item.name || "").trim();
+      if (!nextName || nextName === "导入分类") return false;
+      const prevName = storedNameById.get(id) || "";
+      return !prevName || prevName === "导入分类";
+    });
+    if (repaired) {
+      try {
+        await writeWorkspaceStorage(modules.state.STORAGE_KEYS.PROMPT_TEMPLATE_CATEGORIES, JSON.stringify(normalized));
+      } catch (_) {}
+    }
+    return normalized;
   }
 
   async function saveTemplateCategoriesToStorage(categories, options = {}) {

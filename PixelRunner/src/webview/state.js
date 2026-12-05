@@ -925,10 +925,42 @@ import {
     };
   }
 
+  const KNOWN_BUILTIN_TEMPLATE_CATEGORY_NAMES = Object.freeze({
+    [DEFAULT_TEMPLATE_CATEGORY_ID]: DEFAULT_TEMPLATE_CATEGORY_NAME,
+    "tplcat-1779326366496-xfnkno": "人像",
+    "tplcat-1779326961693-u6zuo0": "场景",
+    "tplcat-1779327224333-3m6lze": "道具",
+    "tplcat-1779327439569-2c8j5t": "特效",
+    "tplcat-particles-vfx": "粒子",
+    "tplcat-retouch-refine": "精修增强",
+    "tplcat-background-repair": "背景修复",
+    "tplcat-cinematic-lighting": "影视布光",
+    "tplcat-poster-layout": "海报排版",
+    "tplcat-1780921463451-z99vlv": "图片风格",
+    "tplcat-gemini-v8-hair-body": "造型与材质",
+    "tplcat-1791456104657-s2ras3": "半合成"
+  });
+
+  function isPlaceholderTemplateCategoryName(name) {
+    const text = String(name || "").trim();
+    return !text || text === "导入分类";
+  }
+
+  function resolveKnownTemplateCategoryName(id, fallbackName = "") {
+    const key = String(id || "").trim();
+    if (!isPlaceholderTemplateCategoryName(fallbackName)) return String(fallbackName).trim();
+    if (key && Object.prototype.hasOwnProperty.call(KNOWN_BUILTIN_TEMPLATE_CATEGORY_NAMES, key)) {
+      return KNOWN_BUILTIN_TEMPLATE_CATEGORY_NAMES[key];
+    }
+    return String(fallbackName || "").trim();
+  }
+
   function normalizeTemplateCategoryRecord(category, index = 0) {
     const source = category && typeof category === "object" ? category : {};
     const id = String(source.id || source.categoryId || source.key || "").trim() || (index === 0 ? DEFAULT_TEMPLATE_CATEGORY_ID : modules.runtime.createId("tplcat"));
-    const name = String(source.name || source.title || source.label || "").trim() || (id === DEFAULT_TEMPLATE_CATEGORY_ID ? DEFAULT_TEMPLATE_CATEGORY_NAME : `分类 ${index + 1}`);
+    const rawName = String(source.name || source.title || source.label || "").trim();
+    const resolvedName = resolveKnownTemplateCategoryName(id, rawName);
+    const name = resolvedName || (id === DEFAULT_TEMPLATE_CATEGORY_ID ? DEFAULT_TEMPLATE_CATEGORY_NAME : `分类 ${index + 1}`);
     const now = Date.now();
     return {
       id,
@@ -939,13 +971,13 @@ import {
   }
 
   function normalizeTemplateCategoryList(categories, templates = []) {
-    const seenIds = new Set();
+    const indexById = new Map();
     const out = [];
     const pushCategory = (category, index = out.length) => {
       const item = normalizeTemplateCategoryRecord(category, index);
       if (!item) return;
-      if (seenIds.has(item.id)) item.id = modules.runtime.createId("tplcat");
-      seenIds.add(item.id);
+      if (indexById.has(item.id)) item.id = modules.runtime.createId("tplcat");
+      indexById.set(item.id, out.length);
       out.push(item);
     };
 
@@ -953,19 +985,42 @@ import {
     (Array.isArray(categories) ? categories : []).forEach((item, index) => {
       const normalized = normalizeTemplateCategoryRecord(item, index + 1);
       if (normalized.id === DEFAULT_TEMPLATE_CATEGORY_ID) {
-        out[0] = { ...out[0], ...normalized, id: DEFAULT_TEMPLATE_CATEGORY_ID, name: normalized.name || DEFAULT_TEMPLATE_CATEGORY_NAME };
+        out[0] = {
+          ...out[0],
+          ...normalized,
+          id: DEFAULT_TEMPLATE_CATEGORY_ID,
+          name: isPlaceholderTemplateCategoryName(normalized.name) ? DEFAULT_TEMPLATE_CATEGORY_NAME : normalized.name
+        };
         return;
       }
-      if (!seenIds.has(normalized.id)) {
-        seenIds.add(normalized.id);
+      if (!indexById.has(normalized.id)) {
+        indexById.set(normalized.id, out.length);
         out.push(normalized);
+      } else {
+        const existingIndex = indexById.get(normalized.id);
+        const existing = out[existingIndex];
+        if (existing && isPlaceholderTemplateCategoryName(existing.name) && !isPlaceholderTemplateCategoryName(normalized.name)) {
+          out[existingIndex] = { ...existing, name: normalized.name, updatedAt: Math.max(existing.updatedAt || 0, normalized.updatedAt || 0) };
+        }
       }
     });
 
     (Array.isArray(templates) ? templates : []).forEach((template) => {
       const categoryId = String(template && template.categoryId || "").trim();
-      if (!categoryId || seenIds.has(categoryId)) return;
-      pushCategory({ id: categoryId, name: String(template.categoryName || template.group || template.page || "").trim() || "导入分类" }, out.length);
+      if (!categoryId) return;
+      const hintedName = resolveKnownTemplateCategoryName(
+        categoryId,
+        String(template.categoryName || template.group || template.page || "").trim()
+      );
+      if (indexById.has(categoryId)) {
+        const existingIndex = indexById.get(categoryId);
+        const existing = out[existingIndex];
+        if (existing && isPlaceholderTemplateCategoryName(existing.name) && !isPlaceholderTemplateCategoryName(hintedName)) {
+          out[existingIndex] = { ...existing, name: hintedName };
+        }
+        return;
+      }
+      pushCategory({ id: categoryId, name: hintedName || "导入分类" }, out.length);
     });
 
     return out;

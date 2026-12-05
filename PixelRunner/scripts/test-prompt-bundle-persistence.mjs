@@ -177,6 +177,18 @@ assert.equal(restored.content, "编辑后的内容");
 assert.equal(restored.categoryId, "portrait");
 assert.ok(state.templateCategories.some((category) => category.id === "portrait"));
 
+// Verify refreshTemplates repairs corrupted "导入分类" category names from saved prompt bundles & persists them.
+storage.set("pixelrunner.promptTemplateCategories.v1", JSON.stringify([
+  { id: "default", name: "默认分类" },
+  { id: "portrait", name: "导入分类" }
+]));
+await templates.refreshTemplates({ quiet: true });
+assert.equal(state.templateCategories.find((category) => category.id === "portrait")?.name, "人像");
+assert.equal(
+  JSON.parse(storage.get("pixelrunner.promptTemplateCategories.v1")).find((category) => category.id === "portrait")?.name,
+  "人像"
+);
+
 window.PixelRunnerModules.runtime.isPluginRuntime = () => true;
 window.PixelRunnerModules.runtime.storageSetItem = async (key, value) => {
   if (key === "pixelrunner.promptBundles.v1") throw new Error("Host storage unavailable");

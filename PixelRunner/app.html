@@ -1614,11 +1614,18 @@
         <div id="skinRetouchInlinePreview" class="post-fx-inline-preview" hidden>
           <figure class="post-fx-preview-tile">
             <div id="skinRetouchPreviewViewport" class="post-fx-preview-viewport skin-retouch-preview-viewport" data-tool="pan">
-              <canvas id="skinRetouchResultCanvas" class="post-fx-result-canvas skin-retouch-result-canvas" aria-label="智能磨皮实时预览"></canvas>
+              <canvas id="skinRetouchResultCanvas" class="post-fx-result-canvas skin-retouch-result-canvas is-active" aria-label="智能磨皮实时预览"></canvas>
+              <div id="skinRetouchSplitHandle" class="skin-retouch-split-handle" hidden aria-label="拖动分屏对比线">
+                <span class="skin-retouch-split-tag is-left" data-i18n="tools.preview.modeOriginal">原图</span>
+                <span class="skin-retouch-split-knob" aria-hidden="true">↔</span>
+                <span class="skin-retouch-split-tag is-right" data-i18n="tools.preview.modeEffect">效果</span>
+              </div>
+              <div id="skinRetouchBrushCursor" class="skin-retouch-brush-cursor" hidden aria-hidden="true"></div>
               <div class="post-fx-preview-zoom-tools studio-hud-pill" aria-label="预览缩放控制" data-i18n-aria-label="tools.preview.zoomControls">
                 <button class="mini-btn post-fx-preview-tool-btn" type="button" data-skin-retouch-zoom="out" title="缩小预览" data-i18n-title="tools.preview.zoomOut">−</button>
                 <button id="skinRetouchZoomLabel" class="mini-btn studio-zoom-readout" type="button" data-skin-retouch-zoom="reset" title="重置预览" data-i18n-title="tools.preview.zoomReset">100%</button>
                 <button class="mini-btn post-fx-preview-tool-btn" type="button" data-skin-retouch-zoom="in" title="放大预览" data-i18n-title="tools.preview.zoomIn">+</button>
+                <button id="btnSkinRetouchLoupe" class="mini-btn post-fx-preview-mode-btn" type="button" aria-pressed="false" title="截取当前视角中心的原图 1:1 真实像素局部，清晰查看毛孔与瑕疵" data-i18n="tools.skinRetouch.loupe100" data-i18n-title="tools.skinRetouch.loupeTitle">1:1 细节</button>
               </div>
               <div class="post-fx-preview-tools studio-hud-pill skin-retouch-mode-pill" aria-label="预览视图">
                 <button class="mini-btn post-fx-preview-mode-btn active" type="button" data-skin-retouch-preview-mode="effect" aria-pressed="true" data-i18n="tools.preview.modeEffect">效果</button>
@@ -1671,18 +1678,6 @@
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.skinTolerance">肤色容差</span><span id="skinRetouchToleranceValue" class="studio-param-value">55%</span></span>
                 <input id="skinRetouchToleranceInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="55" data-default="55" />
               </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.skinHueShift">色相微调</span><span id="skinRetouchHueShiftValue" class="studio-param-value">0°</span></span>
-                <input id="skinRetouchHueShiftInput" class="field-input glow-strength-slider" type="range" min="-40" max="40" step="1" value="0" data-default="0" />
-              </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.shadowProtect">暗部保护</span><span id="skinRetouchShadowProtectValue" class="studio-param-value">40%</span></span>
-                <input id="skinRetouchShadowProtectInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="40" data-default="40" />
-              </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.maskFeather">蒙版羽化</span><span id="skinRetouchFeatherValue" class="studio-param-value">8px</span></span>
-                <input id="skinRetouchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="24" step="1" value="8" data-default="8" />
-              </label>
             </div>
           </div>
 
@@ -1694,28 +1689,16 @@
                 <input id="skinRetouchStrengthInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="88" data-default="88" />
               </label>
               <label class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.blemishRemove">祛痘去斑</span><span id="skinRetouchBlemishValue" class="studio-param-value">70%</span></span>
+                <input id="skinRetouchBlemishInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="70" data-default="70" />
+              </label>
+              <label class="field space-fx-slider-field">
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.smoothness">光影匀净（低频）</span><span id="skinRetouchSmoothnessValue" class="studio-param-value">74%</span></span>
                 <input id="skinRetouchSmoothnessInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="74" data-default="74" />
               </label>
               <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.blemishRemove">斑点瑕疵抑制</span><span id="skinRetouchBlemishValue" class="studio-param-value">70%</span></span>
-                <input id="skinRetouchBlemishInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="70" data-default="70" />
-              </label>
-              <label class="field space-fx-slider-field">
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.textureKeep">质感保留（高频）</span><span id="skinRetouchTextureValue" class="studio-param-value">78%</span></span>
                 <input id="skinRetouchTextureInput" class="field-input glow-strength-slider" type="range" min="0" max="130" step="1" value="78" data-default="78" />
-              </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.edgeProtect">五官边界保护</span><span id="skinRetouchEdgeProtectValue" class="studio-param-value">82%</span></span>
-                <input id="skinRetouchEdgeProtectInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="82" data-default="82" />
-              </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.toneEvenness">肤色匀色</span><span id="skinRetouchToneEvenValue" class="studio-param-value">52%</span></span>
-                <input id="skinRetouchToneEvenInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="52" data-default="52" />
-              </label>
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.skinRetouch.radius">平滑尺度</span><span id="skinRetouchRadiusValue" class="studio-param-value">18px</span></span>
-                <input id="skinRetouchRadiusInput" class="field-input glow-strength-slider" type="range" min="4" max="48" step="1" value="18" data-default="18" />
               </label>
             </div>
           </div>

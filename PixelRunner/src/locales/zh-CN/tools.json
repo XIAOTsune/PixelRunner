@@ -326,6 +326,9 @@
     "modeSplit": "分屏",
     "modeSkinMask": "肤色范围",
     "modeEdgeProtect": "边界保护",
+    "loupe100": "1:1 细节",
+    "loupeFull": "返回全图",
+    "loupeTitle": "截取当前视角中心的原图 1:1 真实像素局部，清晰查看毛孔与瑕疵",
     "groupPresets": "一键预设",
     "presets": {
       "natural": "自然人像",
@@ -348,7 +351,7 @@
     "groupRetouch": "磨皮与五官保护",
     "strength": "总强度",
     "smoothness": "光影匀净（低频）",
-    "blemishRemove": "斑点瑕疵抑制",
+    "blemishRemove": "祛痘去斑",
     "textureKeep": "质感保留（高频）",
     "edgeProtect": "五官边界保护",
     "toneEvenness": "肤色匀色",
