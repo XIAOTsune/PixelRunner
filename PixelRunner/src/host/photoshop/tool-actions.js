@@ -3099,6 +3099,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       let resultLayerId = 0;
       let groupId = 0;
       let frequencyMethod = "";
+      let maskInherited = false;
       try {
         const aiLowLayer = requireDocumentLayerById(document, aiLowLayerId, detailLowName);
         const origHighLayer = requireDocumentLayerById(document, origHighLayerId, detailHighName);
@@ -3236,7 +3237,6 @@ async function runModalToolAction(actionName, payload, app, document, action, co
   }
 
         const targetHadUserMask = await detectLayerHasUserMask(action, currentTargetLayer, sourceLayerId);
-        let maskInherited = false;
 
         if (outputMode === "grouped") {
           const groupLayer = await createLayerGroupFromLayerIds(document, [aiLowLayerId, origHighLayerId], detailGroupName);

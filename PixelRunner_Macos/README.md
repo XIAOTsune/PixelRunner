@@ -1,6 +1,6 @@
 # 像素起子 macOS 桌面版
 
-版本 `3.0.2d`，随原版 `PixelRunner/manifest.json` 自动同步，`d` 表示桌面版。项目采用 **Photoshop UXP Hybrid + Objective-C++ + Cocoa/WKWebView**，目标支持 macOS 12+、Photoshop 26.0+，同时构建 Apple Silicon 和 Intel 原生组件。
+版本 `3.1.0d`，随原版 `PixelRunner/manifest.json` 自动同步，`d` 表示桌面版。项目采用 **Photoshop UXP Hybrid + Objective-C++ + Cocoa/WKWebView**，目标支持 macOS 12+、Photoshop 26.0+，同时构建 Apple Silicon 和 Intel 原生组件。
 
 当前交付的是源码与构建流程。已在 Windows 完成 UI 构建、JavaScript 测试、原版资料解析器测试和安装脚本静态检查；**尚未使用 Apple SDK 编译，未在 Mac/Photoshop 中运行，也未完成 Developer ID 签名或 Apple 公证。** 源码交接 ZIP 不能直接安装为插件。需要 Mac 继续编译及验收，编译中可能还有 SDK 或真实 UXP ABI 兼容问题需要处理。
 
@@ -73,8 +73,8 @@ out/plugin/mac/x64/pixelrunner-window.uxpaddon
 Mac 完成构建、签名和验收后，分发：
 
 ```text
-PixelRunner-Desktop-3.0.2d-macOS.zip
-  PixelRunner-Desktop-3.0.2d-macOS/
+PixelRunner-Desktop-3.1.0d-macOS.zip
+  PixelRunner-Desktop-3.1.0d-macOS/
     mac_点我安装.command
     mac_卸载（保留资料）.command
     先看这里－安装说明.txt

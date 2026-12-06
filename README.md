@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/XIAOTsune/PixelRunner/releases"><img alt="仓库版本" src="https://img.shields.io/badge/source-3.0.2-2f855a?style=flat-square"></a>
+  <a href="https://github.com/XIAOTsune/PixelRunner/releases"><img alt="仓库版本" src="https://img.shields.io/badge/source-3.1.0-2f855a?style=flat-square"></a>
   <a href="https://github.com/XIAOTsune/PixelRunner/blob/main/LICENSE"><img alt="许可证" src="https://img.shields.io/badge/license-GPL--3.0--only-2563eb?style=flat-square"></a>
   <img alt="Photoshop" src="https://img.shields.io/badge/Photoshop-26.0%2B-31a8ff?style=flat-square">
   <img alt="Adobe UXP" src="https://img.shields.io/badge/Adobe%20UXP-Manifest%205%20%2F%206-ff61f6?style=flat-square">
@@ -29,7 +29,7 @@
 
 ---
 
-像素起子已演进为覆盖 **RunningHub 工作流（含内置应用发现广场）**、**本地/局域网 ComfyUI 桥接**、**第三方 API 与 104 项图形化效果预设库**、**不规则选区与自动对齐校色**、**本地后期工具箱**、**个性化主题与自定义提示音** 的 Photoshop AI 修图工作台，提供 **原版 UXP 停靠面板**、**UXP 混合网络面板** 及 **Windows / macOS 原生桌面浮窗版（`3.0.2d`）** 多种形态。
+像素起子已演进为覆盖 **RunningHub 工作流（含内置应用发现广场）**、**本地/局域网 ComfyUI 桥接**、**第三方 API 与跨引擎 104 项图形化效果预设库**、**运行栏高频开关前置与融合式任务返图对比**、**不规则选区与自动对齐校色/细节迁移**、**本地后期工具箱**、**个性化主题与自定义提示音** 的 Photoshop AI 修图工作台，提供 **原版 UXP 停靠面板**、**UXP 混合网络面板** 及 **Windows / macOS 原生桌面浮窗版（`3.1.0d`）** 多种形态。
 
 ## 功能一览
 
@@ -46,7 +46,8 @@
 - **RunningHub 集成**：支持从插件内置的 **发现应用** 广场（作者主页精选与 RunningHub 广场，支持免 Key 检测输入类型、隐藏视频类）一键添加应用，也可粘贴应用 ID 或详情页链接解析并自动生成动态表单。
 - **ComfyUI 桥接（V3.0.0 新增）**：直连本地或局域网 ComfyUI 服务，自动同步工作流与节点定义，也支持直接导入 `.json` 工作流或带工作流元数据的 `.png` 原图；支持关键/全部节点切换、拖拽排序、WebSocket 实时节点与采样步数进度、自动抓取 PS 选区/不规则蒙版及结果图库回贴。
 - **第三方 API 多渠道**：支持 **GRS**（国内直连 / 国际节点）与兼容 Gemini 的 **NewAPI**（内置 **阿吉 Aji**、**墨墨 Momo** 含 Midjourney Imagine、**麦光 Maiguang** 以及 **自定义 NewAPI 根地址**），各渠道独立保存 API Key 与模型列表。
-- **第三方 API 图形化效果预设库（V3.0.0 新增）**：内置 **17 大类、104 项**可视化修图与创意效果预设（覆盖面部、头发、身形、服装、配饰、光影、背景、去杂、特效等）；支持九宫格大图标与列表视图切换、中/英/拼音首字母模糊搜索、收藏置顶、独立滑块/芯片/开关交互调参、参数自动记忆以及查看/微调编译后的最终提示词。
+- **跨引擎图形化效果预设库（V3.1.0 升级）**：内置 **17 大类、104 项**可视化修图与创意效果预设（覆盖面部、头发、身形、服装、配饰、光影、背景、去杂、特效等），现已向第三方 API、RunningHub 提示词与 ComfyUI 文本节点全面开放；支持九宫格大图标与列表视图切换、中/英/拼音首字母模糊搜索、收藏置顶、专注单项滑块/芯片/开关精准调参、参数自动记忆以及查看/微调编译后的最终提示词。
+- **运行栏高频开关前置与融合任务对比（V3.1.0 新增）**：在运行按钮正上方集成 **不规则选区**（支持最高 `256px` 大图羽化与快捷档位）、**自动回贴 / 仅进画廊**、**对齐校色**、**细节迁移**（自动继承 AI 图层蒙版并默认合成新层）、**`×1~×4` 单次抽卡** 与次级快捷浮层；任务卡片采用**左文右缩略图**紧凑融合布局，点击缩略图直接打开大图卷帘对比 / 按住空格看原图弹窗，并可一键贴回原选区。
 - **运行控制与诊断**：支持并发上限、**本地排队**（逐个自动上传）、**比例偏移修正**（强制 1:1 运行并裁回原比例）、**Plus 模式**（48G 显存）、任务取消与中文错误码诊断。RunningHub 费用优先展示平台结算，可独立归属的余额差标为「估算」并支持点击「查扣费」复查；步骤进度仅在收到有效实时数据时展示，不估算百分比。
 - **AI 优化提示词**：可调用已配置的文字模型结合参考图优化提示词，确认后替换或追加到输入区。
 
@@ -89,14 +90,14 @@
 
 ## 桌面版与独立联网
 
-仓库当前源码版本为 `3.0.2`（桌面版为 `3.0.2d`），提供以下构建形态：
+仓库当前源码版本为 `3.1.0`（桌面版为 `3.1.0d`），提供以下构建形态：
 
 | 形态 | 目录 / 产物 | 说明 |
 | --- | --- | --- |
-| 原版 UXP 停靠面板 | `PixelRunner/release/像素起子V3.0.2.zip` | 标准 UXP Manifest 5 面板，通过 UXP Developer Tool 加载 |
-| UXP 混合网络面板 | `PixelRunner/release/像素起子V3.0.2-Hybrid-Network-Windows.zip` | 沿用原版停靠面板形态，内置原生独立联网助手 |
-| Windows 桌面浮窗版 | [PixelRunner_Desktop](PixelRunner_Desktop/README.md) (`3.0.2d`) | UXP Hybrid + C++ + WebView2 独立浮窗，一键脚本安装，无需 UXP Developer Tool |
-| macOS 桌面浮窗版 | [PixelRunner_Macos](PixelRunner_Macos/README.md) (`3.0.2d`) | UXP Hybrid + Objective-C++ + Cocoa/WKWebView（提供 Mac 构建源码包） |
+| 原版 UXP 停靠面板 | `PixelRunner/release/像素起子V3.1.0.zip` | 标准 UXP Manifest 5 面板，通过 UXP Developer Tool 加载 |
+| UXP 混合网络面板 | `PixelRunner/release/像素起子V3.1.0-Hybrid-Network-Windows.zip` | 沿用原版停靠面板形态，内置原生独立联网助手 |
+| Windows 桌面浮窗版 | [PixelRunner_Desktop](PixelRunner_Desktop/README.md) (`3.1.0d`) | UXP Hybrid + C++ + WebView2 独立浮窗，一键脚本安装，无需 UXP Developer Tool |
+| macOS 桌面浮窗版 | [PixelRunner_Macos](PixelRunner_Macos/README.md) (`3.1.0d`) | UXP Hybrid + Objective-C++ + Cocoa/WKWebView（提供 Mac 构建源码包） |
 
 **独立联网助手（不走 Photoshop 进程）：** Windows 桌面版、macOS 桌面版以及 UXP 混合网络面板的所有云端 HTTP/HTTPS 请求与桌面版 RunningHub 实时进度 WebSocket 均**默认直接通过独立子进程 `PixelRunnerNetworkHelper` 发出，完全不经过 Photoshop 进程**。即使本机防火墙禁止 `Photoshop.exe` / `Adobe Photoshop` 出站联网，插件仍可正常使用；若系统开启了严格白名单，仅需单独放行安装目录内的 `PixelRunnerNetworkHelper` 即可。
 
@@ -106,7 +107,7 @@
 
 已发布压缩包版本以 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 页面为准：
 
-- **Windows 桌面浮窗版（推荐）**：下载 `PixelRunner-Desktop-3.0.2d-Windows.zip` 解压后，右键以管理员身份运行安装脚本即可，详见 [Windows 桌面版说明](PixelRunner_Desktop/README.md)。
+- **Windows 桌面浮窗版（推荐）**：下载 `PixelRunner-Desktop-3.1.0d-Windows.zip` 解压后，右键以管理员身份运行安装脚本即可，详见 [Windows 桌面版说明](PixelRunner_Desktop/README.md)。
 - **原版 UXP 面板 / 混合网络面板**：
   1. 下载并解压插件压缩包。
   2. 打开 Adobe UXP Developer Tool，选择 **Add Plugin** 载入根目录的 `manifest.json`，点击 **Load**。
@@ -133,7 +134,7 @@ npm run build
 - RunningHub 账户积分来自 `remainPoint`。任务卡片可用「查扣费」重新查询原任务。并发任务共享一段余额变化且有多笔未知费用时，卡片保留平台未返回扣费的状态。
 - 实时进度只显示有效的当前步骤数据；没有可用进度时显示不定进度，不估算总百分比或剩余时间。
 
-详细说明：[像素起子 V3.0.2 使用指南](PixelRunner/pages/runninghub-guide.html) · [区域与账户字段](PixelRunner/docs/runninghub-regions.md) · [进度与隐私边界](PixelRunner/docs/runninghub-progress-privacy.md)
+详细说明：[像素起子 V3.1.0 使用指南](PixelRunner/pages/runninghub-guide.html) · [区域与账户字段](PixelRunner/docs/runninghub-regions.md) · [进度与隐私边界](PixelRunner/docs/runninghub-progress-privacy.md)
 
 ## 开发与构建
 
@@ -143,9 +144,9 @@ npm run build
 npm install
 npm run build                 # 构建 UXP 插件 bundle
 npm run build:watch           # 监听源码并持续构建
-npm test                      # 运行完整 33 项自动化测试
+npm test                      # 运行完整 37 项自动化测试
 npm run package:test          # 构建测试包
-npm run package:release       # 运行测试并构建 V3.0.2 正式发布包
+npm run package:release       # 运行测试并构建 V3.1.0 正式发布包
 npm run package:network-panel # 构建带独立联网助手的 Hybrid 面板验证包
 ```
 
@@ -204,7 +205,7 @@ Seedance 满血版 API 接入，在线工具 **Seedance 2.5（720p）低至 ¥0.
 
 ### Photoshop 被防火墙禁网了还能用插件吗？
 
-可以。使用 **桌面浮窗版（`3.0.2d`）** 或 **混合网络面板** 时，所有云端网络请求均直接通过独立联网助手 `PixelRunnerNetworkHelper` 发出，不走 Photoshop 进程。
+可以。使用 **桌面浮窗版（`3.1.0d`）** 或 **混合网络面板** 时，所有云端网络请求均直接通过独立联网助手 `PixelRunnerNetworkHelper` 发出，不走 Photoshop 进程。
 
 ### API Key 会上传到项目服务器吗？
 

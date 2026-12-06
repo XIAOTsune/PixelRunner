@@ -1737,6 +1737,44 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return `<details class="running-task-platform-error"><summary>平台返回详情${errorCode ? ` · ${modules.runtime.escapeHtml(errorCode)}` : ""}</summary>${errorMessage ? `<div>平台消息：${modules.runtime.escapeHtml(errorMessage)}</div>` : ""}${rawResponse ? `<pre>${modules.runtime.escapeHtml(rawResponse)}</pre>` : ""}</details>`;
   }
 
+  function extractTaskPreviewItems(task) {
+    if (!task || typeof task !== "object") return [];
+    const results = [];
+    const outputs = Array.isArray(task.outputs) ? task.outputs : [];
+    outputs.forEach((out, idx) => {
+      if (!out || typeof out !== "object") return;
+      const src = String(out.dataUrl || out.outputUrl || "").trim();
+      if (src) {
+        results.push({ src, label: String(out.filename || `#${idx + 1}`), index: idx });
+      }
+    });
+    if (results.length === 0) {
+      const directSrc = String(task.dataUrl || task.outputUrl || "").trim();
+      if (directSrc) {
+        results.push({ src: directSrc, label: String(task.appName || ""), index: 0 });
+      } else if (modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function") {
+        const hit = modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId);
+        if (hit && hit.src) {
+          results.push({ src: hit.src, label: String(hit.label || ""), index: 0 });
+        }
+      }
+    }
+    return results;
+  }
+
+  function syncAllTasksToGallery() {
+    if (!modules.resultGallery) return [];
+    const tasks = sortRunningTasks(getRunningTasks());
+    const synced = [];
+    for (let i = tasks.length - 1; i >= 0; i -= 1) {
+      const task = tasks[i];
+      if (!task || extractTaskPreviewItems(task).length === 0) continue;
+      const item = restoreTaskIntoGallery(task);
+      if (item) synced.push(item);
+    }
+    return synced;
+  }
+
   function buildRunningTaskViewModel(task, index = 0) {
     const rawAppName = getTaskFallbackTitle(task, index);
     const appName = modules.runtime.escapeHtml(rawAppName);
@@ -1765,6 +1803,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const canDelete = isTaskDeletable(task);
     const canRetryPlacement = isTaskPlacementRetryable(task);
     const canReassignPlacement = isTaskTargetDocumentUnavailable(task);
+    const isSucceeded = String(task.status || "").trim().toLowerCase() === "succeeded";
+    const hasTaskOutputs = Array.isArray(task.outputs) && task.outputs.length > 0;
+    const hasRecoverableResult = isSucceeded && (hasResultReference(task) || hasTaskOutputs);
+    const isUnplacedSuccess = hasRecoverableResult && task.galleryPlaced !== true;
     const canOpenAction = canOpenTaskAction(task);
     const actionLabel = getTaskActionLabel(task);
     const actionTitle = getTaskActionTitle(task);
@@ -1773,8 +1815,32 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const placeHereTitle = modules.runtime.escapeHtml(pickLocaleText("明确将结果改贴到当前 Photoshop 文档", "Place result into active Photoshop document"));
     const retryLabel = modules.runtime.escapeHtml(pickLocaleText("重试", "Retry"));
     const retryTitle = modules.runtime.escapeHtml(pickLocaleText("重新将结果贴回 Photoshop", "Retry placing result into Photoshop"));
+    const taskPlaceLabel = modules.runtime.escapeHtml(isUnplacedSuccess ? pickLocaleText("贴回", "Place") : pickLocaleText("再贴", "Re-place"));
+    const taskPlaceTitle = modules.runtime.escapeHtml(pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop"));
+    const taskCompareTitle = modules.runtime.escapeHtml(pickLocaleText("点击打开大图卷帘对比 / 宫格挑卡 / 设为输入图", "Open full-screen Before/After compare & actions"));
     const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
+    const previewItems = extractTaskPreviewItems(task);
+    const hasSidePreview = previewItems.length > 0;
+    const multiCountBadge = previewItems.length > 1
+      ? `<span class="running-task-thumb-count">${previewItems.length}张</span>`
+      : "";
+    const placedBadgeHtml = task.galleryPlaced === true
+      ? `<span class="running-task-thumb-placed" title="${modules.runtime.escapeHtml(pickLocaleText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>`
+      : "";
+    const sidePreviewHtml = hasSidePreview
+      ? `
+        <div class="running-task-preview-side">
+          <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="0" title="${taskCompareTitle}">
+            <img src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" />
+            <span class="running-task-thumb-zoom" aria-hidden="true">⤢</span>
+            ${multiCountBadge}
+            ${placedBadgeHtml}
+          </button>
+        </div>
+      `
+      : "";
+    const stripPreviewHtml = "";
     const actionsHtml = `
                   ${
                     canReassignPlacement
@@ -1782,6 +1848,11 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
                       : canRetryPlacement
                       ? `<button class="mini-btn running-task-inline-btn running-task-retry-btn" type="button" data-action="retry-auto-placement" data-task-id="${actionTaskId}" title="${retryTitle}" aria-label="${retryTitle}">${retryLabel}</button>`
                       : `<span class="status-chip running-task-status-chip" data-status="${modules.runtime.escapeHtml(statusTone)}" data-stage="${modules.runtime.escapeHtml(statusStage)}">${modules.runtime.escapeHtml(statusLabel)}</span>`
+                  }
+                  ${
+                    hasRecoverableResult && !canRetryPlacement && !canReassignPlacement
+                      ? `<button class="mini-btn running-task-inline-btn ${isUnplacedSuccess ? "running-task-place-accent-btn" : ""}" type="button" data-action="place-task-result" data-task-id="${actionTaskId}" title="${taskPlaceTitle}">${taskPlaceLabel}</button>`
+                      : ""
                   }
                   ${
                     canOpenAction
@@ -1812,13 +1883,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       meta,
       detailHtml,
       progress,
-      progressMarkup
+      progressMarkup,
+      hasSidePreview,
+      sidePreviewHtml,
+      stripPreviewHtml
     };
   }
 
   function renderRunningTaskCardHtml(model) {
     return `
-          <div class="running-task-item${model.isRunningHub ? " is-runninghub" : ""}" data-task-id="${modules.runtime.escapeHtml(model.taskKey)}" data-stage="${modules.runtime.escapeHtml(model.statusStage)}" data-active="${model.isActive ? "true" : "false"}" style="--task-progress: ${model.progressValue}">
+          <div class="running-task-item${model.isRunningHub ? " is-runninghub" : ""}${model.hasSidePreview ? " has-side-preview" : ""}" data-task-id="${modules.runtime.escapeHtml(model.taskKey)}" data-stage="${modules.runtime.escapeHtml(model.statusStage)}" data-active="${model.isActive ? "true" : "false"}" style="--task-progress: ${model.progressValue}">
             <div class="running-task-main">
               <div class="running-task-topline">
                 <div class="running-task-title">${model.appName}</div>
@@ -1828,12 +1902,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
               <div class="running-task-detail">${model.detailHtml}</div>
               ${model.progressMarkup}
             </div>
+            ${model.sidePreviewHtml}
           </div>
         `;
   }
 
   function patchRunningTaskCardElement(cardEl, model) {
     cardEl.classList.toggle("is-runninghub", model.isRunningHub);
+    cardEl.classList.toggle("has-side-preview", Boolean(model.hasSidePreview));
     if (cardEl.getAttribute("data-stage") !== model.statusStage) {
       cardEl.setAttribute("data-stage", model.statusStage);
     }
@@ -1843,6 +1919,19 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
     if (cardEl.style && cardEl.style.getPropertyValue("--task-progress") !== model.progressValue) {
       cardEl.style.setProperty("--task-progress", model.progressValue);
+    }
+
+    if (cardEl.__sidePreviewHtml !== model.sidePreviewHtml) {
+      const existingSide = cardEl.querySelector(".running-task-preview-side");
+      if (existingSide) existingSide.remove();
+      if (model.sidePreviewHtml) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = model.sidePreviewHtml.trim();
+        if (tmp.firstElementChild) {
+          cardEl.appendChild(tmp.firstElementChild);
+        }
+      }
+      cardEl.__sidePreviewHtml = model.sidePreviewHtml;
     }
 
     const titleEl = cardEl.querySelector(".running-task-title");
@@ -1869,6 +1958,20 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
     const mainEl = cardEl.querySelector(".running-task-main");
     if (!mainEl) return;
+
+    if (cardEl.__stripPreviewHtml !== model.stripPreviewHtml) {
+      const existingStrip = mainEl.querySelector(".running-task-preview-strip");
+      if (existingStrip) existingStrip.remove();
+      if (model.stripPreviewHtml) {
+        const tmp = document.createElement("div");
+        tmp.innerHTML = model.stripPreviewHtml.trim();
+        const progAnchor = mainEl.querySelector(".running-task-progress-label, .running-task-progress");
+        if (tmp.firstElementChild) {
+          mainEl.insertBefore(tmp.firstElementChild, progAnchor || null);
+        }
+      }
+      cardEl.__stripPreviewHtml = model.stripPreviewHtml;
+    }
     let labelEl = mainEl.querySelector(".running-task-progress-label");
     let progressEl = mainEl.querySelector(".running-task-progress");
 
@@ -1981,6 +2084,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (cardEl) {
           cardEl.__actionsHtml = model.actionsHtml;
           cardEl.__detailHtml = model.detailHtml;
+          cardEl.__sidePreviewHtml = model.sidePreviewHtml;
+          cardEl.__stripPreviewHtml = model.stripPreviewHtml;
         }
       }
       if (!cardEl) return;
@@ -2094,6 +2199,22 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         aria-expanded="${quickMorePopoverOpen ? "true" : "false"}"
         title="${runtime.escapeHtml(pickLocaleText("更多运行参数（羽化、细节半径、比例修正、本地排队）", "More run options"))}"
       >···</button>
+      ${
+        irregularOn && !blendOn
+          ? `<div class="workspace-seam-hint" role="note">
+              <span>${runtime.escapeHtml(
+                blendUnlocked
+                  ? pickLocaleText("不规则选区改光影/色调未开「对齐校色」，边缘易出接缝。", "Irregular selection without Blend Match may show lighting seams.")
+                  : pickLocaleText("不规则选区改光影易出接缝，建议在 ··· 调大羽化（96–180px）或整图运行。", "Irregular lighting edits may show seams; try wider feather (96–180px) in ···.")
+              )}</span>
+              ${
+                blendUnlocked
+                  ? `<button class="mini-btn workspace-seam-hint-btn" type="button" data-action="quick-toggle-blend-match">${runtime.escapeHtml(pickLocaleText("开启对齐校色", "Enable Blend"))}</button>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
     `;
 
     renderQuickMorePopover();
@@ -2110,7 +2231,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const settings = modules.state.state.settings || {};
     const featherPx = Number(settings.generativeFillFeather) || 36;
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
-    const detailMode = settings.autoDetailTransferOutputMode === "merged" ? "merged" : "grouped";
+    const detailMode = settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
     const ratioOn = settings.ratioOffsetCorrectionEnabled === true;
     const queueOn = settings.localQueueEnabled === true;
 
@@ -2124,10 +2245,18 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         <label class="quick-pop-row">
           <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("不规则羽化", "Irregular Feather"))}</span>
           <span class="quick-pop-control">
-            <input type="range" min="0" max="128" step="2" value="${featherPx}" data-quick-setting="generativeFillFeather" />
+            <input type="range" min="0" max="256" step="4" value="${featherPx}" data-quick-setting="generativeFillFeather" />
             <strong class="quick-pop-val">${featherPx}px</strong>
           </span>
         </label>
+        <div class="quick-pop-row">
+          <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("羽化常用档", "Feather Presets"))}</span>
+          <div class="inline-actions">
+            <button class="mini-btn quick-pop-choice-btn ${featherPx === 36 ? "is-active" : ""}" aria-pressed="${featherPx === 36 ? "true" : "false"}" type="button" data-action="quick-set-feather" data-feather-px="36">36px</button>
+            <button class="mini-btn quick-pop-choice-btn ${featherPx === 96 ? "is-active" : ""}" aria-pressed="${featherPx === 96 ? "true" : "false"}" type="button" data-action="quick-set-feather" data-feather-px="96">${runtime.escapeHtml(pickLocaleText("96px 柔边", "96px Soft"))}</button>
+            <button class="mini-btn quick-pop-choice-btn ${featherPx === 180 ? "is-active" : ""}" aria-pressed="${featherPx === 180 ? "true" : "false"}" type="button" data-action="quick-set-feather" data-feather-px="180">${runtime.escapeHtml(pickLocaleText("180px 大图", "180px 4K"))}</button>
+          </div>
+        </div>
         <label class="quick-pop-row">
           <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("细节迁移半径", "Detail Radius"))}</span>
           <span class="quick-pop-control">
@@ -2138,8 +2267,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         <div class="quick-pop-row">
           <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("细节输出方式", "Detail Output"))}</span>
           <div class="inline-actions">
-            <button class="mini-btn ${detailMode === "grouped" ? "is-active" : ""}" type="button" data-action="quick-set-detail-mode" data-detail-mode="grouped">${runtime.escapeHtml(pickLocaleText("分层组", "Grouped"))}</button>
-            <button class="mini-btn ${detailMode === "merged" ? "is-active" : ""}" type="button" data-action="quick-set-detail-mode" data-detail-mode="merged">${runtime.escapeHtml(pickLocaleText("合成新层", "Merged"))}</button>
+            <button class="mini-btn quick-pop-choice-btn ${detailMode === "grouped" ? "is-active" : ""}" aria-pressed="${detailMode === "grouped" ? "true" : "false"}" type="button" data-action="quick-set-detail-mode" data-detail-mode="grouped">${runtime.escapeHtml(pickLocaleText("分层组", "Grouped"))}</button>
+            <button class="mini-btn quick-pop-choice-btn ${detailMode === "merged" ? "is-active" : ""}" aria-pressed="${detailMode === "merged" ? "true" : "false"}" type="button" data-action="quick-set-detail-mode" data-detail-mode="merged">${runtime.escapeHtml(pickLocaleText("合成新层", "Merged"))}</button>
           </div>
         </div>
         <label class="quick-pop-check">
@@ -2249,6 +2378,11 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   async function placeGalleryItem(item, { targetMode = "source" } = {}) {
     if (!item || typeof item !== "object") return { placed: false };
+    const matchedTask = item.taskId
+      ? getRunningTasks().find((t) => String(t.taskId || "") === String(item.taskId) || String(t.remoteTaskId || "") === String(item.taskId))
+      : null;
+    const taskIdToSync = matchedTask ? String(matchedTask.taskId || "") : "";
+
     if (!modules.runtime.isPluginRuntime()) {
       const settings = modules.state.state.settings || {};
       const blendOn = Boolean(modules.blendMatch && modules.blendMatch.getSettings && modules.blendMatch.getSettings().autoEnabled);
@@ -2259,6 +2393,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         detailOn ? `细节迁移(${settings.autoDetailTransferRadius || 5}px)` : ""
       ].filter(Boolean).join(" → ");
       modules.ui.logToWorkspace(`[演示] 已执行画廊回贴链路：${chain}（${item.appName}${item.label ? ` · ${item.label}` : ""}）`, "success");
+      if (taskIdToSync) {
+        upsertRunningTask({
+          taskId: taskIdToSync,
+          status: "succeeded",
+          galleryPlaced: true,
+          detail: `[演示] 已从画廊执行：${chain}。`,
+          placementRetryable: false,
+          placementErrorType: ""
+        });
+      }
       return { placed: true, demo: true };
     }
 
@@ -2266,15 +2410,140 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       ? (item.sourceDocument ? { ...item.sourceDocument, documentId: null } : null)
       : item.sourceDocument || null;
 
-    return autoPlaceResult({
-      appName: item.appName || "返图画廊",
-      sourceDocument: sourceDoc,
-      outputUrl: item.outputUrl || "",
-      dataUrl: item.dataUrl || "",
-      filePath: item.filePath || "",
-      resultImage: item.resultImage || null,
-      taskId: item.taskId || ""
-    });
+    if (taskIdToSync) {
+      upsertRunningTask({
+        taskId: taskIdToSync,
+        status: "placing",
+        detail: targetMode === "active" ? "正在从画廊贴到当前文档..." : "正在从画廊贴回原选区...",
+        placementRetryable: false,
+        placementErrorType: ""
+      });
+    }
+
+    try {
+      const response = await autoPlaceResult({
+        appName: item.appName || "返图画廊",
+        sourceDocument: sourceDoc,
+        outputUrl: item.outputUrl || "",
+        dataUrl: item.dataUrl || "",
+        filePath: item.filePath || "",
+        resultImage: item.resultImage || null,
+        taskId: item.taskId || ""
+      }, { skipTaskStatusUpdate: true });
+
+      if (response && response.queued) {
+        if (taskIdToSync) {
+          upsertRunningTask({
+            taskId: taskIdToSync,
+            status: response.phase === "download" ? "downloading" : "placing",
+            detail: response.message || "返图暂未成功，稍后会自动继续。",
+            placementErrorType: response.phase === "download" ? "result-download" : "photoshop-busy"
+          });
+        }
+        return response;
+      }
+
+      if (taskIdToSync) {
+        const fusionSuffix = response && response.blendMatch && response.blendMatch.ok ? "，对齐与校色完成" : "";
+        const detailSuffix = response && response.detailTransfer && response.detailTransfer.ok !== false ? "，细节迁移完成" : "";
+        upsertRunningTask({
+          taskId: taskIdToSync,
+          status: "succeeded",
+          galleryPlaced: true,
+          detail: response && response.documentId
+            ? `已从画廊贴回 Photoshop 文档 #${response.documentId}${fusionSuffix}${detailSuffix}。`
+            : `已从画廊贴回 Photoshop${fusionSuffix}${detailSuffix}。`,
+          placementRetryable: false,
+          placementErrorType: "",
+          placementRetryAt: 0,
+          placementRetryCount: 0
+        });
+      }
+      return response;
+    } catch (error) {
+      if (taskIdToSync) {
+        markAutoPlacementFailed(taskIdToSync, error, { appName: item.appName || (matchedTask && matchedTask.appName) || "" });
+      }
+      throw error;
+    }
+  }
+
+  function restoreTaskIntoGallery(task) {
+    if (!task || !modules.resultGallery) return null;
+    const taskId = String(task.remoteTaskId || task.taskId || "").trim();
+    const existing = typeof modules.resultGallery.findItemByTaskId === "function"
+      ? modules.resultGallery.findItemByTaskId(taskId) || modules.resultGallery.findItemByTaskId(task.taskId)
+      : null;
+    if (existing) return existing;
+
+    const engine = isComfyTaskRecord(task)
+      ? "comfyui"
+      : isThirdPartyTaskRecord(task)
+        ? "thirdParty"
+        : "runninghub";
+    const outputs = Array.isArray(task.outputs)
+      ? task.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      : [];
+
+    const added = outputs.length > 0
+      ? modules.resultGallery.addTaskResults(
+          outputs.map((out, idx) => ({
+            taskId: taskId || String(task.taskId || ""),
+            batchGroupId: outputs.length > 1 ? taskId : "",
+            batchIndex: idx + 1,
+            batchTotal: outputs.length,
+            engine,
+            appName: String(task.appName || "AI 任务"),
+            promptSummary: String(task.promptSummary || ""),
+            label: out.filename || (outputs.length > 1 ? `#${idx + 1}` : ""),
+            outputUrl: String(out.outputUrl || "").trim(),
+            dataUrl: String(out.dataUrl || "").trim(),
+            filePath: String(out.filePath || "").trim(),
+            resultImage: out.resultImage || null,
+            originalPreviewSrc: String(task.originalPreviewSrc || ""),
+            sourceDocument: task.sourceDocument || null,
+            returned: task.galleryPlaced === true
+          }))
+        )
+      : modules.resultGallery.addTaskResults([
+          {
+            taskId: taskId || String(task.taskId || ""),
+            engine,
+            appName: String(task.appName || "AI 任务"),
+            promptSummary: String(task.promptSummary || ""),
+            outputUrl: String(task.outputUrl || "").trim(),
+            dataUrl: String(task.dataUrl || "").trim(),
+            filePath: String(task.filePath || "").trim(),
+            resultImage: task.resultImage || null,
+            originalPreviewSrc: String(task.originalPreviewSrc || ""),
+            sourceDocument: task.sourceDocument || null,
+            returned: task.galleryPlaced === true
+          }
+        ]);
+    return Array.isArray(added) && added.length > 0 ? added[0] : null;
+  }
+
+  async function placeSucceededTaskById(taskId) {
+    const normalizedTaskId = String(taskId || "").trim();
+    const task = getRunningTasks().find((item) => String(item.taskId || "") === normalizedTaskId);
+    if (!task) throw new Error("未找到对应任务记录");
+    const restored = restoreTaskIntoGallery(task);
+    if (restored) {
+      const res = await placeGalleryItem(restored, { targetMode: "source" });
+      if (res && res.placed !== false && modules.resultGallery && typeof modules.resultGallery.markItemReturned === "function") {
+        modules.resultGallery.markItemReturned(restored.id, true);
+      }
+      return res;
+    }
+    return placeGalleryItem({
+      taskId: String(task.remoteTaskId || task.taskId || ""),
+      appName: String(task.appName || ""),
+      outputUrl: String(task.outputUrl || ""),
+      dataUrl: String(task.dataUrl || ""),
+      filePath: String(task.filePath || ""),
+      resultImage: task.resultImage || null,
+      sourceDocument: task.sourceDocument || null
+    }, { targetMode: "source" });
   }
 
   function applyGalleryItemAsInput(item) {
@@ -3035,6 +3304,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       outputUrl: hasOwn("outputUrl") ? String(patch.outputUrl || "").trim() : undefined,
       dataUrl: hasOwn("dataUrl") ? String(patch.dataUrl || "").trim() : undefined,
       filePath: hasOwn("filePath") ? String(patch.filePath || "").trim() : undefined,
+      outputs: hasOwn("outputs") ? (Array.isArray(patch.outputs) ? patch.outputs.slice() : []) : undefined,
+      originalPreviewSrc: hasOwn("originalPreviewSrc") ? String(patch.originalPreviewSrc || "").trim() : undefined,
+      promptSummary: hasOwn("promptSummary") ? String(patch.promptSummary || "").trim().slice(0, 180) : undefined,
+      galleryPlaced: hasOwn("galleryPlaced") ? patch.galleryPlaced === true : undefined,
       resultImage: hasOwn("resultImage")
         ? (patch.resultImage && typeof patch.resultImage === "object" ? { ...patch.resultImage } : null)
         : undefined,
@@ -3093,6 +3366,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         outputUrl: nextTask.outputUrl !== undefined ? nextTask.outputUrl : current.outputUrl || "",
         dataUrl: nextTask.dataUrl !== undefined ? nextTask.dataUrl : current.dataUrl || "",
         filePath: nextTask.filePath !== undefined ? nextTask.filePath : current.filePath || "",
+        outputs: nextTask.outputs !== undefined ? nextTask.outputs : (Array.isArray(current.outputs) ? current.outputs : []),
+        originalPreviewSrc: nextTask.originalPreviewSrc !== undefined ? nextTask.originalPreviewSrc : current.originalPreviewSrc || "",
+        promptSummary: nextTask.promptSummary !== undefined ? nextTask.promptSummary : current.promptSummary || "",
+        galleryPlaced: nextTask.galleryPlaced !== undefined ? nextTask.galleryPlaced : current.galleryPlaced === true,
         resultImage: nextTask.resultImage !== undefined ? nextTask.resultImage : current.resultImage || null,
         detailUrl: nextTask.detailUrl !== undefined ? nextTask.detailUrl : current.detailUrl || "",
         createdAt: Number(current.createdAt) > 0 ? Number(current.createdAt) : nextTask.createdAt,
@@ -3172,6 +3449,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     state.runningTasks = (Array.isArray(state.runningTasks) ? state.runningTasks : []).filter(
       (item) => String(item.taskId || "") !== normalizedTaskId
     );
+    if (modules.resultGallery && typeof modules.resultGallery.removeItemsByTaskId === "function") {
+      modules.resultGallery.removeItemsByTaskId(normalizedTaskId);
+      if (remoteTaskId && remoteTaskId !== normalizedTaskId) {
+        modules.resultGallery.removeItemsByTaskId(remoteTaskId);
+      }
+    }
     syncPrimaryRunningTask();
     updateRunButtonState();
     scheduleRunSubmissionFlush();
@@ -3191,8 +3474,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           stopTaskStatusTracking(taskId);
           pendingRunSubmissions.delete(taskId);
           activeRunSubmissions.delete(taskId);
+          if (modules.resultGallery && typeof modules.resultGallery.removeItemsByTaskId === "function") {
+            modules.resultGallery.removeItemsByTaskId(taskId);
+          }
         }
-        if (remoteTaskId && remoteTaskId !== taskId) stopTaskStatusTracking(remoteTaskId);
+        if (remoteTaskId && remoteTaskId !== taskId) {
+          stopTaskStatusTracking(remoteTaskId);
+          if (modules.resultGallery && typeof modules.resultGallery.removeItemsByTaskId === "function") {
+            modules.resultGallery.removeItemsByTaskId(remoteTaskId);
+          }
+        }
         if (remoteTaskId) pendingAutoPlacements.delete(remoteTaskId);
         if (taskId) pendingResultDownloads.delete(taskId);
         if (remoteTaskId) pendingResultDownloads.delete(remoteTaskId);
@@ -3287,7 +3578,11 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         remoteTaskId,
         appName: payload.appName,
         status: "succeeded",
-        detail: "后台追踪确认完成，已存入返图画廊（仅进画廊模式），可在画廊挑选贴回。"
+        galleryPlaced: false,
+        outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+        originalPreviewSrc: String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || ""),
+        promptSummary: extractPromptSummaryFromPayload(payload),
+        detail: "后台追踪确认完成，点击缩略图可大图对比，或直接点「贴回」。"
       });
       return;
     }
@@ -3322,6 +3617,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           remoteTaskId,
           appName: payload.appName,
           status: "succeeded",
+          galleryPlaced: true,
+          outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+          originalPreviewSrc: String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || ""),
+          promptSummary: extractPromptSummaryFromPayload(payload),
           detail:
             placementResponse && placementResponse.documentId
               ? `后台追踪确认完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}。`
@@ -4592,7 +4891,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
   }
 
-  async function autoPlaceResult(result) {
+  async function autoPlaceResult(result, options = {}) {
+    const skipTaskStatusUpdate = Boolean(options && options.skipTaskStatusUpdate === true);
     if (!hasResultReference(result)) throw new Error("当前没有可自动贴回 Photoshop 的结果");
     if (!modules.runtime.isPluginRuntime()) {
       modules.ui.logToWorkspace("浏览器预览模式不会自动贴回结果。", "info");
@@ -4605,7 +4905,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         preparedResult = await refreshAutoPlacementResultReference(result);
       }
       if (!String(preparedResult.filePath || "").trim() && !String(preparedResult.dataUrl || "").trim()) {
-        const task = findAutoPlacementTask(preparedResult);
+        const task = !skipTaskStatusUpdate ? findAutoPlacementTask(preparedResult) : null;
         if (task) {
           upsertRunningTask({
             taskId: String(task.taskId || preparedResult.taskId || ""),
@@ -4656,7 +4956,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       }
     }
 
-    const placingTask = findAutoPlacementTask(preparedResult);
+    const placingTask = !skipTaskStatusUpdate ? findAutoPlacementTask(preparedResult) : null;
     if (placingTask) upsertRunningTask({ taskId: placingTask.taskId, status: "placing", detail: "结果已下载，正在贴回 Photoshop。" });
     const placementRequest = buildAutoPlacementHostRequest(preparedResult);
     let response = null;
@@ -4708,7 +5008,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const autoDetailEnabled = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
     if (autoDetailEnabled && modules.runtime.isPluginRuntime()) {
       const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
-      const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "merged" ? "merged" : "grouped";
+      const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
       try {
         detailTransferResponse = await modules.runtime.callHost(
           "photoshop.runToolAction",
@@ -5148,12 +5448,20 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       }
 
       const completedAt = Date.now();
+      const globalAutoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+      const willAutoPlace = globalAutoReturn && !(isComfyTask && payload.autoReturnToPhotoshop === false);
+      const taskOutputs = Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [];
+      const taskOrigPreview = String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || "");
+      const taskPromptSummary = extractPromptSummaryFromPayload(payload);
       upsertRunningTask({
         taskId: remoteTaskId,
         remoteTaskId,
         appName: payload.appName,
-        status: "placing",
-        detail: "任务已完成，结果已返回。",
+        status: willAutoPlace ? "placing" : "succeeded",
+        galleryPlaced: false,
+        detail: willAutoPlace
+          ? "任务已完成，结果已返回，准备贴回 Photoshop。"
+          : `生成完成（共 ${taskOutputs.length || 1} 张），点击缩略图可对比挑图，或直接点「贴回」。`,
         taskCostTime: pollResult && pollResult.taskCostTime,
         charge: pollResult && pollResult.charge,
         balanceCharge: pollResult && pollResult.balanceCharge,
@@ -5164,6 +5472,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         outputUrl: String(pollResult.outputUrl || "").trim(),
         dataUrl: String(pollResult.dataUrl || "").trim(),
         filePath: String(pollResult.filePath || "").trim(),
+        outputs: taskOutputs,
+        originalPreviewSrc: taskOrigPreview,
+        promptSummary: taskPromptSummary,
         resultImage: pollResult.resultImage && typeof pollResult.resultImage === "object" ? pollResult.resultImage : null,
         sourceDocument,
         finishedAt: completedAt
@@ -5183,7 +5494,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         taskId: remoteTaskId
       });
       if (isComfyTask && modules.comfyui && typeof modules.comfyui.recordTaskResults === "function") {
-        modules.comfyui.recordTaskResults(remoteTaskId, pollResult.outputs || [], sourceDocument, { returned: false });
+        modules.comfyui.recordTaskResults(remoteTaskId, taskOutputs, sourceDocument, { returned: false });
       }
       recordResultToGallery({
         appName: payload.appName,
@@ -5191,7 +5502,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         outputUrl: pollResult.outputUrl,
         dataUrl: pollResult.dataUrl,
         filePath: pollResult.filePath,
-        outputs: Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [],
+        outputs: taskOutputs,
         resultImage: pollResult.resultImage,
         taskId: remoteTaskId
       }, payload, { returned: false });
@@ -5199,15 +5510,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (!isComfyTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         await modules.promptHistory.recordSuccessfulRun(payload);
       }
-      const globalAutoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
-      if (!globalAutoReturn || (isComfyTask && payload.autoReturnToPhotoshop === false)) {
-        const outCount = (pollResult.outputs || []).length || 1;
+      if (!willAutoPlace) {
         upsertRunningTask({
           taskId: remoteTaskId,
           remoteTaskId,
           appName: payload.appName,
           status: "succeeded",
-          detail: `生成完成（共 ${outCount} 张），已存入返图画廊，点击画廊可对比并挑选贴回 Photoshop。`,
+          galleryPlaced: false,
+          detail: `生成完成（共 ${taskOutputs.length || 1} 张），点击缩略图可对比挑图，或直接点「贴回」。`,
           placementRetryable: false,
           placementErrorType: "",
           placementRetryAt: 0,
@@ -5258,6 +5568,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         remoteTaskId,
         appName: payload.appName,
         status: "succeeded",
+        galleryPlaced: Boolean(placementResponse && placementResponse.placed),
         detail:
           placementResponse && placementResponse.documentId
             ? `任务已完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}${placementResponse.blendMatch && placementResponse.blendMatch.ok ? "，对齐与校色完成" : ""}${placementResponse.detailTransfer && placementResponse.detailTransfer.ok !== false ? "，细节迁移完成" : ""}。`
@@ -5361,16 +5672,39 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       );
       if (modules.resultGallery && typeof modules.resultGallery.generateDemoBatch === "function") {
         const engine = isThirdPartyRunPayload(payload) ? "thirdParty" : "runninghub";
+        const demoAppName = payload.appName || modules.state.getAppDisplayName(modules.state.state.currentApp);
         const demoItems = await modules.resultGallery.generateDemoBatch({
           count: batchCount,
-          appName: payload.appName || modules.state.getAppDisplayName(modules.state.state.currentApp),
+          appName: demoAppName,
           engine,
           promptSummary: extractPromptSummaryFromPayload(payload),
           originalPreviewSrc
         });
+        const autoReturnDemo = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+        demoItems.forEach((item, idx) => {
+          upsertRunningTask({
+            taskId: item.taskId,
+            remoteTaskId: item.taskId,
+            provider: isThirdPartyRunPayload(payload) ? payload.provider || "grs" : "runninghub",
+            appName: demoAppName,
+            status: "succeeded",
+            galleryPlaced: autoReturnDemo,
+            dataUrl: item.dataUrl,
+            originalPreviewSrc: item.originalPreviewSrc,
+            promptSummary: item.promptSummary,
+            detail: autoReturnDemo
+              ? `[演示] ${item.label || `候选 #${idx + 1}`} 已模拟贴回，点击左侧缩略图可卷帘对比。`
+              : `[演示] ${item.label || `候选 #${idx + 1}`} 已生成待挑选，点击缩略图对比或点「贴回」。`,
+            createdAt: Date.now() - 8000 - idx * 500,
+            finishedAt: Date.now()
+          });
+          if (autoReturnDemo && modules.resultGallery && typeof modules.resultGallery.markItemReturned === "function") {
+            modules.resultGallery.markItemReturned(item.id, true);
+          }
+        });
         if (demoItems.length > 0) {
           modules.ui.logToWorkspace(
-            `[V3.1 演示] 已生成 ${demoItems.length} 张模拟抽卡返图并加入返图画廊，点击下方缩略图或「${demoItems.length >= 2 ? "宫格挑卡" : "大图对比"}」体验卷帘对比、同步缩放与图生图接力。`,
+            `[V3.1 演示] 已生成 ${demoItems.length} 条融合任务卡片，点击卡片缩略图或顶部「${demoItems.length >= 2 ? "宫格挑卡" : "大图对比"}」体验卷帘对比、同步缩放与图生图接力。`,
             "success"
           );
         }
@@ -5555,13 +5889,36 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         event.preventDefault();
         const cur = getCurrentBatchDrawCount();
         const next = cur >= 4 ? 1 : cur + 1;
+        const autoSwitchToGallery = next > 1 && modules.state.state.settings.autoReturnToPhotoshop !== false;
+        const patch = autoSwitchToGallery
+          ? { batchDrawCount: next, autoReturnToPhotoshop: false }
+          : { batchDrawCount: next };
         if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
           await modules.settings.patchQuickSettings(
-            { batchDrawCount: next },
+            patch,
             {
-              logMessage: next > 1
-                ? pickLocaleText(`已设置单次抽卡 ×${next} 张，建议搭配「仅进画廊」使用宫格挑卡。`, `Batch draw count set to ×${next}.`)
-                : pickLocaleText("已恢复单次生成 ×1 张。", "Batch draw count reset to ×1.")
+              logMessage: autoSwitchToGallery
+                ? pickLocaleText(`已设置单次抽卡 ×${next} 张，并自动切换为「仅进画廊」方便宫格挑卡（避免多张直接叠盖图层）。`, `Batch draw set to ×${next} and switched to Gallery-Only mode.`)
+                : next > 1
+                  ? pickLocaleText(`已设置单次抽卡 ×${next} 张。`, `Batch draw count set to ×${next}.`)
+                  : pickLocaleText("已恢复单次生成 ×1 张。", "Batch draw count reset to ×1.")
+            }
+          );
+        }
+        if (modules.resultGallery && typeof modules.resultGallery.renderStrip === "function") {
+          modules.resultGallery.renderStrip();
+        }
+        return;
+      }
+
+      if (action === "quick-set-feather") {
+        event.preventDefault();
+        const nextPx = Math.min(256, Math.max(0, Number(target.getAttribute("data-feather-px")) || 36));
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { generativeFillFeather: nextPx },
+            {
+              logMessage: pickLocaleText(`已将不规则选区羽化设为 ${nextPx}px。`, `Irregular selection feather set to ${nextPx}px.`)
             }
           );
         }
@@ -6013,6 +6370,37 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (!target) return;
 
       const action = target.getAttribute("data-action");
+      if (action === "place-task-result") {
+        const taskId = String(target.getAttribute("data-task-id") || "").trim();
+        if (!taskId) return;
+        target.disabled = true;
+        try {
+          await placeSucceededTaskById(taskId);
+        } catch (error) {
+          modules.ui.logToWorkspace(`从任务卡片贴回失败：${error && error.message ? error.message : error}`, "warn");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "open-task-in-gallery") {
+        const taskId = String(target.getAttribute("data-task-id") || "").trim();
+        const outputIndex = Math.max(0, Number(target.getAttribute("data-output-index")) || 0);
+        const task = getRunningTasks().find((item) => String(item.taskId || "") === taskId);
+        if (!task || !modules.resultGallery) return;
+        syncAllTasksToGallery();
+        const item =
+          (typeof modules.resultGallery.findItemByTaskId === "function"
+            ? modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId, outputIndex) ||
+              modules.resultGallery.findItemByTaskId(task.taskId, outputIndex)
+            : null) || restoreTaskIntoGallery(task);
+        if (item) {
+          modules.resultGallery.openModal(item.id);
+        }
+        return;
+      }
+
       if (action === "retry-auto-placement") {
         const taskId = String(target.getAttribute("data-task-id") || "").trim();
         if (!taskId) return;
@@ -6170,7 +6558,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     setModalOpen,
     updateRunButtonState,
     renderRunQuickBar,
+    deleteRunningTask,
     placeGalleryItem,
+    placeSucceededTaskById,
+    restoreTaskIntoGallery,
     applyGalleryItemAsInput,
     formatPromptLengthHint,
     flushQueuedTasks,

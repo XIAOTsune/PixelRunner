@@ -1,6 +1,6 @@
 # 像素起子桌面版 · Windows 原生浮窗
 
-版本 `3.0.2d`，与原版插件 `3.0.2` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
+版本 `3.1.0d`，与原版插件 `3.1.0` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
 
 打开方式与一般 PS 插件相同：先启动 Photoshop，从插件菜单打开像素起子。主界面显示在 Windows 浮窗中，界面与原生组件直接传递消息，无需打开 UXP WebView，也无需选择连接文件夹。
 
@@ -9,7 +9,7 @@
 需要 Windows 10/11 x64、Photoshop 26.0+、Microsoft Edge WebView2 Runtime。
 
 1. 保存图片并关闭 Photoshop。
-2. 完整解压 `PixelRunner-Desktop-3.0.2d-Windows.zip`，不要在压缩包内直接运行。
+2. 完整解压 `PixelRunner-Desktop-3.1.0d-Windows.zip`，不要在压缩包内直接运行。
 3. 右键 **安装像素起子（右键以管理员身份运行）.cmd**，选择「以管理员身份运行」，在系统授权窗口选择「是」。普通双击也会自动请求系统授权。
 4. 选择要安装的 Photoshop，点击「安装到这里」。
 5. 重新打开 Photoshop，选择 **增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台**。
@@ -63,10 +63,10 @@ Photoshop
 
 ## 发给用户的文件
 
-直接分发 `out/PixelRunner-Desktop-3.0.2d-Windows.zip`。它包含：
+直接分发 `out/PixelRunner-Desktop-3.1.0d-Windows.zip`。它包含：
 
 ```text
-PixelRunner-Desktop-3.0.2d-Windows/
+PixelRunner-Desktop-3.1.0d-Windows/
   安装像素起子（右键以管理员身份运行）.cmd
   卸载像素起子（保留资料）.cmd
   先看这里－安装说明.txt
@@ -92,8 +92,8 @@ npm run package:win
 `setup:native` 获取微软官方 WebView2 SDK 和 nlohmann/json 头文件。原生 DLL 通过 Zig 编译为 x64 Windows；可通过环境变量 `PIXELRUNNER_ZIG` 指定其他兼容 Zig 编译器。
 
 - `out/plugin/`：可加载的插件目录，含 manifest、UI、UXP bundle、原生 addon 和 WebView2Loader.dll。
-- `out/PixelRunner-Desktop-3.0.2d-Windows.zip`：发给用户的压缩包。
-- `out/PixelRunner-Desktop-3.0.2d-Windows/`：压缩包对应目录。
+- `out/PixelRunner-Desktop-3.1.0d-Windows.zip`：发给用户的压缩包。
+- `out/PixelRunner-Desktop-3.1.0d-Windows/`：压缩包对应目录。
 - `.tools/`：本机 SDK 和下载缓存，不进版本控制。
 - `.build/`：原生编译缓存和验证程序，不进入安装包。
 

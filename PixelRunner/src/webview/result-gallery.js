@@ -8,8 +8,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     items: [],
     selectedId: "",
     modalOpen: false,
-    viewMode: "single", // "single" | "grid"
-    compareSplit: 50, // 0..100 (% of original image visible on left)
+    compareSplit: 50,
     compareSplitEnabled: true,
     holdOriginal: false,
     zoom: 1,
@@ -179,15 +178,50 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (galleryState.modalOpen) renderModal();
   }
 
-  function removeItem(itemId) {
+  function removeItem(itemId, { syncTaskCard = false } = {}) {
     const idx = galleryState.items.findIndex((entry) => entry.id === itemId);
     if (idx < 0) return;
+    const removed = galleryState.items[idx];
     galleryState.items.splice(idx, 1);
     if (galleryState.selectedId === itemId) {
       const next = galleryState.items[Math.min(idx, galleryState.items.length - 1)] || null;
       galleryState.selectedId = next ? next.id : "";
     }
-    renderStrip();
+    if (
+      syncTaskCard &&
+      removed &&
+      removed.taskId &&
+      !galleryState.items.some((entry) => entry.taskId === removed.taskId) &&
+      modules.workspace &&
+      typeof modules.workspace.deleteRunningTask === "function"
+    ) {
+      modules.workspace.deleteRunningTask(removed.taskId);
+    }
+    if (galleryState.items.length === 0 && galleryState.modalOpen) {
+      closeModal();
+    } else if (galleryState.modalOpen) {
+      renderModal();
+    }
+  }
+
+  function findItemByTaskId(taskId, outputIndex = 0) {
+    const key = String(taskId || "").trim();
+    if (!key) return null;
+    const matches = galleryState.items.filter((item) => item.taskId === key);
+    if (!matches.length) return null;
+    const idx = Math.max(0, Math.min(matches.length - 1, Number(outputIndex) || 0));
+    return matches[idx] || matches[0];
+  }
+
+  function removeItemsByTaskId(taskId) {
+    const key = String(taskId || "").trim();
+    if (!key) return;
+    const before = galleryState.items.length;
+    galleryState.items = galleryState.items.filter((item) => item.taskId !== key);
+    if (galleryState.items.length === before) return;
+    if (!galleryState.items.some((item) => item.id === galleryState.selectedId)) {
+      galleryState.selectedId = galleryState.items[0] ? galleryState.items[0].id : "";
+    }
     if (galleryState.items.length === 0 && galleryState.modalOpen) {
       closeModal();
     } else if (galleryState.modalOpen) {
@@ -199,23 +233,17 @@ import { pickLocaleText } from "../shared/i18n.js";
     galleryState.items = [];
     galleryState.selectedId = "";
     resetTransform();
-    renderStrip();
     if (galleryState.modalOpen) {
       closeModal();
     }
   }
 
-  function openModal(itemId = "", options = {}) {
+  function openModal(itemId = "") {
     if (!galleryState.items.length) return;
     if (itemId && galleryState.items.some((item) => item.id === itemId)) {
       galleryState.selectedId = itemId;
     } else if (!getSelectedItem()) {
       galleryState.selectedId = galleryState.items[0].id;
-    }
-    if (options.viewMode === "grid" || options.viewMode === "single") {
-      galleryState.viewMode = options.viewMode;
-    } else if (galleryState.items.length >= 2 && options.preferGrid) {
-      galleryState.viewMode = "grid";
     }
     galleryState.holdOriginal = false;
     resetTransform();
@@ -261,59 +289,7 @@ import { pickLocaleText } from "../shared/i18n.js";
   }
 
   function renderStrip() {
-    const strip = modules.runtime && modules.runtime.getById("resultGalleryStrip");
-    if (!strip) return;
-    if (!galleryState.items.length) {
-      strip.hidden = true;
-      strip.innerHTML = "";
-      return;
-    }
-    strip.hidden = false;
-    const selected = getSelectedItem();
-    const autoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
-    const modeTag = autoReturn
-      ? pickText("自动回贴", "Auto Place")
-      : pickText("仅进画廊 · 待挑选", "Gallery Pick");
-
-    const thumbsHtml = galleryState.items
-      .map((item, idx) => {
-        const isSelected = selected && item.id === selected.id;
-        const badgeText = item.batchTotal > 1 && item.batchIndex > 0
-          ? `${item.batchIndex}/${item.batchTotal}`
-          : String(idx + 1);
-        const title = `${item.appName}${item.label ? ` · ${item.label}` : ""}${item.returned ? ` · ${pickText("已贴回", "Placed")}` : ""}`;
-        return `
-          <div class="result-gallery-thumb-wrap ${isSelected ? "is-selected" : ""} ${item.batchGroupId ? "has-batch" : ""}" data-gallery-id="${esc(item.id)}">
-            <button class="result-gallery-thumb-btn" type="button" data-action="gallery-open-item" data-gallery-id="${esc(item.id)}" title="${esc(title)}">
-              ${item.src ? `<img src="${esc(item.src)}" alt="${esc(title)}" loading="lazy" />` : `<span class="result-gallery-thumb-fallback">#${idx + 1}</span>`}
-              <span class="result-gallery-thumb-index">${esc(badgeText)}</span>
-              ${item.returned ? `<span class="result-gallery-thumb-placed" title="${esc(pickText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>` : ""}
-            </button>
-            <button class="result-gallery-thumb-quickplace" type="button" data-action="gallery-quick-place" data-gallery-id="${esc(item.id)}" title="${esc(pickText("快速贴回原选区", "Quick place to source selection"))}">↩</button>
-          </div>
-        `;
-      })
-      .join("");
-
-    strip.innerHTML = `
-      <div class="result-gallery-strip-head">
-        <div class="result-gallery-strip-title-row">
-          <span class="result-gallery-strip-title">${esc(pickText("返图画廊", "Result Gallery"))}</span>
-          <span class="result-gallery-count-pill">${galleryState.items.length}</span>
-          <span class="result-gallery-mode-pill ${autoReturn ? "" : "is-pick-mode"}">${esc(modeTag)}</span>
-        </div>
-        <div class="inline-actions result-gallery-strip-actions">
-          ${
-            galleryState.items.length >= 2
-              ? `<button class="mini-btn" type="button" data-action="gallery-open-grid">${esc(pickText("宫格挑卡", "2×2 Pick"))}</button>`
-              : ""
-          }
-          <button class="mini-btn" type="button" data-action="gallery-open-single">${esc(pickText("大图对比", "Compare"))}</button>
-          <button class="mini-btn" type="button" data-action="gallery-clear-all">${esc(pickText("清空", "Clear"))}</button>
-        </div>
-      </div>
-      <div class="result-gallery-strip-rail" role="list">${thumbsHtml}</div>
-    `;
+    // Thumbnails are embedded directly on the right side of each task card.
   }
 
   function applyStageTransformInPlace() {
@@ -352,21 +328,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     const controlsEl = runtime.getById("resultGalleryModalControls");
     const thumbsEl = runtime.getById("resultGalleryModalThumbs");
     const footerEl = runtime.getById("resultGalleryModalFooter");
-    const btnSingle = runtime.getById("btnGalleryViewSingle");
-    const btnGrid = runtime.getById("btnGalleryViewGrid");
 
     const hasOriginal = Boolean(item.originalPreviewSrc);
-    const gridCandidates = getGridCandidateItems();
-    const canGrid = gridCandidates.length >= 2;
-    if (galleryState.viewMode === "grid" && !canGrid) {
-      galleryState.viewMode = "single";
-    }
-
-    if (btnSingle) btnSingle.classList.toggle("is-active", galleryState.viewMode === "single");
-    if (btnGrid) {
-      btnGrid.classList.toggle("is-active", galleryState.viewMode === "grid");
-      btnGrid.disabled = !canGrid;
-    }
 
     if (kickerEl) {
       kickerEl.textContent = `${getEngineLabel(item.engine)} · ${formatTimeShort(item.createdAt)}${item.returned ? ` · ${pickText("已贴回", "Placed")}` : ""}`;
@@ -379,83 +342,47 @@ import { pickLocaleText } from "../shared/i18n.js";
     const transformStyle = `transform: translate(${galleryState.panX}px, ${galleryState.panY}px) scale(${galleryState.zoom});`;
 
     if (stageEl) {
-      if (galleryState.viewMode === "grid") {
-        const cardsHtml = gridCandidates
-          .map((cand, gIdx) => {
-            const selected = cand.id === item.id;
-            const badge = cand.batchTotal > 1 && cand.batchIndex > 0 ? `#${cand.batchIndex}` : `#${gIdx + 1}`;
-            return `
-              <div class="result-gallery-grid-cell ${selected ? "is-selected" : ""}" data-action="gallery-grid-select" data-gallery-id="${esc(cand.id)}">
-                <div class="result-gallery-grid-viewport" data-gallery-pan-surface="1">
-                  <div class="result-gallery-zoom-layer" style="${transformStyle}">
-                    <img src="${esc(cand.src)}" alt="${esc(cand.label || cand.appName)}" draggable="false" />
-                  </div>
-                </div>
-                <div class="result-gallery-grid-badge-row">
-                  <span class="result-gallery-grid-badge">${esc(badge)}${cand.label ? ` · ${esc(cand.label)}` : ""}</span>
-                  ${cand.returned ? `<span class="result-gallery-grid-placed">✓ ${esc(pickText("已贴回", "Placed"))}</span>` : ""}
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-        stageEl.innerHTML = `<div class="result-gallery-grid-stage count-${gridCandidates.length}">${cardsHtml}</div>`;
-      } else {
-        const showSplit = hasOriginal && galleryState.compareSplitEnabled;
-        stageEl.innerHTML = `
-          <div
-            class="result-gallery-single-viewport ${showSplit ? "has-split" : ""} ${galleryState.holdOriginal ? "is-hold-original" : ""}"
-            style="--gallery-split:${galleryState.compareSplit}%"
-            data-gallery-pan-surface="1"
-          >
-            <div class="result-gallery-zoom-layer" style="${transformStyle}">
-              <img class="result-gallery-img-after" src="${esc(item.src)}" alt="${esc(item.appName)}" draggable="false" />
-              ${
-                hasOriginal
-                  ? `<img class="result-gallery-img-before" src="${esc(item.originalPreviewSrc)}" alt="${esc(pickText("原图", "Original"))}" draggable="false" />`
-                  : ""
-              }
-            </div>
+      const showSplit = hasOriginal && galleryState.compareSplitEnabled;
+      stageEl.innerHTML = `
+        <div
+          class="result-gallery-single-viewport ${showSplit ? "has-split" : ""} ${galleryState.holdOriginal ? "is-hold-original" : ""}"
+          style="--gallery-split:${galleryState.compareSplit}%"
+          data-gallery-pan-surface="1"
+        >
+          <div class="result-gallery-zoom-layer" style="${transformStyle}">
+            <img class="result-gallery-img-after" src="${esc(item.src)}" alt="${esc(item.appName)}" draggable="false" />
             ${
-              showSplit
-                ? `
-                  <span class="result-gallery-compare-tag is-before">${esc(pickText("原图", "Original"))}</span>
-                  <span class="result-gallery-compare-tag is-after">${esc(pickText("AI 返图", "AI Result"))}</span>
-                  <div class="result-gallery-split-line" data-gallery-split-handle="1" title="${esc(pickText("左右拖动对比原图与返图", "Drag to compare Before / After"))}">
-                    <span class="result-gallery-split-knob">⇆</span>
-                  </div>
-                `
-                : hasOriginal && galleryState.holdOriginal
-                  ? `<span class="result-gallery-compare-tag is-before">${esc(pickText("正在查看原图", "Viewing Original"))}</span>`
-                  : ""
+              hasOriginal
+                ? `<img class="result-gallery-img-before" src="${esc(item.originalPreviewSrc)}" alt="${esc(pickText("原图", "Original"))}" draggable="false" />`
+                : ""
             }
           </div>
-        `;
-      }
+          ${
+            showSplit
+              ? `
+                <span class="result-gallery-compare-tag is-before">${esc(pickText("原图", "Original"))}</span>
+                <span class="result-gallery-compare-tag is-after">${esc(pickText("AI 返图", "AI Result"))}</span>
+                <div class="result-gallery-split-line" data-gallery-split-handle="1" title="${esc(pickText("左右拖动对比原图与返图", "Drag to compare Before / After"))}">
+                  <span class="result-gallery-split-knob">⇆</span>
+                </div>
+              `
+              : hasOriginal && galleryState.holdOriginal
+                ? `<span class="result-gallery-compare-tag is-before">${esc(pickText("正在查看原图", "Viewing Original"))}</span>`
+                : ""
+          }
+        </div>
+      `;
     }
 
     if (controlsEl) {
       controlsEl.innerHTML = `
         <div class="result-gallery-controls-left">
           ${
-            galleryState.items.length > 1
-              ? `
-                <button class="mini-btn" type="button" data-action="gallery-prev" title="${esc(pickText("上一张 (←)", "Previous"))}">‹</button>
-                <button class="mini-btn" type="button" data-action="gallery-next" title="${esc(pickText("下一张 (→)", "Next"))}">›</button>
-              `
-              : ""
-          }
-          ${
-            galleryState.viewMode === "single" && hasOriginal
+            hasOriginal
               ? `
                 <button class="mini-btn ${galleryState.compareSplitEnabled ? "is-active" : ""}" type="button" data-action="gallery-toggle-split">${esc(pickText("卷帘对比", "Split Compare"))}</button>
                 <button class="mini-btn ${galleryState.holdOriginal ? "is-active" : ""}" type="button" data-action="gallery-hold-original" title="${esc(pickText("按住此按钮或空格键对比原图", "Hold or press Space to view original"))}">${esc(pickText("按住看原图", "Hold Original"))}</button>
               `
-              : ""
-          }
-          ${
-            galleryState.viewMode === "grid"
-              ? `<span class="result-gallery-sync-hint">${esc(pickText("滚轮与拖动同步缩放全部候选图 · 双击任意图进入精看", "Zoom & pan sync across all candidates · Double-click to inspect"))}</span>`
               : ""
           }
         </div>
@@ -468,17 +395,20 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
 
     if (thumbsEl) {
-      thumbsEl.innerHTML = galleryState.items
-        .map((entry, i) => {
-          const active = entry.id === item.id;
-          return `
-            <button class="result-gallery-modal-thumb ${active ? "is-selected" : ""}" type="button" data-action="gallery-select-item" data-gallery-id="${esc(entry.id)}" title="${esc(entry.label || entry.appName)}">
-              <img src="${esc(entry.src)}" alt="#${i + 1}" />
-              ${entry.returned ? `<span class="result-gallery-thumb-placed">✓</span>` : ""}
-            </button>
-          `;
-        })
-        .join("");
+      thumbsEl.hidden = galleryState.items.length <= 1;
+      thumbsEl.innerHTML = galleryState.items.length > 1
+        ? galleryState.items
+            .map((entry, i) => {
+              const active = entry.id === item.id;
+              return `
+                <button class="result-gallery-modal-thumb ${active ? "is-selected" : ""}" type="button" data-action="gallery-select-item" data-gallery-id="${esc(entry.id)}" title="${esc(entry.label || entry.appName)}">
+                  <img src="${esc(entry.src)}" alt="#${i + 1}" />
+                  ${entry.returned ? `<span class="result-gallery-thumb-placed">✓</span>` : ""}
+                </button>
+              `;
+            })
+            .join("")
+        : "";
     }
 
     if (footerEl) {
@@ -491,18 +421,13 @@ import { pickLocaleText } from "../shared/i18n.js";
       ].filter(Boolean);
       const postHint = postBadges.length
         ? `<span class="result-gallery-post-hint">${esc(pickText(`回贴联动：${postBadges.join(" + ")}`, `Post chain: ${postBadges.join(" + ")}`))}</span>`
-        : item.promptSummary
-          ? `<span class="result-gallery-post-hint" title="${esc(item.promptSummary)}">${esc(item.promptSummary)}</span>`
-          : `<span class="result-gallery-post-hint">${esc(pickText("支持贴回原选区，或设为输入图继续下一轮迭代", "Place to source selection or feed back as next input"))}</span>`;
+        : "";
 
       footerEl.innerHTML = `
-        <div class="result-gallery-footer-meta">${postHint}</div>
+        ${postHint ? `<div class="result-gallery-footer-meta">${postHint}</div>` : ""}
         <div class="result-gallery-footer-actions">
           <button class="primary-btn result-gallery-primary-btn" type="button" data-action="gallery-place-source" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : pickText("贴回原选区", "Place to Source"))}</button>
-          <button class="secondary-btn" type="button" data-action="gallery-place-current" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(pickText("贴到当前文档", "Place Active Doc"))}</button>
-          <button class="secondary-btn" type="button" data-action="gallery-use-as-input" data-gallery-id="${esc(item.id)}">${esc(pickText("设为输入图继续改", "Use as Input"))}</button>
-          <button class="mini-btn" type="button" data-action="gallery-save-item" data-gallery-id="${esc(item.id)}">${esc(pickText("保存", "Save"))}</button>
-          <button class="mini-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
+          <button class="mini-btn result-gallery-delete-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
         </div>
       `;
     }
@@ -768,6 +693,26 @@ import { pickLocaleText } from "../shared/i18n.js";
       }
       if (action === "gallery-clear-all") {
         event.preventDefault();
+        const hasUnplaced = galleryState.items.some((item) => !item.returned);
+        if (hasUnplaced && !galleryState.clearConfirmPending) {
+          galleryState.clearConfirmPending = true;
+          renderStrip();
+          if (clearConfirmTimer) window.clearTimeout(clearConfirmTimer);
+          clearConfirmTimer = window.setTimeout(() => {
+            clearConfirmTimer = 0;
+            if (galleryState.clearConfirmPending) {
+              galleryState.clearConfirmPending = false;
+              renderStrip();
+            }
+          }, 3000);
+          if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
+            modules.ui.logToWorkspace(
+              pickText("画廊中仍有未贴回的返图，再次点击「确认清空?」清空（清空后仍可从下方任务卡片的「贴回 / 画廊」找回）。", "Unplaced results remain. Click Confirm to clear (you can still restore or place them from task cards)."),
+              "warn"
+            );
+          }
+          return;
+        }
         clearAll();
         return;
       }
@@ -847,7 +792,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       }
       if (action === "gallery-delete-item") {
         event.preventDefault();
-        removeItem(target.getAttribute("data-gallery-id") || "");
+        removeItem(target.getAttribute("data-gallery-id") || "", { syncTaskCard: true });
       }
     });
 
@@ -954,7 +899,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         stepSelection(1);
         return;
       }
-      if (event.code === "Space" && galleryState.viewMode === "single" && !galleryState.holdOriginal) {
+      if (event.code === "Space" && !galleryState.holdOriginal) {
         event.preventDefault();
         galleryState.holdOriginal = true;
         applyCompareSplitInPlace();
@@ -985,6 +930,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     renderModal,
     getItems,
     getSelectedItem,
+    findItemByTaskId,
+    removeItemsByTaskId,
     generateDemoBatch
   };
 })(window);
