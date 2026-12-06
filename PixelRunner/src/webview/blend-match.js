@@ -266,7 +266,28 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     });
     renderSettings();
     void persistSettings();
+    if (modules.workspace && typeof modules.workspace.renderRunQuickBar === "function") {
+      modules.workspace.renderRunQuickBar();
+    }
     schedulePreviewRender();
+  }
+
+  function setAutoEnabled(enabled) {
+    if (enabled && modules.license && typeof modules.license.requireFeature === "function") {
+      if (!modules.license.requireFeature("blendMatch")) {
+        return false;
+      }
+    }
+    localState.settings = normalizeSettings({
+      ...localState.settings,
+      autoEnabled: Boolean(enabled)
+    });
+    renderSettings();
+    void persistSettings();
+    if (modules.workspace && typeof modules.workspace.renderRunQuickBar === "function") {
+      modules.workspace.renderRunQuickBar();
+    }
+    return true;
   }
 
   function openPanel() {
@@ -2716,6 +2737,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     DEFAULT_SETTINGS,
     bindBlendMatchActions,
     applyAutoPlacementFusion,
+    setAutoEnabled,
     getSettings: () => ({ ...localState.settings })
   };
 })(window);

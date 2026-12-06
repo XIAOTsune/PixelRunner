@@ -1,0 +1,990 @@
+import { pickLocaleText } from "../shared/i18n.js";
+
+(function initResultGalleryModule(global) {
+  const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
+  const MAX_GALLERY_ITEMS = 30;
+
+  const galleryState = {
+    items: [],
+    selectedId: "",
+    modalOpen: false,
+    viewMode: "single", // "single" | "grid"
+    compareSplit: 50, // 0..100 (% of original image visible on left)
+    compareSplitEnabled: true,
+    holdOriginal: false,
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    placingId: ""
+  };
+
+  let draggingSplit = false;
+  let draggingPan = false;
+  let panStartX = 0;
+  let panStartY = 0;
+  let panOriginX = 0;
+  let panOriginY = 0;
+  let actionsBound = false;
+
+  function pickText(zh, en, params) {
+    return pickLocaleText(zh, en, params);
+  }
+
+  function esc(value) {
+    return modules.runtime && typeof modules.runtime.escapeHtml === "function"
+      ? modules.runtime.escapeHtml(value)
+      : String(value || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+  }
+
+  function createItemId() {
+    if (modules.runtime && typeof modules.runtime.createId === "function") {
+      return modules.runtime.createId("gal");
+    }
+    return `gal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function getEngineLabel(engine) {
+    const key = String(engine || "").trim().toLowerCase();
+    if (key === "comfyui") return "ComfyUI";
+    if (key === "thirdparty" || key === "grs" || key === "gemini") return pickText("第三方 API", "3rd-Party API");
+    if (key === "demo") return pickText("V3.1 演示", "V3.1 Demo");
+    return "RunningHub";
+  }
+
+  function formatTimeShort(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const ss = String(d.getSeconds()).padStart(2, "0");
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  function getSelectedItem() {
+    if (!galleryState.items.length) return null;
+    const found = galleryState.items.find((item) => item.id === galleryState.selectedId);
+    if (found) return found;
+    galleryState.selectedId = galleryState.items[0].id;
+    return galleryState.items[0];
+  }
+
+  function getSelectedIndex() {
+    const item = getSelectedItem();
+    if (!item) return -1;
+    return galleryState.items.findIndex((entry) => entry.id === item.id);
+  }
+
+  function getGridCandidateItems() {
+    const selected = getSelectedItem();
+    if (!selected) return [];
+    if (selected.batchGroupId) {
+      const sameBatch = galleryState.items.filter((item) => item.batchGroupId === selected.batchGroupId);
+      if (sameBatch.length >= 2) {
+        return sameBatch.slice(0, 4);
+      }
+    }
+    return galleryState.items.slice(0, 4);
+  }
+
+  function resetTransform() {
+    galleryState.zoom = 1;
+    galleryState.panX = 0;
+    galleryState.panY = 0;
+  }
+
+  function clampZoom(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 1;
+    return Math.min(4, Math.max(0.5, Math.round(num * 100) / 100));
+  }
+
+  function getItems() {
+    return galleryState.items.slice();
+  }
+
+  function addTaskResults(entries, options = {}) {
+    const list = Array.isArray(entries) ? entries : [entries];
+    const added = [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const raw = list[i];
+      if (!raw || typeof raw !== "object") continue;
+      const src = String(raw.src || raw.dataUrl || raw.outputUrl || "").trim();
+      const filePath = String(raw.filePath || "").trim();
+      if (!src && !filePath) continue;
+
+      const item = {
+        id: String(raw.id || createItemId()),
+        taskId: String(raw.taskId || "").trim(),
+        batchGroupId: String(raw.batchGroupId || "").trim(),
+        batchIndex: Number(raw.batchIndex) || 0,
+        batchTotal: Number(raw.batchTotal) || 1,
+        engine: String(raw.engine || "runninghub").trim(),
+        appName: String(raw.appName || "AI 任务").trim(),
+        promptSummary: String(raw.promptSummary || "").trim().slice(0, 180),
+        label: String(raw.label || "").trim(),
+        src,
+        outputUrl: String(raw.outputUrl || "").trim(),
+        dataUrl: String(raw.dataUrl || "").trim(),
+        filePath,
+        resultImage: raw.resultImage && typeof raw.resultImage === "object" ? raw.resultImage : null,
+        originalPreviewSrc: String(raw.originalPreviewSrc || "").trim(),
+        sourceDocument: raw.sourceDocument && typeof raw.sourceDocument === "object" ? raw.sourceDocument : null,
+        returned: Boolean(raw.returned),
+        createdAt: Number(raw.createdAt) || Date.now()
+      };
+
+      galleryState.items.unshift(item);
+      added.unshift(item);
+    }
+
+    if (galleryState.items.length > MAX_GALLERY_ITEMS) {
+      galleryState.items = galleryState.items.slice(0, MAX_GALLERY_ITEMS);
+    }
+
+    if (added.length > 0 && (options.selectNewest !== false || !galleryState.selectedId)) {
+      galleryState.selectedId = added[0].id;
+    }
+
+    renderStrip();
+    if (galleryState.modalOpen) {
+      renderModal();
+    }
+    return added;
+  }
+
+  function markTaskReturned(taskId, returned = true) {
+    const key = String(taskId || "").trim();
+    if (!key) return;
+    let changed = false;
+    galleryState.items.forEach((item) => {
+      if (item.taskId === key && item.returned !== Boolean(returned)) {
+        item.returned = Boolean(returned);
+        changed = true;
+      }
+    });
+    if (changed) {
+      renderStrip();
+      if (galleryState.modalOpen) renderModal();
+    }
+  }
+
+  function markItemReturned(itemId, returned = true) {
+    const item = galleryState.items.find((entry) => entry.id === itemId);
+    if (!item) return;
+    item.returned = Boolean(returned);
+    renderStrip();
+    if (galleryState.modalOpen) renderModal();
+  }
+
+  function removeItem(itemId) {
+    const idx = galleryState.items.findIndex((entry) => entry.id === itemId);
+    if (idx < 0) return;
+    galleryState.items.splice(idx, 1);
+    if (galleryState.selectedId === itemId) {
+      const next = galleryState.items[Math.min(idx, galleryState.items.length - 1)] || null;
+      galleryState.selectedId = next ? next.id : "";
+    }
+    renderStrip();
+    if (galleryState.items.length === 0 && galleryState.modalOpen) {
+      closeModal();
+    } else if (galleryState.modalOpen) {
+      renderModal();
+    }
+  }
+
+  function clearAll() {
+    galleryState.items = [];
+    galleryState.selectedId = "";
+    resetTransform();
+    renderStrip();
+    if (galleryState.modalOpen) {
+      closeModal();
+    }
+  }
+
+  function openModal(itemId = "", options = {}) {
+    if (!galleryState.items.length) return;
+    if (itemId && galleryState.items.some((item) => item.id === itemId)) {
+      galleryState.selectedId = itemId;
+    } else if (!getSelectedItem()) {
+      galleryState.selectedId = galleryState.items[0].id;
+    }
+    if (options.viewMode === "grid" || options.viewMode === "single") {
+      galleryState.viewMode = options.viewMode;
+    } else if (galleryState.items.length >= 2 && options.preferGrid) {
+      galleryState.viewMode = "grid";
+    }
+    galleryState.holdOriginal = false;
+    resetTransform();
+    galleryState.modalOpen = true;
+    renderModal();
+    if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
+      modules.workspace.setModalOpen("resultGalleryModal", true);
+    } else {
+      const modal = modules.runtime && modules.runtime.getById("resultGalleryModal");
+      if (modal) modal.classList.add("is-open");
+    }
+  }
+
+  function closeModal() {
+    galleryState.modalOpen = false;
+    galleryState.holdOriginal = false;
+    draggingSplit = false;
+    draggingPan = false;
+    if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
+      modules.workspace.setModalOpen("resultGalleryModal", false);
+    } else {
+      const modal = modules.runtime && modules.runtime.getById("resultGalleryModal");
+      if (modal) modal.classList.remove("is-open");
+    }
+  }
+
+  function selectItem(itemId) {
+    if (!galleryState.items.some((item) => item.id === itemId)) return;
+    galleryState.selectedId = itemId;
+    renderStrip();
+    if (galleryState.modalOpen) {
+      renderModal();
+    }
+  }
+
+  function stepSelection(delta) {
+    if (galleryState.items.length <= 1) return;
+    const idx = getSelectedIndex();
+    const nextIdx = (idx + delta + galleryState.items.length) % galleryState.items.length;
+    galleryState.selectedId = galleryState.items[nextIdx].id;
+    renderStrip();
+    if (galleryState.modalOpen) renderModal();
+  }
+
+  function renderStrip() {
+    const strip = modules.runtime && modules.runtime.getById("resultGalleryStrip");
+    if (!strip) return;
+    if (!galleryState.items.length) {
+      strip.hidden = true;
+      strip.innerHTML = "";
+      return;
+    }
+    strip.hidden = false;
+    const selected = getSelectedItem();
+    const autoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    const modeTag = autoReturn
+      ? pickText("自动回贴", "Auto Place")
+      : pickText("仅进画廊 · 待挑选", "Gallery Pick");
+
+    const thumbsHtml = galleryState.items
+      .map((item, idx) => {
+        const isSelected = selected && item.id === selected.id;
+        const badgeText = item.batchTotal > 1 && item.batchIndex > 0
+          ? `${item.batchIndex}/${item.batchTotal}`
+          : String(idx + 1);
+        const title = `${item.appName}${item.label ? ` · ${item.label}` : ""}${item.returned ? ` · ${pickText("已贴回", "Placed")}` : ""}`;
+        return `
+          <div class="result-gallery-thumb-wrap ${isSelected ? "is-selected" : ""} ${item.batchGroupId ? "has-batch" : ""}" data-gallery-id="${esc(item.id)}">
+            <button class="result-gallery-thumb-btn" type="button" data-action="gallery-open-item" data-gallery-id="${esc(item.id)}" title="${esc(title)}">
+              ${item.src ? `<img src="${esc(item.src)}" alt="${esc(title)}" loading="lazy" />` : `<span class="result-gallery-thumb-fallback">#${idx + 1}</span>`}
+              <span class="result-gallery-thumb-index">${esc(badgeText)}</span>
+              ${item.returned ? `<span class="result-gallery-thumb-placed" title="${esc(pickText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>` : ""}
+            </button>
+            <button class="result-gallery-thumb-quickplace" type="button" data-action="gallery-quick-place" data-gallery-id="${esc(item.id)}" title="${esc(pickText("快速贴回原选区", "Quick place to source selection"))}">↩</button>
+          </div>
+        `;
+      })
+      .join("");
+
+    strip.innerHTML = `
+      <div class="result-gallery-strip-head">
+        <div class="result-gallery-strip-title-row">
+          <span class="result-gallery-strip-title">${esc(pickText("返图画廊", "Result Gallery"))}</span>
+          <span class="result-gallery-count-pill">${galleryState.items.length}</span>
+          <span class="result-gallery-mode-pill ${autoReturn ? "" : "is-pick-mode"}">${esc(modeTag)}</span>
+        </div>
+        <div class="inline-actions result-gallery-strip-actions">
+          ${
+            galleryState.items.length >= 2
+              ? `<button class="mini-btn" type="button" data-action="gallery-open-grid">${esc(pickText("宫格挑卡", "2×2 Pick"))}</button>`
+              : ""
+          }
+          <button class="mini-btn" type="button" data-action="gallery-open-single">${esc(pickText("大图对比", "Compare"))}</button>
+          <button class="mini-btn" type="button" data-action="gallery-clear-all">${esc(pickText("清空", "Clear"))}</button>
+        </div>
+      </div>
+      <div class="result-gallery-strip-rail" role="list">${thumbsHtml}</div>
+    `;
+  }
+
+  function applyStageTransformInPlace() {
+    const modal = modules.runtime && modules.runtime.getById("resultGalleryModal");
+    if (!modal) return;
+    const transform = `translate(${galleryState.panX}px, ${galleryState.panY}px) scale(${galleryState.zoom})`;
+    modal.querySelectorAll(".result-gallery-zoom-layer").forEach((el) => {
+      el.style.transform = transform;
+    });
+    const zoomLabel = modal.querySelector("[data-gallery-zoom-readout]");
+    if (zoomLabel) {
+      zoomLabel.textContent = `${Math.round(galleryState.zoom * 100)}%`;
+    }
+  }
+
+  function applyCompareSplitInPlace() {
+    const modal = modules.runtime && modules.runtime.getById("resultGalleryModal");
+    if (!modal) return;
+    const stage = modal.querySelector(".result-gallery-single-viewport");
+    if (!stage) return;
+    const splitPct = Math.max(0, Math.min(100, galleryState.compareSplit));
+    stage.style.setProperty("--gallery-split", `${splitPct}%`);
+    stage.classList.toggle("is-hold-original", galleryState.holdOriginal);
+  }
+
+  function renderModal() {
+    const runtime = modules.runtime;
+    if (!runtime) return;
+    const item = getSelectedItem();
+    if (!item) return;
+
+    const idx = getSelectedIndex();
+    const kickerEl = runtime.getById("resultGalleryModalKicker");
+    const titleEl = runtime.getById("resultGalleryModalTitle");
+    const stageEl = runtime.getById("resultGalleryModalStage");
+    const controlsEl = runtime.getById("resultGalleryModalControls");
+    const thumbsEl = runtime.getById("resultGalleryModalThumbs");
+    const footerEl = runtime.getById("resultGalleryModalFooter");
+    const btnSingle = runtime.getById("btnGalleryViewSingle");
+    const btnGrid = runtime.getById("btnGalleryViewGrid");
+
+    const hasOriginal = Boolean(item.originalPreviewSrc);
+    const gridCandidates = getGridCandidateItems();
+    const canGrid = gridCandidates.length >= 2;
+    if (galleryState.viewMode === "grid" && !canGrid) {
+      galleryState.viewMode = "single";
+    }
+
+    if (btnSingle) btnSingle.classList.toggle("is-active", galleryState.viewMode === "single");
+    if (btnGrid) {
+      btnGrid.classList.toggle("is-active", galleryState.viewMode === "grid");
+      btnGrid.disabled = !canGrid;
+    }
+
+    if (kickerEl) {
+      kickerEl.textContent = `${getEngineLabel(item.engine)} · ${formatTimeShort(item.createdAt)}${item.returned ? ` · ${pickText("已贴回", "Placed")}` : ""}`;
+    }
+    if (titleEl) {
+      const labelPart = item.label ? ` · ${item.label}` : "";
+      titleEl.textContent = `${idx + 1} / ${galleryState.items.length} · ${item.appName}${labelPart}`;
+    }
+
+    const transformStyle = `transform: translate(${galleryState.panX}px, ${galleryState.panY}px) scale(${galleryState.zoom});`;
+
+    if (stageEl) {
+      if (galleryState.viewMode === "grid") {
+        const cardsHtml = gridCandidates
+          .map((cand, gIdx) => {
+            const selected = cand.id === item.id;
+            const badge = cand.batchTotal > 1 && cand.batchIndex > 0 ? `#${cand.batchIndex}` : `#${gIdx + 1}`;
+            return `
+              <div class="result-gallery-grid-cell ${selected ? "is-selected" : ""}" data-action="gallery-grid-select" data-gallery-id="${esc(cand.id)}">
+                <div class="result-gallery-grid-viewport" data-gallery-pan-surface="1">
+                  <div class="result-gallery-zoom-layer" style="${transformStyle}">
+                    <img src="${esc(cand.src)}" alt="${esc(cand.label || cand.appName)}" draggable="false" />
+                  </div>
+                </div>
+                <div class="result-gallery-grid-badge-row">
+                  <span class="result-gallery-grid-badge">${esc(badge)}${cand.label ? ` · ${esc(cand.label)}` : ""}</span>
+                  ${cand.returned ? `<span class="result-gallery-grid-placed">✓ ${esc(pickText("已贴回", "Placed"))}</span>` : ""}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        stageEl.innerHTML = `<div class="result-gallery-grid-stage count-${gridCandidates.length}">${cardsHtml}</div>`;
+      } else {
+        const showSplit = hasOriginal && galleryState.compareSplitEnabled;
+        stageEl.innerHTML = `
+          <div
+            class="result-gallery-single-viewport ${showSplit ? "has-split" : ""} ${galleryState.holdOriginal ? "is-hold-original" : ""}"
+            style="--gallery-split:${galleryState.compareSplit}%"
+            data-gallery-pan-surface="1"
+          >
+            <div class="result-gallery-zoom-layer" style="${transformStyle}">
+              <img class="result-gallery-img-after" src="${esc(item.src)}" alt="${esc(item.appName)}" draggable="false" />
+              ${
+                hasOriginal
+                  ? `<img class="result-gallery-img-before" src="${esc(item.originalPreviewSrc)}" alt="${esc(pickText("原图", "Original"))}" draggable="false" />`
+                  : ""
+              }
+            </div>
+            ${
+              showSplit
+                ? `
+                  <span class="result-gallery-compare-tag is-before">${esc(pickText("原图", "Original"))}</span>
+                  <span class="result-gallery-compare-tag is-after">${esc(pickText("AI 返图", "AI Result"))}</span>
+                  <div class="result-gallery-split-line" data-gallery-split-handle="1" title="${esc(pickText("左右拖动对比原图与返图", "Drag to compare Before / After"))}">
+                    <span class="result-gallery-split-knob">⇆</span>
+                  </div>
+                `
+                : hasOriginal && galleryState.holdOriginal
+                  ? `<span class="result-gallery-compare-tag is-before">${esc(pickText("正在查看原图", "Viewing Original"))}</span>`
+                  : ""
+            }
+          </div>
+        `;
+      }
+    }
+
+    if (controlsEl) {
+      controlsEl.innerHTML = `
+        <div class="result-gallery-controls-left">
+          ${
+            galleryState.items.length > 1
+              ? `
+                <button class="mini-btn" type="button" data-action="gallery-prev" title="${esc(pickText("上一张 (←)", "Previous"))}">‹</button>
+                <button class="mini-btn" type="button" data-action="gallery-next" title="${esc(pickText("下一张 (→)", "Next"))}">›</button>
+              `
+              : ""
+          }
+          ${
+            galleryState.viewMode === "single" && hasOriginal
+              ? `
+                <button class="mini-btn ${galleryState.compareSplitEnabled ? "is-active" : ""}" type="button" data-action="gallery-toggle-split">${esc(pickText("卷帘对比", "Split Compare"))}</button>
+                <button class="mini-btn ${galleryState.holdOriginal ? "is-active" : ""}" type="button" data-action="gallery-hold-original" title="${esc(pickText("按住此按钮或空格键对比原图", "Hold or press Space to view original"))}">${esc(pickText("按住看原图", "Hold Original"))}</button>
+              `
+              : ""
+          }
+          ${
+            galleryState.viewMode === "grid"
+              ? `<span class="result-gallery-sync-hint">${esc(pickText("滚轮与拖动同步缩放全部候选图 · 双击任意图进入精看", "Zoom & pan sync across all candidates · Double-click to inspect"))}</span>`
+              : ""
+          }
+        </div>
+        <div class="result-gallery-controls-right">
+          <button class="mini-btn" type="button" data-action="gallery-zoom-out" title="${esc(pickText("缩小", "Zoom out"))}">−</button>
+          <button class="mini-btn" type="button" data-action="gallery-zoom-reset" data-gallery-zoom-readout="1" title="${esc(pickText("重置缩放与位置", "Reset zoom"))}">${Math.round(galleryState.zoom * 100)}%</button>
+          <button class="mini-btn" type="button" data-action="gallery-zoom-in" title="${esc(pickText("放大", "Zoom in"))}">+</button>
+        </div>
+      `;
+    }
+
+    if (thumbsEl) {
+      thumbsEl.innerHTML = galleryState.items
+        .map((entry, i) => {
+          const active = entry.id === item.id;
+          return `
+            <button class="result-gallery-modal-thumb ${active ? "is-selected" : ""}" type="button" data-action="gallery-select-item" data-gallery-id="${esc(entry.id)}" title="${esc(entry.label || entry.appName)}">
+              <img src="${esc(entry.src)}" alt="#${i + 1}" />
+              ${entry.returned ? `<span class="result-gallery-thumb-placed">✓</span>` : ""}
+            </button>
+          `;
+        })
+        .join("");
+    }
+
+    if (footerEl) {
+      const busy = galleryState.placingId === item.id;
+      const autoBlend = Boolean(modules.blendMatch && typeof modules.blendMatch.getSettings === "function" && modules.blendMatch.getSettings().autoEnabled);
+      const autoDetail = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
+      const postBadges = [
+        autoBlend ? pickText("自动对齐校色", "Auto Blend") : "",
+        autoDetail ? pickText("自动细节迁移", "Auto Detail") : ""
+      ].filter(Boolean);
+      const postHint = postBadges.length
+        ? `<span class="result-gallery-post-hint">${esc(pickText(`回贴联动：${postBadges.join(" + ")}`, `Post chain: ${postBadges.join(" + ")}`))}</span>`
+        : item.promptSummary
+          ? `<span class="result-gallery-post-hint" title="${esc(item.promptSummary)}">${esc(item.promptSummary)}</span>`
+          : `<span class="result-gallery-post-hint">${esc(pickText("支持贴回原选区，或设为输入图继续下一轮迭代", "Place to source selection or feed back as next input"))}</span>`;
+
+      footerEl.innerHTML = `
+        <div class="result-gallery-footer-meta">${postHint}</div>
+        <div class="result-gallery-footer-actions">
+          <button class="primary-btn result-gallery-primary-btn" type="button" data-action="gallery-place-source" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : pickText("贴回原选区", "Place to Source"))}</button>
+          <button class="secondary-btn" type="button" data-action="gallery-place-current" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(pickText("贴到当前文档", "Place Active Doc"))}</button>
+          <button class="secondary-btn" type="button" data-action="gallery-use-as-input" data-gallery-id="${esc(item.id)}">${esc(pickText("设为输入图继续改", "Use as Input"))}</button>
+          <button class="mini-btn" type="button" data-action="gallery-save-item" data-gallery-id="${esc(item.id)}">${esc(pickText("保存", "Save"))}</button>
+          <button class="mini-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
+        </div>
+      `;
+    }
+  }
+
+  async function placeItem(itemId, targetMode = "source") {
+    const item = galleryState.items.find((entry) => entry.id === itemId) || getSelectedItem();
+    if (!item || galleryState.placingId) return;
+    galleryState.placingId = item.id;
+    if (galleryState.modalOpen) renderModal();
+    try {
+      if (modules.workspace && typeof modules.workspace.placeGalleryItem === "function") {
+        const res = await modules.workspace.placeGalleryItem(item, { targetMode });
+        if (res && res.placed !== false) {
+          markItemReturned(item.id, true);
+        }
+      } else {
+        markItemReturned(item.id, true);
+        if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
+          modules.ui.logToWorkspace(pickText("已将画廊返图贴回工作区。", "Placed gallery item."), "success");
+        }
+      }
+    } catch (error) {
+      if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
+        modules.ui.logToWorkspace(
+          pickText(`从画廊贴回失败：${error && error.message ? error.message : error}`, `Failed to place from gallery: ${error && error.message ? error.message : error}`),
+          "error"
+        );
+      }
+    } finally {
+      galleryState.placingId = "";
+      renderStrip();
+      if (galleryState.modalOpen) renderModal();
+    }
+  }
+
+  function useItemAsInput(itemId) {
+    const item = galleryState.items.find((entry) => entry.id === itemId) || getSelectedItem();
+    if (!item) return;
+    if (modules.workspace && typeof modules.workspace.applyGalleryItemAsInput === "function") {
+      const ok = modules.workspace.applyGalleryItemAsInput(item);
+      if (ok) {
+        closeModal();
+      }
+    }
+  }
+
+  function saveItemToDisk(itemId) {
+    const item = galleryState.items.find((entry) => entry.id === itemId) || getSelectedItem();
+    if (!item) return;
+    if (item.src && typeof document !== "undefined" && typeof document.createElement === "function") {
+      const link = document.createElement("a");
+      link.href = item.src;
+      link.download = `pixelrunner-${item.engine || "ai"}-${Date.now()}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
+        modules.ui.logToWorkspace(pickText("已触发返图保存下载。", "Triggered image download."), "success");
+      }
+    }
+  }
+
+  // ==================== Browser Preview Demo Generator ====================
+  // Generates crisp, visually distinct Before/After preview cards ONLY in browser preview mode
+  // so users can interactively test split-compare, 2x2 grid sync-zoom, and img2img relay without Photoshop.
+
+  function createDemoSourceCanvas(width = 768, height = 768) {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, "#1c2536");
+    bg.addColorStop(0.55, "#2d3b52");
+    bg.addColorStop(1, "#18202c");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Soft studio key light
+    const glow = ctx.createRadialGradient(width * 0.35, height * 0.32, 30, width * 0.35, height * 0.32, width * 0.52);
+    glow.addColorStop(0, "rgba(255, 224, 188, 0.45)");
+    glow.addColorStop(1, "rgba(255, 224, 188, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+
+    // Stylized portrait silhouette & geometric studio subject
+    ctx.fillStyle = "#e8c8b0";
+    ctx.beginPath();
+    ctx.arc(width * 0.5, height * 0.42, width * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#3c4a66";
+    ctx.beginPath();
+    ctx.ellipse(width * 0.5, height * 0.86, width * 0.34, height * 0.3, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle facial shading details
+    ctx.fillStyle = "rgba(70, 48, 42, 0.72)";
+    ctx.beginPath();
+    ctx.arc(width * 0.44, height * 0.40, 9, 0, Math.PI * 2);
+    ctx.arc(width * 0.56, height * 0.40, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(24, 24, width - 48, height - 48);
+
+    ctx.fillStyle = "rgba(255,255,255,0.82)";
+    ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+    ctx.fillText("ORIGINAL INPUT · 原图样本", 44, height - 44);
+    return canvas;
+  }
+
+  function renderDemoVariantDataUrl(baseCanvas, variantIndex, promptSummary) {
+    const variants = [
+      { name: "自然精修 · 暖调光", tint: "rgba(255, 178, 118, 0.24)", rim: "rgba(255, 222, 165, 0.52)", badge: "#f59e0b", contrast: 1.08 },
+      { name: "冷调电影 · 胶片感", tint: "rgba(74, 168, 226, 0.26)", rim: "rgba(128, 232, 255, 0.48)", badge: "#0ea5e9", contrast: 1.14 },
+      { name: "柔焦逆光 · 梦幻辉", tint: "rgba(244, 134, 186, 0.24)", rim: "rgba(255, 210, 234, 0.58)", badge: "#ec4899", contrast: 1.04 },
+      { name: "棚拍锐利 · 高反差", tint: "rgba(110, 231, 183, 0.20)", rim: "rgba(196, 255, 232, 0.45)", badge: "#10b981", contrast: 1.22 }
+    ];
+    const v = variants[variantIndex % variants.length];
+    const canvas = document.createElement("canvas");
+    canvas.width = baseCanvas.width;
+    canvas.height = baseCanvas.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return { dataUrl: "", label: v.name };
+
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    // Apply stylized lighting/color grade overlay
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    const rimGrad = ctx.createRadialGradient(
+      canvas.width * (0.25 + (variantIndex % 4) * 0.16),
+      canvas.height * 0.26,
+      20,
+      canvas.width * 0.5,
+      canvas.height * 0.45,
+      canvas.width * 0.65
+    );
+    rimGrad.addColorStop(0, v.rim);
+    rimGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rimGrad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+
+    ctx.fillStyle = v.tint;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle specular eye-light & light flare difference
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.beginPath();
+    ctx.arc(canvas.width * 0.44 - 3, canvas.height * 0.40 - 3, 3.2, 0, Math.PI * 2);
+    ctx.arc(canvas.width * 0.56 - 3, canvas.height * 0.40 - 3, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Top badge
+    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.fillRect(36, 36, 320, 44);
+    ctx.fillStyle = v.badge;
+    ctx.fillRect(36, 36, 8, 44);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "600 20px system-ui, -apple-system, sans-serif";
+    ctx.fillText(`AI 候选 #${variantIndex + 1} · ${v.name}`, 56, 65);
+
+    if (promptSummary) {
+      ctx.fillStyle = "rgba(15, 23, 42, 0.68)";
+      ctx.fillRect(36, canvas.height - 96, canvas.width - 72, 60);
+      ctx.fillStyle = "rgba(241, 245, 249, 0.92)";
+      ctx.font = "500 17px system-ui, -apple-system, sans-serif";
+      const snippet = promptSummary.replace(/\s+/g, " ").slice(0, 42);
+      ctx.fillText(`Prompt: ${snippet}${promptSummary.length > 42 ? "..." : ""}`, 52, canvas.height - 59);
+    }
+
+    return {
+      dataUrl: canvas.toDataURL("image/png"),
+      label: v.name
+    };
+  }
+
+  async function generateDemoBatch({ count = 1, appName = "第三方 API", engine = "demo", promptSummary = "", originalPreviewSrc = "" } = {}) {
+    const n = Math.min(4, Math.max(1, Number(count) || 1));
+    let baseCanvas = null;
+    if (originalPreviewSrc && typeof Image !== "undefined") {
+      baseCanvas = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 768;
+          const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          const c = document.createElement("canvas");
+          c.width = Math.max(256, Math.round((img.width || 768) * scale));
+          c.height = Math.max(256, Math.round((img.height || 768) * scale));
+          const ctx = c.getContext("2d");
+          if (ctx) ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c);
+        };
+        img.onerror = () => resolve(null);
+        img.src = originalPreviewSrc;
+      });
+    }
+    if (!baseCanvas) {
+      baseCanvas = createDemoSourceCanvas(768, 768);
+    }
+    if (!baseCanvas) return [];
+
+    const resolvedOriginal = originalPreviewSrc || baseCanvas.toDataURL("image/png");
+    const batchGroupId = createItemId();
+    const entries = [];
+    for (let i = 0; i < n; i += 1) {
+      const rendered = renderDemoVariantDataUrl(baseCanvas, i, promptSummary);
+      entries.push({
+        taskId: `demo-${batchGroupId}-${i + 1}`,
+        batchGroupId,
+        batchIndex: i + 1,
+        batchTotal: n,
+        engine,
+        appName,
+        promptSummary,
+        label: rendered.label,
+        src: rendered.dataUrl,
+        dataUrl: rendered.dataUrl,
+        originalPreviewSrc: resolvedOriginal,
+        returned: false,
+        createdAt: Date.now() + i
+      });
+    }
+    return addTaskResults(entries, { selectNewest: true });
+  }
+
+  function bindActions() {
+    if (actionsBound) return;
+    actionsBound = true;
+    const runtime = modules.runtime;
+    const closeBtn = runtime && runtime.getById("resultGalleryModalClose");
+    const backdrop = runtime && runtime.getById("resultGalleryBackdrop");
+
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
+    if (backdrop) backdrop.addEventListener("click", closeModal);
+
+    document.addEventListener("click", (event) => {
+      const target = event.target && event.target.closest("[data-action]");
+      if (!target) return;
+      const action = target.getAttribute("data-action");
+
+      if (action === "gallery-open-item") {
+        event.preventDefault();
+        openModal(target.getAttribute("data-gallery-id") || "", { viewMode: "single" });
+        return;
+      }
+      if (action === "gallery-open-single") {
+        event.preventDefault();
+        openModal("", { viewMode: "single" });
+        return;
+      }
+      if (action === "gallery-open-grid") {
+        event.preventDefault();
+        openModal("", { viewMode: "grid" });
+        return;
+      }
+      if (action === "gallery-clear-all") {
+        event.preventDefault();
+        clearAll();
+        return;
+      }
+      if (action === "gallery-quick-place") {
+        event.preventDefault();
+        event.stopPropagation();
+        void placeItem(target.getAttribute("data-gallery-id") || "", "source");
+        return;
+      }
+      if (action === "gallery-view-mode") {
+        event.preventDefault();
+        const mode = target.getAttribute("data-gallery-view") === "grid" ? "grid" : "single";
+        galleryState.viewMode = mode;
+        galleryState.holdOriginal = false;
+        renderModal();
+        return;
+      }
+      if (action === "gallery-select-item" || action === "gallery-grid-select") {
+        event.preventDefault();
+        selectItem(target.getAttribute("data-gallery-id") || "");
+        return;
+      }
+      if (action === "gallery-prev") {
+        event.preventDefault();
+        stepSelection(-1);
+        return;
+      }
+      if (action === "gallery-next") {
+        event.preventDefault();
+        stepSelection(1);
+        return;
+      }
+      if (action === "gallery-toggle-split") {
+        event.preventDefault();
+        galleryState.compareSplitEnabled = !galleryState.compareSplitEnabled;
+        galleryState.holdOriginal = false;
+        renderModal();
+        return;
+      }
+      if (action === "gallery-zoom-in") {
+        event.preventDefault();
+        galleryState.zoom = clampZoom(galleryState.zoom * 1.25);
+        applyStageTransformInPlace();
+        return;
+      }
+      if (action === "gallery-zoom-out") {
+        event.preventDefault();
+        galleryState.zoom = clampZoom(galleryState.zoom / 1.25);
+        applyStageTransformInPlace();
+        return;
+      }
+      if (action === "gallery-zoom-reset") {
+        event.preventDefault();
+        resetTransform();
+        applyStageTransformInPlace();
+        return;
+      }
+      if (action === "gallery-place-source") {
+        event.preventDefault();
+        void placeItem(target.getAttribute("data-gallery-id") || "", "source");
+        return;
+      }
+      if (action === "gallery-place-current") {
+        event.preventDefault();
+        void placeItem(target.getAttribute("data-gallery-id") || "", "active");
+        return;
+      }
+      if (action === "gallery-use-as-input") {
+        event.preventDefault();
+        useItemAsInput(target.getAttribute("data-gallery-id") || "");
+        return;
+      }
+      if (action === "gallery-save-item") {
+        event.preventDefault();
+        saveItemToDisk(target.getAttribute("data-gallery-id") || "");
+        return;
+      }
+      if (action === "gallery-delete-item") {
+        event.preventDefault();
+        removeItem(target.getAttribute("data-gallery-id") || "");
+      }
+    });
+
+    // Double-click grid cell to inspect in single view
+    document.addEventListener("dblclick", (event) => {
+      const cell = event.target && event.target.closest(".result-gallery-grid-cell");
+      if (!cell || !galleryState.modalOpen) return;
+      const id = cell.getAttribute("data-gallery-id") || "";
+      if (id) galleryState.selectedId = id;
+      galleryState.viewMode = "single";
+      renderModal();
+    });
+
+    // Hold original button (pointer down/up)
+    document.addEventListener("pointerdown", (event) => {
+      if (!galleryState.modalOpen) return;
+      const holdBtn = event.target && event.target.closest('[data-action="gallery-hold-original"]');
+      if (holdBtn) {
+        galleryState.holdOriginal = true;
+        applyCompareSplitInPlace();
+        return;
+      }
+      const splitHandle = event.target && event.target.closest("[data-gallery-split-handle]");
+      if (splitHandle) {
+        event.preventDefault();
+        draggingSplit = true;
+        return;
+      }
+      const panSurface = event.target && event.target.closest("[data-gallery-pan-surface]");
+      if (panSurface && galleryState.zoom > 1.01) {
+        event.preventDefault();
+        draggingPan = true;
+        panStartX = event.clientX;
+        panStartY = event.clientY;
+        panOriginX = galleryState.panX;
+        panOriginY = galleryState.panY;
+      }
+    });
+
+    document.addEventListener("pointermove", (event) => {
+      if (!galleryState.modalOpen) return;
+      if (draggingSplit) {
+        const viewport = document.querySelector("#resultGalleryModalStage .result-gallery-single-viewport");
+        if (!viewport) return;
+        const rect = viewport.getBoundingClientRect();
+        if (rect.width > 0) {
+          galleryState.compareSplit = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+          applyCompareSplitInPlace();
+        }
+        return;
+      }
+      if (draggingPan) {
+        galleryState.panX = panOriginX + (event.clientX - panStartX);
+        galleryState.panY = panOriginY + (event.clientY - panStartY);
+        applyStageTransformInPlace();
+      }
+    });
+
+    const releasePointer = () => {
+      if (galleryState.holdOriginal) {
+        galleryState.holdOriginal = false;
+        applyCompareSplitInPlace();
+      }
+      draggingSplit = false;
+      draggingPan = false;
+    };
+    document.addEventListener("pointerup", releasePointer);
+    document.addEventListener("pointercancel", releasePointer);
+
+    // Wheel zoom (sync across single & 2x2 grid)
+    document.addEventListener(
+      "wheel",
+      (event) => {
+        if (!galleryState.modalOpen) return;
+        const surface = event.target && event.target.closest("[data-gallery-pan-surface]");
+        if (!surface) return;
+        event.preventDefault();
+        const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
+        galleryState.zoom = clampZoom(galleryState.zoom * factor);
+        if (galleryState.zoom <= 1.01) {
+          galleryState.panX = 0;
+          galleryState.panY = 0;
+        }
+        applyStageTransformInPlace();
+      },
+      { passive: false }
+    );
+
+    // Keyboard shortcuts inside modal: Esc, Left/Right, Hold Space to compare original
+    document.addEventListener("keydown", (event) => {
+      if (!galleryState.modalOpen) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeModal();
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        stepSelection(-1);
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        stepSelection(1);
+        return;
+      }
+      if (event.code === "Space" && galleryState.viewMode === "single" && !galleryState.holdOriginal) {
+        event.preventDefault();
+        galleryState.holdOriginal = true;
+        applyCompareSplitInPlace();
+      }
+    });
+
+    document.addEventListener("keyup", (event) => {
+      if (!galleryState.modalOpen) return;
+      if (event.code === "Space" && galleryState.holdOriginal) {
+        event.preventDefault();
+        galleryState.holdOriginal = false;
+        applyCompareSplitInPlace();
+      }
+    });
+  }
+
+  modules.resultGallery = {
+    bindActions,
+    addTaskResults,
+    markTaskReturned,
+    markItemReturned,
+    removeItem,
+    clearAll,
+    openModal,
+    closeModal,
+    selectItem,
+    renderStrip,
+    renderModal,
+    getItems,
+    getSelectedItem,
+    generateDemoBatch
+  };
+})(window);

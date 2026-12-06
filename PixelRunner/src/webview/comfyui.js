@@ -734,7 +734,20 @@ import { pickLocaleText } from "../shared/i18n.js";
       String(currentValue || "").length > 60;
 
     if (isPromptTextarea) {
-      return `<textarea class="field-input field-textarea comfy-field-textarea" rows="3" data-comfy-param="${escapedKey}" placeholder="${esc(cfg.placeholder || "")}">${esc(String(currentValue ?? ""))}</textarea>`;
+      const fxMod = modules.thirdPartyEffects;
+      const fxBtn = fxMod && typeof fxMod.renderPromptToolbarButton === "function"
+        ? fxMod.renderPromptToolbarButton(paramKey, { engine: "comfyui" })
+        : "";
+      const fxDeck = fxMod && typeof fxMod.renderInlinePromptDeck === "function"
+        ? fxMod.renderInlinePromptDeck(paramKey, { engine: "comfyui", showQuickBarWhenEmpty: false })
+        : { html: "", hideTextarea: false };
+      return `
+        <div class="comfy-prompt-wrap">
+          ${fxBtn ? `<div class="comfy-prompt-toolbar">${fxBtn}</div>` : ""}
+          ${fxDeck.html}
+          <textarea class="field-input field-textarea comfy-field-textarea" rows="3" data-comfy-param="${escapedKey}" placeholder="${esc(cfg.placeholder || "")}" ${fxDeck.hideTextarea ? "hidden" : ""}>${esc(String(currentValue ?? ""))}</textarea>
+        </div>
+      `;
     }
 
     return `<input class="field-input comfy-field-input" type="text" data-comfy-param="${escapedKey}" placeholder="${esc(cfg.placeholder || "")}" value="${esc(String(currentValue ?? ""))}" />`;
@@ -1565,6 +1578,18 @@ import { pickLocaleText } from "../shared/i18n.js";
     });
   }
 
+  function setParamValueFromExternal(paramKey, value, { rerender = false } = {}) {
+    setParamValue(paramKey, value);
+    if (rerender) {
+      refreshUI();
+      return;
+    }
+    const input = document.querySelector(`[data-comfy-param="${CSS.escape ? CSS.escape(paramKey) : paramKey}"]`);
+    if (input && input.value !== String(value ?? "")) {
+      input.value = String(value ?? "");
+    }
+  }
+
   modules.comfyui = {
     initialize,
     bindActions,
@@ -1577,6 +1602,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     registerImportedWorkflow,
     renderMeta,
     renderPanel,
+    renderWorkspace: refreshUI,
+    setParamValueFromExternal,
     buildComfyRunPayload,
     applySeedUpdates,
     recordTaskResults,

@@ -62,7 +62,7 @@
             </button>
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-              <span class="version-text">v3.0.2</span>
+              <span class="version-text">v3.1.0</span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
           </div>
@@ -93,6 +93,10 @@
           </section>
 
           <section class="surface-card workspace-run-card">
+            <div class="workspace-quick-wrap">
+              <div id="workspaceQuickBar" class="workspace-quick-bar" role="toolbar" aria-label="运行快捷开关"></div>
+              <div id="workspaceQuickMorePopover" class="workspace-quick-popover" hidden></div>
+            </div>
             <div class="action-row workspace-run-actions">
               <button id="btnRun" class="primary-btn workspace-run-btn" type="button" disabled data-i18n="workspace.run.start">开始运行</button>
               <button
@@ -111,6 +115,7 @@
               <div class="running-task-empty" data-i18n="workspace.run.noTasks">当前没有进行中的任务。</div>
             </div>
             <div id="taskStatusSummary" class="summary-strip" data-i18n="workspace.run.idleSummary">后台任务：暂时空闲</div>
+            <section id="resultGalleryStrip" class="result-gallery-strip" hidden></section>
           </section>
 
           <section id="logCard" class="surface-card log-card is-collapsed">
@@ -118,11 +123,11 @@
               <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logWindow">
                 <span class="log-toggle-chevron" aria-hidden="true"></span>
                 <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
-                <span id="logLatestPreview" class="log-latest-preview">v3.0.2</span>
+                <span id="logLatestPreview" class="log-latest-preview">v3.1.0</span>
               </button>
               <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear">清空</button>
             </div>
-            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 3.0.2 已启动，等待选择应用并提交任务。</textarea>
+            <textarea id="logWindow" class="log-window" readonly>[系统] 像素起子 3.1.0 已启动，等待选择应用并提交任务。</textarea>
           </section>
         </div>
       </section>
@@ -137,7 +142,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text">v3.0.2</span>
+            <span class="version-text">v3.1.0</span>
           </div>
         </div>
 
@@ -375,7 +380,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text">v3.0.2</span>
+            <span class="version-text">v3.1.0</span>
           </div>
         </div>
 
@@ -1133,6 +1138,32 @@
       </label>
 
       <div id="effectPresetBody" class="effect-modal-body"></div>
+
+      <div id="effectPresetFooter" class="effect-modal-footer" hidden></div>
+    </section>
+  </div>
+
+  <div id="resultGalleryModal" class="overlay-modal" aria-hidden="true">
+    <div id="resultGalleryBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card resizable-overlay-card result-gallery-modal-card">
+      <div class="card-head result-gallery-modal-head">
+        <div class="result-gallery-modal-title-group">
+          <p id="resultGalleryModalKicker" class="card-kicker">返图抽卡画廊</p>
+          <h3 id="resultGalleryModalTitle" class="card-title">选择并对比返图</h3>
+        </div>
+        <div class="inline-actions result-gallery-modal-head-actions">
+          <div class="result-gallery-view-switch" role="tablist" aria-label="画廊视图模式">
+            <button id="btnGalleryViewSingle" class="mini-btn is-active" type="button" data-action="gallery-view-mode" data-gallery-view="single">单图对比</button>
+            <button id="btnGalleryViewGrid" class="mini-btn" type="button" data-action="gallery-view-mode" data-gallery-view="grid">宫格挑卡</button>
+          </div>
+          <button id="resultGalleryModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+        </div>
+      </div>
+
+      <div id="resultGalleryModalStage" class="result-gallery-modal-stage"></div>
+      <div id="resultGalleryModalControls" class="result-gallery-modal-controls"></div>
+      <div id="resultGalleryModalThumbs" class="result-gallery-modal-thumbs"></div>
+      <div id="resultGalleryModalFooter" class="result-gallery-modal-footer"></div>
     </section>
   </div>
 

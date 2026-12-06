@@ -33,7 +33,7 @@
   }
 
   function getConfiguredFeather() {
-    return Math.max(0, Math.min(128, Math.floor(numberOrDefault(
+    return Math.max(0, Math.min(256, Math.floor(numberOrDefault(
       modules.state && modules.state.state && modules.state.state.settings && modules.state.state.settings.generativeFillFeather,
       DEFAULT_FEATHER
     ))));

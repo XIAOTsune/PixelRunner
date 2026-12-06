@@ -31,6 +31,7 @@ function initializePixelRunnerApp() {
   modules.ui.bindPlaceholderActions();
   modules.templates.bindTemplateActions();
   modules.thirdPartyEffects?.bindActions();
+  modules.resultGallery?.bindActions();
   modules.comfyui?.bindActions();
   modules.promptHistory.bindActions();
   modules.settings.bindSettingsActions();

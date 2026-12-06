@@ -131,6 +131,11 @@ import {
     generativeFillContextExpansion: 128,
     generativeFillMaskExpansion: 4,
     generativeFillFeather: 36,
+    autoReturnToPhotoshop: true,
+    autoDetailTransferEnabled: false,
+    autoDetailTransferRadius: 5,
+    autoDetailTransferOutputMode: "grouped",
+    batchDrawCount: 1,
     ratioOffsetCorrectionEnabled: false,
     appPickerLayout: "visual",
     plusModeEnabled: false,
@@ -391,8 +396,17 @@ import {
       ? Math.min(128, Math.max(0, Math.floor(rawGenerativeFillMaskExpansion)))
       : DEFAULT_SETTINGS.generativeFillMaskExpansion;
     const generativeFillFeather = Number.isFinite(rawGenerativeFillFeather)
-      ? Math.min(128, Math.max(0, Math.floor(rawGenerativeFillFeather)))
+      ? Math.min(256, Math.max(0, Math.floor(rawGenerativeFillFeather)))
       : DEFAULT_SETTINGS.generativeFillFeather;
+
+    const rawAutoDetailTransferRadius = Number(source.autoDetailTransferRadius);
+    const autoDetailTransferRadius = Number.isFinite(rawAutoDetailTransferRadius)
+      ? Math.min(30, Math.max(1, Math.floor(rawAutoDetailTransferRadius)))
+      : DEFAULT_SETTINGS.autoDetailTransferRadius;
+    const rawBatchDrawCount = Number(source.batchDrawCount);
+    const batchDrawCount = Number.isFinite(rawBatchDrawCount)
+      ? Math.min(4, Math.max(1, Math.floor(rawBatchDrawCount)))
+      : DEFAULT_SETTINGS.batchDrawCount;
 
     return {
       apiKey: String(source.apiKey || "").trim(),
@@ -408,6 +422,11 @@ import {
       generativeFillContextExpansion,
       generativeFillMaskExpansion,
       generativeFillFeather,
+      autoReturnToPhotoshop: source.autoReturnToPhotoshop !== false,
+      autoDetailTransferEnabled: source.autoDetailTransferEnabled === true,
+      autoDetailTransferRadius,
+      autoDetailTransferOutputMode: String(source.autoDetailTransferOutputMode || "") === "merged" ? "merged" : "grouped",
+      batchDrawCount,
       ratioOffsetCorrectionEnabled: source.ratioOffsetCorrectionEnabled === true,
       appPickerLayout: String(source.appPickerLayout || "") === "compact" ? "compact" : DEFAULT_SETTINGS.appPickerLayout,
       plusModeEnabled: source.plusModeEnabled === true,

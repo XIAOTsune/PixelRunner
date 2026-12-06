@@ -2138,7 +2138,7 @@
       const lines = logWindow.value.split(/\r?\n/).filter(Boolean);
       if (lines.length === 1 && /已启动|ready\. Select an app/i.test(lines[0])) {
         const versionEl = document.querySelector(".version-text");
-        const ver = (versionEl ? versionEl.textContent : "3.0.2").replace(/^v/i, "");
+        const ver = (versionEl ? versionEl.textContent : "3.1.0").replace(/^v/i, "");
         const boot = modules.i18n
           ? modules.i18n.t("workspace.log.bootMessage", { version: ver })
           : lines[0];

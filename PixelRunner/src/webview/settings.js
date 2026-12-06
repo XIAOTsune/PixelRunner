@@ -1756,6 +1756,11 @@
         generativeFillContextExpansion: nextSettings.generativeFillContextExpansion,
         generativeFillMaskExpansion: nextSettings.generativeFillMaskExpansion,
         generativeFillFeather: nextSettings.generativeFillFeather,
+        autoReturnToPhotoshop: nextSettings.autoReturnToPhotoshop,
+        autoDetailTransferEnabled: nextSettings.autoDetailTransferEnabled,
+        autoDetailTransferRadius: nextSettings.autoDetailTransferRadius,
+        autoDetailTransferOutputMode: nextSettings.autoDetailTransferOutputMode,
+        batchDrawCount: nextSettings.batchDrawCount,
         appPickerLayout: nextSettings.appPickerLayout,
         plusModeEnabled: nextSettings.plusModeEnabled,
         locale: nextSettings.locale,
@@ -1868,6 +1873,11 @@
       generativeFillContextExpansion: rawSettings && rawSettings.generativeFillContextExpansion,
       generativeFillMaskExpansion: rawSettings && rawSettings.generativeFillMaskExpansion,
       generativeFillFeather: rawSettings && rawSettings.generativeFillFeather,
+      autoReturnToPhotoshop: rawSettings ? rawSettings.autoReturnToPhotoshop : undefined,
+      autoDetailTransferEnabled: rawSettings ? rawSettings.autoDetailTransferEnabled : undefined,
+      autoDetailTransferRadius: rawSettings && rawSettings.autoDetailTransferRadius,
+      autoDetailTransferOutputMode: rawSettings && rawSettings.autoDetailTransferOutputMode,
+      batchDrawCount: rawSettings && rawSettings.batchDrawCount,
       appPickerLayout: rawSettings && rawSettings.appPickerLayout,
       plusModeEnabled: rawSettings ? rawSettings.plusModeEnabled : undefined,
       locale: resolvedLocale,
@@ -1933,6 +1943,24 @@
     await writeSettingsStorage(nextSettings, thirdParty);
     if (!options.quiet) {
       renderSettingsStatus("高级设置已自动保存并立即生效。", "success");
+    }
+    return nextSettings;
+  }
+
+  async function patchQuickSettings(partial = {}, options = {}) {
+    const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
+    const nextSettings = modules.state.normalizeSettings({
+      ...modules.state.state.settings,
+      ...(partial && typeof partial === "object" ? partial : {})
+    });
+    modules.state.state.activeApiProfileId = nextSettings.activeApiProfileId;
+    applySettingsSnapshot(nextSettings, thirdParty, {
+      diagnosticsMessage: "运行快捷选项已同步。",
+      skipFillForm: false
+    });
+    await writeSettingsStorage(nextSettings, thirdParty);
+    if (!options.quiet && modules.ui && typeof modules.ui.logToWorkspace === "function" && options.logMessage) {
+      modules.ui.logToWorkspace(options.logMessage, "info");
     }
     return nextSettings;
   }
@@ -2897,6 +2925,7 @@ if (customNewApiUrlInput) {
     refreshAccountSummary,
     loadParseDebug,
     initializeSettings,
+    patchQuickSettings,
     refreshThemeSkin,
     applyLocaleSetting,
     bindSettingsActions

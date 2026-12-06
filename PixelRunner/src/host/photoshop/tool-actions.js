@@ -3151,6 +3151,93 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         await selectLayerById(action, origHighLayerId);
         await setActiveLayerStyle(action, detailStrength, "linearLight");
 
+  function hasUserMaskOnLayerObject(layer) {
+    if (!layer || typeof layer !== "object") return false;
+    if (layer.hasUserMask === true) return true;
+    return false;
+  }
+
+  async function detectLayerHasUserMask(action, layer, layerId) {
+    if (hasUserMaskOnLayerObject(layer)) return true;
+    if (!action || typeof action.batchPlay !== "function" || !(Number(layerId) > 0)) return false;
+    try {
+      const desc = await action.batchPlay([
+        {
+          _obj: "get",
+          _target: [
+            { _property: "hasUserMask" },
+            { _ref: "layer", _id: Number(layerId) }
+          ],
+          _options: { dialogOptions: "dontDisplay" }
+        }
+      ], {});
+      const first = Array.isArray(desc) ? desc[0] : null;
+      return Boolean(first && first.hasUserMask === true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function copyUserMaskBetweenLayers(action, sourceLayerId, targetLayerId) {
+    const srcId = Number(sourceLayerId);
+    const dstId = Number(targetLayerId);
+    if (!action || typeof action.batchPlay !== "function" || !(srcId > 0) || !(dstId > 0)) return false;
+    try {
+      const dupRes = await action.batchPlay([
+        {
+          _obj: "duplicate",
+          _target: [
+            { _ref: "channel", _enum: "channel", _value: "mask" },
+            { _ref: "layer", _id: srcId }
+          ],
+          to: { _ref: "layer", _id: dstId },
+          _options: { dialogOptions: "dontDisplay" }
+        }
+      ], {});
+      assertBatchPlaySucceeded(dupRes, "Duplicate Layer Mask");
+      return true;
+    } catch (_) {
+      // Fallback: load source layer mask as selection, create revealSelection mask on target layer, deselect.
+      try {
+        const loadRes = await action.batchPlay([
+          {
+            _obj: "set",
+            _target: [{ _ref: "channel", _property: "selection" }],
+            to: [
+              { _ref: "channel", _enum: "channel", _value: "mask" },
+              { _ref: "layer", _id: srcId }
+            ],
+            _options: { dialogOptions: "dontDisplay" }
+          }
+        ], {});
+        assertBatchPlaySucceeded(loadRes, "Load Source Mask Selection");
+        await selectLayerById(action, dstId);
+        const makeRes = await action.batchPlay([
+          {
+            _obj: "make",
+            new: { _class: "channel" },
+            at: { _ref: "channel", _enum: "channel", _value: "mask" },
+            using: { _enum: "userMaskEnabled", _value: "revealSelection" },
+            _options: { dialogOptions: "dontDisplay" }
+          },
+          {
+            _obj: "set",
+            _target: [{ _ref: "channel", _property: "selection" }],
+            to: { _enum: "ordinal", _value: "none" },
+            _options: { dialogOptions: "dontDisplay" }
+          }
+        ], {});
+        assertBatchPlaySucceeded(makeRes, "Apply Copied Mask");
+        return true;
+      } catch (__) {
+        return false;
+      }
+    }
+  }
+
+        const targetHadUserMask = await detectLayerHasUserMask(action, currentTargetLayer, sourceLayerId);
+        let maskInherited = false;
+
         if (outputMode === "grouped") {
           const groupLayer = await createLayerGroupFromLayerIds(document, [aiLowLayerId, origHighLayerId], detailGroupName);
           groupId = Number(groupLayer && groupLayer.id) || 0;
@@ -3159,6 +3246,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
             lowLayerId: aiLowLayerId,
             highLayerId: origHighLayerId
           });
+          if (targetHadUserMask && groupId > 0) {
+            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, groupId);
+          }
           await selectLayerById(action, origHighLayerId);
           resultLayerId = groupId || origHighLayerId;
         } else {
@@ -3173,6 +3263,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           await selectLayerById(action, resultLayerId);
           await renameActiveLayer(action, detailResultName);
           await setActiveLayerClippingMask(action, false, findDocumentLayerById(document, resultLayerId));
+          if (targetHadUserMask && resultLayerId > 0) {
+            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, resultLayerId);
+          }
         }
       } catch (error) {
         if (origLowTempId > 0) {
@@ -3203,7 +3296,8 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           lowLayerId: aiLowLayerId,
           highLayerId: origHighLayerId,
           frequencyMethod,
-          bitDepth
+          bitDepth,
+          maskInherited
         }
       );
     }

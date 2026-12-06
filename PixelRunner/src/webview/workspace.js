@@ -42,6 +42,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   const pendingRunSubmissions = new Map();
   const activeRunSubmissions = new Set();
   let runSubmissionFlushScheduled = false;
+  let quickMorePopoverOpen = false;
 
   function hasVisibleModal() {
     return Boolean(document.querySelector(".overlay-modal.is-open, .overlay-modal.is-closing"));
@@ -1999,6 +2000,326 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       .join("");
   }
 
+  function getCurrentBatchDrawCount() {
+    const raw = Number(modules.state?.state?.settings?.batchDrawCount);
+    return Number.isFinite(raw) ? Math.min(4, Math.max(1, Math.floor(raw))) : 1;
+  }
+
+  function renderRunQuickBar() {
+    const runtime = modules.runtime;
+    const bar = runtime && runtime.getById("workspaceQuickBar");
+    if (!bar) return;
+    const state = modules.state.state;
+    const settings = state.settings || {};
+    const quickMode = state.workspaceMode === "quick";
+    if (quickMode) {
+      bar.hidden = true;
+      bar.innerHTML = "";
+      const pop = runtime.getById("workspaceQuickMorePopover");
+      if (pop) pop.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+
+    const irregularOn = settings.irregularSelectionEnabled === true;
+    const featherPx = Number(settings.generativeFillFeather) || 36;
+    const autoReturnOn = settings.autoReturnToPhotoshop !== false;
+    const blendUnlocked = !modules.license || typeof modules.license.isFeatureUnlocked !== "function" || modules.license.isFeatureUnlocked("blendMatch");
+    const blendOn = Boolean(
+      blendUnlocked &&
+      modules.blendMatch &&
+      typeof modules.blendMatch.getSettings === "function" &&
+      modules.blendMatch.getSettings().autoEnabled
+    );
+    const detailOn = settings.autoDetailTransferEnabled === true;
+    const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
+    const batchCount = getCurrentBatchDrawCount();
+    const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
+
+    bar.innerHTML = `
+      <button
+        class="run-quick-pill ${irregularOn ? "is-active" : ""}"
+        type="button"
+        data-action="quick-toggle-irregular"
+        aria-pressed="${irregularOn ? "true" : "false"}"
+        title="${runtime.escapeHtml(pickLocaleText("不规则选区模式：按套索/魔棒轮廓羽化回贴（与设置页双向同步）", "Irregular Selection mode (synced with Settings)"))}"
+      >
+        <span class="run-quick-dot" aria-hidden="true"></span>
+        <span>${runtime.escapeHtml(pickLocaleText("不规则选区", "Irregular"))}</span>
+        ${irregularOn ? `<span class="run-quick-badge">${featherPx}px</span>` : ""}
+      </button>
+      <button
+        class="run-quick-pill ${autoReturnOn ? "is-active" : "is-pick-mode"}"
+        type="button"
+        data-action="quick-toggle-auto-return"
+        aria-pressed="${autoReturnOn ? "true" : "false"}"
+        title="${runtime.escapeHtml(autoReturnOn ? pickLocaleText("自动回贴已开启：生成完成自动贴回 PS 并收入画廊；点击切为「仅进画廊」抽卡模式", "Auto Place ON: places automatically & saves to gallery. Click for Gallery-Only pick mode.") : pickLocaleText("仅进画廊（抽卡模式）：返图暂不贴回画布，在画廊挑好后再贴回", "Gallery-Only Pick Mode: review results before placing"))}"
+      >
+        <span class="run-quick-dot" aria-hidden="true"></span>
+        <span>${runtime.escapeHtml(autoReturnOn ? pickLocaleText("自动回贴", "Auto Place") : pickLocaleText("仅进画廊", "Gallery Only"))}</span>
+      </button>
+      <button
+        class="run-quick-pill ${blendOn ? "is-active" : ""} ${blendUnlocked ? "" : "is-locked"}"
+        type="button"
+        data-action="quick-toggle-blend-match"
+        aria-pressed="${blendOn ? "true" : "false"}"
+        title="${runtime.escapeHtml(blendUnlocked ? pickLocaleText("返图后自动执行像素对齐与校色（与工具箱双向同步）", "Auto Align & Color Match after return (synced with Toolbox)") : pickLocaleText("对齐与校色需要授权，点击查看授权信息", "Align & Color Match requires license"))}"
+      >
+        <span class="run-quick-dot" aria-hidden="true"></span>
+        <span>${runtime.escapeHtml(pickLocaleText("对齐校色", "Blend Match"))}${blendUnlocked ? "" : " 🔒"}</span>
+      </button>
+      <button
+        class="run-quick-pill ${detailOn ? "is-active" : ""}"
+        type="button"
+        data-action="quick-toggle-detail-transfer"
+        aria-pressed="${detailOn ? "true" : "false"}"
+        title="${runtime.escapeHtml(pickLocaleText("返图后自动执行细节迁移，保留下方原图高频纹理（若同开对齐校色则自动顺次执行）", "Auto Detail Transfer after placement (runs after Blend Match)"))}"
+      >
+        <span class="run-quick-dot" aria-hidden="true"></span>
+        <span>${runtime.escapeHtml(pickLocaleText("细节迁移", "Detail Keep"))}</span>
+        ${detailOn ? `<span class="run-quick-badge">${detailRadius}px</span>` : ""}
+      </button>
+      <button
+        class="run-quick-pill run-quick-batch-pill ${batchCount > 1 ? "is-active" : ""}"
+        type="button"
+        data-action="quick-cycle-batch"
+        title="${runtime.escapeHtml(pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
+      >
+        <span>×${batchCount}</span>
+      </button>
+      <button
+        class="run-quick-pill run-quick-more-pill ${moreActive ? "is-active" : ""}"
+        type="button"
+        data-action="quick-toggle-more"
+        aria-expanded="${quickMorePopoverOpen ? "true" : "false"}"
+        title="${runtime.escapeHtml(pickLocaleText("更多运行参数（羽化、细节半径、比例修正、本地排队）", "More run options"))}"
+      >···</button>
+    `;
+
+    renderQuickMorePopover();
+  }
+
+  function renderQuickMorePopover() {
+    const runtime = modules.runtime;
+    const pop = runtime && runtime.getById("workspaceQuickMorePopover");
+    if (!pop) return;
+    if (!quickMorePopoverOpen) {
+      pop.hidden = true;
+      return;
+    }
+    const settings = modules.state.state.settings || {};
+    const featherPx = Number(settings.generativeFillFeather) || 36;
+    const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
+    const detailMode = settings.autoDetailTransferOutputMode === "merged" ? "merged" : "grouped";
+    const ratioOn = settings.ratioOffsetCorrectionEnabled === true;
+    const queueOn = settings.localQueueEnabled === true;
+
+    pop.hidden = false;
+    pop.innerHTML = `
+      <div class="workspace-quick-popover-head">
+        <strong>${runtime.escapeHtml(pickLocaleText("运行快捷参数", "Quick Run Options"))}</strong>
+        <button class="mini-btn" type="button" data-action="quick-close-more">×</button>
+      </div>
+      <div class="workspace-quick-popover-body">
+        <label class="quick-pop-row">
+          <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("不规则羽化", "Irregular Feather"))}</span>
+          <span class="quick-pop-control">
+            <input type="range" min="0" max="128" step="2" value="${featherPx}" data-quick-setting="generativeFillFeather" />
+            <strong class="quick-pop-val">${featherPx}px</strong>
+          </span>
+        </label>
+        <label class="quick-pop-row">
+          <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("细节迁移半径", "Detail Radius"))}</span>
+          <span class="quick-pop-control">
+            <input type="range" min="1" max="20" step="1" value="${detailRadius}" data-quick-setting="autoDetailTransferRadius" />
+            <strong class="quick-pop-val">${detailRadius}px</strong>
+          </span>
+        </label>
+        <div class="quick-pop-row">
+          <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("细节输出方式", "Detail Output"))}</span>
+          <div class="inline-actions">
+            <button class="mini-btn ${detailMode === "grouped" ? "is-active" : ""}" type="button" data-action="quick-set-detail-mode" data-detail-mode="grouped">${runtime.escapeHtml(pickLocaleText("分层组", "Grouped"))}</button>
+            <button class="mini-btn ${detailMode === "merged" ? "is-active" : ""}" type="button" data-action="quick-set-detail-mode" data-detail-mode="merged">${runtime.escapeHtml(pickLocaleText("合成新层", "Merged"))}</button>
+          </div>
+        </div>
+        <label class="quick-pop-check">
+          <input type="checkbox" data-quick-toggle="ratioOffsetCorrectionEnabled" ${ratioOn ? "checked" : ""} />
+          <span>${runtime.escapeHtml(pickLocaleText("比例偏移修正（强制 1:1 跑图并裁回）", "Ratio Offset Fix (1:1 pad & crop)"))}</span>
+        </label>
+        <label class="quick-pop-check">
+          <input type="checkbox" data-quick-toggle="localQueueEnabled" ${queueOn ? "checked" : ""} />
+          <span>${runtime.escapeHtml(pickLocaleText("本地排队（逐个自动上传，避免并发冲突）", "Local Queue (upload one by one)"))}</span>
+        </label>
+      </div>
+    `;
+  }
+
+  function collectPrimaryInputPreviewSrc(payload) {
+    const state = modules.state && modules.state.state;
+    const formValues = (state && state.formValues) || {};
+    const app = state && state.currentApp;
+    if (app && Array.isArray(app.inputs)) {
+      const firstImageInput = app.inputs.find((inp) => inp && (inp.type === "image" || inp.type === "file"));
+      if (firstImageInput) {
+        const asset = formValues[firstImageInput.key];
+        const preview = getImageAssetPreviewSrc(asset);
+        if (preview) return preview;
+      }
+    }
+    const payloadInputs = (payload && payload.inputs) || {};
+    for (const val of Object.values(payloadInputs)) {
+      if (val && typeof val === "object") {
+        const src = getImageAssetPreviewSrc(val);
+        if (src) return src;
+      }
+      if (typeof val === "string" && val.startsWith("data:image/")) return val;
+    }
+    return "";
+  }
+
+  function extractPromptSummaryFromPayload(payload) {
+    const inputs = (payload && payload.inputs) || {};
+    if (typeof inputs.prompt === "string" && inputs.prompt.trim()) return inputs.prompt.trim();
+    for (const [k, v] of Object.entries(inputs)) {
+      if (typeof v === "string" && v.trim() && /prompt|text|desc|提示/i.test(k)) {
+        return v.trim();
+      }
+    }
+    return "";
+  }
+
+  function recordResultToGallery(result, payload, { returned = false } = {}) {
+    if (!modules.resultGallery || typeof modules.resultGallery.addTaskResults !== "function") return [];
+    const engine = isComfyRunPayload(payload)
+      ? "comfyui"
+      : isThirdPartyRunPayload(payload)
+        ? "thirdParty"
+        : "runninghub";
+    const appName = String((result && result.appName) || (payload && payload.appName) || "AI 任务");
+    const promptSummary = extractPromptSummaryFromPayload(payload);
+    const originalPreviewSrc = String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || "");
+    const batchGroupId = String((payload && payload._batchGroupId) || "");
+    const batchIndex = Number(payload && payload._batchIndex) || 0;
+    const batchTotal = Number(payload && payload._batchTotal) || 1;
+    const multiOutputs = Array.isArray(result && result.outputs)
+      ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      : [];
+
+    if (multiOutputs.length > 0) {
+      return modules.resultGallery.addTaskResults(
+        multiOutputs.map((item, idx) => ({
+          taskId: String((result && result.taskId) || ""),
+          batchGroupId: batchGroupId || (multiOutputs.length > 1 ? String((result && result.taskId) || "") : ""),
+          batchIndex: batchTotal > 1 ? batchIndex : idx + 1,
+          batchTotal: batchTotal > 1 ? batchTotal : multiOutputs.length,
+          engine,
+          appName,
+          promptSummary,
+          label: item.filename || (multiOutputs.length > 1 ? `#${idx + 1}` : ""),
+          outputUrl: String(item.outputUrl || "").trim(),
+          dataUrl: String(item.dataUrl || "").trim(),
+          filePath: String(item.filePath || "").trim(),
+          resultImage: item.resultImage || null,
+          originalPreviewSrc,
+          sourceDocument: result.sourceDocument || null,
+          returned
+        }))
+      );
+    }
+
+    return modules.resultGallery.addTaskResults([
+      {
+        taskId: String((result && result.taskId) || ""),
+        batchGroupId,
+        batchIndex,
+        batchTotal,
+        engine,
+        appName,
+        promptSummary,
+        outputUrl: String((result && result.outputUrl) || "").trim(),
+        dataUrl: String((result && result.dataUrl) || "").trim(),
+        filePath: String((result && result.filePath) || "").trim(),
+        resultImage: (result && result.resultImage) || null,
+        originalPreviewSrc,
+        sourceDocument: (result && result.sourceDocument) || null,
+        returned
+      }
+    ]);
+  }
+
+  async function placeGalleryItem(item, { targetMode = "source" } = {}) {
+    if (!item || typeof item !== "object") return { placed: false };
+    if (!modules.runtime.isPluginRuntime()) {
+      const settings = modules.state.state.settings || {};
+      const blendOn = Boolean(modules.blendMatch && modules.blendMatch.getSettings && modules.blendMatch.getSettings().autoEnabled);
+      const detailOn = settings.autoDetailTransferEnabled === true;
+      const chain = [
+        targetMode === "active" ? "贴到当前文档" : "贴回原选区",
+        blendOn ? "对齐校色" : "",
+        detailOn ? `细节迁移(${settings.autoDetailTransferRadius || 5}px)` : ""
+      ].filter(Boolean).join(" → ");
+      modules.ui.logToWorkspace(`[演示] 已执行画廊回贴链路：${chain}（${item.appName}${item.label ? ` · ${item.label}` : ""}）`, "success");
+      return { placed: true, demo: true };
+    }
+
+    const sourceDoc = targetMode === "active"
+      ? (item.sourceDocument ? { ...item.sourceDocument, documentId: null } : null)
+      : item.sourceDocument || null;
+
+    return autoPlaceResult({
+      appName: item.appName || "返图画廊",
+      sourceDocument: sourceDoc,
+      outputUrl: item.outputUrl || "",
+      dataUrl: item.dataUrl || "",
+      filePath: item.filePath || "",
+      resultImage: item.resultImage || null,
+      taskId: item.taskId || ""
+    });
+  }
+
+  function applyGalleryItemAsInput(item) {
+    if (!item || !item.src) return false;
+    const state = modules.state.state;
+    const src = String(item.dataUrl || item.src || "").trim();
+    if (!src) return false;
+
+    if (state.workspaceMode === "comfyui") {
+      modules.ui.logToWorkspace(pickLocaleText("已选定返图，请切换到支持图生图的应用槽位或直接拖入 ComfyUI 图像节点。", "Selected image for relay."), "info");
+      return true;
+    }
+
+    const app = state.currentApp;
+    if (!app || !Array.isArray(app.inputs)) {
+      modules.ui.logToWorkspace(pickLocaleText("当前未选择应用，无法将返图设为输入图。", "Select an app first to use this image as input."), "warn");
+      return false;
+    }
+
+    const imageInput = app.inputs.find((inp) => inp && (inp.type === "image" || inp.type === "file"));
+    if (!imageInput) {
+      modules.ui.logToWorkspace(pickLocaleText("当前应用没有图片输入槽位。", "Current app has no image input slot."), "warn");
+      return false;
+    }
+
+    const existing = state.formValues && state.formValues[imageInput.key];
+    const nextAsset = {
+      source: "gallery-relay",
+      name: `${item.appName || "gallery"}-relay.png`,
+      mimeType: "image/png",
+      dataUrl: src,
+      previewDataUrl: src,
+      sourceDocument: item.sourceDocument || (existing && existing.sourceDocument) || null,
+      selectionBounds: (item.sourceDocument && item.sourceDocument.selectionBounds) || (existing && existing.selectionBounds) || null,
+      selectionMask: (existing && existing.selectionMask) || null
+    };
+    state.formValues[imageInput.key] = nextAsset;
+    renderWorkspace();
+    modules.ui.logToWorkspace(
+      pickLocaleText(`已将画廊返图设为「${imageInput.label || imageInput.key}」，可直接继续下一轮迭代！`, `Set gallery image as "${imageInput.label || imageInput.key}" for next iteration!`),
+      "success"
+    );
+    return true;
+  }
+
   function updateRunButtonState() {
     const state = modules.state.state;
     const runButton = modules.runtime.getById("btnRun");
@@ -2056,9 +2377,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         runButton.textContent = t("workspace.run.runNew", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("运行新任务 {active}/{max}", "Run New ({active}/{max})", { active: activeCount, max: maxConcurrentTasks }));
       } else {
         const displayName = modules.state.getAppDisplayName(state.currentApp);
-        runButton.textContent = t("workspace.run.runNamed", { name: displayName }, pickLocaleText("运行 {name}", "Run {name}", { name: displayName }));
+        const batchCount = getCurrentBatchDrawCount();
+        const baseLabel = t("workspace.run.runNamed", { name: displayName }, pickLocaleText("运行 {name}", "Run {name}", { name: displayName }));
+        runButton.textContent = batchCount > 1 ? `${baseLabel} ×${batchCount}` : baseLabel;
       }
     }
+
+    renderRunQuickBar();
 
     if (runPlusButton) {
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
@@ -2152,22 +2477,26 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (input.type === "textarea" || input.type === "multiline" || isPromptField(input)) {
       const currentValue = String(value ?? "");
       const showAiOptimizeButton = isPrimaryPromptField(input);
-      const isThirdPartyPrimaryPrompt =
-        modules.state.isThirdPartyApp(state.currentApp) &&
-        showAiOptimizeButton &&
+      const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
+      const effectEngine = isThirdPartyApp ? "thirdParty" : "runninghub";
+      const supportsVisualEffects =
+        isPromptField(input) &&
         modules.thirdPartyEffects &&
         typeof modules.thirdPartyEffects.renderInlinePromptDeck === "function";
-      const effectDeck = isThirdPartyPrimaryPrompt
-        ? modules.thirdPartyEffects.renderInlinePromptDeck()
+      const effectDeck = supportsVisualEffects
+        ? modules.thirdPartyEffects.renderInlinePromptDeck(key, {
+            engine: effectEngine,
+            showQuickBarWhenEmpty: isThirdPartyApp && showAiOptimizeButton
+          })
         : { html: "", hideTextarea: false };
-      const syncedValue = isThirdPartyPrimaryPrompt ? String(state.formValues[key] ?? currentValue) : currentValue;
+      const syncedValue = supportsVisualEffects ? String(state.formValues[key] ?? currentValue) : currentValue;
       const fieldId = `dynamic-field-${key.replace(/[^a-zA-Z0-9_-]/g, "-") || "input"}`;
       const aiOptimizeAvailability =
         showAiOptimizeButton && modules.aiOptimize && typeof modules.aiOptimize.getAvailability === "function"
           ? modules.aiOptimize.getAvailability(key)
           : { available: false, reason: "" };
       return `
-        <div class="field dynamic-field ${isPromptField(input) ? "prompt-field" : ""} ${isThirdPartyPrimaryPrompt ? "is-third-party-prompt" : ""}">
+        <div class="field dynamic-field ${isPromptField(input) ? "prompt-field" : ""} ${supportsVisualEffects ? "is-third-party-prompt" : ""}">
           <span class="field-label">
             <label for="${runtime.escapeHtml(fieldId)}">${label}${requiredMark}</label>
             ${
@@ -2175,7 +2504,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
                 ? `
                   <span class="prompt-action-group">
                     ${modules.promptHistory && typeof modules.promptHistory.renderTrigger === "function" ? modules.promptHistory.renderTrigger(key) : ""}
-                    ${isThirdPartyPrimaryPrompt ? modules.thirdPartyEffects.renderPromptToolbarButton() : ""}
+                    ${supportsVisualEffects ? modules.thirdPartyEffects.renderPromptToolbarButton(key, { engine: effectEngine }) : ""}
                     <button class="mini-btn template-trigger-btn" type="button" data-action="open-template-picker" data-form-key="${escapedKey}">${runtime.escapeHtml(pickLocaleText("预设", "Presets"))}</button>
                     ${
                       showAiOptimizeButton
@@ -2345,6 +2674,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
 
     updateRunButtonState();
+    renderRunQuickBar();
+    if (modules.resultGallery && typeof modules.resultGallery.renderStrip === "function") {
+      modules.resultGallery.renderStrip();
+    }
     if (modules.settings && typeof modules.settings.refreshThemeSkin === "function") {
       modules.settings.refreshThemeSkin();
     }
@@ -2936,6 +3269,29 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
 
+    const autoReturnEnabled = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    recordResultToGallery({
+      appName: payload.appName,
+      sourceDocument,
+      outputUrl,
+      dataUrl,
+      filePath,
+      outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+      resultImage: statusResult.resultImage,
+      taskId: remoteTaskId
+    }, payload, { returned: false });
+
+    if (!autoReturnEnabled) {
+      upsertRunningTask({
+        taskId: remoteTaskId,
+        remoteTaskId,
+        appName: payload.appName,
+        status: "succeeded",
+        detail: "后台追踪确认完成，已存入返图画廊（仅进画廊模式），可在画廊挑选贴回。"
+      });
+      return;
+    }
+
       try {
         const placementResponse = await autoPlaceTaskOutputs({
           appName: payload.appName,
@@ -2957,6 +3313,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
             placementErrorType: placementResponse.phase === "download" ? "result-download" : "photoshop-busy"
           });
           return;
+        }
+        if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
+          modules.resultGallery.markTaskReturned(remoteTaskId, true);
         }
         upsertRunningTask({
           taskId: remoteTaskId,
@@ -4344,18 +4703,37 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       ? await modules.blendMatch.applyAutoPlacementFusion(response, preparedResult)
       : null;
     if (fusionResponse && fusionResponse.document) modules.state.state.currentDocumentInfo = fusionResponse.document;
+
+    let detailTransferResponse = null;
+    const autoDetailEnabled = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
+    if (autoDetailEnabled && modules.runtime.isPluginRuntime()) {
+      const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
+      const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "merged" ? "merged" : "grouped";
+      try {
+        detailTransferResponse = await modules.runtime.callHost(
+          "photoshop.runToolAction",
+          [{ action: "detailTransfer", blurRadius, detailStrength: 100, outputMode }],
+          { timeoutMs: 60000 }
+        );
+      } catch (detailError) {
+        modules.ui.logToWorkspace(`自动细节迁移未完成（已保留返图）：${detailError && detailError.message ? detailError.message : detailError}`, "warn");
+      }
+    }
+
     const sourceDocument = preparedResult.sourceDocument;
     const placementSummary = sourceDocument && sourceDocument.selectionBounds
       ? `已按原选区 ${formatSelectionLabel(sourceDocument.selectionBounds)} 自动贴回`
       : "已自动贴回源文档";
     const fallbackLayerName = buildAutoPlacementPayload(preparedResult).layerName;
+    const detailSuffix = detailTransferResponse && detailTransferResponse.ok !== false ? "，细节迁移完成" : "";
     modules.ui.logToWorkspace(
-      `${placementSummary}，文档 #${response.documentId}，图层：${response.layerName || fallbackLayerName}${getAutoPlacementFusionSuffix(preparedResult, fusionResponse)}`,
+      `${placementSummary}，文档 #${response.documentId}，图层：${response.layerName || fallbackLayerName}${getAutoPlacementFusionSuffix(preparedResult, fusionResponse)}${detailSuffix}`,
       "success"
     );
     return {
       ...response,
-      blendMatch: fusionResponse || null
+      blendMatch: fusionResponse || null,
+      detailTransfer: detailTransferResponse || null
     };
   }
 
@@ -4807,17 +5185,29 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (isComfyTask && modules.comfyui && typeof modules.comfyui.recordTaskResults === "function") {
         modules.comfyui.recordTaskResults(remoteTaskId, pollResult.outputs || [], sourceDocument, { returned: false });
       }
+      recordResultToGallery({
+        appName: payload.appName,
+        sourceDocument,
+        outputUrl: pollResult.outputUrl,
+        dataUrl: pollResult.dataUrl,
+        filePath: pollResult.filePath,
+        outputs: Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [],
+        resultImage: pollResult.resultImage,
+        taskId: remoteTaskId
+      }, payload, { returned: false });
       modules.ui.logToWorkspace(`任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
       if (!isComfyTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         await modules.promptHistory.recordSuccessfulRun(payload);
       }
-      if (isComfyTask && payload.autoReturnToPhotoshop === false) {
+      const globalAutoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+      if (!globalAutoReturn || (isComfyTask && payload.autoReturnToPhotoshop === false)) {
+        const outCount = (pollResult.outputs || []).length || 1;
         upsertRunningTask({
           taskId: remoteTaskId,
           remoteTaskId,
           appName: payload.appName,
           status: "succeeded",
-          detail: `ComfyUI 生成完成（共 ${(pollResult.outputs || []).length || 1} 张），已存入结果图库，可手动贴回 Photoshop。`,
+          detail: `生成完成（共 ${outCount} 张），已存入返图画廊，点击画廊可对比并挑选贴回 Photoshop。`,
           placementRetryable: false,
           placementErrorType: "",
           placementRetryAt: 0,
@@ -4860,6 +5250,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (isComfyTask && modules.comfyui && typeof modules.comfyui.markTaskResultsReturned === "function") {
         modules.comfyui.markTaskResultsReturned(remoteTaskId);
       }
+      if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
+        modules.resultGallery.markTaskReturned(remoteTaskId, true);
+      }
       upsertRunningTask({
         taskId: remoteTaskId,
         remoteTaskId,
@@ -4867,7 +5260,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         status: "succeeded",
         detail:
           placementResponse && placementResponse.documentId
-            ? `任务已完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}${placementResponse.blendMatch && placementResponse.blendMatch.ok ? "，对齐与校色完成" : ""}。`
+            ? `任务已完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}${placementResponse.blendMatch && placementResponse.blendMatch.ok ? "，对齐与校色完成" : ""}${placementResponse.detailTransfer && placementResponse.detailTransfer.ok !== false ? "，细节迁移完成" : ""}。`
             : placementResponse && placementResponse.placed
               ? "任务已完成，并已自动贴回 Photoshop。"
               : modules.runtime.isPluginRuntime()
@@ -4959,11 +5352,29 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (payload.instanceType === "plus" && modules.state.state.settings.plusModeEnabled !== true) {
       throw new Error("请先在设置页高级设置中开启 Plus 模式。");
     }
+    const batchCount = getCurrentBatchDrawCount();
+    const originalPreviewSrc = collectPrimaryInputPreviewSrc(payload);
     if (!modules.runtime.isPluginRuntime()) {
       modules.ui.logToWorkspace(
-        `浏览器预览模式已生成任务负载：provider=${payload.provider || "runninghub"} appId=${payload.appId} inputCount=${Object.keys(payload.inputs || {}).length}`,
+        `浏览器预览模式已生成任务负载（×${batchCount}）：provider=${payload.provider || "runninghub"} appId=${payload.appId} inputCount=${Object.keys(payload.inputs || {}).length}`,
         "info"
       );
+      if (modules.resultGallery && typeof modules.resultGallery.generateDemoBatch === "function") {
+        const engine = isThirdPartyRunPayload(payload) ? "thirdParty" : "runninghub";
+        const demoItems = await modules.resultGallery.generateDemoBatch({
+          count: batchCount,
+          appName: payload.appName || modules.state.getAppDisplayName(modules.state.state.currentApp),
+          engine,
+          promptSummary: extractPromptSummaryFromPayload(payload),
+          originalPreviewSrc
+        });
+        if (demoItems.length > 0) {
+          modules.ui.logToWorkspace(
+            `[V3.1 演示] 已生成 ${demoItems.length} 张模拟抽卡返图并加入返图画廊，点击下方缩略图或「${demoItems.length >= 2 ? "宫格挑卡" : "大图对比"}」体验卷帘对比、同步缩放与图生图接力。`,
+            "success"
+          );
+        }
+      }
       return;
     }
     if (!payload.apiKey) {
@@ -4986,7 +5397,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       modules.state.state.formValues,
       fallbackSourceDocument
     );
-    enqueueRunTaskFlow(payload, sourceDocument);
+    const batchGroupId = batchCount > 1 ? modules.runtime.createId("batch") : "";
+    for (let i = 0; i < batchCount; i += 1) {
+      const taskPayload = {
+        ...payload,
+        _originalPreviewSrc: originalPreviewSrc,
+        _batchGroupId: batchGroupId,
+        _batchIndex: i + 1,
+        _batchTotal: batchCount
+      };
+      enqueueRunTaskFlow(taskPayload, sourceDocument);
+    }
   }
 
   function bindWorkspaceActions() {
@@ -5044,6 +5465,156 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (activeButton && typeof activeButton.focus === "function") activeButton.focus();
       }, 0);
     }
+
+    document.addEventListener("click", async (event) => {
+      const quickPop = modules.runtime.getById("workspaceQuickMorePopover");
+      const quickBar = modules.runtime.getById("workspaceQuickBar");
+      if (
+        quickMorePopoverOpen &&
+        quickPop &&
+        !quickPop.contains(event.target) &&
+        !(quickBar && quickBar.contains(event.target))
+      ) {
+        quickMorePopoverOpen = false;
+        renderRunQuickBar();
+      }
+
+      const target = event.target && event.target.closest("[data-action]");
+      if (!target) return;
+      const action = target.getAttribute("data-action");
+
+      if (action === "quick-toggle-irregular") {
+        event.preventDefault();
+        const nextVal = !(modules.state.state.settings.irregularSelectionEnabled === true);
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { irregularSelectionEnabled: nextVal },
+            {
+              logMessage: nextVal
+                ? pickLocaleText("已开启「不规则选区模式」：将按选区轮廓扩展羽化回贴。", "Irregular Selection enabled.")
+                : pickLocaleText("已关闭「不规则选区模式」，恢复常规矩形选区。", "Irregular Selection disabled.")
+            }
+          );
+        }
+        return;
+      }
+
+      if (action === "quick-toggle-auto-return") {
+        event.preventDefault();
+        const nextVal = !(modules.state.state.settings.autoReturnToPhotoshop !== false);
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { autoReturnToPhotoshop: nextVal },
+            {
+              logMessage: nextVal
+                ? pickLocaleText("已切回「自动回贴」：返图完成自动贴回 PS 并同步收入画廊。", "Switched to Auto Place mode.")
+                : pickLocaleText("已切为「仅进画廊（抽卡模式）」：返图暂不贴回画布，可在画廊对比挑选。", "Switched to Gallery-Only pick mode.")
+            }
+          );
+        }
+        if (modules.resultGallery && typeof modules.resultGallery.renderStrip === "function") {
+          modules.resultGallery.renderStrip();
+        }
+        return;
+      }
+
+      if (action === "quick-toggle-blend-match") {
+        event.preventDefault();
+        if (modules.blendMatch && typeof modules.blendMatch.setAutoEnabled === "function") {
+          const cur = Boolean(modules.blendMatch.getSettings && modules.blendMatch.getSettings().autoEnabled);
+          const ok = modules.blendMatch.setAutoEnabled(!cur);
+          if (ok) {
+            modules.ui.logToWorkspace(
+              !cur
+                ? pickLocaleText("已开启「返图后自动对齐与校色」。", "Auto Blend Match enabled.")
+                : pickLocaleText("已关闭「返图后自动对齐与校色」。", "Auto Blend Match disabled."),
+              "info"
+            );
+          }
+        }
+        return;
+      }
+
+      if (action === "quick-toggle-detail-transfer") {
+        event.preventDefault();
+        const nextVal = !(modules.state.state.settings.autoDetailTransferEnabled === true);
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { autoDetailTransferEnabled: nextVal },
+            {
+              logMessage: nextVal
+                ? pickLocaleText(`已开启「返图后自动细节迁移」（半径 ${modules.state.state.settings.autoDetailTransferRadius || 5}px）。`, "Auto Detail Transfer enabled.")
+                : pickLocaleText("已关闭「返图后自动细节迁移」。", "Auto Detail Transfer disabled.")
+            }
+          );
+        }
+        return;
+      }
+
+      if (action === "quick-cycle-batch") {
+        event.preventDefault();
+        const cur = getCurrentBatchDrawCount();
+        const next = cur >= 4 ? 1 : cur + 1;
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { batchDrawCount: next },
+            {
+              logMessage: next > 1
+                ? pickLocaleText(`已设置单次抽卡 ×${next} 张，建议搭配「仅进画廊」使用宫格挑卡。`, `Batch draw count set to ×${next}.`)
+                : pickLocaleText("已恢复单次生成 ×1 张。", "Batch draw count reset to ×1.")
+            }
+          );
+        }
+        return;
+      }
+
+      if (action === "quick-toggle-more") {
+        event.preventDefault();
+        quickMorePopoverOpen = !quickMorePopoverOpen;
+        renderRunQuickBar();
+        return;
+      }
+
+      if (action === "quick-close-more") {
+        event.preventDefault();
+        quickMorePopoverOpen = false;
+        renderRunQuickBar();
+        return;
+      }
+
+      if (action === "quick-set-detail-mode") {
+        event.preventDefault();
+        const mode = target.getAttribute("data-detail-mode") === "merged" ? "merged" : "grouped";
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings({ autoDetailTransferOutputMode: mode }, { quiet: true });
+        }
+        return;
+      }
+    });
+
+    document.addEventListener("input", (event) => {
+      const el = event.target;
+      if (!el || !el.getAttribute) return;
+      const settingKey = el.getAttribute("data-quick-setting");
+      if (!settingKey) return;
+      const val = Number(el.value);
+      if (!Number.isFinite(val)) return;
+      const valEl = el.parentElement && el.parentElement.querySelector(".quick-pop-val");
+      if (valEl) valEl.textContent = `${val}px`;
+      if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+        void modules.settings.patchQuickSettings({ [settingKey]: val }, { quiet: true });
+      }
+    });
+
+    document.addEventListener("change", (event) => {
+      const el = event.target;
+      if (!el || !el.getAttribute) return;
+      const toggleKey = el.getAttribute("data-quick-toggle");
+      if (!toggleKey) return;
+      if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+        void modules.settings.patchQuickSettings({ [toggleKey]: Boolean(el.checked) }, { quiet: true });
+      }
+    });
 
     if (appPickerMeta) {
       appPickerMeta.addEventListener("click", (event) => {
@@ -5598,6 +6169,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   modules.workspace = {
     setModalOpen,
     updateRunButtonState,
+    renderRunQuickBar,
+    placeGalleryItem,
+    applyGalleryItemAsInput,
     formatPromptLengthHint,
     flushQueuedTasks,
     updateThirdPartyDynamicOptions,
