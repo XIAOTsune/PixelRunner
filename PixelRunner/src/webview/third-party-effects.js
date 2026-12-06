@@ -775,9 +775,7 @@ import {
 
   function renderInlinePromptDeck(fieldKey = "prompt", options = {}) {
     const engine = options.engine || resolveCurrentTargetEngine();
-    const showQuickBarWhenEmpty = options.showQuickBarWhenEmpty !== undefined
-      ? Boolean(options.showQuickBarWhenEmpty)
-      : engine === "thirdParty";
+    const showQuickBarWhenEmpty = options.showQuickBarWhenEmpty === true;
 
     if (engine !== "comfyui") {
       syncExternalPromptState(fieldKey);

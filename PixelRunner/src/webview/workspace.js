@@ -2755,7 +2755,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       const effectDeck = supportsVisualEffects
         ? modules.thirdPartyEffects.renderInlinePromptDeck(key, {
             engine: effectEngine,
-            showQuickBarWhenEmpty: isThirdPartyApp && showAiOptimizeButton
+            showQuickBarWhenEmpty: false
           })
         : { html: "", hideTextarea: false };
       const syncedValue = supportsVisualEffects ? String(state.formValues[key] ?? currentValue) : currentValue;
