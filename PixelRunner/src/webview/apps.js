@@ -154,9 +154,11 @@
         : String(comfy.url || "127.0.0.1:8188").replace(/^https?:\/\//i, "");
     const statusText = comfy.connected
       ? comfy.currentWorkflowName
-        ? String(comfy.currentWorkflowName)
-        : pickText("已连接 · {count} 工作流", "Connected · {count} WFs", { count: (comfy.workflows || []).length })
-      : pickText("本地 / 局域网工作流", "Local / LAN workflows");
+        ? `${comfy.psctV2 && comfy.psctV2.available ? "PSCT V2 · " : ""}${String(comfy.currentWorkflowName)}`
+        : comfy.psctV2 && comfy.psctV2.available
+          ? pickText("已连 PSCT V2", "PSCT V2 Ready")
+          : pickText("已连接 · {count} 工作流", "Connected · {count} WFs", { count: (comfy.workflows || []).length })
+      : pickText("本地 / 局域网 / PSCT V2", "Local / LAN / PSCT V2");
     const tooltipText = comfy.connected
       ? pickText("进入 ComfyUI 桥接（已连接 {host}）", "Open ComfyUI Bridge (connected to {host})", { host: hostLabel })
       : pickText("进入 ComfyUI 桥接，连接本地或局域网 ComfyUI 工作流", "Open ComfyUI Bridge for local or LAN ComfyUI workflows");

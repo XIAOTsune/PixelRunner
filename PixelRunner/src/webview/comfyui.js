@@ -1,10 +1,18 @@
 import {
   DEFAULT_COMFYUI_URL,
   SEED_CONTROL_VALUES,
+  SELECTION_EXPANSION_PRESETS,
   classifyComfyNodePriority,
   detectWorkflowHasImageInputs,
   extractPngComfyWorkflow,
+  extractWorkflowMetadata,
   getFriendlyComfyNodeTitle,
+  getSelectionExpansionPreset,
+  groupWorkflowsByCategory,
+  isPsctV2Workflow,
+  localizeComfyParamName,
+  normalizeComfyServerList,
+  normalizeComfyServerProfile,
   normalizeComfyServerUrl,
   parseWorkflowWidgets
 } from "../shared/comfyui-workflow.js";
@@ -17,10 +25,16 @@ import { pickLocaleText } from "../shared/i18n.js";
   const MAX_LOCAL_WORKFLOWS = 12;
   const MAX_WORKFLOW_PREFS = 40;
   const MAX_LOCAL_WORKFLOW_STORAGE_BYTES = 1800000;
+  const MAX_FAVORITE_REF_IMAGES = 12;
+  const MAX_FAVORITE_REF_STORAGE_BYTES = 1600000;
+  const EVENT_POLL_INTERVAL_MS = 3000;
+
   let persistPrefsTimer = 0;
   let actionsBound = false;
   let autoConnectAttempted = false;
   let draggingNodeId = "";
+  let eventPollTimer = 0;
+  let eventPollInFlight = false;
 
   function getComfyState() {
     return modules.state.state.comfyui;
@@ -44,22 +58,57 @@ import { pickLocaleText } from "../shared/i18n.js";
       .replace(/\/+$/, "");
   }
 
+  function getActiveServerProfile() {
+    const comfy = getComfyState();
+    const normalized = normalizeComfyServerUrl(comfy.url);
+    const servers = normalizeComfyServerList(comfy.servers, normalized);
+    comfy.servers = servers;
+    return servers.find((s) => s.url.toLowerCase() === normalized.toLowerCase()) || servers[0];
+  }
+
+  function upsertServerProfile(profile) {
+    const comfy = getComfyState();
+    const next = normalizeComfyServerProfile(profile, (comfy.servers || []).length);
+    const list = normalizeComfyServerList(comfy.servers, comfy.url);
+    const idx = list.findIndex((s) => s.url.toLowerCase() === next.url.toLowerCase());
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...next, id: list[idx].id };
+    } else {
+      list.unshift(next);
+    }
+    comfy.servers = list.slice(0, 12);
+    comfy.url = next.url;
+    updateRecentUrls(next.url);
+    return next;
+  }
+
   function updateRecentUrls(url) {
     const comfy = getComfyState();
     const normalized = normalizeComfyServerUrl(url);
     const list = [normalized, ...(Array.isArray(comfy.recentUrls) ? comfy.recentUrls : [])]
       .map((item) => normalizeComfyServerUrl(item))
       .filter((item, idx, arr) => item && arr.indexOf(item) === idx)
-      .slice(0, 6);
+      .slice(0, 8);
     comfy.recentUrls = list;
+  }
+
+  function formatDurationShort(ms) {
+    const sec = Math.max(0, Number(ms) || 0) / 1000;
+    if (sec < 60) return `${sec.toFixed(1)}s`;
+    const m = Math.floor(sec / 60);
+    const s = Math.round(sec % 60);
+    return `${m}m${s}s`;
   }
 
   async function persistConfig() {
     const comfy = getComfyState();
     const payload = {
       url: normalizeComfyServerUrl(comfy.url),
-      recentUrls: Array.isArray(comfy.recentUrls) ? comfy.recentUrls.slice(0, 6) : [DEFAULT_COMFYUI_URL],
+      servers: normalizeComfyServerList(comfy.servers, comfy.url),
+      recentUrls: Array.isArray(comfy.recentUrls) ? comfy.recentUrls.slice(0, 8) : [DEFAULT_COMFYUI_URL],
       lastWorkflowKey: String(comfy.lastWorkflowKey || comfy.currentWorkflowKey || ""),
+      selectedCategory: String(comfy.selectedCategory || "__all__"),
+      selectionExpansion: String(comfy.selectionExpansion || "none"),
       autoCaptureSelection: comfy.autoCaptureSelection !== false,
       autoReturnToPhotoshop: comfy.autoReturnToPhotoshop !== false,
       includeTempOutputs: comfy.includeTempOutputs === true,
@@ -84,7 +133,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     const payload = {
       keyNodeOrder: trimObjectEntries(comfy.keyNodeOrder, MAX_WORKFLOW_PREFS),
       collapsedByWorkflow: trimObjectEntries(comfy.collapsedByWorkflow, MAX_WORKFLOW_PREFS),
-      savedValuesByWorkflow: trimObjectEntries(comfy.savedValuesByWorkflow, MAX_WORKFLOW_PREFS)
+      savedValuesByWorkflow: trimObjectEntries(comfy.savedValuesByWorkflow, MAX_WORKFLOW_PREFS),
+      ignoredNodesByWorkflow: trimObjectEntries(comfy.ignoredNodesByWorkflow, MAX_WORKFLOW_PREFS)
     };
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.COMFYUI_WORKFLOW_PREFS, JSON.stringify(payload));
   }
@@ -95,6 +145,26 @@ import { pickLocaleText } from "../shared/i18n.js";
       persistPrefsTimer = 0;
       void persistWorkflowPrefs();
     }, 350);
+  }
+
+  async function persistPresets() {
+    const comfy = getComfyState();
+    const trimmed = trimObjectEntries(comfy.presetsByWorkflow, MAX_WORKFLOW_PREFS);
+    await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.COMFYUI_PRESETS, JSON.stringify(trimmed));
+  }
+
+  async function persistFavoriteRefImages() {
+    const comfy = getComfyState();
+    const list = (Array.isArray(comfy.favoriteRefImages) ? comfy.favoriteRefImages : []).slice(0, MAX_FAVORITE_REF_IMAGES);
+    while (list.length > 0) {
+      const text = JSON.stringify(list);
+      if (text.length <= MAX_FAVORITE_REF_STORAGE_BYTES) {
+        await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.COMFYUI_REF_FAVORITES, text);
+        return;
+      }
+      list.pop();
+    }
+    await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.COMFYUI_REF_FAVORITES, "[]");
   }
 
   async function persistLocalWorkflows() {
@@ -115,18 +185,26 @@ import { pickLocaleText } from "../shared/i18n.js";
     const comfy = getComfyState();
     const keys = modules.state.STORAGE_KEYS;
     try {
-      const [rawConfig, rawPrefs, rawLocal] = await Promise.all([
+      const [rawConfig, rawPrefs, rawLocal, rawPresets, rawFavs] = await Promise.all([
         modules.runtime.storageGetItem(keys.COMFYUI_CONFIG),
         modules.runtime.storageGetItem(keys.COMFYUI_WORKFLOW_PREFS),
-        modules.runtime.storageGetItem(keys.COMFYUI_LOCAL_WORKFLOWS)
+        modules.runtime.storageGetItem(keys.COMFYUI_LOCAL_WORKFLOWS),
+        modules.runtime.storageGetItem(keys.COMFYUI_PRESETS),
+        modules.runtime.storageGetItem(keys.COMFYUI_REF_FAVORITES)
       ]);
       const cfg = modules.runtime.readJsonText(rawConfig, null);
       if (cfg && typeof cfg === "object") {
         comfy.url = normalizeComfyServerUrl(cfg.url || DEFAULT_COMFYUI_URL);
+        comfy.servers = normalizeComfyServerList(
+          Array.isArray(cfg.servers) && cfg.servers.length ? cfg.servers : cfg.recentUrls,
+          comfy.url
+        );
         comfy.recentUrls = Array.isArray(cfg.recentUrls) && cfg.recentUrls.length
           ? cfg.recentUrls.map(normalizeComfyServerUrl)
-          : [comfy.url];
+          : comfy.servers.map((s) => s.url);
         comfy.lastWorkflowKey = String(cfg.lastWorkflowKey || "");
+        comfy.selectedCategory = String(cfg.selectedCategory || "__all__");
+        comfy.selectionExpansion = getSelectionExpansionPreset(cfg.selectionExpansion).id;
         comfy.autoCaptureSelection = cfg.autoCaptureSelection !== false;
         comfy.autoReturnToPhotoshop = cfg.autoReturnToPhotoshop !== false;
         comfy.includeTempOutputs = cfg.includeTempOutputs === true;
@@ -141,12 +219,25 @@ import { pickLocaleText } from "../shared/i18n.js";
         if (prefs.savedValuesByWorkflow && typeof prefs.savedValuesByWorkflow === "object") {
           comfy.savedValuesByWorkflow = prefs.savedValuesByWorkflow;
         }
+        if (prefs.ignoredNodesByWorkflow && typeof prefs.ignoredNodesByWorkflow === "object") {
+          comfy.ignoredNodesByWorkflow = prefs.ignoredNodesByWorkflow;
+        }
       }
       const localList = modules.runtime.readJsonText(rawLocal, []);
       if (Array.isArray(localList)) {
         comfy.localWorkflows = localList
           .filter((item) => item && typeof item === "object" && item.key && item.workflow)
           .slice(0, MAX_LOCAL_WORKFLOWS);
+      }
+      const presets = modules.runtime.readJsonText(rawPresets, {});
+      if (presets && typeof presets === "object") {
+        comfy.presetsByWorkflow = presets;
+      }
+      const favs = modules.runtime.readJsonText(rawFavs, []);
+      if (Array.isArray(favs)) {
+        comfy.favoriteRefImages = favs
+          .filter((item) => item && typeof item === "object" && item.id && item.dataUrl)
+          .slice(0, MAX_FAVORITE_REF_IMAGES);
       }
     } catch (_) {}
 
@@ -164,6 +255,60 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
+  function startEventWatcherLoop() {
+    if (eventPollTimer || !modules.runtime.isPluginRuntime()) return;
+    eventPollTimer = window.setInterval(() => {
+      void pollServerEvents();
+    }, EVENT_POLL_INTERVAL_MS);
+  }
+
+  function stopEventWatcherLoop() {
+    if (!eventPollTimer) return;
+    window.clearInterval(eventPollTimer);
+    eventPollTimer = 0;
+  }
+
+  async function pollServerEvents() {
+    const comfy = getComfyState();
+    if (!isComfyModeActive() || !comfy.connected || eventPollInFlight || !modules.runtime.isPluginRuntime()) return;
+    eventPollInFlight = true;
+    try {
+      const res = await modules.runtime.callHost("comfyui.readEvents", [{ url: comfy.url }], { timeoutMs: 2500 });
+      if (!res || !res.ok) return;
+      if (res.queueRemaining != null && Number.isFinite(Number(res.queueRemaining)) && comfy.systemStats) {
+        const nextPending = Math.max(0, Number(res.queueRemaining) - (comfy.systemStats.queueRunning || 0));
+        if (comfy.systemStats.queuePending !== nextPending) {
+          comfy.systemStats.queuePending = nextPending;
+          patchStatsStrip();
+        }
+      }
+      const events = Array.isArray(res.events) ? res.events : [];
+      if (events.length === 0) return;
+
+      let treeChanged = false;
+      let orderEvent = null;
+      for (const ev of events) {
+        if (ev.type === "psct.tree_changed") treeChanged = true;
+        if (ev.type === "psct.param_order") orderEvent = ev.data || null;
+      }
+
+      if (orderEvent && Array.isArray(orderEvent.nodeIds) && orderEvent.nodeIds.length > 0 && comfy.currentWorkflowKey) {
+        saveNodeOrder(orderEvent.nodeIds);
+        if (!treeChanged) refreshUI();
+      }
+      if (treeChanged) {
+        await refreshWorkflowList({ quiet: true, forceRefresh: false, preserveCurrentEdits: true });
+        modules.ui.logToWorkspace(
+          pickText("检测到 ComfyUI 工作流已更新，已无感刷新并保留当前参数。", "ComfyUI workflow updated; seamlessly refreshed while preserving edits."),
+          "info"
+        );
+      }
+    } catch (_) {
+    } finally {
+      eventPollInFlight = false;
+    }
+  }
+
   async function ensureInitialHydration() {
     const comfy = getComfyState();
     if (comfy.lastWorkflowKey && !comfy.currentWorkflow && comfy.lastWorkflowKey.startsWith("local:")) {
@@ -176,6 +321,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       autoConnectAttempted = true;
       await connectServer({ quiet: true, autoFetchWorkflows: true });
     }
+    if (comfy.connected) startEventWatcherLoop();
   }
 
   async function connectServer(options = {}) {
@@ -183,7 +329,12 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (comfy.connecting) return false;
     const url = normalizeComfyServerUrl(options.url || comfy.url);
     comfy.url = url;
-    updateRecentUrls(url);
+    upsertServerProfile({
+      ...getActiveServerProfile(),
+      url,
+      ...(options.label !== undefined ? { label: options.label } : {}),
+      ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {})
+    });
     comfy.connecting = true;
     comfy.lastError = "";
     await persistConfig();
@@ -206,22 +357,31 @@ import { pickLocaleText } from "../shared/i18n.js";
       );
       comfy.connected = Boolean(res && res.ok);
       comfy.systemStats = res || null;
+      comfy.psctV2 = (res && res.psctV2) || { available: false };
       comfy.lastError = "";
+      startEventWatcherLoop();
       if (!options.quiet) {
         const gpu = res && res.gpuSummary ? ` · ${res.gpuSummary}` : "";
+        const psctTag = comfy.psctV2 && comfy.psctV2.available ? ` · PSCT V2 (${comfy.psctV2.nodeVersion || "v2"})` : "";
         modules.ui.logToWorkspace(
-          pickText("ComfyUI 已连接：{url}{gpu}", "ComfyUI connected: {url}{gpu}", { url, gpu }),
+          pickText("ComfyUI 已连接：{url}{gpu}{psctTag}", "ComfyUI connected: {url}{gpu}{psctTag}", { url, gpu, psctTag }),
           "success"
         );
       }
       if (options.autoFetchWorkflows !== false) {
-        await refreshWorkflowList({ quiet: Boolean(options.quiet), forceRefresh: false });
+        await refreshWorkflowList({
+          quiet: Boolean(options.quiet),
+          forceRefresh: false,
+          preserveCurrentEdits: Boolean(options.preserveCurrentEdits)
+        });
       }
       return true;
     } catch (error) {
       comfy.connected = false;
       comfy.systemStats = null;
+      comfy.psctV2 = { available: false };
       comfy.lastError = String((error && error.message) || error || "连接失败");
+      stopEventWatcherLoop();
       if (!options.quiet) {
         modules.ui.logToWorkspace(
           pickText("ComfyUI 连接失败：{err}", "ComfyUI connection failed: {err}", { err: comfy.lastError }),
@@ -247,33 +407,60 @@ import { pickLocaleText } from "../shared/i18n.js";
         { timeoutMs: 32000 }
       );
       comfy.workflows = Array.isArray(res && res.workflows) ? res.workflows : [];
+      if (res && res.psctV2) comfy.psctV2 = res.psctV2;
+      comfy.psctCategories = Array.isArray(res && res.psctCategories) ? res.psctCategories : null;
+      if (res && res.paramTranslations && typeof res.paramTranslations === "object") {
+        comfy.paramTranslations = res.paramTranslations;
+      }
       comfy.connected = true;
       comfy.lastError = "";
+
+      const grouped = groupWorkflowsByCategory(comfy.workflows, comfy.localWorkflows, comfy.psctCategories);
+      const totalServerCount = grouped
+        .filter((cat) => cat.name !== "本地导入")
+        .reduce((sum, cat) => sum + cat.workflows.length, 0);
+
       if (!options.quiet) {
         modules.ui.logToWorkspace(
           pickText(
             "已同步 ComfyUI 工作流 {count} 个（节点定义 {nodes} 种）",
             "Loaded {count} ComfyUI workflows ({nodes} node types)",
-            { count: comfy.workflows.length, nodes: Number(res && res.objectInfoCount) || 0 }
+            { count: totalServerCount, nodes: Number(res && res.objectInfoCount) || 0 }
           ),
           "info"
         );
       }
 
-      // Restore last selected workflow if none loaded yet
-      if (!comfy.currentWorkflow && comfy.lastWorkflowKey) {
+      // Seamless reload of currently loaded workflow while preserving user edits!
+      if (options.preserveCurrentEdits && comfy.currentWorkflowKey) {
+        const preservedEdits = { ...(comfy.nodeValues || {}) };
+        if (comfy.currentWorkflowKey.startsWith("psct:")) {
+          await loadPsctWorkflow(comfy.currentWorkflowKey.slice("psct:".length), { quiet: true, preserveEdits: preservedEdits });
+        } else if (comfy.currentWorkflowKey.startsWith("server:")) {
+          await loadServerWorkflow(comfy.currentWorkflowKey.slice("server:".length), { quiet: true, preserveEdits: preservedEdits });
+        } else if (comfy.currentWorkflowKey.startsWith("local:")) {
+          const localItem = comfy.localWorkflows.find((item) => item.key === comfy.currentWorkflowKey);
+          if (localItem) await loadLocalWorkflowEntry(localItem, { quiet: true, preserveEdits: preservedEdits });
+        }
+      } else if (!comfy.currentWorkflow && comfy.lastWorkflowKey) {
+        // Restore last selected workflow if none loaded yet
         if (comfy.lastWorkflowKey.startsWith("local:")) {
           const localItem = comfy.localWorkflows.find((item) => item.key === comfy.lastWorkflowKey);
           if (localItem) await loadLocalWorkflowEntry(localItem, { quiet: true });
+        } else if (comfy.lastWorkflowKey.startsWith("psct:")) {
+          const rel = comfy.lastWorkflowKey.slice("psct:".length);
+          const allPsct = grouped.flatMap((c) => c.workflows).filter((w) => w.source === "psct");
+          if (allPsct.some((w) => w.path === rel)) {
+            await loadPsctWorkflow(rel, { quiet: true });
+          }
         } else {
           const matchPath = comfy.lastWorkflowKey.replace(/^server:/, "");
           const matched = comfy.workflows.find((wf) => wf.path === matchPath || wf.name === matchPath);
           if (matched) await loadServerWorkflow(matched.path, { quiet: true });
         }
       } else if (comfy.currentWorkflow && comfy.currentWorkflowKey.startsWith("local:") && options.forceRefresh) {
-        // Re-parse currently loaded local workflow with refreshed object_info
         const localItem = comfy.localWorkflows.find((item) => item.key === comfy.currentWorkflowKey);
-        if (localItem) await loadLocalWorkflowEntry(localItem, { quiet: true });
+        if (localItem) await loadLocalWorkflowEntry(localItem, { quiet: true, preserveEdits: { ...(comfy.nodeValues || {}) } });
       }
       return true;
     } catch (error) {
@@ -287,18 +474,115 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function applyLoadedWorkflow(wfKey, name, workflow, nodes) {
+  function releaseWorkflowTransientMemory(comfy) {
+    // Release transient previews and image blobs when switching workflows to keep memory lean
+    if (comfy.liveTask && comfy.liveTask.status !== "running" && comfy.liveTask.status !== "queued") {
+      comfy.liveTask = null;
+    }
+    comfy.refPickerSlotKey = "";
+    comfy.presetSaveOpen = false;
+  }
+
+  function applyLoadedWorkflow(wfKey, name, workflow, nodes, metadata = null, options = {}) {
     const comfy = getComfyState();
+    const isSameWorkflow = comfy.currentWorkflowKey === wfKey;
+    releaseWorkflowTransientMemory(comfy);
+
     comfy.currentWorkflowKey = wfKey;
     comfy.lastWorkflowKey = wfKey;
     comfy.currentWorkflowName = name;
     comfy.currentWorkflow = workflow;
+    comfy.currentWorkflowMeta = metadata || extractWorkflowMetadata(workflow);
     comfy.currentNodes = Array.isArray(nodes) ? nodes : [];
-    comfy.imageAssets = {};
-    const saved = comfy.savedValuesByWorkflow && comfy.savedValuesByWorkflow[wfKey];
-    comfy.nodeValues = saved && typeof saved === "object" ? { ...saved } : {};
+    if (!isSameWorkflow) {
+      comfy.imageAssets = {};
+      comfy.activePresetName = "";
+    }
+
+    // Initialize defaultIgnore states for nodes that haven't been configured yet
+    if (!comfy.ignoredNodesByWorkflow || typeof comfy.ignoredNodesByWorkflow !== "object") {
+      comfy.ignoredNodesByWorkflow = {};
+    }
+    if (!comfy.ignoredNodesByWorkflow[wfKey]) {
+      const defaults = {};
+      for (const n of comfy.currentNodes) {
+        if (n && n.defaultIgnore) defaults[String(n.nodeId || n.id)] = true;
+      }
+      comfy.ignoredNodesByWorkflow[wfKey] = defaults;
+    }
+
+    if (options.preserveEdits && typeof options.preserveEdits === "object") {
+      // Seamless refresh: keep only edits whose paramKey still exists in the refreshed workflow
+      const validKeys = new Set();
+      for (const n of comfy.currentNodes) {
+        const nid = String(n.nodeId || n.id);
+        for (const w of n.widgets || []) {
+          if (w && w.name) validKeys.add(`${nid}.${w.name}`);
+        }
+      }
+      const nextValues = {};
+      for (const [k, v] of Object.entries(options.preserveEdits)) {
+        if (validKeys.has(k)) nextValues[k] = v;
+      }
+      comfy.nodeValues = nextValues;
+    } else {
+      const saved = comfy.savedValuesByWorkflow && comfy.savedValuesByWorkflow[wfKey];
+      comfy.nodeValues = saved && typeof saved === "object" ? { ...saved } : {};
+    }
+
     void persistConfig();
+    if (comfy.psctV2 && comfy.psctV2.available && comfy.currentWorkflowMeta && comfy.currentWorkflowMeta.key) {
+      void syncPsctServerPresets(comfy.currentWorkflowMeta.key);
+    } else {
+      comfy.psctPresets = {};
+    }
     refreshUI();
+  }
+
+  async function syncPsctServerPresets(workflowKey) {
+    const comfy = getComfyState();
+    if (!workflowKey || !modules.runtime.isPluginRuntime() || !comfy.connected) return;
+    try {
+      const res = await modules.runtime.callHost("comfyui.getPresets", [{ url: comfy.url, key: workflowKey }], { timeoutMs: 8000 });
+      if (res && res.ok && res.presets && typeof res.presets === "object") {
+        comfy.psctPresets = res.presets;
+        refreshUI();
+      }
+    } catch (_) {}
+  }
+
+  async function loadPsctWorkflow(relPath, options = {}) {
+    const comfy = getComfyState();
+    const cleanRel = String(relPath || "").trim();
+    if (!cleanRel) return false;
+    comfy.loadingWorkflow = true;
+    refreshUI();
+    try {
+      const res = await modules.runtime.callHost(
+        "comfyui.loadWorkflow",
+        [{ url: comfy.url, name: `psct:${cleanRel}`, source: "psct" }],
+        { timeoutMs: 32000 }
+      );
+      const wfKey = `psct:${cleanRel}`;
+      applyLoadedWorkflow(wfKey, res.name || cleanRel.split("/").pop(), res.workflow, res.nodes, res.metadata, options);
+      if (!options.quiet) {
+        modules.ui.logToWorkspace(
+          pickText("已加载 PSCT V2 工作流：{name}（{count} 个开放节点）", "Loaded PSCT V2 workflow: {name} ({count} exposed nodes)", {
+            name: comfy.currentWorkflowName,
+            count: comfy.currentNodes.length
+          }),
+          "success"
+        );
+      }
+      return true;
+    } catch (error) {
+      const msg = String((error && error.message) || error || "加载 PSCT 工作流失败");
+      if (!options.quiet) modules.ui.logToWorkspace(`加载 PSCT 工作流失败：${msg}`, "error");
+      return false;
+    } finally {
+      comfy.loadingWorkflow = false;
+      refreshUI();
+    }
   }
 
   async function loadServerWorkflow(wfPath, options = {}) {
@@ -314,7 +598,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         { timeoutMs: 32000 }
       );
       const wfKey = `server:${res.path || cleanPath}`;
-      applyLoadedWorkflow(wfKey, res.name || cleanPath.replace(/\.json$/i, ""), res.workflow, res.nodes);
+      applyLoadedWorkflow(wfKey, res.name || cleanPath.replace(/\.json$/i, ""), res.workflow, res.nodes, res.metadata, options);
       if (!options.quiet) {
         modules.ui.logToWorkspace(
           pickText("已加载 ComfyUI 工作流：{name}（{count} 个可编辑节点）", "Loaded ComfyUI workflow: {name} ({count} editable nodes)", {
@@ -342,6 +626,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     refreshUI();
     try {
       let nodes;
+      let metadata = null;
       if (modules.runtime.isPluginRuntime() && comfy.connected) {
         const res = await modules.runtime.callHost(
           "comfyui.loadWorkflow",
@@ -349,10 +634,12 @@ import { pickLocaleText } from "../shared/i18n.js";
           { timeoutMs: 30000 }
         );
         nodes = res.nodes;
+        metadata = res.metadata;
       } else {
         nodes = parseWorkflowWidgets(localEntry.workflow, null);
+        metadata = extractWorkflowMetadata(localEntry.workflow);
       }
-      applyLoadedWorkflow(localEntry.key, localEntry.name, localEntry.workflow, nodes);
+      applyLoadedWorkflow(localEntry.key, localEntry.name, localEntry.workflow, nodes, metadata, options);
       if (!options.quiet) {
         modules.ui.logToWorkspace(
           pickText("已加载本地工作流：{name}（{count} 个可编辑节点）", "Loaded local workflow: {name} ({count} editable nodes)", {
@@ -363,9 +650,9 @@ import { pickLocaleText } from "../shared/i18n.js";
         );
       }
       return true;
-    } catch (error) {
+    } catch (_) {
       const nodes = parseWorkflowWidgets(localEntry.workflow, null);
-      applyLoadedWorkflow(localEntry.key, localEntry.name, localEntry.workflow, nodes);
+      applyLoadedWorkflow(localEntry.key, localEntry.name, localEntry.workflow, nodes, extractWorkflowMetadata(localEntry.workflow), options);
       if (!options.quiet) {
         modules.ui.logToWorkspace(`本地工作流已以离线模式解析：${localEntry.name}`, "warn");
       }
@@ -429,8 +716,9 @@ import { pickLocaleText } from "../shared/i18n.js";
       } else {
         const text = await file.text();
         const parsed = JSON.parse(text);
-        if (!parsed || typeof parsed !== "object") throw new Error("JSON 内容不是有效的工作流对象");
-        await registerImportedWorkflow(name.replace(/\.json$/i, ""), parsed, "json");
+        if (!parsed || typeof parsed !== "object") throw new Error("文件内容不是有效的工作流 JSON 对象");
+        const cleanName = name.replace(/^\./, "").replace(/\.(?:json|psapi)$/i, "");
+        await registerImportedWorkflow(cleanName, parsed, isPsctV2Workflow(parsed) ? "psapi" : "json");
       }
     } catch (error) {
       modules.ui.logToWorkspace(`导入工作流失败：${error.message || error}`, "error");
@@ -445,6 +733,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     comfy.currentWorkflowKey = "";
     comfy.currentWorkflowName = "";
     comfy.currentWorkflow = null;
+    comfy.currentWorkflowMeta = null;
     comfy.currentNodes = [];
     comfy.imageAssets = {};
     if (comfy.lastWorkflowKey === `local:${removedName}`) comfy.lastWorkflowKey = "";
@@ -453,11 +742,215 @@ import { pickLocaleText } from "../shared/i18n.js";
     refreshUI();
   }
 
+  function getIgnoredNodesMap(wfKey = null) {
+    const comfy = getComfyState();
+    const key = wfKey || comfy.currentWorkflowKey || "default";
+    const map = comfy.ignoredNodesByWorkflow && comfy.ignoredNodesByWorkflow[key];
+    return map && typeof map === "object" ? map : {};
+  }
+
+  function isNodeIgnored(nodeId) {
+    return Boolean(getIgnoredNodesMap()[String(nodeId)]);
+  }
+
+  function setNodeIgnored(nodeId, ignored) {
+    const comfy = getComfyState();
+    const wfKey = comfy.currentWorkflowKey || "default";
+    if (!comfy.ignoredNodesByWorkflow || typeof comfy.ignoredNodesByWorkflow !== "object") {
+      comfy.ignoredNodesByWorkflow = {};
+    }
+    if (!comfy.ignoredNodesByWorkflow[wfKey] || typeof comfy.ignoredNodesByWorkflow[wfKey] !== "object") {
+      comfy.ignoredNodesByWorkflow[wfKey] = {};
+    }
+    comfy.ignoredNodesByWorkflow[wfKey][String(nodeId)] = Boolean(ignored);
+    schedulePersistWorkflowPrefs();
+  }
+
+  function getWorkflowPresetsMap() {
+    const comfy = getComfyState();
+    const wfKey = comfy.currentWorkflowKey || "";
+    const localMap = (wfKey && comfy.presetsByWorkflow && comfy.presetsByWorkflow[wfKey]) || {};
+    const remoteMap = (comfy.psctPresets && typeof comfy.psctPresets === "object") ? comfy.psctPresets : {};
+    return { ...localMap, ...remoteMap };
+  }
+
+  function applyPresetByName(presetName) {
+    const comfy = getComfyState();
+    const wfKey = comfy.currentWorkflowKey;
+    if (!wfKey) return;
+
+    if (!presetName) {
+      // Reset to workflow default values!
+      comfy.activePresetName = "";
+      comfy.nodeValues = {};
+      if (comfy.savedValuesByWorkflow) delete comfy.savedValuesByWorkflow[wfKey];
+      const defaultIgnored = {};
+      for (const n of comfy.currentNodes || []) {
+        if (n && n.defaultIgnore) defaultIgnored[String(n.nodeId || n.id)] = true;
+      }
+      comfy.ignoredNodesByWorkflow[wfKey] = defaultIgnored;
+      schedulePersistWorkflowPrefs();
+      modules.ui.logToWorkspace(pickText("已重置为工作流默认参数。", "Reset to workflow default parameters."), "info");
+      refreshUI();
+      return;
+    }
+
+    const presets = getWorkflowPresetsMap();
+    const preset = presets[presetName];
+    if (!preset || typeof preset !== "object") return;
+
+    comfy.activePresetName = presetName;
+    const nextValues = {};
+    // Support both flat { "7.steps": 25 } (PixelRunner format) and nested { "7": { steps: { value: 25, seedMode } } } (PSCT V2 format)
+    if (preset.flatValues && typeof preset.flatValues === "object") {
+      Object.assign(nextValues, preset.flatValues);
+    } else if (preset.values && typeof preset.values === "object") {
+      for (const [nodeId, entries] of Object.entries(preset.values)) {
+        if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+          for (const [k, item] of Object.entries(entries)) {
+            if (item && typeof item === "object" && Object.prototype.hasOwnProperty.call(item, "value")) {
+              nextValues[`${nodeId}.${k}`] = item.value;
+              if (item.seedMode) nextValues[`${nodeId}.control_after_generate`] = item.seedMode;
+            } else {
+              nextValues[`${nodeId}.${k}`] = item;
+            }
+          }
+        } else {
+          nextValues[nodeId] = entries;
+        }
+      }
+    }
+    comfy.nodeValues = nextValues;
+    comfy.savedValuesByWorkflow[wfKey] = { ...nextValues };
+
+    // Restore node visibility / ignore states
+    if (preset.visibility && typeof preset.visibility === "object") {
+      const nextIgnored = {};
+      for (const [nid, visible] of Object.entries(preset.visibility)) {
+        if (visible === false) nextIgnored[String(nid)] = true;
+      }
+      comfy.ignoredNodesByWorkflow[wfKey] = nextIgnored;
+    }
+
+    // Restore referenced favorite images if stored
+    if (preset.favRefIds && typeof preset.favRefIds === "object") {
+      for (const [slotKey, favId] of Object.entries(preset.favRefIds)) {
+        const hit = (comfy.favoriteRefImages || []).find((f) => f.id === favId);
+        if (hit) {
+          comfy.imageAssets[slotKey] = { ...hit, id: modules.runtime.createId("comfy-img") };
+        }
+      }
+    }
+
+    schedulePersistWorkflowPrefs();
+    modules.ui.logToWorkspace(pickText("已加载参数预设：{name}", "Loaded preset: {name}", { name: presetName }), "success");
+    refreshUI();
+  }
+
+  async function saveCurrentAsPreset(rawName) {
+    const comfy = getComfyState();
+    const wfKey = comfy.currentWorkflowKey;
+    const name = String(rawName || "").trim().slice(0, 32);
+    if (!wfKey || !name) return false;
+
+    const ignoredMap = getIgnoredNodesMap(wfKey);
+    const visibility = {};
+    const nestedValues = {};
+    const flatValues = {};
+    const favRefIds = {};
+
+    for (const node of comfy.currentNodes || []) {
+      const nid = String(node.nodeId || node.id);
+      visibility[nid] = !ignoredMap[nid];
+      const nodeEntries = {};
+      for (const w of node.widgets || []) {
+        if (!w || w.isConnected) continue;
+        const paramKey = `${nid}.${w.name}`;
+        if (w.isImageInput) {
+          const bound = comfy.imageAssets[paramKey];
+          if (bound && bound.favoriteId) favRefIds[paramKey] = bound.favoriteId;
+          continue;
+        }
+        const val = Object.prototype.hasOwnProperty.call(comfy.nodeValues, paramKey)
+          ? comfy.nodeValues[paramKey]
+          : w.value;
+        flatValues[paramKey] = val;
+        if (w.name !== "control_after_generate") {
+          const entry = { value: val };
+          if (w.isSeed) {
+            const ctrlKey = `${nid}.control_after_generate`;
+            const ctrlMode = comfy.nodeValues[ctrlKey];
+            if (ctrlMode) entry.seedMode = ctrlMode;
+          }
+          nodeEntries[w.name] = entry;
+        }
+      }
+      if (Object.keys(nodeEntries).length > 0) nestedValues[nid] = nodeEntries;
+    }
+
+    if (!comfy.presetsByWorkflow || typeof comfy.presetsByWorkflow !== "object") {
+      comfy.presetsByWorkflow = {};
+    }
+    if (!comfy.presetsByWorkflow[wfKey] || typeof comfy.presetsByWorkflow[wfKey] !== "object") {
+      comfy.presetsByWorkflow[wfKey] = {};
+    }
+    comfy.presetsByWorkflow[wfKey][name] = {
+      updatedAt: new Date().toISOString(),
+      flatValues,
+      values: nestedValues,
+      visibility,
+      favRefIds
+    };
+    comfy.activePresetName = name;
+    comfy.presetSaveOpen = false;
+    await persistPresets();
+
+    // Also sync to PSCT V2 server if available!
+    const psctKey = comfy.currentWorkflowMeta && comfy.currentWorkflowMeta.key;
+    if (comfy.psctV2 && comfy.psctV2.available && psctKey && modules.runtime.isPluginRuntime()) {
+      try {
+        const res = await modules.runtime.callHost(
+          "comfyui.savePreset",
+          [{ url: comfy.url, key: psctKey, name, values: nestedValues, visibility, overwrite: true }],
+          { timeoutMs: 10000 }
+        );
+        if (res && res.ok && res.presets) comfy.psctPresets = res.presets;
+      } catch (_) {}
+    }
+
+    modules.ui.logToWorkspace(pickText("已保存参数预设：{name}", "Saved preset: {name}", { name }), "success");
+    refreshUI();
+    return true;
+  }
+
+  async function deleteActivePreset() {
+    const comfy = getComfyState();
+    const wfKey = comfy.currentWorkflowKey;
+    const name = comfy.activePresetName;
+    if (!wfKey || !name) return;
+
+    if (comfy.presetsByWorkflow && comfy.presetsByWorkflow[wfKey]) {
+      delete comfy.presetsByWorkflow[wfKey][name];
+      await persistPresets();
+    }
+    const psctKey = comfy.currentWorkflowMeta && comfy.currentWorkflowMeta.key;
+    if (comfy.psctV2 && comfy.psctV2.available && psctKey && modules.runtime.isPluginRuntime()) {
+      try {
+        const res = await modules.runtime.callHost("comfyui.deletePreset", [{ url: comfy.url, key: psctKey, name }], { timeoutMs: 10000 });
+        if (res && res.ok && res.presets) comfy.psctPresets = res.presets;
+      } catch (_) {}
+    }
+    comfy.activePresetName = "";
+    modules.ui.logToWorkspace(pickText("已删除参数预设：{name}", "Deleted preset: {name}", { name }), "info");
+    refreshUI();
+  }
+
   function getVisibleNodes() {
     const comfy = getComfyState();
     const nodes = Array.isArray(comfy.currentNodes) ? comfy.currentNodes : [];
     const keyword = String(comfy.nodeSearch || "").trim().toLowerCase();
 
+    const hasPsctExposed = nodes.some((n) => n && (n.isPsctExposed || n.isPsctMain));
     let list = nodes.map((node, index) => ({
       node,
       priority: classifyComfyNodePriority(node),
@@ -465,8 +958,12 @@ import { pickLocaleText } from "../shared/i18n.js";
     }));
 
     const hasKeyNodes = list.some((entry) => entry.priority >= 0);
-    if (!comfy.showAllNodes && hasKeyNodes) {
-      list = list.filter((entry) => entry.priority >= 0);
+    if (!comfy.showAllNodes) {
+      if (hasPsctExposed) {
+        list = list.filter((entry) => entry.node.isPsctExposed || entry.node.isPsctMain);
+      } else if (hasKeyNodes) {
+        list = list.filter((entry) => entry.priority >= 0);
+      }
     }
 
     if (keyword) {
@@ -474,7 +971,9 @@ import { pickLocaleText } from "../shared/i18n.js";
         const title = getFriendlyComfyNodeTitle(entry.node).toLowerCase();
         const type = String(entry.node.type || "").toLowerCase();
         const id = String(entry.node.nodeId || entry.node.id || "").toLowerCase();
-        const widgetText = (entry.node.widgets || []).map((w) => String(w.name || "").toLowerCase()).join(" ");
+        const widgetText = (entry.node.widgets || [])
+          .map((w) => `${w.name || ""} ${localizeComfyParamName(w.name, comfy.paramTranslations)}`.toLowerCase())
+          .join(" ");
         return title.includes(keyword) || type.includes(keyword) || id.includes(keyword) || widgetText.includes(keyword);
       });
     }
@@ -494,6 +993,11 @@ import { pickLocaleText } from "../shared/i18n.js";
         if (bSaved === -1) return -1;
         return aSaved - bSaved;
       }
+      if (hasPsctExposed) {
+        const ao = Number.isFinite(Number(a.node.sortOrder)) ? Number(a.node.sortOrder) : a.index;
+        const bo = Number.isFinite(Number(b.node.sortOrder)) ? Number(b.node.sortOrder) : b.index;
+        if (ao !== bo) return ao - bo;
+      }
       const aRank = a.priority >= 0 ? a.priority : 100;
       const bRank = b.priority >= 0 ? b.priority : 100;
       if (aRank !== bRank) return aRank - bRank;
@@ -503,7 +1007,9 @@ import { pickLocaleText } from "../shared/i18n.js";
     return {
       visible: list.map((entry) => entry.node),
       totalCount: nodes.length,
-      keyCount: nodes.filter((n) => classifyComfyNodePriority(n) >= 0).length
+      keyCount: hasPsctExposed
+        ? nodes.filter((n) => n && (n.isPsctExposed || n.isPsctMain)).length
+        : nodes.filter((n) => classifyComfyNodePriority(n) >= 0).length
     };
   }
 
@@ -563,19 +1069,52 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  async function captureImageForSlot(paramKey) {
+  function varyBatchSeeds(editedValues, batchOffset = 1) {
+    const comfy = getComfyState();
+    if (!editedValues || typeof editedValues !== "object") return;
+    for (const node of comfy.currentNodes || []) {
+      const nid = String(node.nodeId || node.id);
+      for (const w of node.widgets || []) {
+        if (!w || !w.isSeed) continue;
+        const key = `${nid}.${w.name}`;
+        const ctrlKey = `${nid}.control_after_generate`;
+        const ctrl = editedValues[ctrlKey] ||
+          (node.widgets.find((item) => item && item.name === "control_after_generate") || {}).value ||
+          "fixed";
+        if (ctrl === "fixed") {
+          const base = Number.isFinite(Number(editedValues[key])) ? Number(editedValues[key]) : Number(w.value) || 0;
+          editedValues[key] = (Math.trunc(base) + batchOffset) % 0xffffffffffff;
+        }
+      }
+    }
+  }
+
+  function getCaptureOptionsFromPreset(overrideFull = false) {
+    const comfy = getComfyState();
+    const preset = getSelectionExpansionPreset(overrideFull ? "full" : comfy.selectionExpansion);
+    return {
+      ignoreSelection: preset.ignoreSelection,
+      captureFullDocument: preset.ignoreSelection,
+      selectionPadding: preset.padding
+    };
+  }
+
+  async function captureImageForSlot(paramKey, { fullCanvas = false } = {}) {
     const comfy = getComfyState();
     if (!modules.workspace || typeof modules.workspace.captureCurrentDocumentImage !== "function") {
       modules.ui.logToWorkspace("Photoshop 图像捕获模块不可用", "error");
       return;
     }
     try {
-      const asset = await modules.workspace.captureCurrentDocumentImage();
+      const asset = await modules.workspace.captureCurrentDocumentImage(getCaptureOptionsFromPreset(fullCanvas));
       if (!asset) return;
       comfy.imageAssets[paramKey] = asset;
       refreshUI();
       modules.ui.logToWorkspace(
-        pickText("已捕获 Photoshop 图像到节点参数 {key}", "Captured Photoshop image for {key}", { key: paramKey }),
+        pickText("已捕获 Photoshop {mode}到节点参数 {key}", "Captured Photoshop {mode} for {key}", {
+          mode: fullCanvas ? "全图" : "选区/图像",
+          key: paramKey
+        }),
         "success"
       );
     } catch (error) {
@@ -622,7 +1161,242 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function renderWidgetControl(node, widget) {
+  async function favoriteSlotImage(paramKey) {
+    const comfy = getComfyState();
+    const asset = comfy.imageAssets[paramKey];
+    if (!asset || !(asset.dataUrl || asset.uploadDataUrl)) return;
+    const previewSrc = asset.dataUrl || asset.uploadDataUrl;
+    const encoded = await encodeLocalImageAsJpeg(previewSrc, {
+      maxDimension: 1024,
+      quality: 84,
+      name: asset.name || "ref.jpg"
+    }).catch(() => ({
+      dataUrl: previewSrc,
+      mimeType: asset.mimeType || "image/jpeg",
+      width: asset.width || 0,
+      height: asset.height || 0
+    }));
+    const favId = modules.runtime.createId("comfy-fav");
+    const entry = {
+      id: favId,
+      favoriteId: favId,
+      source: "favorite",
+      name: String(asset.name || "参考图").slice(0, 48),
+      mimeType: encoded.mimeType || "image/jpeg",
+      dataUrl: encoded.dataUrl || previewSrc,
+      uploadDataUrl: encoded.dataUrl || previewSrc,
+      width: encoded.width || asset.width || 0,
+      height: encoded.height || asset.height || 0,
+      savedAt: Date.now()
+    };
+    asset.favoriteId = favId;
+    comfy.favoriteRefImages = [
+      entry,
+      ...(Array.isArray(comfy.favoriteRefImages) ? comfy.favoriteRefImages : [])
+    ].slice(0, MAX_FAVORITE_REF_IMAGES);
+    await persistFavoriteRefImages();
+    modules.ui.logToWorkspace(pickText("已收藏参考图：{name}", "Favorited reference image: {name}", { name: entry.name }), "success");
+    refreshUI();
+  }
+
+  async function fillDimensionFromPhotoshop(paramKey, axis) {
+    if (!modules.runtime.isPluginRuntime()) {
+      modules.ui.logToWorkspace("浏览器预览模式下无法读取 Photoshop 文档尺寸", "warn");
+      return;
+    }
+    try {
+      const docInfo = await modules.runtime.callHost("photoshop.getActiveDocumentInfo", [], { timeoutMs: 8000 });
+      if (!docInfo || !docInfo.hasActiveDocument) {
+        modules.ui.logToWorkspace("请先在 Photoshop 中打开一个文档", "warn");
+        return;
+      }
+      const sel = docInfo.selectionBounds;
+      const useSelection = sel && Number(sel.right) > Number(sel.left) && Number(sel.bottom) > Number(sel.top);
+      const width = useSelection ? Math.round(Number(sel.right) - Number(sel.left)) : Math.round(Number(docInfo.width) || 0);
+      const height = useSelection ? Math.round(Number(sel.bottom) - Number(sel.top)) : Math.round(Number(docInfo.height) || 0);
+      const val = axis === "height" ? height : width;
+      if (val > 0) {
+        setParamValue(paramKey, val);
+        const input = document.querySelector(`[data-comfy-param="${CSS.escape ? CSS.escape(paramKey) : paramKey}"]`);
+        if (input) input.value = String(val);
+        modules.ui.logToWorkspace(`已填充${useSelection ? "选区" : "文档"}${axis === "height" ? "高度" : "宽度"}：${val}px`, "info");
+      }
+    } catch (error) {
+      modules.ui.logToWorkspace(`读取文档尺寸失败：${error.message || error}`, "error");
+    }
+  }
+
+  // Live task telemetry callbacks from workspace.js
+  function onTaskSubmitted(submitResult, payload) {
+    const comfy = getComfyState();
+    comfy.lastUploadReusedCount = Number(submitResult && submitResult.uploadReusedCount) || 0;
+    comfy.liveTask = {
+      taskId: String((submitResult && submitResult.taskId) || ""),
+      workflowName: String((payload && payload.workflowName) || comfy.currentWorkflowName || "工作流"),
+      status: "queued",
+      currentNodeTitle: "",
+      step: null,
+      nodeTimings: [],
+      totalElapsedMs: 0,
+      queueRemaining: null,
+      previewDataUrl: "",
+      uploadReusedCount: comfy.lastUploadReusedCount,
+      startedAt: Date.now()
+    };
+    patchLiveTaskCard();
+  }
+
+  function updateLiveTaskSnapshot(snapshot) {
+    const comfy = getComfyState();
+    if (!snapshot || !snapshot.taskId) return;
+    const prev = comfy.liveTask && comfy.liveTask.taskId === snapshot.taskId ? comfy.liveTask : null;
+    comfy.liveTask = {
+      taskId: snapshot.taskId,
+      workflowName: (prev && prev.workflowName) || comfy.currentWorkflowName || "工作流",
+      status: snapshot.phase === "running" ? "running" : "queued",
+      currentNodeTitle: String(snapshot.currentNodeTitle || ""),
+      currentNodeElapsedMs: Number(snapshot.currentNodeElapsedMs) || 0,
+      step: snapshot.step || null,
+      nodeTimings: Array.isArray(snapshot.nodeTimings) ? snapshot.nodeTimings : [],
+      totalElapsedMs: Number(snapshot.totalElapsedMs) || 0,
+      queueRemaining: snapshot.queueRemaining,
+      previewDataUrl: snapshot.previewDataUrl || (prev && prev.previewDataUrl) || "",
+      uploadReusedCount: (prev && prev.uploadReusedCount) || 0,
+      startedAt: (prev && prev.startedAt) || Date.now()
+    };
+    patchLiveTaskCard();
+  }
+
+  function onTaskEnded(info) {
+    const comfy = getComfyState();
+    if (!comfy.liveTask) return;
+    if (info && info.taskId && comfy.liveTask.taskId && comfy.liveTask.taskId !== info.taskId) return;
+    // Release preview base64 buffer immediately on end to save memory
+    comfy.liveTask = {
+      ...comfy.liveTask,
+      status: String((info && info.status) || "succeeded"),
+      message: String((info && info.message) || ""),
+      taskCostTime: info && info.taskCostTime,
+      nodeTimings: Array.isArray(info && info.nodeTimings) && info.nodeTimings.length > 0
+        ? info.nodeTimings
+        : comfy.liveTask.nodeTimings || [],
+      previewDataUrl: ""
+    };
+    patchLiveTaskCard();
+  }
+
+  function patchStatsStrip() {
+    if (!isComfyModeActive()) return;
+    const el = document.getElementById("comfyStatsStripMount");
+    if (el) el.innerHTML = renderStatsStripInner();
+  }
+
+  function patchLiveTaskCard() {
+    if (!isComfyModeActive()) return;
+    const el = document.getElementById("comfyLiveTaskMount");
+    if (el) {
+      el.innerHTML = renderLiveTaskCard();
+    }
+  }
+
+  function renderStatsStripInner() {
+    const comfy = getComfyState();
+    const stats = comfy.systemStats;
+    if (!comfy.connected || !stats) {
+      return comfy.lastError ? `<div class="comfy-error-strip">${esc(comfy.lastError)}</div>` : "";
+    }
+    const vramPct = stats.vramPercent != null && Number.isFinite(Number(stats.vramPercent)) ? Number(stats.vramPercent) : null;
+    const ramPct = stats.ramPercent != null && Number.isFinite(Number(stats.ramPercent)) ? Number(stats.ramPercent) : null;
+    const psctBadge = comfy.psctV2 && comfy.psctV2.available
+      ? `<span class="comfy-stat-chip is-psct" title="已检测到 Ps-Comfy-TiHeaveN V2 节点扩展">PSCT V2</span>`
+      : "";
+    return `
+      <div class="comfy-stats-strip">
+        ${psctBadge}
+        ${stats.gpuName ? `<span class="comfy-stat-chip" title="${esc(stats.gpuSummary || stats.gpuName)}">${esc(stats.gpuName)}</span>` : ""}
+        ${
+          vramPct !== null
+            ? `<span class="comfy-stat-chip comfy-meter-chip" title="${esc(`VRAM ${stats.vramUsedGb}/${stats.vramTotalGb} GB`)}">
+                 <span>显存 ${stats.vramUsedGb}/${stats.vramTotalGb}G</span>
+                 <span class="comfy-mini-meter"><i style="width:${vramPct}%"></i></span>
+               </span>`
+            : ""
+        }
+        ${
+          ramPct !== null
+            ? `<span class="comfy-stat-chip comfy-meter-chip" title="${esc(`RAM ${stats.ramUsedGb}/${stats.ramTotalGb} GB`)}">
+                 <span>内存 ${ramPct}%</span>
+                 <span class="comfy-mini-meter"><i style="width:${ramPct}%"></i></span>
+               </span>`
+            : ""
+        }
+        <span class="comfy-stat-chip">${esc(pickText("队列", "Queue"))}: ${Number(stats.queueRunning) || 0}/${Number(stats.queuePending) || 0}</span>
+      </div>
+    `;
+  }
+
+  function renderLiveTaskCard() {
+    const comfy = getComfyState();
+    const lt = comfy.liveTask;
+    if (!lt) return "";
+    const isRunning = lt.status === "running" || lt.status === "queued";
+    const isFailed = lt.status === "failed" || lt.status === "cancelled";
+    const step = lt.step && lt.step.max > 0 ? lt.step : null;
+    const pct = step ? Math.min(100, Math.max(0, Math.round((step.value / step.max) * 100))) : null;
+    const statusText = lt.status === "running"
+      ? (lt.currentNodeTitle ? `${lt.currentNodeTitle}` : pickText("采样执行中", "Executing"))
+      : lt.status === "queued"
+        ? pickText("队列等待中", "Queued")
+        : lt.status === "succeeded"
+          ? pickText("完成 · 总耗时 {sec}s", "Done · {sec}s", { sec: lt.taskCostTime != null ? lt.taskCostTime : formatDurationShort(lt.totalElapsedMs) })
+          : lt.status === "cancelled"
+            ? pickText("已中止", "Aborted")
+            : pickText("执行失败", "Failed");
+
+    const timings = (Array.isArray(lt.nodeTimings) ? lt.nodeTimings : []).slice(-6);
+    const timingsHtml = timings.length > 0
+      ? `<div class="comfy-timing-chips">${timings
+          .map((row) => `<span class="comfy-timing-chip ${row.status === "running" ? "is-active" : ""}" title="${esc(row.title)}">${esc(row.title)} <b>${esc(formatDurationShort(row.durationMs))}</b></span>`)
+          .join("")}</div>`
+      : "";
+
+    const previewHtml = lt.previewDataUrl
+      ? `<button class="comfy-live-preview-box ${comfy.livePreviewExpanded ? "is-expanded" : ""}" type="button" data-action="comfy-toggle-live-preview" title="${esc(pickText("点击放大/缩小实时采样预览", "Click to expand/shrink live sampler preview"))}">
+           <img src="${esc(lt.previewDataUrl)}" alt="Live K-Sampler" />
+           <span class="comfy-live-badge">LIVE</span>
+         </button>`
+      : "";
+
+    return `
+      <section class="comfy-live-card is-${esc(lt.status)}">
+        <div class="comfy-live-head">
+          <div class="comfy-live-title-group">
+            <span class="comfy-live-dot ${isRunning ? "is-pulsing" : ""}"></span>
+            <strong class="comfy-live-status">${esc(statusText)}</strong>
+            ${step ? `<span class="comfy-live-step">${step.value}/${step.max} (${pct}%)</span>` : ""}
+            ${lt.uploadReusedCount > 0 ? `<span class="comfy-reuse-badge" title="${esc(pickText("选区图像未变化，已复用上次上传结果", "Unchanged image reused without re-uploading"))}">♻ 复用</span>` : ""}
+          </div>
+          <div class="inline-actions">
+            ${
+              isRunning
+                ? `<button class="mini-btn comfy-danger-btn" type="button" data-action="comfy-stop-active">${esc(pickText("中止", "Stop"))}</button>`
+                : `<button class="mini-btn" type="button" data-action="comfy-dismiss-live" title="${esc(pickText("收起", "Dismiss"))}">×</button>`
+            }
+          </div>
+        </div>
+        ${
+          isRunning
+            ? `<div class="comfy-live-bar ${pct === null ? "is-indeterminate" : ""}"><span ${pct !== null ? `style="width:${pct}%"` : ""}></span></div>`
+            : ""
+        }
+        ${isFailed && lt.message ? `<div class="comfy-live-error">${esc(lt.message)}</div>` : ""}
+        ${previewHtml}
+        ${timingsHtml}
+      </section>
+    `;
+  }
+
+  function renderWidgetControl(node, widget, pairedControlWidget = null) {
     const comfy = getComfyState();
     const nodeId = String(node.nodeId || node.id);
     const paramKey = `${nodeId}.${widget.name}`;
@@ -648,11 +1422,15 @@ import { pickLocaleText } from "../shared/i18n.js";
       const metaText = hasAsset
         ? formatImageAssetMeta(asset)
         : comfy.autoCaptureSelection
-          ? pickText("未绑定 · 运行时自动抓取当前 PS 选区", "Unbound · Auto-captures active PS selection on Run")
-          : pickText("点击「捕获 PS」或「本地」加载图像", "Click Capture PS or Local to load image");
+          ? pickText("未绑定 · 运行时按扩展档位自动抓 PS 选区", "Unbound · Auto-captures PS selection on Run")
+          : pickText("点击「选区」「全图」或「本地」加载图像", "Click Selection, Full, or Local to load");
       const maskBadge = widget.isMaskInput
         ? `<span class="comfy-widget-badge">${esc(pickText("蒙版", "Mask"))}</span>`
-        : "";
+        : node.isPsctMain
+          ? `<span class="comfy-widget-badge is-main">${esc(pickText("起点", "Start"))}</span>`
+          : "";
+      const favCount = Array.isArray(comfy.favoriteRefImages) ? comfy.favoriteRefImages.length : 0;
+      const showRefPicker = comfy.refPickerSlotKey === paramKey;
 
       return `
         <div class="comfy-image-slot ${hasAsset ? "is-filled" : ""}" data-comfy-drop-key="${escapedKey}">
@@ -666,11 +1444,40 @@ import { pickLocaleText } from "../shared/i18n.js";
           <div class="comfy-image-slot-footer">
             <span class="comfy-image-slot-meta">${esc(metaText)}</span>
             <div class="inline-actions comfy-image-slot-actions">
-              <button class="mini-btn" type="button" data-action="comfy-capture-image" data-comfy-key="${escapedKey}">${esc(hasAsset ? pickText("重抓 PS", "Recapture") : pickText("捕获 PS", "Capture PS"))}</button>
+              <button class="mini-btn" type="button" data-action="comfy-capture-image" data-comfy-key="${escapedKey}">${esc(hasAsset ? pickText("重抓", "Recap") : pickText("选区", "Select"))}</button>
+              <button class="mini-btn" type="button" data-action="comfy-capture-full" data-comfy-key="${escapedKey}" title="${esc(pickText("忽略选区直接抓取整个画布", "Capture entire canvas"))}">${esc(pickText("全图", "Full"))}</button>
               <button class="mini-btn" type="button" data-action="comfy-local-image" data-comfy-key="${escapedKey}">${esc(pickText("本地", "Local"))}</button>
-              ${hasAsset ? `<button class="mini-btn" type="button" data-action="comfy-clear-image" data-comfy-key="${escapedKey}">${esc(pickText("清空", "Clear"))}</button>` : ""}
+              ${
+                hasAsset
+                  ? `<button class="mini-btn" type="button" data-action="comfy-favorite-image" data-comfy-key="${escapedKey}" title="${esc(pickText("收藏到参考图库（预设可引用）", "Save to favorite references"))}">★</button>
+                     <button class="mini-btn" type="button" data-action="comfy-clear-image" data-comfy-key="${escapedKey}">${esc(pickText("清空", "Clear"))}</button>`
+                  : ""
+              }
+              ${
+                favCount > 0
+                  ? `<button class="mini-btn ${showRefPicker ? "is-active" : ""}" type="button" data-action="comfy-toggle-ref-picker" data-comfy-key="${escapedKey}" title="${esc(pickText("从收藏参考图库选择", "Pick from favorites"))}">图库(${favCount})</button>`
+                  : ""
+              }
             </div>
           </div>
+          ${
+            showRefPicker && favCount > 0
+              ? `<div class="comfy-ref-picker">
+                  ${comfy.favoriteRefImages
+                    .map(
+                      (fav) => `
+                        <div class="comfy-ref-thumb-wrap">
+                          <button class="comfy-ref-thumb" type="button" data-action="comfy-pick-fav-ref" data-comfy-key="${escapedKey}" data-fav-id="${esc(fav.id)}" title="${esc(fav.name)}">
+                            <img src="${esc(fav.dataUrl)}" alt="${esc(fav.name)}" />
+                          </button>
+                          <button class="comfy-ref-del" type="button" data-action="comfy-delete-fav-ref" data-fav-id="${esc(fav.id)}" title="${esc(pickText("移除收藏", "Delete"))}">×</button>
+                        </div>
+                      `
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
           <input type="file" accept="image/*" data-comfy-local-image="${escapedKey}" hidden />
         </div>
       `;
@@ -678,10 +1485,10 @@ import { pickLocaleText } from "../shared/i18n.js";
 
     if (widget.name === "control_after_generate") {
       const labels = {
-        fixed: pickText("固定 (fixed)", "fixed"),
-        randomize: pickText("每次随机 (randomize)", "randomize"),
-        increment: pickText("每次递增 (+1)", "increment"),
-        decrement: pickText("每次递减 (-1)", "decrement")
+        fixed: pickText("固定", "fixed"),
+        randomize: pickText("随机", "random"),
+        increment: pickText("递增 +1", "inc +1"),
+        decrement: pickText("递减 -1", "dec -1")
       };
       const cur = String(currentValue || "fixed");
       return `<select class="field-input comfy-field-input" data-comfy-param="${escapedKey}">${SEED_CONTROL_VALUES.map(
@@ -713,18 +1520,58 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
 
     if (widget.isSeed) {
+      const ctrlKey = `${nodeId}.control_after_generate`;
+      const ctrlVal = Object.prototype.hasOwnProperty.call(comfy.nodeValues, ctrlKey)
+        ? String(comfy.nodeValues[ctrlKey] || "fixed")
+        : String((pairedControlWidget && pairedControlWidget.value) || "fixed");
+      const ctrlLabels = {
+        fixed: pickText("固定", "Fixed"),
+        randomize: pickText("随机", "Rand"),
+        increment: pickText("+1", "+1"),
+        decrement: pickText("-1", "-1")
+      };
       return `
         <div class="comfy-seed-row">
           <input class="field-input comfy-field-input" type="number" step="1" data-comfy-param="${escapedKey}" data-comfy-type="INT" value="${esc(String(currentValue ?? 0))}" />
           <button class="mini-btn comfy-seed-rand-btn" type="button" data-action="comfy-randomize-seed" data-comfy-key="${escapedKey}" title="${esc(pickText("生成随机种子", "Randomize seed"))}">🎲</button>
+          <select class="field-input comfy-seed-mode-select" data-comfy-param="${esc(ctrlKey)}" title="${esc(pickText("运行后种子控制", "Control after generate"))}">
+            ${SEED_CONTROL_VALUES.map((opt) => `<option value="${esc(opt)}" ${ctrlVal === opt ? "selected" : ""}>${esc(ctrlLabels[opt] || opt)}</option>`).join("")}
+          </select>
         </div>
       `;
     }
 
     if (widget.widgetType === "INT" || widget.widgetType === "FLOAT") {
       const step = cfg.step !== undefined ? cfg.step : widget.widgetType === "INT" ? 1 : 0.01;
-      const minAttr = cfg.min !== undefined ? `min="${esc(String(cfg.min))}"` : "";
-      const maxAttr = cfg.max !== undefined ? `max="${esc(String(cfg.max))}"` : "";
+      const hasMin = cfg.min != null && cfg.min !== "" && Number.isFinite(Number(cfg.min));
+      const hasMax = cfg.max != null && cfg.max !== "" && Number.isFinite(Number(cfg.max));
+      const minNum = hasMin ? Number(cfg.min) : 0;
+      const maxNum = hasMax ? Number(cfg.max) : 100;
+      const minAttr = hasMin ? `min="${esc(String(minNum))}"` : "";
+      const maxAttr = hasMax ? `max="${esc(String(maxNum))}"` : "";
+      const isDimWidth = widget.widgetType === "INT" && /^width$/i.test(widget.name);
+      const isDimHeight = widget.widgetType === "INT" && /^height$/i.test(widget.name);
+
+      if (isDimWidth || isDimHeight) {
+        return `
+          <div class="comfy-dim-row">
+            <input class="field-input comfy-field-input" type="number" ${minAttr} ${maxAttr} step="${esc(String(step))}" data-comfy-param="${escapedKey}" data-comfy-type="INT" value="${esc(String(currentValue ?? ""))}" />
+            <button class="mini-btn comfy-dim-fill-btn" type="button" data-action="comfy-fill-doc-dim" data-comfy-key="${escapedKey}" data-dim-axis="${isDimHeight ? "height" : "width"}" title="${esc(pickText("设为当前 PS 选区/文档尺寸", "Fill from active PS selection/document"))}">${esc(isDimHeight ? pickText("文档H", "Doc H") : pickText("文档W", "Doc W"))}</button>
+          </div>
+        `;
+      }
+
+      const showSlider = hasMin && hasMax && maxNum > minNum && (maxNum - minNum) <= 200;
+      if (showSlider) {
+        const numericVal = Number.isFinite(Number(currentValue)) ? Number(currentValue) : minNum;
+        return `
+          <div class="comfy-slider-row">
+            <input class="comfy-range-input" type="range" min="${esc(String(minNum))}" max="${esc(String(maxNum))}" step="${esc(String(step))}" value="${esc(String(numericVal))}" data-comfy-slider="${escapedKey}" />
+            <input class="field-input comfy-field-input comfy-slider-num" type="number" ${minAttr} ${maxAttr} step="${esc(String(step))}" data-comfy-param="${escapedKey}" data-comfy-type="${esc(widget.widgetType)}" value="${esc(String(currentValue ?? ""))}" />
+          </div>
+        `;
+      }
+
       return `<input class="field-input comfy-field-input" type="number" ${minAttr} ${maxAttr} step="${esc(String(step))}" data-comfy-param="${escapedKey}" data-comfy-type="${esc(widget.widgetType)}" value="${esc(String(currentValue ?? ""))}" />`;
     }
 
@@ -741,9 +1588,27 @@ import { pickLocaleText } from "../shared/i18n.js";
       const fxDeck = fxMod && typeof fxMod.renderInlinePromptDeck === "function"
         ? fxMod.renderInlinePromptDeck(paramKey, { engine: "comfyui", showQuickBarWhenEmpty: false })
         : { html: "", hideTextarea: false };
+      const recentCount = modules.promptHistory && typeof modules.promptHistory.getItems === "function"
+        ? modules.promptHistory.getItems().length
+        : 0;
+      const recentBtn = recentCount > 0
+        ? `<button class="mini-btn comfy-recent-prompt-btn" type="button" data-action="comfy-toggle-recent-prompts" data-comfy-key="${escapedKey}" title="${esc(pickText("填入最近使用过的提示词", "Insert from recent prompts"))}">${esc(pickText("最近", "Recent"))}</button>`
+        : "";
+      const showRecentPanel = comfy._openRecentPromptKey === paramKey && recentCount > 0;
+      const recentListHtml = showRecentPanel
+        ? `<div class="comfy-recent-prompt-list">${modules.promptHistory
+            .getCandidates(paramKey, comfy.currentWorkflowKey, 8)
+            .map((item) => {
+              const snippet = String(item.content || "").replace(/\s+/g, " ").trim();
+              return `<button class="comfy-recent-prompt-item" type="button" data-action="comfy-apply-recent-prompt" data-comfy-key="${escapedKey}" data-history-id="${esc(item.id)}" title="${esc(item.content)}">${esc(snippet.slice(0, 96))}${snippet.length > 96 ? "…" : ""}</button>`;
+            })
+            .join("")}</div>`
+        : "";
+
       return `
         <div class="comfy-prompt-wrap">
-          ${fxBtn ? `<div class="comfy-prompt-toolbar">${fxBtn}</div>` : ""}
+          ${fxBtn || recentBtn ? `<div class="comfy-prompt-toolbar">${fxBtn}${recentBtn}</div>` : ""}
+          ${recentListHtml}
           ${fxDeck.html}
           <textarea class="field-input field-textarea comfy-field-textarea" rows="3" data-comfy-param="${escapedKey}" placeholder="${esc(cfg.placeholder || "")}" ${fxDeck.hideTextarea ? "hidden" : ""}>${esc(String(currentValue ?? ""))}</textarea>
         </div>
@@ -759,20 +1624,36 @@ import { pickLocaleText } from "../shared/i18n.js";
     const title = getFriendlyComfyNodeTitle(node);
     const typeName = String(node.type || "");
     const collapsed = isNodeCollapsed(nodeId);
-    const widgets = (Array.isArray(node.widgets) ? node.widgets : []).filter((w) => {
+    const ignored = isNodeIgnored(nodeId);
+    const rawWidgets = (Array.isArray(node.widgets) ? node.widgets : []).filter((w) => {
       if (!w) return false;
-      // Hide read-only connected inputs in compact key mode to keep UI clean
       if (w.isConnected && !comfy.showAllNodes) return false;
       return true;
     });
+
+    // Pair `control_after_generate` into its preceding seed widget so it takes 1 compact row!
+    const hasSeedWidget = rawWidgets.some((w) => w.isSeed);
+    const pairedControl = hasSeedWidget ? rawWidgets.find((w) => w.name === "control_after_generate") : null;
+    const widgets = pairedControl
+      ? rawWidgets.filter((w) => w !== pairedControl)
+      : rawWidgets;
+
     if (widgets.length === 0) return "";
 
+    const roleBadge = node.isPsctMain
+      ? `<span class="comfy-node-role-badge is-start">${esc(pickText("起点", "Start"))}</span>`
+      : node.isPsctExposed
+        ? `<span class="comfy-node-role-badge is-psct">PSCT</span>`
+        : "";
+
     return `
-      <article class="comfy-node-card ${collapsed ? "is-collapsed" : ""}" data-comfy-node-id="${esc(nodeId)}">
+      <article class="comfy-node-card ${collapsed ? "is-collapsed" : ""} ${ignored ? "is-ignored" : ""}" data-comfy-node-id="${esc(nodeId)}">
         <header class="comfy-node-header" draggable="true" data-comfy-drag-node="${esc(nodeId)}" title="${esc(pickText("点击折叠/展开，拖动调整节点顺序", "Click to fold/unfold, drag to reorder"))}">
           <span class="comfy-node-grip" aria-hidden="true">⋮⋮</span>
+          ${roleBadge}
           <span class="comfy-node-title">${esc(title)}</span>
           <span class="comfy-node-meta">#${esc(nodeId)}${typeName && typeName !== title ? ` · ${esc(typeName)}` : ""}</span>
+          <button class="comfy-node-ignore-btn ${ignored ? "is-active" : ""}" type="button" data-action="comfy-toggle-ignore-node" data-comfy-node-id="${esc(nodeId)}" title="${esc(ignored ? pickText("已忽略此节点（不应用编辑参数，点击恢复）", "Ignored (keeps workflow default; click to enable)") : pickText("忽略此节点（不应用编辑参数）", "Ignore this node's edits"))}">${esc(ignored ? pickText("已忽略", "Ignored") : pickText("忽略", "Ignore"))}</button>
           <button class="comfy-node-toggle-btn" type="button" data-action="comfy-toggle-node" data-comfy-node-id="${esc(nodeId)}" aria-expanded="${collapsed ? "false" : "true"}">${collapsed ? "▸" : "▾"}</button>
         </header>
         <div class="comfy-node-body" ${collapsed ? "hidden" : ""}>
@@ -780,12 +1661,22 @@ import { pickLocaleText } from "../shared/i18n.js";
             .map((w) => {
               const fullWidth =
                 w.isImageInput ||
+                w.isSeed ||
                 (w.widgetType === "STRING" &&
                   (w.config?.multiline || /prompt|text|caption/i.test(`${node.type || ""} ${w.name || ""}`)));
+              const zhLabel = w.label && w.label !== w.name
+                ? w.label
+                : localizeComfyParamName(w.name, comfy.paramTranslations);
+              const labelTooltip = w.config?.tooltip
+                ? `${w.name}: ${w.config.tooltip}`
+                : `${nodeId}.${w.name}`;
               return `
                 <div class="comfy-widget-row ${fullWidth ? "is-stacked" : ""}">
-                  <label class="comfy-widget-label" title="${esc(w.config?.tooltip || `${nodeId}.${w.name}`)}">${esc(w.name)}</label>
-                  <div class="comfy-widget-control">${renderWidgetControl(node, w)}</div>
+                  <label class="comfy-widget-label" title="${esc(labelTooltip)}">
+                    <span>${esc(zhLabel)}</span>
+                    ${zhLabel !== w.name ? `<small class="comfy-widget-raw-key">${esc(w.name)}</small>` : ""}
+                  </label>
+                  <div class="comfy-widget-control">${renderWidgetControl(node, w, w.isSeed ? pairedControl : null)}</div>
                 </div>
               `;
             })
@@ -848,18 +1739,20 @@ import { pickLocaleText } from "../shared/i18n.js";
 
   function renderMeta() {
     const comfy = getComfyState();
-    const hostLabel = getServerHostLabel(comfy.url);
+    const activeServer = getActiveServerProfile();
+    const hostLabel = activeServer && activeServer.label
+      ? `${activeServer.label} (${getServerHostLabel(comfy.url)})`
+      : getServerHostLabel(comfy.url);
     const statusClass = comfy.connecting ? "is-pending" : comfy.connected ? "is-connected" : "is-disconnected";
     const statusText = comfy.connecting
       ? pickText("连接中...", "Connecting...")
       : comfy.connected
-        ? pickText("已连接", "Connected")
+        ? comfy.psctV2 && comfy.psctV2.available
+          ? "PSCT V2"
+          : pickText("已连接", "Connected")
         : pickText("未连接", "Disconnected");
     const subParts = [hostLabel];
     if (comfy.currentWorkflowName) subParts.push(comfy.currentWorkflowName);
-    else if (comfy.connected && comfy.workflows.length) {
-      subParts.push(pickText("{count} 个工作流", "{count} workflows", { count: comfy.workflows.length }));
-    }
 
     return `
       <div class="workspace-app-summary workspace-comfy-summary">
@@ -872,55 +1765,134 @@ import { pickLocaleText } from "../shared/i18n.js";
     `;
   }
 
+  function renderServerManagerDrawer() {
+    const comfy = getComfyState();
+    if (!comfy.serverManagerOpen) return "";
+    const active = getActiveServerProfile();
+    const canDelete = Array.isArray(comfy.servers) && comfy.servers.length > 1;
+    return `
+      <div class="comfy-server-drawer">
+        <div class="comfy-server-drawer-grid">
+          <label class="comfy-drawer-field">
+            <span>${esc(pickText("服务器地址", "Server URL"))}</span>
+            <input id="comfyServerUrlInput" class="field-input comfy-field-input" type="text" value="${esc(active.url)}" placeholder="http://127.0.0.1:8188" />
+          </label>
+          <label class="comfy-drawer-field">
+            <span>${esc(pickText("备注名称", "Label"))}</span>
+            <input id="comfyServerLabelInput" class="field-input comfy-field-input" type="text" value="${esc(active.label || "")}" placeholder="${esc(pickText("如：本机 4090 / 局域网", "e.g. Local 4090"))}" />
+          </label>
+          <label class="comfy-drawer-field is-full">
+            <span>${esc(pickText("独立 API Key（comfy.org 节点，如 Nano Banana Pro）", "Server API Key (comfy.org API nodes)"))}</span>
+            <input id="comfyServerApiKeyInput" class="field-input comfy-field-input" type="password" autocomplete="off" value="${esc(active.apiKey || "")}" placeholder="${esc(pickText("可选 · 仅对该服务器生效", "Optional · per-server key"))}" />
+          </label>
+        </div>
+        <div class="comfy-server-drawer-actions">
+          <button class="mini-btn comfy-gallery-primary-btn" type="button" data-action="comfy-save-server">${esc(pickText("保存并连接", "Save & Connect"))}</button>
+          <button class="mini-btn" type="button" data-action="comfy-add-server">${esc(pickText("新增服务器", "Add New"))}</button>
+          ${canDelete ? `<button class="mini-btn comfy-danger-btn" type="button" data-action="comfy-delete-server">${esc(pickText("删除当前", "Delete"))}</button>` : ""}
+          <button class="mini-btn" type="button" data-action="comfy-restart-server" ${!comfy.connected ? "disabled" : ""} title="${esc(pickText("重启 ComfyUI 服务器（需 ComfyUI-Manager）", "Restart ComfyUI server"))}" >${esc(pickText("重启服务", "Restart"))}</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderPanel() {
     const comfy = getComfyState();
+    const servers = normalizeComfyServerList(comfy.servers, comfy.url);
+    comfy.servers = servers;
+    const activeServer = getActiveServerProfile();
+
+    const categories = groupWorkflowsByCategory(comfy.workflows, comfy.localWorkflows, comfy.psctCategories);
+    const activeCategory = comfy.selectedCategory === "__all__" || categories.some((c) => c.name === comfy.selectedCategory)
+      ? comfy.selectedCategory
+      : "__all__";
     const wfFilter = String(comfy.workflowSearch || "").trim().toLowerCase();
-    const serverWorkflows = (Array.isArray(comfy.workflows) ? comfy.workflows : []).filter(
-      (wf) => !wfFilter || String(wf.name || "").toLowerCase().includes(wfFilter)
-    );
-    const localWorkflows = (Array.isArray(comfy.localWorkflows) ? comfy.localWorkflows : []).filter(
-      (wf) => !wfFilter || String(wf.name || "").toLowerCase().includes(wfFilter)
-    );
-    const totalWorkflows = (comfy.workflows || []).length + (comfy.localWorkflows || []).length;
+
+    const filteredCategories = categories
+      .filter((cat) => activeCategory === "__all__" || cat.name === activeCategory)
+      .map((cat) => ({
+        ...cat,
+        workflows: cat.workflows.filter(
+          (wf) =>
+            !wfFilter ||
+            wf.name.toLowerCase().includes(wfFilter) ||
+            cat.name.toLowerCase().includes(wfFilter)
+        )
+      }))
+      .filter((cat) => cat.workflows.length > 0);
+
+    const totalWorkflows = categories.reduce((sum, cat) => sum + cat.workflows.length, 0);
     const isLocalSelected = String(comfy.currentWorkflowKey || "").startsWith("local:");
-    const stats = comfy.systemStats;
     const { visible: visibleNodes, totalCount, keyCount } = getVisibleNodes();
+    const presetsMap = getWorkflowPresetsMap();
+    const presetNames = Object.keys(presetsMap);
+    const activeMeta = comfy.currentWorkflowMeta;
+    const activeExpansion = getSelectionExpansionPreset(comfy.selectionExpansion).id;
 
-    const serverOptionsHtml = serverWorkflows.length
-      ? `<optgroup label="${esc(pickText("服务器工作流", "Server Workflows"))} (${serverWorkflows.length})">${serverWorkflows
+    const workflowOptionsHtml = filteredCategories
+      .map((cat) => {
+        const opts = cat.workflows
           .map((wf) => {
-            const key = `server:${wf.path}`;
-            return `<option value="${esc(key)}" ${comfy.currentWorkflowKey === key ? "selected" : ""}>${esc(wf.name)}</option>`;
+            const prefix = wf.source === "local" ? "📁 " : wf.source === "psct" ? "✦ " : "";
+            const staleMark = wf.stale ? " ⚠" : "";
+            return `<option value="${esc(wf.key)}" ${comfy.currentWorkflowKey === wf.key ? "selected" : ""}>${esc(`${prefix}${wf.name}${staleMark}`)}</option>`;
           })
-          .join("")}</optgroup>`
+          .join("");
+        return `<optgroup label="${esc(cat.name)} (${cat.workflows.length})">${opts}</optgroup>`;
+      })
+      .join("");
+
+    const categoryPillsHtml = categories.length > 1
+      ? `<div class="comfy-category-pills" role="tablist">
+           <button class="comfy-cat-pill ${activeCategory === "__all__" ? "is-active" : ""}" type="button" data-action="comfy-select-category" data-category="__all__">${esc(pickText("全部", "All"))} (${totalWorkflows})</button>
+           ${categories
+             .map(
+               (cat) => `<button class="comfy-cat-pill ${activeCategory === cat.name ? "is-active" : ""}" type="button" data-action="comfy-select-category" data-category="${esc(cat.name)}">${esc(cat.name)} (${cat.workflows.length})</button>`
+             )
+             .join("")}
+         </div>`
       : "";
 
-    const localOptionsHtml = localWorkflows.length
-      ? `<optgroup label="${esc(pickText("本地导入工作流", "Imported Local Workflows"))} (${localWorkflows.length})">${localWorkflows
-          .map((wf) => `<option value="${esc(wf.key)}" ${comfy.currentWorkflowKey === wf.key ? "selected" : ""}>📁 ${esc(wf.name)}</option>`)
-          .join("")}</optgroup>`
+    const tipBannerHtml = activeMeta && activeMeta.tip
+      ? `<div class="comfy-tip-banner">💡 ${esc(activeMeta.tip)}</div>`
       : "";
 
-    const statsBarHtml =
-      comfy.connected && stats
-        ? `<div class="comfy-stats-strip">
-             ${stats.gpuSummary ? `<span class="comfy-stat-chip">${esc(stats.gpuSummary)}</span>` : ""}
-             ${stats.comfyVersion ? `<span class="comfy-stat-chip">v${esc(stats.comfyVersion)}</span>` : ""}
-             <span class="comfy-stat-chip">${esc(pickText("队列", "Queue"))}: ${Number(stats.queueRunning) || 0}/${Number(stats.queuePending) || 0}</span>
-           </div>`
-        : comfy.lastError
-          ? `<div class="comfy-error-strip">${esc(comfy.lastError)}</div>`
-          : "";
+    const presetBarHtml = comfy.currentWorkflow
+      ? `<div class="comfy-preset-bar">
+           <select id="comfyPresetSelect" class="field-input comfy-preset-select" title="${esc(pickText("参数预设（可保存参数、忽略状态与收藏参考图）", "Parameter presets"))}">
+             <option value="" ${!comfy.activePresetName ? "selected" : ""}>${esc(pickText("默认预设（工作流原值）", "Default (Workflow Values)"))}</option>
+             ${presetNames
+               .map((pName) => `<option value="${esc(pName)}" ${comfy.activePresetName === pName ? "selected" : ""}>★ ${esc(pName)}</option>`)
+               .join("")}
+           </select>
+           <button class="mini-btn" type="button" data-action="comfy-open-save-preset" title="${esc(pickText("将当前参数保存为预设", "Save current params as preset"))}">${esc(pickText("+预设", "+Save"))}</button>
+           ${
+             comfy.activePresetName
+               ? `<button class="mini-btn comfy-danger-btn" type="button" data-action="comfy-delete-preset" title="${esc(pickText("删除当前预设", "Delete preset"))}">${esc(pickText("删", "Del"))}</button>`
+               : ""
+           }
+           <button class="mini-btn" type="button" data-action="comfy-reset-defaults" title="${esc(pickText("重置为工作流原始默认参数", "Reset to workflow defaults"))}">↺</button>
+         </div>
+         ${
+           comfy.presetSaveOpen
+             ? `<div class="comfy-preset-save-row">
+                  <input id="comfyPresetNameInput" class="field-input comfy-field-input" type="text" maxlength="32" value="${esc(comfy.activePresetName || "")}" placeholder="${esc(pickText("输入预设名称...", "Preset name..."))}" />
+                  <button class="mini-btn comfy-gallery-primary-btn" type="button" data-action="comfy-confirm-save-preset">${esc(pickText("保存", "Save"))}</button>
+                  <button class="mini-btn" type="button" data-action="comfy-cancel-save-preset">${esc(pickText("取消", "Cancel"))}</button>
+                </div>`
+             : ""
+         }`
+      : "";
 
     const nodesHtml = !comfy.currentWorkflow
       ? `<div class="empty-panel comfy-empty-state">
            <h4>${esc(pickText("选择或导入 ComfyUI 工作流", "Select or Import a ComfyUI Workflow"))}</h4>
-           <p>${esc(pickText("连接本地/局域网 ComfyUI 后可直接拉取工作流列表，也支持直接导入 .json 工作流或带工作流信息的 .png 原图。", "Connect to your ComfyUI server to browse workflows, or import a .json workflow / ComfyUI .png directly."))}</p>
+           <p>${esc(pickText("兼容标准 ComfyUI 工作流（含子图）与 Ps-Comfy-TiHeaveN V2（.psapi）；支持实时 K 采样预览、参数预设、多服务器独立 API Key 与选区复用加速。", "Supports standard ComfyUI (incl. subgraphs) & PSCT V2 (.psapi) with live K-Sampler preview, presets, per-server API keys, and upload reuse."))}</p>
          </div>`
       : visibleNodes.length === 0
         ? `<div class="empty-panel comfy-empty-state">
              <h4>${esc(pickText("未找到匹配的节点参数", "No matching node parameters"))}</h4>
-             <p>${esc(totalCount > 0 ? pickText("可切换「全部节点」或清空搜索词查看全部 {total} 个节点。", "Switch to All Nodes or clear filter to inspect all {total} nodes.", { total: totalCount }) : pickText("该工作流没有暴露可编辑参数，仍可直接运行。", "This workflow has no editable widgets, but you can still run it."))}</p>
+             <p>${esc(totalCount > 0 ? pickText("可切换「全部」或清空搜索词查看全部 {total} 个节点。", "Switch to All or clear filter to inspect all {total} nodes.", { total: totalCount }) : pickText("该工作流没有暴露可编辑参数，仍可直接运行。", "This workflow has no editable widgets, but you can still run it."))}</p>
            </div>`
         : `<div class="comfy-nodes-list">${visibleNodes.map(renderNodeCard).join("")}</div>`;
 
@@ -928,51 +1900,69 @@ import { pickLocaleText } from "../shared/i18n.js";
       <div class="comfy-bridge-panel">
         <section class="comfy-section comfy-connection-section">
           <div class="comfy-connection-row">
-            <input
-              id="comfyServerUrlInput"
-              class="field-input comfy-url-input"
-              type="text"
-              list="comfyRecentUrlList"
-              value="${esc(comfy.url)}"
-              placeholder="http://127.0.0.1:8188"
-            />
-            <datalist id="comfyRecentUrlList">
-              ${(comfy.recentUrls || []).map((u) => `<option value="${esc(u)}"></option>`).join("")}
-            </datalist>
+            <select id="comfyServerSelect" class="field-input comfy-server-select" title="${esc(pickText("切换 ComfyUI 服务器", "Switch ComfyUI server"))}">
+              ${servers
+                .map((srv) => {
+                  const lbl = srv.label ? `${srv.label} · ${getServerHostLabel(srv.url)}` : getServerHostLabel(srv.url);
+                  const keyBadge = srv.apiKey ? " 🔑" : "";
+                  return `<option value="${esc(srv.url)}" ${srv.url.toLowerCase() === activeServer.url.toLowerCase() ? "selected" : ""}>${esc(lbl + keyBadge)}</option>`;
+                })
+                .join("")}
+            </select>
             <button class="mini-btn comfy-connect-btn" type="button" data-action="comfy-connect" ${comfy.connecting ? "disabled" : ""}>
-              ${esc(comfy.connecting ? pickText("连接中", "...") : comfy.connected ? pickText("重连", "Reconnect") : pickText("连接", "Connect"))}
+              ${esc(comfy.connecting ? "..." : comfy.connected ? pickText("重连", "Sync") : pickText("连接", "Conn"))}
             </button>
+            <button class="mini-btn ${comfy.serverManagerOpen ? "is-active" : ""}" type="button" data-action="comfy-toggle-server-manager" title="${esc(pickText("服务器与 API Key 设置", "Server & API Key settings"))}">⚙</button>
           </div>
-          ${statsBarHtml}
+          <div class="comfy-quick-server-bar">
+            <button class="mini-btn" type="button" data-action="comfy-free-memory" ${!comfy.connected ? "disabled" : ""} title="${esc(pickText("卸载模型并释放 ComfyUI 显存/内存缓存", "Unload models & free VRAM/RAM"))}">${esc(pickText("释放显存", "Free VRAM"))}</button>
+            <button class="mini-btn" type="button" data-action="comfy-clear-queue" ${!comfy.connected ? "disabled" : ""} title="${esc(pickText("中止当前任务并清空服务器所有队列", "Interrupt & clear all server queues"))}">${esc(pickText("清队列", "Stop All"))}</button>
+            <button class="mini-btn" type="button" data-action="comfy-open-web" title="${esc(pickText("在默认浏览器中打开 ComfyUI 网页端", "Open ComfyUI in browser"))}">${esc(pickText("打开网页", "Web UI"))}</button>
+            <button class="mini-btn" type="button" data-action="comfy-refresh-stats" ${!comfy.connected ? "disabled" : ""} title="${esc(pickText("刷新显存与队列状态", "Refresh hardware & queue stats"))}">↻</button>
+          </div>
+          ${renderServerManagerDrawer()}
+          <div id="comfyStatsStripMount">${renderStatsStripInner()}</div>
         </section>
 
+        <div id="comfyLiveTaskMount">${renderLiveTaskCard()}</div>
+
         <section class="comfy-section comfy-workflow-section">
+          ${categoryPillsHtml}
           <div class="comfy-workflow-select-row">
             <select id="comfyWorkflowSelect" class="field-input comfy-workflow-select" data-action="comfy-select-workflow">
               <option value="">-- ${esc(pickText("选择工作流", "Select Workflow"))} (${totalWorkflows}) --</option>
-              ${serverOptionsHtml}
-              ${localOptionsHtml}
+              ${workflowOptionsHtml}
             </select>
-            <button class="mini-btn" type="button" data-action="comfy-refresh-workflows" ${comfy.loadingWorkflows ? "disabled" : ""} title="${esc(pickText("刷新节点定义与工作流列表", "Refresh node info & workflows"))}">
+            <button class="mini-btn" type="button" data-action="comfy-refresh-workflows" ${comfy.loadingWorkflows ? "disabled" : ""} title="${esc(pickText("无感刷新工作流（保留当前已改参数）", "Seamless refresh (keeps current edits)"))}">
               ${esc(comfy.loadingWorkflows ? "..." : pickText("刷新", "Refresh"))}
             </button>
           </div>
           <div class="comfy-workflow-tools">
-            <button class="mini-btn" type="button" data-action="comfy-import-workflow">${esc(pickText("导入 JSON / PNG", "Import JSON / PNG"))}</button>
+            <button class="mini-btn" type="button" data-action="comfy-import-workflow">${esc(pickText("导入 JSON/PNG/PSAPI", "Import"))}</button>
             ${
               isLocalSelected
-                ? `<button class="mini-btn" type="button" data-action="comfy-delete-local-workflow">${esc(pickText("删本地", "Remove"))}</button>`
+                ? `<button class="mini-btn comfy-danger-btn" type="button" data-action="comfy-delete-local-workflow">${esc(pickText("删本地", "Remove"))}</button>`
                 : ""
             }
             ${
-              totalWorkflows > 8
-                ? `<input id="comfyWorkflowSearchInput" class="field-input comfy-inline-search" type="search" value="${esc(comfy.workflowSearch || "")}" placeholder="${esc(pickText("筛选工作流...", "Filter workflows..."))}" />`
+              totalWorkflows > 6
+                ? `<input id="comfyWorkflowSearchInput" class="field-input comfy-inline-search" type="search" value="${esc(comfy.workflowSearch || "")}" placeholder="${esc(pickText("筛选工作流...", "Filter..."))}" />`
                 : ""
             }
-            <input id="comfyLocalWorkflowFileInput" type="file" accept=".json,.png,application/json,image/png" hidden />
+            <input id="comfyLocalWorkflowFileInput" type="file" accept=".json,.png,.psapi,application/json,image/png" hidden />
+          </div>
+          ${tipBannerHtml}
+          ${presetBarHtml}
+          <div class="comfy-selection-expansion-bar">
+            <span class="comfy-expansion-label" title="${esc(pickText("局部重绘时自动向外扩展选区上下文范围，提高参考一致性", "Expand selection context boundary for better inpainting consistency"))}">${esc(pickText("选区扩展", "Expand"))}</span>
+            <div class="comfy-expansion-group" role="group">
+              ${SELECTION_EXPANSION_PRESETS.map(
+                (p) => `<button class="comfy-exp-btn ${activeExpansion === p.id ? "is-active" : ""}" type="button" data-action="comfy-set-expansion" data-expansion="${esc(p.id)}" title="${esc(p.ignoreSelection ? pickText("忽略选区直接抓取整张画布", "Capture entire canvas") : pickText("向外扩展 {px}px", "Expand {px}px", { px: p.padding }))}">${esc(pickText(p.labelZh, p.labelEn))}</button>`
+              ).join("")}
+            </div>
           </div>
           <div class="comfy-options-strip">
-            <label class="comfy-option-check" title="${esc(pickText("未手动绑定图片的图像节点，运行时自动抓取当前 PS 选区或画布", "Auto-capture active PS selection into unbound LoadImage nodes on Run"))}">
+            <label class="comfy-option-check" title="${esc(pickText("未手动绑定图片的图像节点，运行时自动抓取当前 PS 选区（未变化时自动复用上次上传）", "Auto-capture active PS selection into unbound image nodes (deduplicated)")) }">
               <input type="checkbox" data-comfy-option="autoCaptureSelection" ${comfy.autoCaptureSelection ? "checked" : ""} />
               <span>${esc(pickText("自动抓选区", "Auto Capture"))}</span>
             </label>
@@ -980,7 +1970,7 @@ import { pickLocaleText } from "../shared/i18n.js";
               <input type="checkbox" data-comfy-option="autoReturnToPhotoshop" ${comfy.autoReturnToPhotoshop ? "checked" : ""} />
               <span>${esc(pickText("自动贴回", "Auto Place"))}</span>
             </label>
-            <label class="comfy-option-check" title="${esc(pickText("默认优先下载 SaveImage 输出；勾选后同时下载 PreviewImage 临时预览图", "Include temporary PreviewImage outputs alongside SaveImage"))}">
+            <label class="comfy-option-check" title="${esc(pickText("默认优先下载 SaveImage / 终点输出；勾选后同时下载 PreviewImage 临时预览图", "Include temporary PreviewImage outputs"))}">
               <input type="checkbox" data-comfy-option="includeTempOutputs" ${comfy.includeTempOutputs ? "checked" : ""} />
               <span>${esc(pickText("含预览图", "Include Temp"))}</span>
             </label>
@@ -991,19 +1981,19 @@ import { pickLocaleText } from "../shared/i18n.js";
           comfy.currentWorkflow
             ? `<section class="comfy-section comfy-params-section">
                  <div class="comfy-params-toolbar">
-                   <span class="comfy-section-title">${esc(pickText("节点参数", "Parameters"))} (${visibleNodes.length}/${totalCount})</span>
+                   <span class="comfy-section-title">${esc(pickText("开放参数", "Parameters"))} (${visibleNodes.length}/${totalCount})</span>
                    <div class="comfy-params-toolbar-right">
                      ${
                        keyCount > 0 && keyCount < totalCount
                          ? `<div class="comfy-mode-switch" role="group">
-                              <button class="mini-btn ${!comfy.showAllNodes ? "is-active" : ""}" type="button" data-action="comfy-nodes-mode" data-mode="key">${esc(pickText("关键", "Key"))}</button>
+                              <button class="mini-btn ${!comfy.showAllNodes ? "is-active" : ""}" type="button" data-action="comfy-nodes-mode" data-mode="key">${esc(pickText("开放", "Key"))}</button>
                               <button class="mini-btn ${comfy.showAllNodes ? "is-active" : ""}" type="button" data-action="comfy-nodes-mode" data-mode="all">${esc(pickText("全部", "All"))}</button>
                             </div>`
                          : ""
                      }
                      ${
                        totalCount > 3
-                         ? `<input id="comfyNodeSearchInput" class="field-input comfy-inline-search" type="search" value="${esc(comfy.nodeSearch || "")}" placeholder="${esc(pickText("搜节点/参数...", "Search nodes..."))}" />`
+                         ? `<input id="comfyNodeSearchInput" class="field-input comfy-inline-search" type="search" value="${esc(comfy.nodeSearch || "")}" placeholder="${esc(pickText("搜节点/参数...", "Search..."))}" />`
                          : ""
                      }
                    </div>
@@ -1027,6 +2017,10 @@ import { pickLocaleText } from "../shared/i18n.js";
       throw new Error(pickText("浏览器预览模式下无法运行 ComfyUI 任务", "Cannot run ComfyUI tasks in browser preview"));
     }
 
+    const activeServer = getActiveServerProfile();
+    const ignoredMap = getIgnoredNodesMap();
+    const ignoredNodeIds = Object.keys(ignoredMap).filter((id) => ignoredMap[id]);
+
     const boundImages = {};
     let sourceDocument = null;
     const imageNodes = (comfy.currentNodes || []).flatMap((node) =>
@@ -1034,7 +2028,9 @@ import { pickLocaleText } from "../shared/i18n.js";
         .filter((w) => w && w.isImageInput)
         .map((w) => ({
           key: `${node.nodeId || node.id}.${w.name}`,
-          isMask: Boolean(w.isMaskInput)
+          nodeId: String(node.nodeId || node.id),
+          isMask: Boolean(w.isMaskInput),
+          isMain: Boolean(node.isPsctMain)
         }))
     );
 
@@ -1047,7 +2043,7 @@ import { pickLocaleText } from "../shared/i18n.js";
           mimeType: asset.uploadMimeType || asset.mimeType || "image/png",
           filename: asset.name || "ps_input.png"
         };
-        if (!sourceDocument && asset.source !== "local-file" && asset.document) {
+        if (!sourceDocument && asset.source !== "local-file" && asset.source !== "favorite" && asset.document) {
           sourceDocument = {
             ...asset.document,
             documentId: Number(asset.documentId || asset.document.documentId) || 0,
@@ -1064,15 +2060,19 @@ import { pickLocaleText } from "../shared/i18n.js";
 
     // Auto-capture from Photoshop if workflow has unbound image inputs and autoCaptureSelection is enabled
     const hasImageInputs = detectWorkflowHasImageInputs(comfy.currentWorkflow, comfy.currentNodes);
-    const hasUnboundImageSlots =
-      hasImageInputs && (imageNodes.length === 0 || imageNodes.some((slot) => !boundImages[slot.key]));
+    const mainSlot = imageNodes.find((s) => s.isMain);
+    const needsAutoCapture = hasImageInputs && (
+      mainSlot
+        ? !boundImages[mainSlot.key]
+        : imageNodes.length === 0 || imageNodes.some((slot) => !boundImages[slot.key])
+    );
 
     let fallbackImage = null;
     let fallbackMask = null;
 
-    if (hasUnboundImageSlots && comfy.autoCaptureSelection) {
+    if (needsAutoCapture && comfy.autoCaptureSelection) {
       try {
-        const captured = await modules.workspace.captureCurrentDocumentImage();
+        const captured = await modules.workspace.captureCurrentDocumentImage(getCaptureOptionsFromPreset(false));
         if (captured && (captured.uploadDataUrl || captured.dataUrl)) {
           fallbackImage = {
             dataUrl: captured.uploadDataUrl || captured.dataUrl,
@@ -1115,6 +2115,26 @@ import { pickLocaleText } from "../shared/i18n.js";
       } catch (_) {}
     }
 
+    // Collect prompt-like fields so workspace.js can record them in prompt history upon success!
+    const promptHistoryInputs = [];
+    const promptHistoryValues = {};
+    for (const node of comfy.currentNodes || []) {
+      const nid = String(node.nodeId || node.id);
+      if (ignoredMap[nid]) continue;
+      for (const w of node.widgets || []) {
+        if (!w || w.isConnected || w.widgetType !== "STRING") continue;
+        const looksPrompt = Boolean(w.config?.multiline) || /prompt|text|caption|positive|negative/i.test(`${node.type || ""} ${w.name || ""}`);
+        if (!looksPrompt) continue;
+        const pKey = `${nid}.${w.name}`;
+        const val = Object.prototype.hasOwnProperty.call(comfy.nodeValues, pKey) ? comfy.nodeValues[pKey] : w.value;
+        const text = String(val == null ? "" : val).trim();
+        if (text) {
+          promptHistoryInputs.push({ key: pKey, label: `${getFriendlyComfyNodeTitle(node)} · ${w.name}`, type: "textarea" });
+          promptHistoryValues[pKey] = text;
+        }
+      }
+    }
+
     const timeoutSec = Math.max(120, Number(modules.state.state.settings.timeout) || 600);
     const payload = {
       provider: "comfyui",
@@ -1122,14 +2142,19 @@ import { pickLocaleText } from "../shared/i18n.js";
       appId: comfy.currentWorkflowKey || "comfyui",
       appName: `ComfyUI · ${comfy.currentWorkflowName || "工作流"}`,
       url: normalizeComfyServerUrl(comfy.url),
+      apiKey: String((activeServer && activeServer.apiKey) || "").trim(),
       workflow: comfy.currentWorkflow,
       workflowName: comfy.currentWorkflowName || "工作流",
+      outputNodeId: String((comfy.currentWorkflowMeta && comfy.currentWorkflowMeta.outputNode && comfy.currentWorkflowMeta.outputNode.nodeId) || ""),
       editedValues: { ...(comfy.nodeValues || {}) },
+      ignoredNodeIds,
       boundImages,
       fallbackImage,
       fallbackMask,
       autoReturnToPhotoshop: comfy.autoReturnToPhotoshop !== false,
       includeTempOutputs: comfy.includeTempOutputs === true,
+      _promptHistoryInputs: promptHistoryInputs,
+      _promptHistoryValues: promptHistoryValues,
       settings: {
         ...modules.state.state.settings,
         timeout: timeoutSec
@@ -1248,7 +2273,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       if (!isComfyModeActive()) return;
       const comfy = getComfyState();
 
-      // Header click toggles collapse unless clicking drag handle or button
+      // Header click toggles collapse unless clicking a button
       const header = event.target && event.target.closest(".comfy-node-header");
       if (header && !event.target.closest("button") && container.contains(header)) {
         const nodeId = String(header.getAttribute("data-comfy-drag-node") || "");
@@ -1264,14 +2289,176 @@ import { pickLocaleText } from "../shared/i18n.js";
       const action = target.getAttribute("data-action");
 
       if (action === "comfy-connect") {
-        const urlInput = document.getElementById("comfyServerUrlInput");
-        const url = urlInput ? urlInput.value.trim() : comfy.url;
+        await connectServer({ url: comfy.url, forceRefresh: true, autoFetchWorkflows: true });
+        return;
+      }
+
+      if (action === "comfy-toggle-server-manager") {
+        comfy.serverManagerOpen = !comfy.serverManagerOpen;
+        refreshUI();
+        return;
+      }
+
+      if (action === "comfy-save-server") {
+        const urlEl = document.getElementById("comfyServerUrlInput");
+        const labelEl = document.getElementById("comfyServerLabelInput");
+        const keyEl = document.getElementById("comfyServerApiKeyInput");
+        const url = normalizeComfyServerUrl(urlEl ? urlEl.value : comfy.url);
+        const label = labelEl ? labelEl.value.trim() : "";
+        const apiKey = keyEl ? keyEl.value.trim() : "";
+        upsertServerProfile({ url, label, apiKey });
+        comfy.serverManagerOpen = false;
+        await persistConfig();
+        await connectServer({ url, label, apiKey, forceRefresh: true, autoFetchWorkflows: true });
+        return;
+      }
+
+      if (action === "comfy-add-server") {
+        const urlEl = document.getElementById("comfyServerUrlInput");
+        const labelEl = document.getElementById("comfyServerLabelInput");
+        const keyEl = document.getElementById("comfyServerApiKeyInput");
+        const url = normalizeComfyServerUrl(urlEl ? urlEl.value : "");
+        if (!url) return;
+        upsertServerProfile({
+          id: modules.runtime.createId("srv"),
+          url,
+          label: labelEl ? labelEl.value.trim() : "",
+          apiKey: keyEl ? keyEl.value.trim() : ""
+        });
+        await persistConfig();
+        modules.ui.logToWorkspace(`已添加 ComfyUI 服务器：${url}`, "success");
         await connectServer({ url, forceRefresh: true, autoFetchWorkflows: true });
         return;
       }
 
+      if (action === "comfy-delete-server") {
+        const currentUrl = normalizeComfyServerUrl(comfy.url).toLowerCase();
+        const remaining = (comfy.servers || []).filter((s) => s.url.toLowerCase() !== currentUrl);
+        if (remaining.length === 0) return;
+        comfy.servers = remaining;
+        comfy.url = remaining[0].url;
+        comfy.serverManagerOpen = false;
+        await persistConfig();
+        modules.ui.logToWorkspace(`已移除服务器，切换到 ${comfy.url}`, "info");
+        await connectServer({ url: comfy.url, forceRefresh: true, autoFetchWorkflows: true });
+        return;
+      }
+
+      if (action === "comfy-free-memory") {
+        if (!modules.runtime.isPluginRuntime()) return;
+        target.disabled = true;
+        try {
+          await modules.runtime.callHost("comfyui.freeMemory", [{ url: comfy.url }], { timeoutMs: 12000 });
+          modules.ui.logToWorkspace("已请求 ComfyUI 卸载模型并释放显存缓存。", "success");
+          const stats = await modules.runtime.callHost("comfyui.fetchStats", [{ url: comfy.url }], { timeoutMs: 6000 }).catch(() => null);
+          if (stats && stats.ok) {
+            comfy.systemStats = { ...(comfy.systemStats || {}), ...stats };
+            patchStatsStrip();
+          }
+        } catch (error) {
+          modules.ui.logToWorkspace(`释放显存失败：${error.message || error}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "comfy-clear-queue") {
+        if (!modules.runtime.isPluginRuntime()) return;
+        target.disabled = true;
+        try {
+          await modules.runtime.callHost("comfyui.clearQueue", [{ url: comfy.url }], { timeoutMs: 10000 });
+          onTaskEnded({ status: "cancelled", message: "已清空全部队列" });
+          modules.ui.logToWorkspace("已中止当前任务并清空 ComfyUI 服务器全部队列。", "warn");
+        } catch (error) {
+          modules.ui.logToWorkspace(`清空队列失败：${error.message || error}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "comfy-stop-active") {
+        if (!modules.runtime.isPluginRuntime()) return;
+        const tid = comfy.liveTask && comfy.liveTask.taskId;
+        target.disabled = true;
+        try {
+          await modules.runtime.callHost("comfyui.cancelTask", [{ url: comfy.url, taskId: tid || "" }], { timeoutMs: 10000 });
+          onTaskEnded({ taskId: tid, status: "cancelled", message: "已中止当前任务" });
+          modules.ui.logToWorkspace("已发送中止当前 ComfyUI 任务请求。", "warn");
+        } catch (error) {
+          modules.ui.logToWorkspace(`中止任务失败：${error.message || error}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "comfy-dismiss-live") {
+        comfy.liveTask = null;
+        patchLiveTaskCard();
+        return;
+      }
+
+      if (action === "comfy-toggle-live-preview") {
+        comfy.livePreviewExpanded = !comfy.livePreviewExpanded;
+        patchLiveTaskCard();
+        return;
+      }
+
+      if (action === "comfy-open-web") {
+        const targetUrl = normalizeComfyServerUrl(comfy.url);
+        if (modules.runtime.isPluginRuntime()) {
+          await modules.runtime.callHost("shell.openExternal", [targetUrl], { timeoutMs: 6000 }).catch(() => {});
+        } else {
+          window.open(targetUrl, "_blank", "noopener");
+        }
+        return;
+      }
+
+      if (action === "comfy-refresh-stats") {
+        if (!modules.runtime.isPluginRuntime()) return;
+        try {
+          const stats = await modules.runtime.callHost("comfyui.fetchStats", [{ url: comfy.url }], { timeoutMs: 6000 });
+          if (stats && stats.ok) {
+            comfy.systemStats = { ...(comfy.systemStats || {}), ...stats };
+            patchStatsStrip();
+          }
+        } catch (_) {}
+        return;
+      }
+
+      if (action === "comfy-restart-server") {
+        if (!modules.runtime.isPluginRuntime()) return;
+        target.disabled = true;
+        try {
+          const res = await modules.runtime.callHost("comfyui.restartServer", [{ url: comfy.url }], { timeoutMs: 12000 });
+          modules.ui.logToWorkspace(res && res.message ? res.message : "已发送重启请求", res && res.ok ? "warn" : "error");
+        } catch (error) {
+          modules.ui.logToWorkspace(`重启失败：${error.message || error}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "comfy-select-category") {
+        comfy.selectedCategory = String(target.getAttribute("data-category") || "__all__");
+        await persistConfig();
+        refreshUI();
+        return;
+      }
+
+      if (action === "comfy-set-expansion") {
+        const nextId = getSelectionExpansionPreset(target.getAttribute("data-expansion")).id;
+        comfy.selectionExpansion = nextId;
+        await persistConfig();
+        refreshUI();
+        return;
+      }
+
       if (action === "comfy-refresh-workflows") {
-        await refreshWorkflowList({ forceRefresh: true });
+        await refreshWorkflowList({ forceRefresh: true, preserveCurrentEdits: true });
         return;
       }
 
@@ -1282,6 +2469,43 @@ import { pickLocaleText } from "../shared/i18n.js";
 
       if (action === "comfy-delete-local-workflow") {
         await deleteCurrentLocalWorkflow();
+        return;
+      }
+
+      if (action === "comfy-open-save-preset") {
+        comfy.presetSaveOpen = !comfy.presetSaveOpen;
+        refreshUI();
+        if (comfy.presetSaveOpen) {
+          const input = document.getElementById("comfyPresetNameInput");
+          if (input) input.focus();
+        }
+        return;
+      }
+
+      if (action === "comfy-cancel-save-preset") {
+        comfy.presetSaveOpen = false;
+        refreshUI();
+        return;
+      }
+
+      if (action === "comfy-confirm-save-preset") {
+        const input = document.getElementById("comfyPresetNameInput");
+        const name = input ? input.value.trim() : "";
+        if (!name) {
+          modules.ui.logToWorkspace("请输入预设名称", "warn");
+          return;
+        }
+        await saveCurrentAsPreset(name);
+        return;
+      }
+
+      if (action === "comfy-delete-preset") {
+        await deleteActivePreset();
+        return;
+      }
+
+      if (action === "comfy-reset-defaults") {
+        applyPresetByName("");
         return;
       }
 
@@ -1301,6 +2525,15 @@ import { pickLocaleText } from "../shared/i18n.js";
         return;
       }
 
+      if (action === "comfy-toggle-ignore-node") {
+        const nodeId = String(target.getAttribute("data-comfy-node-id") || "");
+        if (nodeId) {
+          setNodeIgnored(nodeId, !isNodeIgnored(nodeId));
+          refreshUI();
+        }
+        return;
+      }
+
       if (action === "comfy-randomize-seed") {
         const key = String(target.getAttribute("data-comfy-key") || "");
         if (!key) return;
@@ -1311,15 +2544,82 @@ import { pickLocaleText } from "../shared/i18n.js";
         return;
       }
 
+      if (action === "comfy-fill-doc-dim") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        const axis = String(target.getAttribute("data-dim-axis") || "width");
+        if (key) await fillDimensionFromPhotoshop(key, axis);
+        return;
+      }
+
+      if (action === "comfy-toggle-recent-prompts") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        comfy._openRecentPromptKey = comfy._openRecentPromptKey === key ? "" : key;
+        refreshUI();
+        return;
+      }
+
+      if (action === "comfy-apply-recent-prompt") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        const historyId = String(target.getAttribute("data-history-id") || "");
+        const hit = modules.promptHistory && typeof modules.promptHistory.getItems === "function"
+          ? modules.promptHistory.getItems().find((i) => String(i.id) === historyId)
+          : null;
+        if (hit && key) {
+          setParamValue(key, hit.content);
+          comfy._openRecentPromptKey = "";
+          refreshUI();
+        }
+        return;
+      }
+
       if (action === "comfy-capture-image") {
         const key = String(target.getAttribute("data-comfy-key") || "");
-        if (key) await captureImageForSlot(key);
+        if (key) await captureImageForSlot(key, { fullCanvas: false });
+        return;
+      }
+
+      if (action === "comfy-capture-full") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        if (key) await captureImageForSlot(key, { fullCanvas: true });
         return;
       }
 
       if (action === "comfy-local-image") {
         const key = String(target.getAttribute("data-comfy-key") || "");
         if (key) await selectLocalImageForSlot(key);
+        return;
+      }
+
+      if (action === "comfy-favorite-image") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        if (key) await favoriteSlotImage(key);
+        return;
+      }
+
+      if (action === "comfy-toggle-ref-picker") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        comfy.refPickerSlotKey = comfy.refPickerSlotKey === key ? "" : key;
+        refreshUI();
+        return;
+      }
+
+      if (action === "comfy-pick-fav-ref") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        const favId = String(target.getAttribute("data-fav-id") || "");
+        const hit = (comfy.favoriteRefImages || []).find((f) => f.id === favId);
+        if (key && hit) {
+          comfy.imageAssets[key] = { ...hit, id: modules.runtime.createId("comfy-img") };
+          comfy.refPickerSlotKey = "";
+          refreshUI();
+        }
+        return;
+      }
+
+      if (action === "comfy-delete-fav-ref") {
+        const favId = String(target.getAttribute("data-fav-id") || "");
+        comfy.favoriteRefImages = (comfy.favoriteRefImages || []).filter((f) => f.id !== favId);
+        await persistFavoriteRefImages();
+        refreshUI();
         return;
       }
 
@@ -1405,9 +2705,16 @@ import { pickLocaleText } from "../shared/i18n.js";
       const target = event.target;
       if (!target) return;
 
-      if (target.id === "comfyServerUrlInput") {
-        comfy.url = normalizeComfyServerUrl(target.value);
+      if (target.id === "comfyServerSelect") {
+        const nextUrl = normalizeComfyServerUrl(target.value);
+        comfy.url = nextUrl;
         await persistConfig();
+        await connectServer({ url: nextUrl, forceRefresh: true, autoFetchWorkflows: true });
+        return;
+      }
+
+      if (target.id === "comfyPresetSelect") {
+        applyPresetByName(String(target.value || ""));
         return;
       }
 
@@ -1417,6 +2724,8 @@ import { pickLocaleText } from "../shared/i18n.js";
         if (key.startsWith("local:")) {
           const localEntry = comfy.localWorkflows.find((item) => item.key === key);
           if (localEntry) await loadLocalWorkflowEntry(localEntry);
+        } else if (key.startsWith("psct:")) {
+          await loadPsctWorkflow(key.slice("psct:".length));
         } else if (key.startsWith("server:")) {
           await loadServerWorkflow(key.slice("server:".length));
         }
@@ -1504,18 +2813,39 @@ import { pickLocaleText } from "../shared/i18n.js";
         return;
       }
 
+      // Sync range slider -> paired numeric input
+      const sliderKey = target.getAttribute && target.getAttribute("data-comfy-slider");
+      if (sliderKey) {
+        const val = Number(target.value);
+        setParamValue(sliderKey, val);
+        const numInput = container.querySelector(`[data-comfy-param="${CSS.escape ? CSS.escape(sliderKey) : sliderKey}"]`);
+        if (numInput) numInput.value = String(val);
+        return;
+      }
+
       const paramKey = target.getAttribute && target.getAttribute("data-comfy-param");
       if (paramKey && target.type !== "checkbox") {
         const value = target.type === "number" ? (target.value === "" ? "" : Number(target.value)) : target.value;
         setParamValue(paramKey, value);
+        if (target.type === "number" && Number.isFinite(value)) {
+          const slider = container.querySelector(`[data-comfy-slider="${CSS.escape ? CSS.escape(paramKey) : paramKey}"]`);
+          if (slider) slider.value = String(value);
+        }
       }
     });
 
     container.addEventListener("keydown", async (event) => {
       if (!isComfyModeActive()) return;
+      if (event.key === "Enter" && event.target && event.target.id === "comfyPresetNameInput") {
+        event.preventDefault();
+        const name = event.target.value.trim();
+        if (name) await saveCurrentAsPreset(name);
+        return;
+      }
       if (event.key === "Enter" && event.target && event.target.id === "comfyServerUrlInput") {
         event.preventDefault();
-        await connectServer({ url: event.target.value.trim(), forceRefresh: true, autoFetchWorkflows: true });
+        const saveBtn = container.querySelector('[data-action="comfy-save-server"]');
+        if (saveBtn) saveBtn.click();
       }
     });
 
@@ -1597,17 +2927,20 @@ import { pickLocaleText } from "../shared/i18n.js";
     connectServer,
     refreshWorkflowList,
     loadServerWorkflow,
+    loadPsctWorkflow,
     loadLocalWorkflowEntry,
     importLocalWorkflow,
-    registerImportedWorkflow,
-    renderMeta,
-    renderPanel,
-    renderWorkspace: refreshUI,
-    setParamValueFromExternal,
     buildComfyRunPayload,
     applySeedUpdates,
+    varyBatchSeeds,
+    onTaskSubmitted,
+    updateLiveTaskSnapshot,
+    onTaskEnded,
+    setParamValueFromExternal,
     recordTaskResults,
     markTaskResultsReturned,
-    getServerHostLabel
+    getServerHostLabel,
+    renderMeta,
+    renderPanel
   };
 })(window);

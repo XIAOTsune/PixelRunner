@@ -1,12 +1,16 @@
 import {
   DEFAULT_COMFYUI_URL,
+  computeBytesFingerprint,
   convertToApiPrompt,
   extractComfyOutputImages,
   extractPngComfyWorkflow,
+  extractWorkflowMetadata,
   formatComfyPromptError,
   injectUploadedImagesIntoPrompt,
+  isPsctV2Workflow,
   normalizeComfyServerUrl,
   normalizeWorkflowPath,
+  parseComfyBinaryPreview,
   parseWorkflowWidgets,
   toComfyWebSocketUrl
 } from "../shared/comfyui-workflow.js";
@@ -16,9 +20,15 @@ const POLL_HTTP_TIMEOUT_MS = 10000;
 const DOWNLOAD_TIMEOUT_MS = 60000;
 const INTERRUPT_TIMEOUT_MS = 8000;
 const MONITOR_IDLE_MS = 10 * 60 * 1000;
+const PREVIEW_THROTTLE_MS = 180;
+const MAX_UPLOAD_CACHE_PER_SERVER = 64;
+const PSCT_V2_PREFIX = "/ps-comfy-tiheaven/v2";
 
 const objectInfoCacheByUrl = new Map();
-const activeTasks = new Map(); // promptId -> { url, clientId, cancelled, controllers: Set, monitor, nodeTitleMap, startedAt }
+const psctInfoCacheByUrl = new Map(); // url -> { available, ... }
+const uploadCacheByUrl = new Map(); // url -> Map(fingerprint -> { name, uploadedAt })
+const activeTasks = new Map(); // promptId -> { url, clientId, cancelled, controllers: Set, monitor, nodeTitleMap, nodeClassMap, outputNodeId, startedAt }
+const serverWatchers = new Map(); // url -> { socket, events: [], queueRemaining, connected, lastPingAt, dispose }
 
 function normalizeRequest(args) {
   const source = Array.isArray(args) ? args[0] : args;
@@ -54,7 +64,13 @@ function base64ToUint8Array(base64) {
 }
 
 function arrayBufferToBase64(buffer) {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
+  const bytes = buffer instanceof Uint8Array
+    ? buffer
+    : buffer instanceof ArrayBuffer
+      ? new Uint8Array(buffer)
+      : ArrayBuffer.isView(buffer)
+        ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+        : new Uint8Array(0);
   let binary = "";
   const chunkSize = 0x8000;
   for (let offset = 0; offset < bytes.length; offset += chunkSize) {
@@ -96,7 +112,11 @@ function sanitizeUploadFilename(name, fallbackExt = "png") {
   return /\.[a-z0-9]{2,5}$/i.test(base) ? base : `${base}.${fallbackExt}`;
 }
 
-async function fetchWithTimeout(url, options = {}, { timeoutMs = REQUEST_TIMEOUT_MS, task = null, label = "ComfyUI 请求", bodyMode = "json" } = {}) {
+async function fetchWithTimeout(
+  url,
+  options = {},
+  { timeoutMs = REQUEST_TIMEOUT_MS, task = null, label = "ComfyUI 请求", bodyMode = "json" } = {}
+) {
   if (task && task.cancelled) throw createAbortError();
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   let timedOut = false;
@@ -117,15 +137,19 @@ async function fetchWithTimeout(url, options = {}, { timeoutMs = REQUEST_TIMEOUT
     if (bodyMode === "json" && response.ok) {
       body = await response.json();
     } else if (bodyMode === "jsonOrText") {
-      if (response.ok) {
+      if (response.ok && typeof response.json === "function" && typeof response.text !== "function") {
         body = { json: await response.json(), text: "" };
-      } else {
+      } else if (typeof response.text === "function") {
         const text = await response.text();
         let json = null;
         try {
           json = text ? JSON.parse(text) : null;
         } catch (_) {}
         body = { json, text };
+      } else if (typeof response.json === "function") {
+        body = { json: await response.json(), text: "" };
+      } else {
+        body = { json: null, text: "" };
       }
     } else if (bodyMode === "arrayBuffer" && response.ok) {
       body = await response.arrayBuffer();
@@ -148,22 +172,50 @@ function summarizeSystemStats(stats) {
   const system = stats && typeof stats === "object" ? stats.system || {} : {};
   const devices = Array.isArray(stats && stats.devices) ? stats.devices : [];
   const primary = devices[0] || null;
+  let gpuName = "";
   let gpuSummary = "";
+  let vramTotalGb = 0;
+  let vramFreeGb = 0;
+  let vramUsedGb = 0;
+  let vramPercent = null;
+
   if (primary) {
-    const rawName = String(primary.name || primary.type || "GPU")
+    gpuName = String(primary.name || primary.type || "GPU")
       .replace(/^cuda:\d+\s*/i, "")
       .replace(/\s*:\s*cudaMallocAsync/i, "")
       .trim();
-    const vramTotalGb = Number(primary.vram_total) > 0 ? (Number(primary.vram_total) / (1024 ** 3)).toFixed(1) : "";
-    const vramFreeGb = Number(primary.vram_free) > 0 ? (Number(primary.vram_free) / (1024 ** 3)).toFixed(1) : "";
-    gpuSummary = vramTotalGb
-      ? `${rawName} (${vramFreeGb}/${vramTotalGb} GB)`
-      : rawName;
+    const total = Number(primary.vram_total) || 0;
+    const free = Number(primary.vram_free) || 0;
+    if (total > 0) {
+      vramTotalGb = Number((total / (1024 ** 3)).toFixed(1));
+      vramFreeGb = Number((free / (1024 ** 3)).toFixed(1));
+      vramUsedGb = Number(Math.max(0, total - free) / (1024 ** 3)).toFixed(1);
+      vramUsedGb = Number(vramUsedGb);
+      vramPercent = Math.min(100, Math.max(0, Math.round(((total - free) / total) * 100)));
+      gpuSummary = `${gpuName} (${vramFreeGb}/${vramTotalGb} GB)`;
+    } else {
+      gpuSummary = gpuName;
+    }
   }
+
+  const ramTotal = Number(system.ram_total) || 0;
+  const ramFree = Number(system.ram_free) || 0;
+  const ramTotalGb = ramTotal > 0 ? Number((ramTotal / (1024 ** 3)).toFixed(1)) : 0;
+  const ramUsedGb = ramTotal > 0 ? Number((Math.max(0, ramTotal - ramFree) / (1024 ** 3)).toFixed(1)) : 0;
+  const ramPercent = ramTotal > 0 ? Math.min(100, Math.max(0, Math.round(((ramTotal - ramFree) / ramTotal) * 100))) : null;
+
   return {
     comfyVersion: String(system.comfyui_version || "").trim(),
     os: String(system.os || "").trim(),
-    gpuSummary
+    gpuName,
+    gpuSummary,
+    vramTotalGb,
+    vramFreeGb,
+    vramUsedGb,
+    vramPercent,
+    ramTotalGb,
+    ramUsedGb,
+    ramPercent
   };
 }
 
@@ -173,7 +225,7 @@ function extractQueueCounts(queueBody) {
   return { queueRunning: running, queuePending: pending };
 }
 
-function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
+function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeClassMap = {}) {
   const monitor = {
     clientId,
     promptId: "",
@@ -181,13 +233,85 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
     step: null,
     currentNodeId: "",
     currentNodeTitle: "",
+    currentNodeClass: "",
+    currentNodeStartedAt: 0,
+    nodeTimings: [],
+    executedNodeCount: 0,
     queueRemaining: null,
+    previewDataUrl: "",
+    previewUpdatedAt: 0,
+    lastPreviewEncodeAt: 0,
+    websocketOutputs: [],
     executionError: null,
     interrupted: false,
     channel: "unavailable",
+    startedAt: Date.now(),
     updatedAt: Date.now(),
     socket: null,
     idleTimer: null,
+    finalizeCurrentNode(now = Date.now()) {
+      if (!monitor.currentNodeId || !monitor.currentNodeStartedAt) return;
+      const elapsed = Math.max(0, now - monitor.currentNodeStartedAt);
+      const last = monitor.nodeTimings[monitor.nodeTimings.length - 1];
+      if (last && last.nodeId === monitor.currentNodeId && last.status === "running") {
+        last.durationMs = elapsed;
+        last.status = "done";
+      }
+      monitor.currentNodeStartedAt = 0;
+    },
+    startNode(nid, now = Date.now()) {
+      if (monitor.currentNodeId && monitor.currentNodeId !== nid) {
+        monitor.finalizeCurrentNode(now);
+      }
+      if (monitor.currentNodeId === nid && monitor.currentNodeStartedAt > 0) return;
+      const title = String(nodeTitleMap[nid] || `#${nid}`);
+      const classType = String(nodeClassMap[nid] || "");
+      monitor.currentNodeId = nid;
+      monitor.currentNodeTitle = title;
+      monitor.currentNodeClass = classType;
+      monitor.currentNodeStartedAt = now;
+      monitor.executedNodeCount += 1;
+      monitor.nodeTimings.push({
+        nodeId: nid,
+        title,
+        classType,
+        startedAt: now,
+        durationMs: 0,
+        status: "running"
+      });
+      if (monitor.nodeTimings.length > 24) {
+        monitor.nodeTimings.shift();
+      }
+    },
+    handleBinaryFrame(rawBuffer) {
+      const parsed = parseComfyBinaryPreview(rawBuffer);
+      if (!parsed || !parsed.bytes || parsed.bytes.byteLength < 8) return;
+      const now = Date.now();
+      const isWebsocketSave = monitor.currentNodeClass === "SaveImageWebsocket";
+      const base64 = arrayBufferToBase64(parsed.bytes);
+      const dataUrl = `data:${parsed.mimeType};base64,${base64}`;
+
+      if (isWebsocketSave) {
+        monitor.websocketOutputs.push({
+          index: monitor.websocketOutputs.length,
+          filename: `comfyui_ws_${monitor.websocketOutputs.length + 1}.${mimeToExtension(parsed.mimeType)}`,
+          subfolder: "",
+          type: "output",
+          nodeId: monitor.currentNodeId || "",
+          mimeType: parsed.mimeType,
+          outputUrl: "",
+          dataUrl
+        });
+      }
+
+      if (isWebsocketSave || now - monitor.lastPreviewEncodeAt >= PREVIEW_THROTTLE_MS) {
+        monitor.previewDataUrl = dataUrl;
+        monitor.previewUpdatedAt = now;
+        monitor.lastPreviewEncodeAt = now;
+        monitor.updatedAt = now;
+        monitor.touch();
+      }
+    },
     touch() {
       clearTimeout(monitor.idleTimer);
       monitor.idleTimer = setTimeout(() => monitor.dispose(), MONITOR_IDLE_MS);
@@ -196,6 +320,8 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
     dispose() {
       clearTimeout(monitor.idleTimer);
       monitor.idleTimer = null;
+      monitor.previewDataUrl = "";
+      monitor.websocketOutputs = [];
       const sock = monitor.socket;
       monitor.socket = null;
       if (sock) {
@@ -215,6 +341,9 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
   try {
     const wsUrl = toComfyWebSocketUrl(baseUrl, clientId);
     const sock = new globalThis.WebSocket(wsUrl);
+    try {
+      sock.binaryType = "arraybuffer";
+    } catch (_) {}
     monitor.socket = sock;
     monitor.channel = "connecting";
     monitor.touch();
@@ -226,10 +355,22 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
     };
     sock.onmessage = (event) => {
       if (monitor.socket !== sock) return;
-      if (typeof event.data !== "string") return;
+      const rawData = event && event.data;
+      if (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)) {
+        monitor.handleBinaryFrame(rawData);
+        return;
+      }
+      if (rawData && typeof rawData === "object" && typeof rawData.arrayBuffer === "function") {
+        void rawData.arrayBuffer().then((buf) => {
+          if (monitor.socket === sock) monitor.handleBinaryFrame(buf);
+        }).catch(() => {});
+        return;
+      }
+      if (typeof rawData !== "string") return;
+
       let msg;
       try {
-        msg = JSON.parse(event.data);
+        msg = JSON.parse(rawData);
       } catch (_) {
         return;
       }
@@ -240,7 +381,7 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
 
       if (type === "status") {
         const execInfo = data.status && data.status.exec_info;
-        if (execInfo && Number.isFinite(Number(execInfo.queue_remaining))) {
+        if (execInfo && execInfo.queue_remaining != null && Number.isFinite(Number(execInfo.queue_remaining))) {
           monitor.queueRemaining = Number(execInfo.queue_remaining);
         }
         monitor.updatedAt = Date.now();
@@ -249,24 +390,27 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
       }
       if (!matchesPrompt) return;
 
+      const now = Date.now();
       if (type === "execution_start") {
         monitor.phase = "running";
         monitor.step = null;
-        monitor.updatedAt = Date.now();
+        monitor.startedAt = now;
+        monitor.updatedAt = now;
         monitor.touch();
       } else if (type === "executing") {
         if (data.node == null) {
+          monitor.finalizeCurrentNode(now);
           monitor.currentNodeId = "";
           monitor.currentNodeTitle = "";
+          monitor.currentNodeClass = "";
           monitor.step = null;
         } else {
           const nid = String(data.node);
           monitor.phase = "running";
-          monitor.currentNodeId = nid;
-          monitor.currentNodeTitle = String(nodeTitleMap[nid] || `#${nid}`);
+          monitor.startNode(nid, now);
           monitor.step = null;
         }
-        monitor.updatedAt = Date.now();
+        monitor.updatedAt = now;
         monitor.touch();
       } else if (type === "progress") {
         const value = Number(data.value);
@@ -276,21 +420,27 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
           monitor.step = { value, max };
           if (data.node != null) {
             const nid = String(data.node);
-            monitor.currentNodeId = nid;
-            monitor.currentNodeTitle = String(nodeTitleMap[nid] || monitor.currentNodeTitle || `#${nid}`);
+            if (nid !== monitor.currentNodeId) {
+              monitor.startNode(nid, now);
+            }
           }
-          monitor.updatedAt = Date.now();
+          monitor.updatedAt = now;
           monitor.touch();
         }
+      } else if (type === "execution_cached") {
+        monitor.updatedAt = now;
+        monitor.touch();
       } else if (type === "execution_error") {
+        monitor.finalizeCurrentNode(now);
         const nodeId = String(data.node_id || "");
         const nodeType = String(data.node_type || "");
         const exMsg = String(data.exception_message || "ComfyUI 节点执行出错").trim();
         monitor.executionError = `[#${nodeId || "?"} ${nodeType || "Node"}] ${exMsg}`;
-        monitor.updatedAt = Date.now();
+        monitor.updatedAt = now;
       } else if (type === "execution_interrupted") {
+        monitor.finalizeCurrentNode(now);
         monitor.interrupted = true;
-        monitor.updatedAt = Date.now();
+        monitor.updatedAt = now;
       }
     };
     sock.onerror = () => {
@@ -307,6 +457,103 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}) {
   }
 
   return monitor;
+}
+
+function ensureServerWatcher(baseUrl) {
+  const url = normalizeComfyServerUrl(baseUrl);
+  if (typeof globalThis.WebSocket !== "function") return null;
+
+  const existing = serverWatchers.get(url);
+  if (existing && existing.socket && existing.connected) {
+    existing.lastPingAt = Date.now();
+    return existing;
+  }
+  if (existing) {
+    existing.dispose();
+    serverWatchers.delete(url);
+  }
+
+  const watcher = {
+    url,
+    socket: null,
+    connected: false,
+    queueRemaining: null,
+    events: [],
+    lastPingAt: Date.now(),
+    dispose() {
+      watcher.connected = false;
+      const sock = watcher.socket;
+      watcher.socket = null;
+      if (sock) {
+        sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+        try {
+          sock.close();
+        } catch (_) {}
+      }
+    }
+  };
+
+  try {
+    const cid = `pixelrunner_watch_${Date.now().toString(36)}`;
+    const sock = new globalThis.WebSocket(toComfyWebSocketUrl(url, cid));
+    watcher.socket = sock;
+
+    sock.onopen = () => {
+      if (watcher.socket !== sock) return;
+      watcher.connected = true;
+    };
+    sock.onmessage = (event) => {
+      if (watcher.socket !== sock || typeof event.data !== "string") return;
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch (_) {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const type = String(msg.type || "");
+      const data = msg.data && typeof msg.data === "object" ? msg.data : {};
+      if (type === "psct.tree_changed" || type === "psct.param_order") {
+        watcher.events.push({ type, data, ts: Date.now() });
+        if (watcher.events.length > 20) watcher.events.shift();
+      } else if (type === "status") {
+        const q = data.status && data.status.exec_info && data.status.exec_info.queue_remaining;
+        if (q != null && Number.isFinite(Number(q))) {
+          watcher.queueRemaining = Number(q);
+        }
+      }
+    };
+    sock.onerror = () => {
+      if (watcher.socket !== sock) return;
+      watcher.connected = false;
+    };
+    sock.onclose = () => {
+      if (watcher.socket !== sock) return;
+      watcher.connected = false;
+      watcher.socket = null;
+    };
+    serverWatchers.set(url, watcher);
+  } catch (_) {
+    return null;
+  }
+
+  return watcher;
+}
+
+export function readComfyUiEvents(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const watcher = serverWatchers.get(url);
+  if (!watcher) {
+    return { ok: true, connected: false, events: [], queueRemaining: null };
+  }
+  const events = watcher.events.splice(0, watcher.events.length);
+  return {
+    ok: true,
+    connected: watcher.connected,
+    events,
+    queueRemaining: watcher.queueRemaining
+  };
 }
 
 function cleanupActiveTask(promptId) {
@@ -326,10 +573,55 @@ function cleanupActiveTask(promptId) {
 
 export function clearComfyObjectInfoCache(url = "") {
   if (url) {
-    objectInfoCacheByUrl.delete(normalizeComfyServerUrl(url));
+    const normalized = normalizeComfyServerUrl(url);
+    objectInfoCacheByUrl.delete(normalized);
+    psctInfoCacheByUrl.delete(normalized);
+    uploadCacheByUrl.delete(normalized);
+    const watcher = serverWatchers.get(normalized);
+    if (watcher) {
+      watcher.dispose();
+      serverWatchers.delete(normalized);
+    }
   } else {
     objectInfoCacheByUrl.clear();
+    psctInfoCacheByUrl.clear();
+    uploadCacheByUrl.clear();
+    for (const watcher of serverWatchers.values()) {
+      watcher.dispose();
+    }
+    serverWatchers.clear();
   }
+}
+
+async function detectPsctV2Capabilities(baseUrl, { forceRefresh = false } = {}) {
+  const url = normalizeComfyServerUrl(baseUrl);
+  if (!forceRefresh && psctInfoCacheByUrl.has(url)) {
+    return psctInfoCacheByUrl.get(url);
+  }
+  try {
+    const req = await fetchWithTimeout(
+      `${url}${PSCT_V2_PREFIX}/info`,
+      { method: "GET" },
+      { timeoutMs: 4000, label: "检测 PSCT V2 节点", bodyMode: "jsonOrText" }
+    );
+    if (req.response.ok && req.body && req.body.json && req.body.json.ok !== false && Number(req.body.json.api) >= 2) {
+      const data = req.body.json;
+      const info = {
+        available: true,
+        api: Number(data.api) || 2,
+        schema: Number(data.schema) || 2,
+        nodeVersion: String(data.nodeLoadedVersion || data.node || ""),
+        workflowRoot: String(data.workflowRoot || "Ps-Comfy-TiHeaveN-V2"),
+        defaultCategory: String(data.defaultCategory || "默认"),
+        capabilities: Array.isArray(data.capabilities) ? data.capabilities : []
+      };
+      psctInfoCacheByUrl.set(url, info);
+      return info;
+    }
+  } catch (_) {}
+  const unavailable = { available: false };
+  psctInfoCacheByUrl.set(url, unavailable);
+  return unavailable;
 }
 
 async function ensureObjectInfo(url, { forceRefresh = false, task = null } = {}) {
@@ -349,7 +641,17 @@ async function ensureObjectInfo(url, { forceRefresh = false, task = null } = {})
   return req.body;
 }
 
-async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task) {
+function getServerUploadCache(baseUrl) {
+  const key = normalizeComfyServerUrl(baseUrl);
+  let cache = uploadCacheByUrl.get(key);
+  if (!cache) {
+    cache = new Map();
+    uploadCacheByUrl.set(key, cache);
+  }
+  return cache;
+}
+
+async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { skipCache = false } = {}) {
   let mimeType = "image/png";
   let base64 = "";
   let filename = fallbackName || "pixelrunner_input.png";
@@ -382,6 +684,19 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task) {
   const ext = mimeToExtension(mimeType);
   const safeName = sanitizeUploadFilename(filename, ext);
   const imgBytes = base64ToUint8Array(base64);
+  const fingerprint = computeBytesFingerprint(imgBytes);
+  const cache = getServerUploadCache(baseUrl);
+
+  if (!skipCache && cache.has(fingerprint)) {
+    const hit = cache.get(fingerprint);
+    if (hit && hit.name) {
+      // Refresh LRU position
+      cache.delete(fingerprint);
+      cache.set(fingerprint, hit);
+      return { name: hit.name, reused: true, fingerprint, byteLength: imgBytes.byteLength };
+    }
+  }
+
   const boundary = `----PixelRunnerBoundary${Date.now()}${Math.random().toString(16).slice(2, 10)}`;
 
   const partOverwrite = asciiToBytes(
@@ -422,7 +737,15 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task) {
   const data = req.body && req.body.json ? req.body.json : {};
   const uploadedName = String(data.name || safeName);
   const subfolder = String(data.subfolder || "").trim();
-  return subfolder ? `${subfolder}/${uploadedName}` : uploadedName;
+  const fullPath = subfolder ? `${subfolder}/${uploadedName}` : uploadedName;
+
+  cache.set(fingerprint, { name: fullPath, uploadedAt: Date.now() });
+  if (cache.size > MAX_UPLOAD_CACHE_PER_SERVER) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey) cache.delete(oldestKey);
+  }
+
+  return { name: fullPath, reused: false, fingerprint, byteLength: imgBytes.byteLength };
 }
 
 function parseWorkflowListResponse(rawList) {
@@ -463,23 +786,49 @@ export async function connectComfyUi(args = []) {
     throw new Error(`连接 ComfyUI 失败（HTTP ${statsReq.response.status}）`);
   }
 
-  let queueCounts = { queueRunning: 0, queuePending: 0 };
-  try {
-    const queueReq = await fetchWithTimeout(
+  const [queueCounts, psctV2] = await Promise.all([
+    fetchWithTimeout(
       `${url}/queue`,
       { method: "GET" },
       { timeoutMs: 6000, label: "读取 ComfyUI 队列", bodyMode: "json" }
-    );
-    if (queueReq.response.ok && queueReq.body) {
-      queueCounts = extractQueueCounts(queueReq.body);
-    }
-  } catch (_) {}
+    )
+      .then((qReq) => (qReq.response.ok && qReq.body ? extractQueueCounts(qReq.body) : { queueRunning: 0, queuePending: 0 }))
+      .catch(() => ({ queueRunning: 0, queuePending: 0 })),
+    detectPsctV2Capabilities(url, { forceRefresh: req.forceRefresh !== false })
+  ]);
+
+  if (req.startWatcher !== false) {
+    ensureServerWatcher(url);
+  }
 
   const summary = summarizeSystemStats(statsReq.body);
   return {
     ok: true,
     url,
     stats: statsReq.body,
+    psctV2,
+    ...summary,
+    ...queueCounts
+  };
+}
+
+export async function fetchComfyUiSystemStats(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const [statsReq, queueReq] = await Promise.all([
+    fetchWithTimeout(`${url}/system_stats`, { method: "GET" }, { timeoutMs: 6000, label: "获取 ComfyUI 资源状态", bodyMode: "json" }),
+    fetchWithTimeout(`${url}/queue`, { method: "GET" }, { timeoutMs: 6000, label: "读取 ComfyUI 队列", bodyMode: "json" }).catch(() => null)
+  ]);
+  if (!statsReq.response.ok) {
+    throw new Error(`获取 ComfyUI 资源状态失败（HTTP ${statsReq.response.status}）`);
+  }
+  const summary = summarizeSystemStats(statsReq.body);
+  const queueCounts = queueReq && queueReq.response.ok && queueReq.body
+    ? extractQueueCounts(queueReq.body)
+    : { queueRunning: 0, queuePending: 0 };
+  return {
+    ok: true,
+    url,
     ...summary,
     ...queueCounts
   };
@@ -489,6 +838,7 @@ export async function listComfyUiWorkflows(args = []) {
   const req = normalizeRequest(args);
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
   const objectInfo = await ensureObjectInfo(url, { forceRefresh: Boolean(req.forceRefresh) });
+  const psctV2 = await detectPsctV2Capabilities(url, { forceRefresh: Boolean(req.forceRefresh) });
 
   let workflows = [];
   let listSupported = false;
@@ -513,10 +863,28 @@ export async function listComfyUiWorkflows(args = []) {
     } catch (_) {}
   }
 
+  let psctCategories = null;
+  let paramTranslations = null;
+  if (psctV2 && psctV2.available) {
+    const [treeRes, transRes] = await Promise.all([
+      fetchWithTimeout(`${url}${PSCT_V2_PREFIX}/tree`, { method: "GET" }, { timeoutMs: 10000, label: "获取 PSCT V2 工作流树", bodyMode: "jsonOrText" }).catch(() => null),
+      fetchWithTimeout(`${url}${PSCT_V2_PREFIX}/param-translations?locale=zh`, { method: "GET" }, { timeoutMs: 8000, label: "获取参数中文映射", bodyMode: "jsonOrText" }).catch(() => null)
+    ]);
+    if (treeRes && treeRes.response.ok && treeRes.body && treeRes.body.json && Array.isArray(treeRes.body.json.categories)) {
+      psctCategories = treeRes.body.json.categories;
+    }
+    if (transRes && transRes.response.ok && transRes.body && transRes.body.json && transRes.body.json.translations) {
+      paramTranslations = transRes.body.json.translations;
+    }
+  }
+
   return {
     ok: true,
     url,
     workflows,
+    psctV2,
+    psctCategories,
+    paramTranslations,
     listSupported,
     objectInfoCount: Object.keys(objectInfo || {}).length
   };
@@ -527,9 +895,43 @@ export async function loadComfyUiWorkflow(args = []) {
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
   let workflow = req.workflow && typeof req.workflow === "object" ? req.workflow : null;
   const rawName = String(req.name || req.path || "").trim();
-  const wfPath = rawName ? normalizeWorkflowPath(rawName) : "";
+  const isPsctRequest = req.source === "psct" || rawName.startsWith("psct:");
+  const psctRel = rawName.replace(/^psct:/, "");
+  const wfPath = !isPsctRequest && rawName ? normalizeWorkflowPath(rawName) : "";
 
-  if (!workflow && wfPath) {
+  if (!workflow && isPsctRequest && psctRel) {
+    const slash = psctRel.indexOf("/");
+    const category = slash > 0 ? psctRel.slice(0, slash) : "默认";
+    const name = slash > 0 ? psctRel.slice(slash + 1) : psctRel;
+    const psctInfo = await detectPsctV2Capabilities(url);
+    const rootName = (psctInfo && psctInfo.workflowRoot) || "Ps-Comfy-TiHeaveN-V2";
+    const apiRelPath = `workflows/${rootName}/${category}/.${name}.psapi`;
+    const uiRelPath = `workflows/${rootName}/${category}/${name}.json`;
+    const candidates = [
+      `${url}/api/userdata/${encodeURIComponent(apiRelPath)}`,
+      `${url}/userdata/${encodeURIComponent(apiRelPath)}`,
+      `${url}/api/userdata/${encodeURIComponent(uiRelPath)}`,
+      `${url}/userdata/${encodeURIComponent(uiRelPath)}`
+    ];
+    let lastStatus = 0;
+    for (const endpoint of candidates) {
+      try {
+        const wfReq = await fetchWithTimeout(
+          endpoint,
+          { method: "GET" },
+          { timeoutMs: REQUEST_TIMEOUT_MS, label: "加载 PSCT V2 工作流", bodyMode: "json" }
+        );
+        lastStatus = wfReq.response.status;
+        if (wfReq.response.ok && wfReq.body && typeof wfReq.body === "object") {
+          workflow = wfReq.body;
+          break;
+        }
+      } catch (_) {}
+    }
+    if (!workflow) {
+      throw new Error(`加载 PSCT V2 工作流失败${lastStatus ? `（HTTP ${lastStatus}）` : ""}：${category}/${name}`);
+    }
+  } else if (!workflow && wfPath) {
     const encoded = encodeURIComponent(`workflows/${wfPath}`);
     const endpoints = [`${url}/api/userdata/${encoded}`, `${url}/userdata/${encoded}`];
     let lastStatus = 0;
@@ -566,13 +968,17 @@ export async function loadComfyUiWorkflow(args = []) {
   }
 
   const nodes = parseWorkflowWidgets(workflow, objectInfo);
+  const metadata = extractWorkflowMetadata(workflow);
+  const displayName = metadata.displayName || (rawName ? rawName.replace(/^psct:/, "").replace(/\.(?:json|psapi)$/i, "") : "导入的工作流");
+
   return {
     ok: true,
     url,
-    name: rawName ? rawName.replace(/\.json$/i, "") : "导入的工作流",
-    path: wfPath,
+    name: displayName,
+    path: isPsctRequest ? psctRel : wfPath,
     workflow,
     nodes,
+    metadata,
     objectInfoCount: objectInfo ? Object.keys(objectInfo).length : 0
   };
 }
@@ -593,55 +999,90 @@ export async function submitComfyUiTask(args = []) {
 
   const objectInfo = await ensureObjectInfo(url, { task: tempTask });
   const editedValues = req.editedValues && typeof req.editedValues === "object" ? req.editedValues : {};
-  const { prompt, seedUpdates, skippedNodes } = convertToApiPrompt(workflow, objectInfo, editedValues);
+  const ignoredNodeIds = req.ignoredNodeIds || [];
+  const { prompt, seedUpdates, skippedNodes, imageNodeId, imageInputName, outputNodeId } = convertToApiPrompt(
+    workflow,
+    objectInfo,
+    editedValues,
+    { ignoredNodeIds }
+  );
 
-  // Build friendly node title lookup for real-time WS progress display
+  // Build friendly node title & class lookup for real-time WS progress & SaveImageWebsocket capture
   const nodeTitleMap = {};
+  const nodeClassMap = {};
+  const wfMeta = extractWorkflowMetadata(workflow);
+  for (const [nid, node] of Object.entries(prompt)) {
+    nodeClassMap[nid] = String((node && node.class_type) || "");
+    nodeTitleMap[nid] = String(
+      (wfMeta.titles && wfMeta.titles[nid]) ||
+      (node && node.class_type) ||
+      `#${nid}`
+    ).replace(/^@37\s*/i, "").trim();
+  }
   if (Array.isArray(workflow.nodes)) {
     for (const node of workflow.nodes) {
       if (node && node.id !== undefined) {
-        nodeTitleMap[String(node.id)] = String(node.title || node.type || `#${node.id}`).replace(/^@37\s*/i, "").trim();
+        const nid = String(node.id);
+        nodeTitleMap[nid] = String(node.title || node.type || `#${nid}`).replace(/^@37\s*/i, "").trim();
       }
-    }
-  } else {
-    for (const [nid, node] of Object.entries(prompt)) {
-      nodeTitleMap[nid] = String((node && node.class_type) || `#${nid}`);
     }
   }
 
-  // Upload bound images and optional fallback PS selection / mask
+  // Upload bound images and optional fallback PS selection / mask (with content-hash deduplication!)
   const boundImages = req.boundImages && typeof req.boundImages === "object" ? req.boundImages : {};
   const boundUploads = {};
   let uploadIndex = 0;
+  let uploadReusedCount = 0;
+  const skipUploadCache = req.skipUploadCache === true;
+
   for (const [paramKey, asset] of Object.entries(boundImages)) {
     if (!asset) continue;
     uploadIndex += 1;
-    boundUploads[paramKey] = await uploadImageToComfy(
+    const uploaded = await uploadImageToComfy(
       url,
       asset,
       `pixelrunner_slot_${uploadIndex}.png`,
-      tempTask
+      tempTask,
+      { skipCache: skipUploadCache }
     );
+    boundUploads[paramKey] = uploaded.name;
+    if (uploaded.reused) uploadReusedCount += 1;
   }
 
   let fallbackImageName = "";
   if (req.fallbackImage) {
-    fallbackImageName = await uploadImageToComfy(url, req.fallbackImage, "pixelrunner_ps_capture.png", tempTask);
+    const uploaded = await uploadImageToComfy(url, req.fallbackImage, "pixelrunner_ps_capture.png", tempTask, {
+      skipCache: skipUploadCache
+    });
+    fallbackImageName = uploaded.name;
+    if (uploaded.reused) uploadReusedCount += 1;
   }
 
   let fallbackMaskName = "";
   if (req.fallbackMask) {
-    fallbackMaskName = await uploadImageToComfy(url, req.fallbackMask, "pixelrunner_ps_mask.png", tempTask);
+    const uploaded = await uploadImageToComfy(url, req.fallbackMask, "pixelrunner_ps_mask.png", tempTask, {
+      skipCache: skipUploadCache
+    });
+    fallbackMaskName = uploaded.name;
+    if (uploaded.reused) uploadReusedCount += 1;
   }
 
   const injectedNodes = injectUploadedImagesIntoPrompt(prompt, {
     boundUploads,
     fallbackImageName,
-    fallbackMaskName
+    fallbackMaskName,
+    primaryImageNodeId: imageNodeId,
+    primaryImageInput: imageInputName
   });
 
   const clientId = `pixelrunner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const monitor = createComfyProgressMonitor(url, clientId, nodeTitleMap);
+  const monitor = createComfyProgressMonitor(url, clientId, nodeTitleMap, nodeClassMap);
+
+  const promptBody = { prompt, client_id: clientId };
+  const apiKey = String(req.apiKey || "").trim();
+  if (apiKey) {
+    promptBody.extra_data = { api_key_comfy_org: apiKey };
+  }
 
   let queueReq;
   try {
@@ -650,7 +1091,7 @@ export async function submitComfyUiTask(args = []) {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, client_id: clientId })
+        body: JSON.stringify(promptBody)
       },
       { timeoutMs: REQUEST_TIMEOUT_MS, task: tempTask, label: "提交 ComfyUI 工作流", bodyMode: "jsonOrText" }
     );
@@ -680,6 +1121,8 @@ export async function submitComfyUiTask(args = []) {
     controllers: new Set(),
     monitor,
     nodeTitleMap,
+    nodeClassMap,
+    outputNodeId,
     startedAt: Date.now()
   });
 
@@ -691,6 +1134,8 @@ export async function submitComfyUiTask(args = []) {
     seedUpdates,
     injectedNodes,
     skippedNodes,
+    uploadReusedCount,
+    outputNodeId,
     nodeCount: Object.keys(prompt).length
   };
 }
@@ -698,6 +1143,7 @@ export async function submitComfyUiTask(args = []) {
 export function readComfyUiProgress(args = []) {
   const list = Array.isArray(args) && Array.isArray(args[0]) ? args[0] : Array.isArray(args) ? args : [];
   const snapshots = [];
+  const now = Date.now();
 
   for (const item of list) {
     const taskId = String((item && item.taskId) || item || "").trim();
@@ -705,13 +1151,25 @@ export function readComfyUiProgress(args = []) {
     const entry = activeTasks.get(taskId);
     if (!entry || !entry.monitor) continue;
     const m = entry.monitor;
+    const nodeTimings = m.nodeTimings.map((row) => ({
+      nodeId: row.nodeId,
+      title: row.title,
+      durationMs: row.status === "running" && row.startedAt > 0 ? Math.max(0, now - row.startedAt) : row.durationMs,
+      status: row.status
+    }));
     snapshots.push({
       taskId,
       phase: m.phase || "queued",
       step: m.step ? { value: m.step.value, max: m.step.max } : null,
       currentNodeId: m.currentNodeId || "",
       currentNodeTitle: m.currentNodeTitle || "",
+      currentNodeElapsedMs: m.currentNodeStartedAt > 0 ? Math.max(0, now - m.currentNodeStartedAt) : 0,
+      nodeTimings,
+      executedNodeCount: m.executedNodeCount || 0,
+      totalElapsedMs: Math.max(0, now - (entry.startedAt || m.startedAt || now)),
       queueRemaining: m.queueRemaining,
+      previewDataUrl: m.previewDataUrl || "",
+      previewUpdatedAt: m.previewUpdatedAt || 0,
       channel: m.channel || "unavailable"
     });
   }
@@ -786,6 +1244,18 @@ async function isPromptInQueue(baseUrl, promptId, task) {
   }
 }
 
+function snapshotFinalNodeTimings(task) {
+  const m = task && task.monitor;
+  if (!m) return [];
+  m.finalizeCurrentNode(Date.now());
+  return m.nodeTimings.map((row) => ({
+    nodeId: row.nodeId,
+    title: row.title,
+    durationMs: row.durationMs,
+    status: row.status
+  }));
+}
+
 export async function pollComfyUiTask(args = []) {
   const req = normalizeRequest(args);
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
@@ -805,10 +1275,13 @@ export async function pollComfyUiTask(args = []) {
       controllers: new Set(),
       monitor: null,
       nodeTitleMap: {},
+      nodeClassMap: {},
+      outputNodeId: String(req.outputNodeId || ""),
       startedAt: Date.now()
     };
     activeTasks.set(promptId, task);
   }
+  const outputNodeId = String(req.outputNodeId || task.outputNodeId || "").trim();
 
   const startTime = Date.now();
   let pollCount = 0;
@@ -824,7 +1297,8 @@ export async function pollComfyUiTask(args = []) {
           failed: true,
           taskId: promptId,
           status: "failed",
-          message: task.monitor.executionError
+          message: task.monitor.executionError,
+          nodeTimings: snapshotFinalNodeTimings(task)
         };
       }
 
@@ -845,22 +1319,31 @@ export async function pollComfyUiTask(args = []) {
               failed: true,
               taskId: promptId,
               status: "failed",
-              message: errText
+              message: errText,
+              nodeTimings: snapshotFinalNodeTimings(task)
             };
           }
           const completed = Boolean(entry.status && entry.status.completed) || Boolean(entry.outputs && Object.keys(entry.outputs).length > 0);
           if (completed) {
-            const imageInfos = extractComfyOutputImages(entry, { includeTemp });
-            if (imageInfos.length === 0) {
+            const imageInfos = extractComfyOutputImages(entry, { includeTemp, outputNodeId });
+            let outputs = [];
+            if (imageInfos.length > 0) {
+              outputs = await downloadComfyOutputs(url, imageInfos, task);
+            } else if (task.monitor && task.monitor.websocketOutputs.length > 0) {
+              // PSCT V2 / SaveImageWebsocket outputs captured directly over WebSocket!
+              outputs = task.monitor.websocketOutputs.slice();
+            }
+
+            if (outputs.length === 0) {
               return {
                 ok: false,
                 failed: true,
                 taskId: promptId,
                 status: "failed",
-                message: "工作流已执行完成，但没有产生可下载的图像输出（请确认包含 SaveImage 或 PreviewImage 节点）"
+                message: "工作流已执行完成，但没有产生可下载的图像输出（请确认包含 SaveImage、PreviewImage 或 SaveImageWebsocket 节点）",
+                nodeTimings: snapshotFinalNodeTimings(task)
               };
             }
-            const outputs = await downloadComfyOutputs(url, imageInfos, task);
             const elapsedSec = Number(((Date.now() - task.startedAt) / 1000).toFixed(1));
             return {
               ok: true,
@@ -869,7 +1352,8 @@ export async function pollComfyUiTask(args = []) {
               outputs,
               outputUrl: outputs[0].outputUrl,
               dataUrl: outputs[0].dataUrl,
-              taskCostTime: elapsedSec
+              taskCostTime: elapsedSec,
+              nodeTimings: snapshotFinalNodeTimings(task)
             };
           }
         }
@@ -885,7 +1369,7 @@ export async function pollComfyUiTask(args = []) {
         if (qState.known && !qState.inRunning && !qState.inPending) {
           missingFromQueueStreak += 1;
           if (missingFromQueueStreak >= 2) {
-            // Double-check history one final time before declaring interrupted
+            // Double-check history & websocket outputs one final time before declaring interrupted
             try {
               const finalHist = await fetchWithTimeout(
                 `${url}/history/${encodeURIComponent(promptId)}`,
@@ -896,11 +1380,22 @@ export async function pollComfyUiTask(args = []) {
                 const entry = finalHist.body[promptId];
                 const errText = parseHistoryExecutionError(entry);
                 if (errText) {
-                  return { ok: false, failed: true, taskId: promptId, status: "failed", message: errText };
+                  return {
+                    ok: false,
+                    failed: true,
+                    taskId: promptId,
+                    status: "failed",
+                    message: errText,
+                    nodeTimings: snapshotFinalNodeTimings(task)
+                  };
                 }
-                const imageInfos = extractComfyOutputImages(entry, { includeTemp });
-                if (imageInfos.length > 0) {
-                  const outputs = await downloadComfyOutputs(url, imageInfos, task);
+                const imageInfos = extractComfyOutputImages(entry, { includeTemp, outputNodeId });
+                const outputs = imageInfos.length > 0
+                  ? await downloadComfyOutputs(url, imageInfos, task)
+                  : task.monitor && task.monitor.websocketOutputs.length > 0
+                    ? task.monitor.websocketOutputs.slice()
+                    : [];
+                if (outputs.length > 0) {
                   return {
                     ok: true,
                     taskId: promptId,
@@ -908,7 +1403,8 @@ export async function pollComfyUiTask(args = []) {
                     outputs,
                     outputUrl: outputs[0].outputUrl,
                     dataUrl: outputs[0].dataUrl,
-                    taskCostTime: Number(((Date.now() - task.startedAt) / 1000).toFixed(1))
+                    taskCostTime: Number(((Date.now() - task.startedAt) / 1000).toFixed(1)),
+                    nodeTimings: snapshotFinalNodeTimings(task)
                   };
                 }
               }
@@ -940,6 +1436,7 @@ export async function fetchComfyUiTaskStatus(args = []) {
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
   const promptId = String(req.taskId || "").trim();
   const includeTemp = req.includeTempOutputs === true;
+  const outputNodeId = String(req.outputNodeId || "").trim();
   if (!promptId) throw new Error("缺少 ComfyUI 任务 ID");
 
   const histReq = await fetchWithTimeout(
@@ -953,7 +1450,7 @@ export async function fetchComfyUiTaskStatus(args = []) {
     if (errText) {
       return { ok: false, failed: true, taskId: promptId, status: "failed", message: errText };
     }
-    const imageInfos = extractComfyOutputImages(entry, { includeTemp });
+    const imageInfos = extractComfyOutputImages(entry, { includeTemp, outputNodeId });
     if (imageInfos.length > 0) {
       const outputs = await downloadComfyOutputs(url, imageInfos, null);
       return {
@@ -1022,6 +1519,162 @@ export async function cancelComfyUiTask(args = []) {
   return { ok: true, taskId: promptId, cancelled: true };
 }
 
+export async function freeComfyUiMemory(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const res = await fetchWithTimeout(
+    `${url}/free`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        unload_models: req.unloadModels !== false,
+        free_memory: req.freeMemory !== false
+      })
+    },
+    { timeoutMs: 12000, label: "释放 ComfyUI 显存及模型缓存", bodyMode: "text" }
+  );
+  if (!res.response.ok) {
+    throw new Error(`释放显存失败（HTTP ${res.response.status}）`);
+  }
+  return { ok: true, url };
+}
+
+export async function clearComfyUiQueue(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+
+  for (const [pid, entry] of Array.from(activeTasks.entries())) {
+    if (normalizeComfyServerUrl(entry.url) === url) {
+      entry.cancelled = true;
+      cleanupActiveTask(pid);
+    }
+  }
+
+  await fetchWithTimeout(
+    `${url}/queue`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true })
+    },
+    { timeoutMs: INTERRUPT_TIMEOUT_MS, label: "清空 ComfyUI 队列", bodyMode: "text" }
+  ).catch(() => {});
+
+  await fetchWithTimeout(
+    `${url}/interrupt`,
+    { method: "POST" },
+    { timeoutMs: INTERRUPT_TIMEOUT_MS, label: "中断 ComfyUI 当前任务", bodyMode: "text" }
+  ).catch(() => {});
+
+  return { ok: true, url };
+}
+
+export async function restartComfyUiServer(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  uploadCacheByUrl.delete(url);
+
+  const candidates = [
+    { url: `${url}/api/manager/reboot`, method: "GET" },
+    { url: `${url}/manager/reboot`, method: "GET" },
+    { url: `${url}/api/manager/reboot`, method: "POST" },
+    { url: `${url}/manager/reboot`, method: "POST" }
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const res = await fetchWithTimeout(
+        candidate.url,
+        { method: candidate.method },
+        { timeoutMs: 8000, label: "重启 ComfyUI 服务器", bodyMode: "text" }
+      );
+      if (res.response.ok) {
+        return { ok: true, url, message: "已发送 ComfyUI 重启指令" };
+      }
+    } catch (error) {
+      // A connection reset right after hitting reboot often means ComfyUI already started restarting!
+      if (/failed to fetch|network|reset|closed|aborted/i.test(String(error && error.message || ""))) {
+        return { ok: true, url, message: "已触发 ComfyUI 重启，等待服务恢复..." };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    unsupported: true,
+    url,
+    message: "未检测到 ComfyUI-Manager 重启接口（需安装 ComfyUI-Manager 才能远程重启）"
+  };
+}
+
+export async function fetchComfyUiPresets(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const key = String(req.key || "").trim();
+  if (!key) return { ok: true, presets: {} };
+  const res = await fetchWithTimeout(
+    `${url}${PSCT_V2_PREFIX}/presets?key=${encodeURIComponent(key)}`,
+    { method: "GET" },
+    { timeoutMs: 8000, label: "读取 PSCT 预设", bodyMode: "jsonOrText" }
+  );
+  if (!res.response.ok || !res.body || !res.body.json || res.body.json.ok === false) {
+    return { ok: false, presets: {} };
+  }
+  return { ok: true, key, presets: res.body.json.presets || {} };
+}
+
+export async function saveComfyUiPreset(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const key = String(req.key || "").trim();
+  const name = String(req.name || "").trim();
+  if (!key || !name) throw new Error("缺少预设名称或工作流标识");
+  const res = await fetchWithTimeout(
+    `${url}${PSCT_V2_PREFIX}/presets`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key,
+        name,
+        values: req.values || {},
+        visibility: req.visibility || {},
+        references: req.references || {},
+        overwrite: req.overwrite !== false
+      })
+    },
+    { timeoutMs: 10000, label: "保存 PSCT 预设", bodyMode: "jsonOrText" }
+  );
+  if (!res.response.ok || !res.body || !res.body.json || res.body.json.ok === false) {
+    const msg = (res.body && res.body.json && res.body.json.message) || `保存预设失败（HTTP ${res.response.status}）`;
+    throw new Error(msg);
+  }
+  return { ok: true, key, name: res.body.json.name || name, presets: res.body.json.presets || {} };
+}
+
+export async function deleteComfyUiPreset(args = []) {
+  const req = normalizeRequest(args);
+  const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
+  const key = String(req.key || "").trim();
+  const name = String(req.name || "").trim();
+  if (!key || !name) throw new Error("缺少预设名称或工作流标识");
+  const res = await fetchWithTimeout(
+    `${url}${PSCT_V2_PREFIX}/presets/delete`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, name })
+    },
+    { timeoutMs: 10000, label: "删除 PSCT 预设", bodyMode: "jsonOrText" }
+  );
+  if (!res.response.ok || !res.body || !res.body.json || res.body.json.ok === false) {
+    const msg = (res.body && res.body.json && res.body.json.message) || `删除预设失败（HTTP ${res.response.status}）`;
+    throw new Error(msg);
+  }
+  return { ok: true, key, presets: res.body.json.presets || {} };
+}
+
 function getUxpStorage() {
   if (typeof require !== "function") throw new Error("UXP 文件系统不可用");
   const uxp = require("uxp");
@@ -1038,7 +1691,7 @@ export async function importComfyUiWorkflowFileWithStorage(storage) {
   }
   const picked = await fileSystem.getFileForOpening({
     allowMultiple: false,
-    types: ["json", "png"]
+    types: ["json", "png", "psapi"]
   });
   const entry = Array.isArray(picked) ? picked[0] : picked;
   if (!entry) return { outcome: "cancelled", name: "", workflow: null };
@@ -1069,17 +1722,18 @@ export async function importComfyUiWorkflowFileWithStorage(storage) {
   try {
     parsed = JSON.parse(text);
   } catch (_) {
-    throw new Error("所选 JSON 文件不是有效的 JSON 格式");
+    throw new Error("所选文件不是有效的 JSON 格式");
   }
   if (!parsed || typeof parsed !== "object") {
-    throw new Error("所选 JSON 文件不是有效的 ComfyUI 工作流");
+    throw new Error("所选文件不是有效的 ComfyUI 工作流");
   }
+  const cleanName = fileName.replace(/^\./, "").replace(/\.(?:json|psapi)$/i, "");
   return {
     outcome: "loaded",
-    name: fileName.replace(/\.json$/i, ""),
+    name: cleanName || "导入工作流",
     fileName,
     workflow: parsed,
-    sourceType: "json"
+    sourceType: isPsctV2Workflow(parsed) ? "psapi" : "json"
   };
 }
 

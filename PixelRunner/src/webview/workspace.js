@@ -1633,9 +1633,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
             const stepText = snapshot.step && snapshot.step.max > 0
               ? `${snapshot.step.value}/${snapshot.step.max}`
               : "";
+            const nodeElapsedSec = snapshot.currentNodeElapsedMs > 0
+              ? ` · ${(snapshot.currentNodeElapsedMs / 1000).toFixed(1)}s`
+              : "";
             const comfyDetail = phase === "remote-running"
               ? nodeTitle
-                ? `ComfyUI 执行中：${nodeTitle}${stepText ? ` (${stepText})` : ""}`
+                ? `ComfyUI 执行中：${nodeTitle}${stepText ? ` (${stepText})` : ""}${nodeElapsedSec}`
                 : `ComfyUI 执行中${stepText ? ` (${stepText})` : ""}...`
               : "ComfyUI 队列等待中...";
             upsertRunningTask({
@@ -1644,8 +1647,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
               detail: comfyDetail,
               stepProgress: phase === "remote-running" ? snapshot.step : null,
               currentNodeTitle: nodeTitle,
+              nodeTimings: Array.isArray(snapshot.nodeTimings) ? snapshot.nodeTimings : current.nodeTimings,
+              livePreviewDataUrl: snapshot.previewDataUrl || current.livePreviewDataUrl || "",
               progressChannel: snapshot.channel
             });
+            if (modules.comfyui && typeof modules.comfyui.updateLiveTaskSnapshot === "function") {
+              modules.comfyui.updateLiveTaskSnapshot(snapshot);
+            }
           }
         } catch (_) {}
       }
@@ -1821,14 +1829,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
     const previewItems = extractTaskPreviewItems(task);
-    const hasSidePreview = previewItems.length > 0;
+    const livePreviewSrc = previewItems.length === 0 && isActive && isComfyTaskRecord(task)
+      ? String(task.livePreviewDataUrl || "").trim()
+      : "";
+    const hasSidePreview = previewItems.length > 0 || Boolean(livePreviewSrc);
     const multiCountBadge = previewItems.length > 1
       ? `<span class="running-task-thumb-count">${previewItems.length}张</span>`
       : "";
     const placedBadgeHtml = task.galleryPlaced === true
       ? `<span class="running-task-thumb-placed" title="${modules.runtime.escapeHtml(pickLocaleText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>`
       : "";
-    const sidePreviewHtml = hasSidePreview
+    const sidePreviewHtml = previewItems.length > 0
       ? `
         <div class="running-task-preview-side">
           <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="0" title="${taskCompareTitle}">
@@ -1839,7 +1850,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           </button>
         </div>
       `
-      : "";
+      : livePreviewSrc
+        ? `
+          <div class="running-task-preview-side is-live-preview">
+            <div class="running-task-thumb-btn is-live" title="${modules.runtime.escapeHtml(pickLocaleText("K 采样实时预览", "Live K-Sampler preview"))}">
+              <img src="${modules.runtime.escapeHtml(livePreviewSrc)}" alt="Live Preview" />
+              <span class="running-task-thumb-live-badge">LIVE</span>
+            </div>
+          </div>
+        `
+        : "";
     const stripPreviewHtml = "";
     const actionsHtml = `
                   ${
@@ -3898,10 +3918,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return firstRegularDocument || cloneDocumentInfo(fallbackDocument);
   }
 
-  async function captureCurrentDocumentImage() {
+  async function captureCurrentDocumentImage(overrideOptions = null) {
     if (!modules.runtime.isPluginRuntime()) throw new Error("浏览器预览模式下无法捕获 Photoshop 图像");
-    const settings = getImageCaptureSettings();
+    const extra = overrideOptions && typeof overrideOptions === "object" ? overrideOptions : {};
+    const settings = { ...getImageCaptureSettings(), ...extra };
+    const ignoreSelection = settings.ignoreSelection === true || settings.captureFullDocument === true;
     const irregularEnabled = Boolean(
+      !ignoreSelection &&
       modules.state.state.settings &&
       modules.state.state.settings.irregularSelectionEnabled === true &&
       modules.selectionMask &&
@@ -5386,14 +5409,22 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         timeoutMs: Math.max(10000, Number(payload.settings.timeout || 180) * 1000 + 5000)
       });
 
-      if (isComfyTask && submitResult && submitResult.seedUpdates && modules.comfyui) {
-        modules.comfyui.applySeedUpdates(submitResult.seedUpdates);
+      if (isComfyTask && submitResult && modules.comfyui) {
+        if (submitResult.seedUpdates) modules.comfyui.applySeedUpdates(submitResult.seedUpdates);
+        if (typeof modules.comfyui.onTaskSubmitted === "function") {
+          modules.comfyui.onTaskSubmitted(submitResult, payload);
+        }
       }
 
       const remoteTaskId = String(submitResult.taskId || "").trim();
       activeTaskId = remoteTaskId || tempTaskId;
       activeRemoteTaskId = remoteTaskId;
-      modules.ui.logToWorkspace(`任务已提交：${remoteTaskId}`, "success");
+      modules.ui.logToWorkspace(
+        isComfyTask && submitResult.uploadReusedCount > 0
+          ? `任务已提交：${remoteTaskId}（复用已上传图片 ${submitResult.uploadReusedCount} 张）`
+          : `任务已提交：${remoteTaskId}`,
+        "success"
+      );
       replaceRunningTaskId(tempTaskId, {
         taskId: remoteTaskId,
         remoteTaskId,
@@ -5411,6 +5442,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         ? [{
             url: payload.url,
             taskId: remoteTaskId,
+            outputNodeId: String(submitResult.outputNodeId || payload.outputNodeId || ""),
             includeTempOutputs: payload.includeTempOutputs === true,
             timeout: Number(payload.settings && payload.settings.timeout) || 600
           }]
@@ -5459,6 +5491,13 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
         } else if (!isComfyTask) {
           scheduleAccountSummaryRefresh();
+        } else if (modules.comfyui && typeof modules.comfyui.onTaskEnded === "function") {
+          modules.comfyui.onTaskEnded({
+            taskId: remoteTaskId,
+            status: "failed",
+            message: failedMessage,
+            nodeTimings: pollResult.nodeTimings
+          });
         }
         modules.ui.logToWorkspace(`任务失败：${failureLabel || failedMessage}`, "error");
         return;
@@ -5507,6 +5546,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         dataUrl: String(pollResult.dataUrl || "").trim(),
         filePath: String(pollResult.filePath || "").trim(),
         outputs: taskOutputs,
+        livePreviewDataUrl: "",
+        nodeTimings: Array.isArray(pollResult && pollResult.nodeTimings) ? pollResult.nodeTimings : undefined,
         originalPreviewSrc: taskOrigPreview,
         promptSummary: taskPromptSummary,
         resultImage: pollResult.resultImage && typeof pollResult.resultImage === "object" ? pollResult.resultImage : null,
@@ -5528,7 +5569,19 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         taskId: remoteTaskId
       });
       if (isComfyTask && modules.comfyui && typeof modules.comfyui.recordTaskResults === "function") {
-        modules.comfyui.recordTaskResults(remoteTaskId, taskOutputs, sourceDocument, { returned: false });
+        modules.comfyui.recordTaskResults(remoteTaskId, taskOutputs, sourceDocument, {
+          returned: false,
+          taskCostTime: pollResult && pollResult.taskCostTime,
+          nodeTimings: pollResult && pollResult.nodeTimings
+        });
+      }
+      if (isComfyTask && modules.comfyui && typeof modules.comfyui.onTaskEnded === "function") {
+        modules.comfyui.onTaskEnded({
+          taskId: remoteTaskId,
+          status: "succeeded",
+          taskCostTime: pollResult && pollResult.taskCostTime,
+          nodeTimings: pollResult && pollResult.nodeTimings
+        });
       }
       recordResultToGallery({
         appName: payload.appName,
@@ -5541,8 +5594,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         taskId: remoteTaskId
       }, payload, { returned: false });
       modules.ui.logToWorkspace(`任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
-      if (!isComfyTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
-        await modules.promptHistory.recordSuccessfulRun(payload);
+      if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
+        if (isComfyTask && payload && Array.isArray(payload._promptHistoryInputs) && payload._promptHistoryInputs.length > 0) {
+          await modules.promptHistory.recordSuccessfulRun({
+            appId: payload.appId,
+            appName: payload.appName,
+            app: { inputs: payload._promptHistoryInputs },
+            inputs: payload._promptHistoryValues || {}
+          });
+        } else if (!isComfyTask) {
+          await modules.promptHistory.recordSuccessfulRun(payload);
+        }
       }
       if (!willAutoPlace) {
         upsertRunningTask({
@@ -5660,10 +5722,18 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           errorCode: cancelled ? null : error && error.errorCode,
           platformErrorMessage: cancelled ? "" : error && error.errorMessage,
           platformErrorRaw: cancelled ? null : error && error.raw,
+        livePreviewDataUrl: "",
         failureLabel,
         sourceDocument,
         finishedAt: Date.now()
       });
+      if (isComfyTask && modules.comfyui && typeof modules.comfyui.onTaskEnded === "function") {
+        modules.comfyui.onTaskEnded({
+          taskId: activeRemoteTaskId || activeTaskId,
+          status: cancelled ? "cancelled" : "failed",
+          message: cancelled ? "已中止" : normalizedMessage
+        });
+      }
       if (isThirdPartyTask) {
         void refreshThirdPartyAccountSummary(payload, { quiet: true, force: true });
       } else if (!isComfyTask) {
@@ -5686,9 +5756,24 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         throw new Error("请不要短时间连续点击运行按钮，稍后再试。");
       }
       clearLastResult();
+      const batchCount = getCurrentBatchDrawCount();
       const { payload, sourceDocument } = await modules.comfyui.buildComfyRunPayload();
       markRunCooldown();
-      enqueueRunTaskFlow(payload, sourceDocument);
+      const batchGroupId = batchCount > 1 ? modules.runtime.createId("batch") : "";
+      for (let i = 0; i < batchCount; i += 1) {
+        const taskPayload = {
+          ...payload,
+          editedValues: { ...(payload.editedValues || {}) },
+          _batchGroupId: batchGroupId,
+          _batchIndex: i + 1,
+          _batchTotal: batchCount
+        };
+        // For multi-batch runs, automatically randomize/vary seeds on subsequent batch entries when seed is fixed
+        if (i > 0 && modules.comfyui && typeof modules.comfyui.varyBatchSeeds === "function") {
+          modules.comfyui.varyBatchSeeds(taskPayload.editedValues, i);
+        }
+        enqueueRunTaskFlow(taskPayload, sourceDocument);
+      }
       return;
     }
     validateRunPayload();

@@ -32,14 +32,22 @@ import {
 } from "./third-party-gemini.js";
 import {
   cancelComfyUiTask,
+  clearComfyUiQueue,
   connectComfyUi,
+  deleteComfyUiPreset,
+  fetchComfyUiPresets,
+  fetchComfyUiSystemStats,
   fetchComfyUiTaskStatus,
+  freeComfyUiMemory,
   importComfyUiWorkflowFile,
   listComfyUiWorkflows,
   loadComfyUiWorkflow,
   pollComfyUiTask,
+  readComfyUiEvents,
   readComfyUiProgress,
+  restartComfyUiServer,
   saveComfyUiImage,
+  saveComfyUiPreset,
   submitComfyUiTask
 } from "./comfyui.js";
 import { fetchRunningHubAppPreview, parseRunningHubApp } from "./runninghub-parser.js";
@@ -426,6 +434,9 @@ async function handleBridgeRequest(message, responseTarget) {
       case "comfyui.connect":
         result = await connectComfyUi(message.args);
         break;
+      case "comfyui.fetchStats":
+        result = await fetchComfyUiSystemStats(message.args);
+        break;
       case "comfyui.listWorkflows":
         result = await listComfyUiWorkflows(message.args);
         break;
@@ -438,6 +449,9 @@ async function handleBridgeRequest(message, responseTarget) {
       case "comfyui.readProgress":
         result = readComfyUiProgress(message.args);
         break;
+      case "comfyui.readEvents":
+        result = readComfyUiEvents(message.args);
+        break;
       case "comfyui.pollTask":
         result = await pollComfyUiTask(message.args);
         break;
@@ -446,6 +460,24 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "comfyui.cancelTask":
         result = await cancelComfyUiTask(message.args);
+        break;
+      case "comfyui.freeMemory":
+        result = await freeComfyUiMemory(message.args);
+        break;
+      case "comfyui.clearQueue":
+        result = await clearComfyUiQueue(message.args);
+        break;
+      case "comfyui.restartServer":
+        result = await restartComfyUiServer(message.args);
+        break;
+      case "comfyui.getPresets":
+        result = await fetchComfyUiPresets(message.args);
+        break;
+      case "comfyui.savePreset":
+        result = await saveComfyUiPreset(message.args);
+        break;
+      case "comfyui.deletePreset":
+        result = await deleteComfyUiPreset(message.args);
         break;
       case "comfyui.importWorkflowFile":
         result = await importComfyUiWorkflowFile();

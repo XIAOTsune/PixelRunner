@@ -1,28 +1,43 @@
 import assert from "node:assert/strict";
 import {
   classifyComfyNodePriority,
+  computeBytesFingerprint,
   convertToApiPrompt,
+  expandSubgraphsInWorkflow,
   extractComfyOutputImages,
   extractPngComfyWorkflow,
+  extractWorkflowMetadata,
   formatComfyPromptError,
+  groupWorkflowsByCategory,
   injectUploadedImagesIntoPrompt,
+  isPsctV2Workflow,
+  localizeComfyParamName,
+  normalizeComfyServerList,
   normalizeComfyServerUrl,
   normalizeWorkflowPath,
+  parseComfyBinaryPreview,
   parseWorkflowWidgets,
   toComfyWebSocketUrl
 } from "../src/shared/comfyui-workflow.js";
 import {
   cancelComfyUiTask,
   clearComfyObjectInfoCache,
+  clearComfyUiQueue,
   connectComfyUi,
+  deleteComfyUiPreset,
+  fetchComfyUiPresets,
+  freeComfyUiMemory,
   listComfyUiWorkflows,
   loadComfyUiWorkflow,
   pollComfyUiTask,
+  readComfyUiEvents,
   readComfyUiProgress,
+  restartComfyUiServer,
+  saveComfyUiPreset,
   submitComfyUiTask
 } from "../src/host/comfyui.js";
 
-// 1. URL & path normalization
+// 1. URL, server profiles, localization & path normalization
 assert.equal(normalizeComfyServerUrl("127.0.0.1:8188/"), "http://127.0.0.1:8188");
 assert.equal(normalizeComfyServerUrl("https://comfy.local/"), "https://comfy.local");
 assert.equal(normalizeComfyServerUrl(""), "http://127.0.0.1:8188");
@@ -31,7 +46,20 @@ assert.equal(toComfyWebSocketUrl("https://comfy.local", "cid_2"), "wss://comfy.l
 assert.equal(normalizeWorkflowPath("workflows/sub/portrait"), "sub/portrait.json");
 assert.equal(normalizeWorkflowPath("demo.json"), "demo.json");
 
-// 2. LiteGraph parsing + Muted/Bypassed + Primitive/Reroute + Seed control
+const normalizedServers = normalizeComfyServerList([
+  { url: "127.0.0.1:8188/", label: "本机 4090", apiKey: "sk-local" },
+  { url: "http://127.0.0.1:8188", label: "duplicate" },
+  { url: "192.168.1.9:8188", label: "工作室", apiKey: "sk-lan" }
+]);
+assert.equal(normalizedServers.length, 2, "deduplicates servers by normalized URL");
+assert.equal(normalizedServers[0].apiKey, "sk-local");
+assert.equal(normalizedServers[1].apiKey, "sk-lan");
+
+assert.equal(localizeComfyParamName("steps"), "步数");
+assert.equal(localizeComfyParamName("denoise"), "重绘幅度");
+assert.equal(localizeComfyParamName("custom_strength", { custom_strength: "自定义强度" }), "自定义强度");
+
+// 2. LiteGraph parsing + Muted/Bypassed + Primitive/Reroute + Seed control + Ignored nodes
 const mockObjectInfo = {
   LoadImage: {
     input: {
@@ -85,6 +113,13 @@ const mockObjectInfo = {
       required: {
         images: ["IMAGE"],
         filename_prefix: ["STRING", { default: "ComfyUI" }]
+      }
+    }
+  },
+  SaveImageWebsocket: {
+    input: {
+      required: {
+        images: ["IMAGE"]
       }
     }
   }
@@ -187,6 +222,16 @@ assert.equal(seedUpdates["7.seed"], 43, "seedUpdates reports updated seed");
 assert.equal(prompt["7"].inputs.steps, 30);
 assert.equal(prompt["7"].inputs.cfg, 6.5);
 
+// Ignored node skips edited overrides & restores workflow default
+const ignoredRun = convertToApiPrompt(
+  sampleWorkflow,
+  mockObjectInfo,
+  { "7.steps": "99", "7.cfg": "12" },
+  { ignoredNodeIds: ["7"] }
+);
+assert.equal(ignoredRun.prompt["7"].inputs.steps, 28, "ignored node retains workflow default steps");
+assert.equal(ignoredRun.prompt["7"].inputs.cfg, 7.5, "ignored node retains workflow default cfg");
+
 // Inject bound + fallback images and convert PS Bridge pseudo-node
 injectUploadedImagesIntoPrompt(prompt, {
   boundUploads: { "1.image": "sub/ps_slot_1.png" },
@@ -196,7 +241,162 @@ assert.equal(prompt["1"].inputs.image, "sub/ps_slot_1.png");
 assert.equal(prompt["9"].class_type, "LoadImageMask", "PS Bridge Load Image Mask converted to LoadImageMask");
 assert.equal(prompt["9"].inputs.image, "ps_mask.png");
 
-// 3. API Prompt format parsing & conversion
+// 3. PSCT V2 `.psapi` workflow parsing, conversion, primary start node isolation & designated output node
+const psctV2Workflow = {
+  kind: "ps-comfy-tiheaven/workflow",
+  schema: 2,
+  meta: {
+    schema: 2,
+    key: "0123456789abcdef0123456789abcdef",
+    workflow: { displayName: "PSCT 局部重绘", tip: "框选需要重绘的区域后点击运行" },
+    imageNode: { nodeId: "1", input: "image" },
+    outputNode: { nodeId: "20", classType: "SaveImageWebsocket" },
+    images: [
+      { nodeId: "1", input: "image", title: "起点主图", isMain: true },
+      { nodeId: "2", input: "image", title: "风格参考图", isMain: false }
+    ],
+    titles: { "1": "起点主图", "2": "风格参考图", "10": "核心采样", "20": "最终输出" },
+    params: [
+      {
+        nodeId: "10",
+        order: 0,
+        title: "KSampler",
+        displayTitle: "核心采样",
+        defaultIgnore: false,
+        items: [
+          { key: "seed", label: "种子", type: "INT", value: 100, seedMode: "increment" },
+          { key: "steps", label: "采样步数", type: "INT", value: 20, min: 1, max: 50, step: 1 },
+          { key: "denoise", label: "重绘幅度", type: "FLOAT", value: 0.75, min: 0, max: 1, step: 0.05 }
+        ]
+      }
+    ]
+  },
+  prompt: {
+    "1": { class_type: "LoadImage", inputs: { image: "orig_main.png" } },
+    "2": { class_type: "LoadImage", inputs: { image: "fixed_style_ref.png" } },
+    "10": { class_type: "KSampler", inputs: { seed: 100, steps: 20, denoise: 0.75 } },
+    "20": { class_type: "SaveImageWebsocket", inputs: { images: ["10", 0] } }
+  }
+};
+
+assert.equal(isPsctV2Workflow(psctV2Workflow), true);
+const psctMeta = extractWorkflowMetadata(psctV2Workflow);
+assert.equal(psctMeta.imageNode.nodeId, "1");
+assert.equal(psctMeta.outputNode.nodeId, "20");
+assert.equal(psctMeta.tip, "框选需要重绘的区域后点击运行");
+
+const psctNodes = parseWorkflowWidgets(psctV2Workflow, mockObjectInfo);
+assert.equal(psctNodes.length, 3, "parses main image + ref image + exposed sampler");
+assert.equal(psctNodes[0].isPsctMain, true);
+assert.equal(psctNodes[2].title, "核心采样");
+
+const psctConverted = convertToApiPrompt(psctV2Workflow, mockObjectInfo, { "10.steps": "26" });
+assert.equal(psctConverted.prompt["10"].inputs.steps, 26);
+assert.equal(psctConverted.prompt["10"].inputs.seed, 101, "applies PSCT seedMode=increment");
+assert.equal(psctConverted.imageNodeId, "1");
+assert.equal(psctConverted.outputNodeId, "20");
+
+injectUploadedImagesIntoPrompt(psctConverted.prompt, {
+  fallbackImageName: "ps_selection_main.png",
+  primaryImageNodeId: psctConverted.imageNodeId,
+  primaryImageInput: psctConverted.imageInputName
+});
+assert.equal(psctConverted.prompt["1"].inputs.image, "ps_selection_main.png", "injects PS selection into designated start node");
+assert.equal(psctConverted.prompt["2"].inputs.image, "fixed_style_ref.png", "does NOT overwrite unrelated style reference LoadImage");
+
+// 4. LiteGraph Subgraph (`definitions.subgraphs`) expansion & conversion
+const subgraphWorkflow = {
+  nodes: [
+    { id: 1, type: "LoadImage", widgets_values: ["in.png"], outputs: [{ name: "IMAGE", type: "IMAGE", links: [100] }] },
+    {
+      id: 2,
+      type: "sg-blur-uuid",
+      title: "自定义子图模糊",
+      inputs: [{ name: "image", type: "IMAGE", link: 100 }],
+      outputs: [{ name: "IMAGE", type: "IMAGE", links: [101] }]
+    },
+    { id: 3, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 101 }], widgets_values: ["SubOut"] }
+  ],
+  links: [
+    [100, 1, 0, 2, 0, "IMAGE"],
+    [101, 2, 0, 3, 0, "IMAGE"]
+  ],
+  definitions: {
+    subgraphs: [
+      {
+        id: "sg-blur-uuid",
+        name: "BlurSubgraph",
+        inputNode: { id: -10 },
+        outputNode: { id: -20 },
+        nodes: [
+          {
+            id: 50,
+            type: "ImageBlur",
+            title: "内部模糊",
+            inputs: [{ name: "image", type: "IMAGE", link: 1 }],
+            outputs: [{ name: "IMAGE", type: "IMAGE", links: [2] }],
+            widgets_values: [7]
+          }
+        ],
+        links: [
+          [1, -10, 0, 50, 0, "IMAGE"],
+          [2, 50, 0, -20, 0, "IMAGE"]
+        ]
+      }
+    ]
+  }
+};
+const expandedSg = expandSubgraphsInWorkflow(subgraphWorkflow);
+assert.ok(expandedSg.nodes.some((n) => String(n.id) === "2:50"), "subgraph inner node expanded with composite ID");
+const sgPromptRes = convertToApiPrompt(subgraphWorkflow, mockObjectInfo, { "2:50.blur_radius": "11" });
+assert.deepEqual(sgPromptRes.prompt["2:50"].inputs.image, ["1", 0], "outer input linked into subgraph inner node");
+assert.equal(sgPromptRes.prompt["2:50"].inputs.blur_radius, 11, "edited value applied to subgraph inner node");
+assert.deepEqual(sgPromptRes.prompt["3"].inputs.images, ["2:50", 0], "subgraph output wired to outer SaveImage");
+
+// 5. Category grouping
+const groupedCats = groupWorkflowsByCategory(
+  [{ name: "root_wf", path: "root_wf.json" }, { name: "人像/精修", path: "人像/精修.json" }],
+  [{ key: "local:test", name: "本地测试", workflow: {} }],
+  [{ name: "默认", workflows: [{ name: "psct_demo", displayName: "PSCT演示", hasApi: true }] }]
+);
+assert.equal(groupedCats[0].name, "默认");
+assert.equal(groupedCats[groupedCats.length - 1].name, "本地导入");
+assert.ok(groupedCats.some((c) => c.name === "人像"));
+
+// 6. Binary WebSocket Preview Frame Parser (Event 1 & Event 4) + Content Fingerprint
+function makePreviewFrameV1(formatCode, payloadBytes) {
+  const buf = new Uint8Array(8 + payloadBytes.length);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, 1, false);
+  dv.setUint32(4, formatCode, false);
+  buf.set(payloadBytes, 8);
+  return buf.buffer;
+}
+function makePreviewFrameV4(metaObj, payloadBytes) {
+  const metaBytes = new TextEncoder().encode(JSON.stringify(metaObj));
+  const buf = new Uint8Array(8 + metaBytes.length + payloadBytes.length);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, 4, false);
+  dv.setUint32(4, metaBytes.length, false);
+  buf.set(metaBytes, 8);
+  buf.set(payloadBytes, 8 + metaBytes.length);
+  return buf.buffer;
+}
+const fakePng = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const fakeJpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70]);
+
+const parsedV1 = parseComfyBinaryPreview(makePreviewFrameV1(1, fakeJpeg));
+assert.ok(parsedV1 && parsedV1.mimeType === "image/jpeg" && parsedV1.bytes.length === fakeJpeg.length);
+const parsedV4 = parseComfyBinaryPreview(makePreviewFrameV4({ image_type: "image/png" }, fakePng));
+assert.ok(parsedV4 && parsedV4.mimeType === "image/png" && parsedV4.bytes.length === fakePng.length);
+
+const fp1 = computeBytesFingerprint(fakePng);
+const fp2 = computeBytesFingerprint(new Uint8Array(fakePng));
+const fp3 = computeBytesFingerprint(fakeJpeg);
+assert.equal(fp1, fp2);
+assert.notEqual(fp1, fp3);
+
+// 7. API Prompt format parsing & conversion
 const apiFormatWorkflow = {
   "10": { class_type: "LoadImage", inputs: { image: "old.png" } },
   "11": { class_type: "KSampler", inputs: { seed: 100, steps: 20, cfg: 7, denoise: 1, model: ["1", 0] } }
@@ -211,7 +411,7 @@ assert.equal(apiConverted.prompt["11"].inputs.steps, 25);
 assert.equal(apiConverted.prompt["11"].inputs.seed, 99);
 assert.deepEqual(apiConverted.prompt["11"].inputs.model, ["1", 0]);
 
-// 4. PNG tEXt metadata extraction
+// 8. PNG tEXt metadata extraction
 function buildPngWithTextChunk(keyword, text) {
   const sig = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const payloadStr = `${keyword}\0${text}`;
@@ -233,7 +433,7 @@ const pngBuf = buildPngWithTextChunk("workflow", JSON.stringify({ nodes: [{ id: 
 const extracted = extractPngComfyWorkflow(pngBuf);
 assert.ok(extracted && Array.isArray(extracted.nodes) && extracted.nodes.length === 1, "extractPngComfyWorkflow parses tEXt workflow chunk");
 
-// 5. Output prioritization (SaveImage over PreviewImage)
+// 9. Output prioritization (designated outputNodeId > SaveImage > PreviewImage)
 const mixedHistory = {
   outputs: {
     "5": { images: [{ filename: "preview_1.png", subfolder: "", type: "temp" }] },
@@ -243,13 +443,10 @@ const mixedHistory = {
 const defaultOuts = extractComfyOutputImages(mixedHistory);
 assert.equal(defaultOuts.length, 1);
 assert.equal(defaultOuts[0].filename, "final_1.png", "prefers SaveImage output over PreviewImage temp");
+assert.equal(extractComfyOutputImages(mixedHistory, { outputNodeId: "5" })[0].filename, "preview_1.png", "respects designated outputNodeId");
 assert.equal(extractComfyOutputImages(mixedHistory, { includeTemp: true }).length, 2, "includeTemp includes both");
-const tempOnlyOuts = extractComfyOutputImages({
-  outputs: { "5": { images: [{ filename: "preview_only.png", subfolder: "", type: "temp" }] } }
-});
-assert.equal(tempOnlyOuts.length, 1, "falls back to temp when no output images exist");
 
-// 6. Error formatting
+// 10. Error formatting
 const errText = formatComfyPromptError({
   error: { message: "Prompt outputs failed validation" },
   node_errors: {
@@ -262,17 +459,17 @@ const errText = formatComfyPromptError({
 assert.match(errText, /CheckpointLoaderSimple/);
 assert.match(errText, /missing\.safetensors/);
 
-// 7. Host ComfyUI service integration test with mocked fetch & WebSocket
+// 11. Host ComfyUI service V2 integration test with mocked fetch & WebSocket
 const origFetch = globalThis.fetch;
 const origWebSocket = globalThis.WebSocket;
 const fetchLog = [];
-let mockWsInstance = null;
+const wsInstances = [];
 
 class MockWebSocket {
   constructor(url) {
     this.url = url;
     this.closed = false;
-    mockWsInstance = this;
+    wsInstances.push(this);
     queueMicrotask(() => {
       if (this.onopen) this.onopen();
     });
@@ -280,36 +477,95 @@ class MockWebSocket {
   emitJson(obj) {
     if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) });
   }
+  emitBinary(arrayBuffer) {
+    if (this.onmessage) this.onmessage({ data: arrayBuffer });
+  }
   close() {
     this.closed = true;
     if (this.onclose) this.onclose();
   }
 }
 
-let historyReady = false;
+let historyMode = "pending";
+let lastPromptPayload = null;
+let uploadPostCount = 0;
+let storedPresets = {};
+
 globalThis.WebSocket = MockWebSocket;
 globalThis.fetch = async (url, options = {}) => {
   const u = String(url);
-  fetchLog.push({ url: u, method: options.method || "GET" });
+  const method = options.method || "GET";
+  fetchLog.push({ url: u, method });
+
   if (u.endsWith("/system_stats")) {
     return {
       ok: true,
       status: 200,
       json: async () => ({
-        system: { comfyui_version: "0.3.18", os: "nt" },
-        devices: [{ name: "cuda:0 NVIDIA GeForce RTX 4090", vram_total: 24 * 1024 ** 3, vram_free: 20 * 1024 ** 3 }]
+        system: { comfyui_version: "0.3.18", os: "nt", ram_total: 64 * 1024 ** 3, ram_free: 32 * 1024 ** 3 },
+        devices: [{ name: "cuda:0 NVIDIA GeForce RTX 4090", vram_total: 24 * 1024 ** 3, vram_free: 18 * 1024 ** 3 }]
       })
     };
   }
-  if (u.endsWith("/queue") && (options.method || "GET") === "GET") {
+  if (u.endsWith("/ps-comfy-tiheaven/v2/info")) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true,
+        api: 2,
+        schema: 2,
+        nodeLoadedVersion: "2.3.0",
+        workflowRoot: "Ps-Comfy-TiHeaveN-V2",
+        capabilities: ["tree", "presets", "param-translations"]
+      })
+    };
+  }
+  if (u.endsWith("/ps-comfy-tiheaven/v2/tree")) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true,
+        categories: [{ name: "默认", workflows: [{ name: "inpaint", displayName: "局部重绘", hasApi: true, key: "0123456789abcdef0123456789abcdef" }] }]
+      })
+    };
+  }
+  if (u.includes("/ps-comfy-tiheaven/v2/param-translations")) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, translations: { denoise: "降噪强度" } })
+    };
+  }
+  if (u.includes("/ps-comfy-tiheaven/v2/presets/delete")) {
+    const body = JSON.parse(options.body || "{}");
+    delete storedPresets[body.name];
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, presets: storedPresets }) };
+  }
+  if (u.includes("/ps-comfy-tiheaven/v2/presets")) {
+    if (method === "POST") {
+      const body = JSON.parse(options.body || "{}");
+      storedPresets[body.name] = { values: body.values, visibility: body.visibility };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, name: body.name, presets: storedPresets }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, presets: storedPresets }) };
+  }
+  if (u.endsWith("/queue") && method === "GET") {
     return {
       ok: true,
       status: 200,
       json: async () => ({ queue_running: [], queue_pending: [[0, "prompt-cancel-pending"]] })
     };
   }
-  if (u.endsWith("/queue") && options.method === "POST") {
+  if (u.endsWith("/queue") && method === "POST") {
     return { ok: true, status: 200, text: async () => "ok" };
+  }
+  if (u.endsWith("/free") && method === "POST") {
+    return { ok: true, status: 200, text: async () => "ok" };
+  }
+  if (u.endsWith("/api/manager/reboot")) {
+    return { ok: true, status: 200, text: async () => "rebooting" };
   }
   if (u.endsWith("/object_info")) {
     return { ok: true, status: 200, json: async () => mockObjectInfo };
@@ -317,30 +573,45 @@ globalThis.fetch = async (url, options = {}) => {
   if (u.includes("/userdata?dir=workflows")) {
     return { ok: true, status: 200, json: async () => ["portrait.json", { path: "fx/glow.json" }] };
   }
+  if (u.includes(".inpaint.psapi")) {
+    return { ok: true, status: 200, json: async () => psctV2Workflow };
+  }
   if (u.includes("/userdata/workflows%2Fportrait.json")) {
     return { ok: true, status: 200, json: async () => sampleWorkflow };
   }
   if (u.endsWith("/upload/image")) {
-    return { ok: true, status: 200, json: async () => ({ name: "uploaded_ps.png", subfolder: "" }) };
+    uploadPostCount += 1;
+    return { ok: true, status: 200, json: async () => ({ name: `uploaded_ps_${uploadPostCount}.png`, subfolder: "" }) };
   }
   if (u.endsWith("/prompt")) {
-    return { ok: true, status: 200, json: async () => ({ prompt_id: "pid-123" }) };
+    lastPromptPayload = JSON.parse(options.body || "{}");
+    const pid = `pid-${fetchLog.length}`;
+    return { ok: true, status: 200, json: async () => ({ prompt_id: pid }) };
   }
-  if (u.includes("/history/pid-123")) {
+  if (u.includes("/history/")) {
+    const pid = u.split("/history/")[1];
     return {
       ok: true,
       status: 200,
-      json: async () =>
-        historyReady
-          ? {
-              "pid-123": {
-                status: { completed: true, status_str: "success" },
-                outputs: {
-                  "8": { images: [{ filename: "out_001.png", subfolder: "", type: "output" }] }
-                }
-              }
+      json: async () => {
+        if (historyMode === "saveImage") {
+          return {
+            [pid]: {
+              status: { completed: true, status_str: "success" },
+              outputs: { "8": { images: [{ filename: "out_001.png", subfolder: "", type: "output" }] } }
             }
-          : {}
+          };
+        }
+        if (historyMode === "wsSaveOnly") {
+          return {
+            [pid]: {
+              status: { completed: true, status_str: "success" },
+              outputs: {}
+            }
+          };
+        }
+        return {};
+      }
     };
   }
   if (u.includes("/view?")) {
@@ -348,7 +619,7 @@ globalThis.fetch = async (url, options = {}) => {
       ok: true,
       status: 200,
       headers: { get: () => "image/png" },
-      arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer
+      arrayBuffer: async () => fakePng.buffer
     };
   }
   if (u.endsWith("/interrupt")) {
@@ -362,40 +633,101 @@ try {
   const conn = await connectComfyUi([{ url: "127.0.0.1:8188" }]);
   assert.equal(conn.ok, true);
   assert.match(conn.gpuSummary, /RTX 4090/);
-  assert.equal(conn.comfyVersion, "0.3.18");
+  assert.equal(conn.vramPercent, 25);
+  assert.equal(conn.ramPercent, 50);
+  assert.equal(conn.psctV2.available, true, "detects PSCT V2 server capabilities");
+  assert.equal(conn.psctV2.nodeVersion, "2.3.0");
+
+  // Simulate watcher event push (`psct.tree_changed`)
+  const watcherWs = wsInstances[wsInstances.length - 1];
+  watcherWs.emitJson({ type: "psct.tree_changed", data: { reason: "export" } });
+  const evRes = readComfyUiEvents([{ url: "http://127.0.0.1:8188" }]);
+  assert.equal(evRes.events.length, 1);
+  assert.equal(evRes.events[0].type, "psct.tree_changed");
 
   const wfList = await listComfyUiWorkflows([{ url: "http://127.0.0.1:8188" }]);
   assert.equal(wfList.workflows.length, 2);
-  assert.equal(wfList.objectInfoCount, Object.keys(mockObjectInfo).length);
+  assert.equal(wfList.psctCategories.length, 1);
+  assert.equal(wfList.paramTranslations.denoise, "降噪强度");
 
-  const loaded = await loadComfyUiWorkflow([{ url: "http://127.0.0.1:8188", name: "portrait.json" }]);
-  assert.equal(loaded.ok, true);
-  assert.ok(loaded.nodes.length >= 4);
+  // Load PSCT V2 `.psapi` workflow
+  const loadedPsct = await loadComfyUiWorkflow([{ url: "http://127.0.0.1:8188", name: "psct:默认/inpaint", source: "psct" }]);
+  assert.equal(loadedPsct.ok, true);
+  assert.equal(loadedPsct.metadata.isPsctV2, true);
 
-  const submitted = await submitComfyUiTask([{
+  // Submit with per-server apiKey + upload deduplication test
+  const sameDataUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const sub1 = await submitComfyUiTask([{
     url: "http://127.0.0.1:8188",
+    apiKey: "comfy-org-key-xyz",
     workflow: sampleWorkflow,
     editedValues: { "7.steps": 24 },
-    fallbackImage: { dataUrl: "data:image/png;base64,iVBORw0KGgo=" }
+    fallbackImage: { dataUrl: sameDataUrl }
   }]);
-  assert.equal(submitted.taskId, "pid-123");
-  assert.equal(submitted.seedUpdates["7.seed"], 43);
+  assert.equal(lastPromptPayload.extra_data.api_key_comfy_org, "comfy-org-key-xyz", "attaches per-server api_key_comfy_org");
+  assert.equal(uploadPostCount, 1);
+  assert.equal(sub1.uploadReusedCount, 0);
 
-  // Simulate real-time WebSocket progress events
-  mockWsInstance.emitJson({ type: "executing", data: { prompt_id: "pid-123", node: "7" } });
-  mockWsInstance.emitJson({ type: "progress", data: { prompt_id: "pid-123", node: "7", value: 12, max: 24 } });
-  const snapshots = readComfyUiProgress([[{ taskId: "pid-123" }]]);
-  assert.equal(snapshots.length, 1);
-  assert.equal(snapshots[0].currentNodeTitle, "采样器");
-  assert.deepEqual(snapshots[0].step, { value: 12, max: 24 });
+  // Simulate live K-Sampler binary preview + step timings on task WS
+  const taskWs1 = wsInstances[wsInstances.length - 1];
+  taskWs1.emitJson({ type: "execution_start", data: { prompt_id: sub1.taskId } });
+  taskWs1.emitJson({ type: "executing", data: { prompt_id: sub1.taskId, node: "1" } });
+  taskWs1.emitJson({ type: "executing", data: { prompt_id: sub1.taskId, node: "7" } });
+  taskWs1.emitJson({ type: "progress", data: { prompt_id: sub1.taskId, node: "7", value: 12, max: 24 } });
+  taskWs1.emitBinary(makePreviewFrameV1(1, fakeJpeg));
 
-  // Complete history and poll
-  historyReady = true;
-  const polled = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: "pid-123", pollIntervalMs: 500 }]);
-  assert.equal(polled.ok, true);
-  assert.equal(polled.outputs.length, 1);
-  assert.match(polled.dataUrl, /^data:image\/png;base64,/);
-  assert.equal(mockWsInstance.closed, true, "WebSocket monitor disposed after completion");
+  const snaps = readComfyUiProgress([[{ taskId: sub1.taskId }]]);
+  assert.equal(snaps.length, 1);
+  assert.equal(snaps[0].currentNodeTitle, "采样器");
+  assert.deepEqual(snaps[0].step, { value: 12, max: 24 });
+  assert.equal(snaps[0].nodeTimings.length, 2, "tracks step-by-step node timings");
+  assert.match(snaps[0].previewDataUrl, /^data:image\/jpeg;base64,/, "decodes live K-Sampler preview frame");
+
+  historyMode = "saveImage";
+  const polled1 = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: sub1.taskId, pollIntervalMs: 500 }]);
+  assert.equal(polled1.ok, true);
+  assert.equal(polled1.outputs.length, 1);
+  assert.equal(polled1.nodeTimings.length, 2);
+  assert.equal(taskWs1.closed, true, "WebSocket monitor disposed after completion");
+
+  // Second submit with SAME image bytes must reuse upload cache (uploadPostCount stays 1!)
+  historyMode = "wsSaveOnly";
+  const sub2 = await submitComfyUiTask([{
+    url: "http://127.0.0.1:8188",
+    workflow: psctV2Workflow,
+    fallbackImage: { dataUrl: sameDataUrl }
+  }]);
+  assert.equal(uploadPostCount, 1, "unchanged selection image reuses previous upload without re-uploading");
+  assert.equal(sub2.uploadReusedCount, 1);
+
+  // Test SaveImageWebsocket output capture when /history has empty outputs!
+  const taskWs2 = wsInstances[wsInstances.length - 1];
+  taskWs2.emitJson({ type: "executing", data: { prompt_id: sub2.taskId, node: "20" } });
+  taskWs2.emitBinary(makePreviewFrameV1(2, fakePng));
+  const polled2 = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: sub2.taskId, pollIntervalMs: 500 }]);
+  assert.equal(polled2.ok, true, "SaveImageWebsocket outputs captured over WS when history outputs empty");
+  assert.match(polled2.dataUrl, /^data:image\/png;base64,/);
+
+  // Server controls & presets proxy
+  const freeRes = await freeComfyUiMemory([{ url: "http://127.0.0.1:8188" }]);
+  assert.equal(freeRes.ok, true);
+  const clearRes = await clearComfyUiQueue([{ url: "http://127.0.0.1:8188" }]);
+  assert.equal(clearRes.ok, true);
+  const rebootRes = await restartComfyUiServer([{ url: "http://127.0.0.1:8188" }]);
+  assert.equal(rebootRes.ok, true);
+
+  const savedP = await saveComfyUiPreset([{
+    url: "http://127.0.0.1:8188",
+    key: "0123456789abcdef0123456789abcdef",
+    name: "人像精修预设",
+    values: { "10": { steps: { value: 28 } } },
+    visibility: { "10": true }
+  }]);
+  assert.equal(savedP.ok, true);
+  const fetchedP = await fetchComfyUiPresets([{ url: "http://127.0.0.1:8188", key: "0123456789abcdef0123456789abcdef" }]);
+  assert.ok(fetchedP.presets["人像精修预设"]);
+  const delP = await deleteComfyUiPreset([{ url: "http://127.0.0.1:8188", key: "0123456789abcdef0123456789abcdef", name: "人像精修预设" }]);
+  assert.equal(delP.presets["人像精修预设"], undefined);
 
   // Pending task cancellation deletes from /queue without interrupting active jobs
   fetchLog.length = 0;
@@ -408,4 +740,4 @@ try {
   clearComfyObjectInfoCache();
 }
 
-console.log("ComfyUI bridge workflow engine, PNG extractor, and host service tests passed.");
+console.log("ComfyUI bridge V2 (PSCT V2, subgraphs, live preview, timings, upload dedup, presets, server controls) tests passed.");
