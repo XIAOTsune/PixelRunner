@@ -22,6 +22,7 @@ const INTERRUPT_TIMEOUT_MS = 8000;
 const MONITOR_IDLE_MS = 10 * 60 * 1000;
 const PREVIEW_THROTTLE_MS = 180;
 const MAX_UPLOAD_CACHE_PER_SERVER = 64;
+const UPLOAD_CACHE_TTL_MS = 5 * 60 * 1000;
 const PSCT_V2_PREFIX = "/ps-comfy-tiheaven/v2";
 
 const objectInfoCacheByUrl = new Map();
@@ -686,23 +687,29 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
   if (!base64) throw new Error("待上传的图片数据为空");
 
   const ext = mimeToExtension(mimeType);
-  const safeName = sanitizeUploadFilename(filename, ext);
   const imgBytes = base64ToUint8Array(base64);
   const fingerprint = computeBytesFingerprint(imgBytes);
+  const hashToken = String(fingerprint || "").replace(/[^a-z0-9]/gi, "").slice(0, 16) || `${Date.now().toString(36)}`;
+  const safeName = sanitizeUploadFilename(`pixelrunner_${hashToken}.${ext}`, ext);
   const cache = getServerUploadCache(baseUrl);
 
   if (!skipCache && cache.has(fingerprint)) {
     const hit = cache.get(fingerprint);
-    if (hit && hit.name) {
+    const isFresh = hit && hit.name && (Date.now() - Number(hit.uploadedAt || 0) < UPLOAD_CACHE_TTL_MS);
+    if (isFresh) {
       // Refresh LRU position
       cache.delete(fingerprint);
       cache.set(fingerprint, hit);
       return { name: hit.name, reused: true, fingerprint, byteLength: imgBytes.byteLength };
     }
+    cache.delete(fingerprint);
   }
 
   const boundary = `----PixelRunnerBoundary${Date.now()}${Math.random().toString(16).slice(2, 10)}`;
 
+  const partType = asciiToBytes(
+    `--${boundary}\r\nContent-Disposition: form-data; name="type"\r\n\r\ninput\r\n`
+  );
   const partOverwrite = asciiToBytes(
     `--${boundary}\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n`
   );
@@ -712,9 +719,11 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
   const partFooter = asciiToBytes(`\r\n--${boundary}--\r\n`);
 
   const bodyBytes = new Uint8Array(
-    partOverwrite.length + partImageHeader.length + imgBytes.length + partFooter.length
+    partType.length + partOverwrite.length + partImageHeader.length + imgBytes.length + partFooter.length
   );
   let offset = 0;
+  bodyBytes.set(partType, offset);
+  offset += partType.length;
   bodyBytes.set(partOverwrite, offset);
   offset += partOverwrite.length;
   bodyBytes.set(partImageHeader, offset);
@@ -1032,61 +1041,95 @@ export async function submitComfyUiTask(args = []) {
     }
   }
 
-  // Upload bound images and optional fallback PS selection / mask (with content-hash deduplication!)
+  // Detect all image_upload targets from object_info + request so fallback captures inject into custom image loaders too
+  const fallbackImageTargets = Array.isArray(req.imageTargets) ? req.imageTargets.slice() : [];
+  if (objectInfo && typeof objectInfo === "object") {
+    const seenTargets = new Set(fallbackImageTargets.map((t) => `${t.nodeId}.${t.widgetName || "image"}`));
+    for (const [nid, node] of Object.entries(prompt)) {
+      if (!node || !node.class_type) continue;
+      const info = objectInfo[node.class_type];
+      if (!info || !info.input) continue;
+      const sections = [info.input.required, info.input.optional];
+      for (const sec of sections) {
+        if (!sec || typeof sec !== "object") continue;
+        for (const [wName, def] of Object.entries(sec)) {
+          if (Array.isArray(def) && def[1] && typeof def[1] === "object" && def[1].image_upload) {
+            const key = `${nid}.${wName}`;
+            if (!seenTargets.has(key)) {
+              seenTargets.add(key);
+              fallbackImageTargets.push({
+                nodeId: nid,
+                widgetName: wName,
+                isMask: /mask/i.test(node.class_type)
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Upload bound images and optional fallback PS selection / mask (with content-hash filenames & deduplication)
   const boundImages = req.boundImages && typeof req.boundImages === "object" ? req.boundImages : {};
-  const boundUploads = {};
-  let uploadIndex = 0;
-  let uploadReusedCount = 0;
-  const skipUploadCache = req.skipUploadCache === true;
+  const uploadAllImages = async (forceSkipCache) => {
+    const boundUploads = {};
+    let uploadIndex = 0;
+    let uploadReusedCount = 0;
 
-  for (const [paramKey, asset] of Object.entries(boundImages)) {
-    if (!asset) continue;
-    uploadIndex += 1;
-    const uploaded = await uploadImageToComfy(
-      url,
-      asset,
-      `pixelrunner_slot_${uploadIndex}.png`,
-      tempTask,
-      { skipCache: skipUploadCache }
-    );
-    boundUploads[paramKey] = uploaded.name;
-    if (uploaded.reused) uploadReusedCount += 1;
-  }
+    for (const [paramKey, asset] of Object.entries(boundImages)) {
+      if (!asset) continue;
+      uploadIndex += 1;
+      const uploaded = await uploadImageToComfy(
+        url,
+        asset,
+        `pixelrunner_slot_${uploadIndex}.png`,
+        tempTask,
+        { skipCache: forceSkipCache }
+      );
+      boundUploads[paramKey] = uploaded.name;
+      if (uploaded.reused) uploadReusedCount += 1;
+    }
 
-  let fallbackImageName = "";
-  if (req.fallbackImage) {
-    const uploaded = await uploadImageToComfy(url, req.fallbackImage, "pixelrunner_ps_capture.png", tempTask, {
-      skipCache: skipUploadCache
-    });
-    fallbackImageName = uploaded.name;
-    if (uploaded.reused) uploadReusedCount += 1;
-  }
+    let fallbackImageName = "";
+    if (req.fallbackImage) {
+      const uploaded = await uploadImageToComfy(url, req.fallbackImage, "pixelrunner_ps_capture.png", tempTask, {
+        skipCache: forceSkipCache
+      });
+      fallbackImageName = uploaded.name;
+      if (uploaded.reused) uploadReusedCount += 1;
+    }
 
-  let fallbackMaskName = "";
-  if (req.fallbackMask) {
-    const uploaded = await uploadImageToComfy(url, req.fallbackMask, "pixelrunner_ps_mask.png", tempTask, {
-      skipCache: skipUploadCache
-    });
-    fallbackMaskName = uploaded.name;
-    if (uploaded.reused) uploadReusedCount += 1;
-  }
+    let fallbackMaskName = "";
+    if (req.fallbackMask) {
+      const uploaded = await uploadImageToComfy(url, req.fallbackMask, "pixelrunner_ps_mask.png", tempTask, {
+        skipCache: forceSkipCache
+      });
+      fallbackMaskName = uploaded.name;
+      if (uploaded.reused) uploadReusedCount += 1;
+    }
 
-  const injectedNodes = injectUploadedImagesIntoPrompt(prompt, {
-    boundUploads,
-    fallbackImageName,
-    fallbackMaskName,
+    return { boundUploads, fallbackImageName, fallbackMaskName, uploadReusedCount };
+  };
+
+  let uploadState = await uploadAllImages(req.skipUploadCache === true);
+  let injectedNodes = injectUploadedImagesIntoPrompt(prompt, {
+    boundUploads: uploadState.boundUploads,
+    fallbackImageName: uploadState.fallbackImageName,
+    fallbackMaskName: uploadState.fallbackMaskName,
     primaryImageNodeId: imageNodeId,
-    primaryImageInput: imageInputName
+    primaryImageInput: imageInputName,
+    fallbackImageTargets
   });
 
   const clientId = `pixelrunner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const monitor = createComfyProgressMonitor(url, clientId, nodeTitleMap, nodeClassMap);
 
-  const promptBody = { prompt, client_id: clientId };
   const apiKey = String(req.apiKey || "").trim();
-  if (apiKey) {
-    promptBody.extra_data = { api_key_comfy_org: apiKey };
-  }
+  const buildPromptBody = () => {
+    const body = { prompt, client_id: clientId };
+    if (apiKey) body.extra_data = { api_key_comfy_org: apiKey };
+    return body;
+  };
 
   let queueReq;
   try {
@@ -1095,14 +1138,38 @@ export async function submitComfyUiTask(args = []) {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(promptBody)
+        body: JSON.stringify(buildPromptBody())
       },
       { timeoutMs: REQUEST_TIMEOUT_MS, task: tempTask, label: "提交 ComfyUI 工作流", bodyMode: "jsonOrText" }
     );
+    // If ComfyUI restarted or cleared input/ while cached uploads were reused, clear upload cache and retry once!
+    if (!queueReq.response.ok && uploadState.uploadReusedCount > 0 && req.skipUploadCache !== true) {
+      uploadCacheByUrl.delete(url);
+      uploadState = await uploadAllImages(true);
+      injectedNodes = injectUploadedImagesIntoPrompt(prompt, {
+        boundUploads: uploadState.boundUploads,
+        fallbackImageName: uploadState.fallbackImageName,
+        fallbackMaskName: uploadState.fallbackMaskName,
+        primaryImageNodeId: imageNodeId,
+        primaryImageInput: imageInputName,
+        fallbackImageTargets
+      });
+      queueReq = await fetchWithTimeout(
+        `${url}/prompt`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPromptBody())
+        },
+        { timeoutMs: REQUEST_TIMEOUT_MS, task: tempTask, label: "重试提交 ComfyUI 工作流", bodyMode: "jsonOrText" }
+      );
+    }
   } catch (error) {
     monitor.dispose();
     throw error;
   }
+
+  const uploadReusedCount = uploadState.uploadReusedCount;
 
   if (!queueReq.response.ok) {
     monitor.dispose();

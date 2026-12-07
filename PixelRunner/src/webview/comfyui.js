@@ -1253,6 +1253,13 @@ import { pickLocaleText } from "../shared/i18n.js";
       uploadReusedCount: comfy.lastUploadReusedCount,
       startedAt: Date.now()
     };
+    const injected = Array.isArray(submitResult && submitResult.injectedNodes) ? submitResult.injectedNodes : [];
+    if (injected.length > 0) {
+      modules.ui.logToWorkspace(
+        `[ComfyUI] 已将图像传入节点：${injected.map((id) => `#${id}`).join("、")}${comfy.lastUploadReusedCount > 0 ? "（复用缓存）" : ""}`,
+        "info"
+      );
+    }
     patchLiveTaskCard();
   }
 
@@ -1423,7 +1430,7 @@ import { pickLocaleText } from "../shared/i18n.js";
 
     if (widget.isImageInput) {
       const asset = comfy.imageAssets[paramKey];
-      const hasAsset = Boolean(asset && (asset.dataUrl || asset.uploadDataUrl));
+      const hasAsset = Boolean(asset && (asset.dataUrl || asset.uploadDataUrl || asset.base64 || asset.uploadBase64));
       const previewSrc = hasAsset
         ? (modules.workspace && typeof modules.workspace.getImageAssetPreviewSrc === "function"
             ? modules.workspace.getImageAssetPreviewSrc(asset)
@@ -2039,17 +2046,27 @@ import { pickLocaleText } from "../shared/i18n.js";
         .map((w) => ({
           key: `${node.nodeId || node.id}.${w.name}`,
           nodeId: String(node.nodeId || node.id),
+          widgetName: String(w.name || "image"),
           isMask: Boolean(w.isMaskInput),
           isMain: Boolean(node.isPsctMain)
         }))
     );
 
+    const hasAssetBinary = (asset) => Boolean(
+      asset && (
+        String(asset.uploadDataUrl || "").trim() ||
+        String(asset.dataUrl || "").trim() ||
+        String(asset.uploadBase64 || "").trim() ||
+        String(asset.base64 || "").trim()
+      )
+    );
+
     for (const slot of imageNodes) {
       const asset = comfy.imageAssets[slot.key];
-      if (asset && (asset.uploadDataUrl || asset.dataUrl || asset.base64)) {
+      if (hasAssetBinary(asset)) {
         boundImages[slot.key] = {
-          dataUrl: asset.uploadDataUrl || asset.dataUrl || "",
-          base64: asset.uploadBase64 || asset.base64 || "",
+          dataUrl: String(asset.uploadDataUrl || asset.dataUrl || "").trim(),
+          base64: String(asset.uploadBase64 || asset.base64 || "").trim(),
           mimeType: asset.uploadMimeType || asset.mimeType || "image/png",
           filename: asset.name || "ps_input.png"
         };
@@ -2071,11 +2088,15 @@ import { pickLocaleText } from "../shared/i18n.js";
     // Auto-capture from Photoshop if workflow has unbound image inputs and autoCaptureSelection is enabled
     const hasImageInputs = detectWorkflowHasImageInputs(comfy.currentWorkflow, comfy.currentNodes);
     const mainSlot = imageNodes.find((s) => s.isMain);
-    const needsAutoCapture = hasImageInputs && (
+    const nonMaskSlots = imageNodes.filter((s) => !s.isMask);
+    const hasAnyBoundNonMask = nonMaskSlots.some((s) => Boolean(boundImages[s.key]));
+    const hasUnboundMask = imageNodes.some((s) => s.isMask && !boundImages[s.key]);
+    const needsFallbackImage = hasImageInputs && (
       mainSlot
         ? !boundImages[mainSlot.key]
-        : imageNodes.length === 0 || imageNodes.some((slot) => !boundImages[slot.key])
+        : imageNodes.length === 0 || !hasAnyBoundNonMask
     );
+    const needsAutoCapture = needsFallbackImage || (hasImageInputs && hasUnboundMask);
 
     let fallbackImage = null;
     let fallbackMask = null;
@@ -2083,12 +2104,15 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (needsAutoCapture && comfy.autoCaptureSelection) {
       try {
         const captured = await modules.workspace.captureCurrentDocumentImage(getCaptureOptionsFromPreset(false));
-        if (captured && (captured.uploadDataUrl || captured.dataUrl)) {
-          fallbackImage = {
-            dataUrl: captured.uploadDataUrl || captured.dataUrl,
-            mimeType: captured.uploadMimeType || captured.mimeType || "image/jpeg",
-            filename: "pixelrunner_ps_selection.jpg"
-          };
+        if (hasAssetBinary(captured)) {
+          if (needsFallbackImage) {
+            fallbackImage = {
+              dataUrl: String(captured.uploadDataUrl || captured.dataUrl || "").trim(),
+              base64: String(captured.uploadBase64 || captured.base64 || "").trim(),
+              mimeType: captured.uploadMimeType || captured.mimeType || "image/jpeg",
+              filename: "pixelrunner_ps_selection.jpg"
+            };
+          }
           if (captured.selectionMask && captured.selectionMask.placementMaskDataUrl) {
             fallbackMask = {
               dataUrl: captured.selectionMask.placementMaskDataUrl,
@@ -2159,6 +2183,11 @@ import { pickLocaleText } from "../shared/i18n.js";
       editedValues: { ...(comfy.nodeValues || {}) },
       ignoredNodeIds,
       boundImages,
+      imageTargets: imageNodes.map((s) => ({
+        nodeId: s.nodeId,
+        widgetName: s.widgetName,
+        isMask: s.isMask
+      })),
       fallbackImage,
       fallbackMask,
       autoReturnToPhotoshop: comfy.autoReturnToPhotoshop !== false,

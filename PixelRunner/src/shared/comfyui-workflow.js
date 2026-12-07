@@ -2014,7 +2014,8 @@ export function injectUploadedImagesIntoPrompt(
     fallbackImageName = "",
     fallbackMaskName = "",
     primaryImageNodeId = "",
-    primaryImageInput = "image"
+    primaryImageInput = "image",
+    fallbackImageTargets = []
   } = {}
 ) {
   const injectedNodes = [];
@@ -2054,6 +2055,40 @@ export function injectUploadedImagesIntoPrompt(
       }
       boundNodeIds.add(targetMainId);
       injectedNodes.push(targetMainId);
+    }
+  }
+
+  // Inject into any detected image-upload targets (including custom LoadImage / image_upload: true nodes)
+  if (Array.isArray(fallbackImageTargets) && fallbackImageTargets.length > 0) {
+    for (const target of fallbackImageTargets) {
+      if (!target || !target.nodeId) continue;
+      const nodeId = String(target.nodeId);
+      if (boundNodeIds.has(nodeId)) continue;
+      const node = prompt && prompt[nodeId];
+      if (!node || !node.inputs) continue;
+      const widgetName = String(target.widgetName || "image");
+      if (target.isMask) {
+        const nameToUse = fallbackMaskName || fallbackImageName;
+        if (!nameToUse) continue;
+        if (node.class_type === "PS Bridge Load Image Mask") {
+          const channel = node.inputs.channel || "alpha";
+          node.class_type = "LoadImageMask";
+          node.inputs = { image: nameToUse, channel };
+        } else {
+          node.inputs[widgetName] = nameToUse;
+        }
+        boundNodeIds.add(nodeId);
+        injectedNodes.push(nodeId);
+      } else if (!hasDesignatedMain && fallbackImageName) {
+        if (node.class_type === "PS Bridge Load Image") {
+          node.class_type = "LoadImage";
+          node.inputs = { image: fallbackImageName };
+        } else {
+          node.inputs[widgetName] = fallbackImageName;
+        }
+        boundNodeIds.add(nodeId);
+        injectedNodes.push(nodeId);
+      }
     }
   }
 

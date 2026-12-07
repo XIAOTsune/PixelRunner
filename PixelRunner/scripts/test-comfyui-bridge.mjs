@@ -941,4 +941,94 @@ try {
   globalThis.fetch = origFetchFallback;
 }
 
-console.log("ComfyUI bridge V2 (PSCT V2, subgraphs, V3 DynamicCombo, Autogrow, multi-save, core-collapse, live preview, presets) tests passed.");
+// 12. Hash-named uploads prevent multi-slot collision, custom image_upload injection, and stale cache retry
+const origFetchUpload = globalThis.fetch;
+try {
+  clearComfyObjectInfoCache();
+  const uploadedFiles = [];
+  let promptAttempts = 0;
+  let lastPromptBody = null;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith("/object_info")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ...mockObjectInfo,
+          CustomImageLoader: {
+            input: {
+              required: {
+                src_image: [["default.png"], { image_upload: true }]
+              }
+            }
+          }
+        })
+      };
+    }
+    if (u.endsWith("/upload/image")) {
+      const text = Buffer.from(init.body).toString("latin1");
+      const m = text.match(/filename="([^"]+)"/);
+      const fname = m ? m[1] : "unknown.png";
+      uploadedFiles.push(fname);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ name: fname, subfolder: "" }) };
+    }
+    if (u.endsWith("/prompt")) {
+      promptAttempts += 1;
+      lastPromptBody = JSON.parse(init.body);
+      // Simulate server restart losing cached file on the 2nd task's first attempt!
+      if (promptAttempts === 2) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: { message: "Invalid image file" } })
+        };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ prompt_id: `upload-test-${promptAttempts}` }) };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const multiSlotWf = {
+    nodes: [
+      { id: 1, type: "LoadImage", widgets_values: ["orig1.png"] },
+      { id: 2, type: "CustomImageLoader", widgets_values: ["orig2.png"] },
+      { id: 3, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 1 }], widgets_values: ["Out"] }
+    ],
+    links: [[1, 1, 0, 3, 0, "IMAGE"]]
+  };
+
+  const imgA = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]).toString("base64");
+  const imgB = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]).toString("base64");
+
+  const run1 = await submitComfyUiTask([{
+    url: "http://127.0.0.1:8188",
+    workflow: multiSlotWf,
+    boundImages: {
+      "1.image": { base64: imgA, mimeType: "image/png", filename: "same_name.png" }
+    },
+    fallbackImage: { base64: imgB, mimeType: "image/png", filename: "same_name.png" }
+  }]);
+  assert.equal(run1.ok, true);
+  assert.equal(uploadedFiles.length, 2);
+  assert.notEqual(uploadedFiles[0], uploadedFiles[1], "different images get distinct content-hash filenames even with identical source name");
+  assert.equal(lastPromptBody.prompt["1"].inputs.image, uploadedFiles[0], "bound image injected into LoadImage #1");
+  assert.equal(lastPromptBody.prompt["2"].inputs.src_image, uploadedFiles[1], "fallback image injected into custom image_upload node #2");
+
+  // Run 2 reuses cache -> server rejects (attempt 2) -> clears cache, re-uploads, retries (attempt 3) and succeeds!
+  const run2 = await submitComfyUiTask([{
+    url: "http://127.0.0.1:8188",
+    workflow: multiSlotWf,
+    boundImages: {
+      "1.image": { base64: imgA, mimeType: "image/png", filename: "same_name.png" }
+    }
+  }]);
+  assert.equal(run2.ok, true, "automatically clears stale upload cache and retries /prompt on failure");
+  assert.equal(promptAttempts, 3);
+  assert.equal(uploadedFiles.length, 3, "re-uploaded image after cache-invalidation retry");
+} finally {
+  globalThis.fetch = origFetchUpload;
+  clearComfyObjectInfoCache();
+}
+
+console.log("ComfyUI bridge V2 (PSCT V2, subgraphs, V3 DynamicCombo, Autogrow, multi-save, core-collapse, hash uploads, cache retry) tests passed.");
