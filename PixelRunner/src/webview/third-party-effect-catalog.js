@@ -3152,6 +3152,591 @@ const RAW_EFFECT_PRESETS = [
         guardrails: [GUARDRAIL_PORTRAIT]
       });
     }
+  },
+
+  // ==================== V3.1 精选扩展（20 项热门摄影/商业/修图预设） ====================
+  {
+    id: "head-remove-glasses-glare",
+    category: "head",
+    title: "去眼镜反光与镜片通透",
+    titleEn: "Remove Glasses Glare",
+    summary: "无痕消除眼镜片上的绿紫镀膜反光与眩光，自然还原清晰眼神与虹膜细节。",
+    summaryEn: "Cleanly remove eyeglass reflections and glare while restoring clear natural eyes underneath.",
+    tags: ["眼镜", "反光", "镜片", "眩光", "去反光", "glasses", "glare", "reflection"],
+    controls: [
+      slider("glareRemove", "去反光强度", "Glare Removal", 85, { desc: "越高越彻底清除镜片强反光与色斑" }),
+      slider("eyeRecover", "镜后眼神还原", "Eye Recovery", 65, { desc: "补全被反光遮挡的瞳孔与睫毛清晰度" }),
+      toggle("keepFrame", "保留镜框与极轻玻璃质感", "Keep Frame & Subtle Glass", true, "完整保留原眼镜框材质与镜片边缘极轻微的真实玻璃折射感，避免把镜片修没了")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "对人物佩戴的眼镜镜片进行商业级去反光与眩光修复，消除刺眼白斑、屏幕倒影与绿紫镀膜反光，让镜片恢复干净通透并自然露出清晰有神的眼睛。",
+        details: [
+          levelPhrase(v.glareRemove, "镜片去反光", ["轻度压暗刺眼高光反光", "自然清除主要镜片反光与杂乱倒影", "彻底净化镜片眩光与绿紫反光色斑", "商业精修级完全通透无眩光镜片"]),
+          levelPhrase(v.eyeRecover, "眼部细节还原", ["温和恢复被遮挡的眼睑过渡", "清晰还原虹膜轮廓与自然眼神光", "细致补全睫毛、眼睑纹理与通透瞳孔", "棚拍级锐利清晰的镜后双眸细节"]),
+          togglePrompt(this, "keepFrame", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "head-open-closed-eyes",
+    category: "head",
+    title: "闭眼睁眼与视线校正",
+    titleEn: "Open Eyes & Gaze Fix",
+    summary: "救回抓拍或合影中的眨眼闭眼废片，自然睁开双眸并调整视线方向。",
+    summaryEn: "Naturally open accidentally blinked eyes and align gaze direction seamlessly.",
+    tags: ["闭眼", "睁眼", "眨眼", "眼神", "视线", "看镜头", "open eyes", "gaze", "blink"],
+    controls: [
+      chips("gaze", "视线方向", "Gaze Direction", [
+        ["camera", "直视镜头", "Look at Camera", "双眼自然睁开并温柔专注地直视镜头方向，双瞳对称有神"],
+        ["softSide", "自然微侧看", "Soft Side Gaze", "双眼自然睁开，视线顺着头部朝向柔和看向画外一侧，自然不僵硬"],
+        ["gentleDown", "温柔微垂眸", "Gentle Downcast", "双眼半睁微垂，呈现松弛柔和的氛围感眼神"]
+      ], "camera"),
+      slider("vivid", "眼神明亮度", "Eye Brightness", 55),
+      toggle("keepEyeShape", "严格贴合本人眼型", "Preserve Eye Shape", true, "严格依据原图眼眶、双眼皮褶皱与眉眼间距还原本人真实眼型，杜绝大眼特效感或换人感")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "将画面中闭着或半眨的眼睛修复为自然睁开状态，使双眼对称生动、与周围眼睑肌肤纹理及面部光影无缝融合。",
+        details: [
+          chipPrompt(this, "gaze", v),
+          levelPhrase(v.vivid, "眼神光与通透感", ["保持克制柔和的自然虹膜反光", "补充与环境主光方向一致的自然眼神光", "强化虹膜通透层次与清亮眼神", "精致商业人像级晶莹明眸"]),
+          togglePrompt(this, "keepEyeShape", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "head-dark-circles-nasolabial",
+    category: "head",
+    title: "黑眼圈泪沟与法令纹",
+    titleEn: "Dark Circles & Smile Lines",
+    summary: "定向淡化眼下乌青、泪沟凹陷与鼻翼法令纹，拒绝僵硬磨平，保留卧蚕与真实笑纹。",
+    summaryEn: "Targeted softening of under-eye dark circles, tear troughs, and nasolabial folds while keeping natural expression.",
+    tags: ["黑眼圈", "泪沟", "法令纹", "眼袋", "卧蚕", "减龄", "dark circles", "nasolabial"],
+    controls: [
+      slider("underEye", "黑眼圈与泪沟淡化", "Under-Eye & Tear Trough", 70, { desc: "中和青紫暗沉并柔化泪沟阴影断层" }),
+      slider("nasolabial", "法令纹柔化", "Nasolabial Soften", 55, { desc: "减轻过深阴影，保持面部自然立体感" }),
+      toggle("keepAegyo", "完整保留自然卧蚕与皮肤纹理", "Keep Aegyo-Sal & Texture", true, "完整保留下眼睑自然卧蚕起伏与真实细腻毛孔，避免眼下被修成平坦发白的塑料块")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "对人物面部的眼下暗沉、泪沟阴影与鼻翼法令纹进行精细中性灰级别减龄修护，让气色清新饱满同时不破坏原有表情结构。",
+        details: [
+          levelPhrase(v.underEye, "眼下暗沉与泪沟", ["轻微提亮眼下发青区域", "自然中和黑眼圈并柔化泪沟凹陷阴影", "明显抚平疲惫眼袋阴影并均匀眼周肤色", "彻底焕亮眼周呈现饱满清透好气色"]),
+          levelPhrase(v.nasolabial, "法令纹阴影", ["仅淡化嘴角上方生硬暗线", "自然减淡法令纹深度与生硬折痕", "显著柔化鼻唇沟凹陷阴影提升紧致感", "最大程度平滑法令纹同时保留自然微笑结构"]),
+          togglePrompt(this, "keepAegyo", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "hair-color-recolor",
+    category: "hair",
+    title: "发色改色与挑染渐变",
+    titleEn: "Hair Recolor & Ombre",
+    summary: "无损替换头发颜色或叠加挑染渐变，保留发丝走向与环境高光反射。",
+    summaryEn: "Recolor hair or add ombre/highlights while keeping every strand and ambient light reflection intact.",
+    tags: ["染发", "换发色", "发色", "挑染", "渐变", "白金", "黑茶", "hair color", "dye"],
+    controls: [
+      chips("color", "目标发色", "Target Color", [
+        ["blackTea", "质感冷黑茶", "Cool Black Tea", "染为高级通透的冷调黑茶色，暗部沉稳、受光面透出柔和茶棕光泽"],
+        ["ashBlue", "雾霾蓝灰", "Ash Blue", "染为高级低饱和雾霾蓝灰色，带细腻冷调银灰高光过渡"],
+        ["platinum", "冷调白金", "Platinum Blonde", "染为通透干净的冷调白金色，发根保留极轻微自然深浅层次不显假"],
+        ["wineRed", "复古酒红", "Burgundy Red", "染为显白高级的暗调树莓酒红色，顺光通透暗部深邃"],
+        ["sakuraPink", "柔雾樱花粉", "Sakura Pink", "染为柔和低饱和的日系雾感樱花粉，清新通透不荧光"],
+        ["milkTea", "日系奶茶棕", "Milk Tea Brown", "染为轻盈温柔的亚麻奶茶棕色，自然显白"]
+      ], "blackTea"),
+      chips("pattern", "染色范围", "Dye Style", [
+        ["full", "全头统一染发", "Full Head", "全头均匀上色并保留自然的发根与暗部深浅过渡"],
+        ["ombre", "发尾自然渐变", "Ombre Fade", "保留头顶原生发色，从中段向发尾平滑晕染过渡到目标发色"],
+        ["earPeek", "耳侧挂耳挑染", "Peek-a-Boo", "保留外层原生发色，仅在耳侧内层与几缕垂落发丝上做精致挑染"]
+      ], "full"),
+      textField("customColor", "自定义发色（选填，填了优先）", "Custom Color (Optional)", {
+        placeholder: "例如：极光紫、亚麻青灰、黑红挑染",
+        suggestions: ["亚麻闷青", "玫瑰金粉", "黑紫渐变"]
+      })
+    ],
+    build(v) {
+      const custom = cleanTextVal(v, "customColor");
+      return assemblePrompt({
+        task: "对人物头发进行商业沙龙级无损改色，确保每根发丝走向、发际线边缘、环境光反射与原图完全契合。",
+        details: [
+          custom ? `将头发染为「${custom}」，色彩自然通透不溢出到皮肤与背景` : chipPrompt(this, "color", v),
+          chipPrompt(this, "pattern", v),
+          "保持眉毛与睫毛自然协调，皮肤、服装及背景严禁出现染发色溢"
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "clothing-color-change",
+    category: "clothing",
+    title: "服装改色与印花保留",
+    titleEn: "Outfit Recolor & Pattern Lock",
+    summary: "精准更换衣服颜色，完整保留原有明暗褶皱、布料织纹与图案印花。",
+    summaryEn: "Recolor garments accurately while preserving original folds, weave texture, and printed graphics.",
+    tags: ["换衣色", "服装改色", "衣服颜色", "电商换色", "recolor", "clothing color"],
+    controls: [
+      chips("hue", "目标色系", "Target Color", [
+        ["ivory", "奶油象牙白", "Cream Ivory", "改为温柔高级的奶油象牙白色，保留柔和灰调暗部褶皱"],
+        ["obsidian", "高级炭黑", "Charcoal Black", "改为深邃高级的炭黑色，高光与织物纹理层次清晰不死黑"],
+        ["sage", "莫兰迪鼠尾草绿", "Sage Green", "改为低饱和高级莫兰迪鼠尾草绿"],
+        ["burgundy", "浓郁勃艮第红", "Burgundy", "改为显质感的高级复古勃艮第酒红"],
+        ["navy", "深海午夜蓝", "Midnight Navy", "改为沉稳精致的深海午夜蓝色"],
+        ["camel", "经典驼色卡其", "Warm Camel", "改为优雅百搭的暖调驼色卡其"]
+      ], "ivory"),
+      textField("custom", "指定改色部位与颜色（选填）", "Target Part & Color", {
+        placeholder: "例如：仅把外套改成雾霾蓝，内搭保持不变",
+        suggestions: ["上衣改雾霾蓝", "裙子改香槟金", "外套改焦糖棕"]
+      }),
+      toggle("keepPattern", "严格保留原衣印花与纽扣配饰", "Keep Prints & Buttons", true, "像素级保留衣服上的原有logo、刺绣、印花图案与金属纽扣原色，绝不糊化或一起染色")
+    ],
+    build(v) {
+      const custom = cleanTextVal(v, "custom");
+      return assemblePrompt({
+        task: "对画面中人物所穿服装进行商业电商级无损换色，保持原有布料材质、光影褶皱与人体贴合结构完全不变。",
+        details: [
+          custom ? `按要求调整衣色：${custom}` : chipPrompt(this, "hue", v),
+          togglePrompt(this, "keepPattern", v),
+          "边缘过渡干净精准，严禁向皮肤、手部或背景边缘串色溢色"
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "clothing-wet-drape",
+    category: "clothing",
+    title: "湿衣微透与雨淋质感",
+    titleEn: "Wet Fabric & Rain-Soaked Look",
+    summary: "营造雨中或水畔浸湿后的布料深色贴肤感、湿润垂坠与细腻水珠高光。",
+    summaryEn: "Create realistic rain-soaked fabric darkening, wet clinging drape, and fine water highlights.",
+    tags: ["湿衣", "雨淋", "湿润", "贴肤", "水珠", "wet", "rain soaked"],
+    controls: [
+      slider("wetness", "浸湿贴合程度", "Wetness Level", 60),
+      slider("droplets", "水珠与反光高光", "Water Sheen", 50),
+      toggle("hairWet", "联动发丝微湿贴颊", "Sync Damp Hair Strands", true, "同步让几缕鬓角与额前碎发呈现自然微湿聚拢质感，整体光影氛围统一")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "为画面人物的衣物增加电影级真实浸湿物理效果，展现布料吸水变深、贴合身形褶皱与细腻湿润反光。",
+        details: [
+          levelPhrase(v.wetness, "衣物浸湿感", ["肩头与衣摆局部微湿变深", "自然雨淋半湿贴肤垂坠感", "大面积湿透紧贴身形曲线并加深布料色彩", "完全浸透的大片级写实湿衣光影与微透层次"]),
+          levelPhrase(v.droplets, "表面水光与水珠", ["增添轻微湿润光泽", "衣物与肌肤高光面点缀细腻清透水珠", "鲜明晶莹的挂壁水滴与湿润高光反差", "极高微距清晰度的闪耀水珠与水膜反光"]),
+          togglePrompt(this, "hairWet", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_PATTERN, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "lighting-window-gobo",
+    category: "lighting",
+    title: "窗光百叶与斑驳树影",
+    titleEn: "Window Light & Dappled Shadows",
+    summary: "为平淡画面投射高级电影感百叶窗条纹光或树叶斑驳光斑，瞬间拉满情绪层次。",
+    summaryEn: "Cast cinematic venetian blind bars or dappled tree leaf shadows across the subject and wall.",
+    tags: ["窗光", "百叶窗", "树影", "光斑", "投影", "gobo", "window light", "dappled"],
+    controls: [
+      chips("pattern", "光影投影模板", "Shadow Pattern", [
+        ["dappled", "斑驳树叶光影", "Dappled Leaves", "柔和阳光穿过窗外摇曳树叶，在人物肩脸与背景墙面投射出自然灵动的斑驳树影光斑"],
+        ["blinds", "百叶窗条纹光", "Venetian Blinds", "午后斜阳穿过百叶窗，在画面与人物身上投下极具电影叙事感的平行明暗光条"],
+        ["frame", "欧式方窗斜阳", "Window Frame", "一束清晰的斜射方窗自然光精准照亮人物面部与上半身，周围自然压暗形成高级明暗聚焦"],
+        ["prism", "微距虹彩折光", "Prism Light Leak", "窗光伴随极克制的棱镜折射彩虹光斑掠过画面一角，文艺梦幻"]
+      ], "dappled"),
+      slider("contrast", "明暗光斑对比度", "Shadow Contrast", 60),
+      slider("warmth", "阳光暖色调", "Sunlight Warmth", 55)
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "在保持人物五官、姿态与场景物体结构不变的前提下，为画面注入真实的物理投影窗光与自然阴影层次。",
+        details: [
+          chipPrompt(this, "pattern", v),
+          levelPhrase(v.contrast, "投影明暗反差", ["极柔和漫射的朦胧光斑过渡", "自然通透的午后阳光明暗层次", "清晰利落且富有立体戏剧感的光影切割", "强对比电影级硬朗投影光斑"]),
+          levelPhrase(v.warmth, "光线色温暖意", ["偏清新自然的 5500K 清晨日光", "温暖舒适的午后暖阳色调", "浓郁金黄的落日斜阳暖调光晕", "深琥珀色电影落日余晖"])
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "lighting-golden-hour",
+    category: "lighting",
+    title: "日落黄金时刻与逆光",
+    titleEn: "Golden Hour Relight",
+    summary: "把阴天或平光照片重打光为日落前黄金一小时暖调逆光，发丝自带温柔金边。",
+    summaryEn: "Relight flat or overcast photos into warm golden hour backlight with glowing hair rim light.",
+    tags: ["日落", "黄金时刻", "夕阳", "逆光", "暖光", "发丝光", "golden hour", "sunset"],
+    controls: [
+      chips("direction", "夕阳来光方向", "Sun Direction", [
+        ["backRight", "右后方逆光", "Back-Right", "低角度暖橙夕阳从人物右后方斜射而来，勾勒出明亮温柔的发丝与肩头金边轮廓光"],
+        ["backLeft", "左后方逆光", "Back-Left", "低角度暖橙夕阳从人物左后方斜射而来，勾勒出明亮温柔的发丝与肩头金边轮廓光"],
+        ["sideWarm", "侧顺光暖照", "Warm Side Light", "低角度日落暖阳从侧前方柔和洒在面部与衣物上，肤色透出健康暖金光泽"]
+      ], "backRight"),
+      slider("rimGlow", "发丝金边强度", "Rim Glow", 70),
+      slider("amber", "夕阳氛围浓度", "Sunset Warmth", 65)
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "对整张画面进行真实的日落黄金时刻（Golden Hour）物理重打光，重构人物受光面、暗部冷暖补光与空气夕阳氛围。",
+        details: [
+          chipPrompt(this, "direction", v),
+          levelPhrase(v.rimGlow, "轮廓金边光", ["轻柔自然的肩发微光", "清晰唯美的暖金发丝轮廓光与空气轻雾", "明亮耀眼的日落逆光溢出与柔焦光晕", "电影大片级浓郁金色逆光包裹感"]),
+          levelPhrase(v.amber, "夕阳色调融合", ["克制清新的微暖日落氛围", "均衡浓郁的琥珀暖阳与通透暗部色彩", "强烈温暖的落日余晖色调包裹全身", "极致浪漫的橘子海落日氛围渲染"])
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "lighting-rembrandt-moody",
+    category: "lighting",
+    title: "伦勃朗光与情绪大片",
+    titleEn: "Rembrandt Chiaroscuro",
+    summary: "经典人像单侧 45° 伦勃朗三角光布光，压暗环境杂光，凸显骨相立体感与油画氛围。",
+    summaryEn: "Classic 45-degree Rembrandt portrait lighting with controlled deep shadows and sculptural facial depth.",
+    tags: ["伦勃朗", "情绪", "低调", "明暗", "暗调", "影棚", "rembrandt", "moody", "low-key"],
+    controls: [
+      chips("side", "主光方向", "Key Light Side", [
+        ["left", "左侧 45° 伦勃朗光", "Left 45° Key", "单一柔和主光从画面左上方 45° 照亮人物，在右侧脸颊形成经典柔和的伦勃朗三角光斑"],
+        ["right", "右侧 45° 伦勃朗光", "Right 45° Key", "单一柔和主光从画面右上方 45° 照亮人物，在左侧脸颊形成经典柔和的伦勃朗三角光斑"]
+      ], "left"),
+      slider("drama", "明暗光比强度", "Shadow Depth", 65),
+      toggle("keepShadowDetail", "保留暗部细腻层次不死黑", "Keep Shadow Detail", true, "压暗背景与背光面同时严格保留暗部织物与发丝微弱细节，呈现高级电影胶片暗部过渡")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "为画面人物重构高级影棚级伦勃朗光（Rembrandt Lighting）与低影调情绪氛围，强化面部骨相立体感与视觉聚焦。",
+        details: [
+          chipPrompt(this, "side", v),
+          levelPhrase(v.drama, "光比戏剧感", ["柔和优雅的轻低调明暗过渡", "经典杂志大片级均衡明暗反差与面部立体塑形", "深邃强烈的古典油画感明暗光比", "极具张力的极低影调聚光戏剧氛围"]),
+          togglePrompt(this, "keepShadowDetail", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "lighting-film-emulation",
+    category: "lighting",
+    title: "复古胶片与CCD直闪",
+    titleEn: "Film Stock & CCD Flash",
+    summary: "一键呈现柯达 Portra 400、富士 NC 清冷、复古 CCD 机顶直闪或电影青橙质感。",
+    summaryEn: "Emulate iconic Kodak Portra 400, Fujifilm Classic Negative, retro CCD direct flash, or cinema teal-orange.",
+    tags: ["胶片", "柯达", "富士", "CCD", "直闪", "复古", "拍立得", "film", "kodak", "fuji"],
+    controls: [
+      chips("stock", "成像风格", "Film Style", [
+        ["portra", "柯达 Portra 400", "Kodak Portra 400", "模拟 Kodak Portra 400 负片色彩：温润通透的肤色、柔和奶油高光、微妙青绿暗部与细腻有机胶片颗粒"],
+        ["fujiNc", "富士 NC 清冷胶片", "Fuji Classic Neg", "模拟 Fujifilm Classic Negative 风格：略带复古青灰高光、浓郁沉稳暗部与高级胶片反差"],
+        ["ccdFlash", "千禧 CCD 机顶直闪", "Retro CCD Flash", "模拟 2000 年代复古 CCD 相机机顶直闪成像：主体明亮通透略带冷白闪光质感、背景自然压暗、轻微高光泛晕与复古数码颗粒"],
+        ["cineTeal", "电影院线青橙调", "Cinema Teal-Orange", "呈现院线电影级青橙调色：肤色暖润立体，阴影与环境自然融入高级冷青蓝层次"]
+      ], "portra"),
+      slider("grain", "胶片颗粒与质感", "Film Grain", 45),
+      slider("halation", "高光柔和卤化", "Highlight Halation", 35)
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "在保持原图所有构图与人物细节不变的前提下，对画面施加真实物理光学特性的胶片/复古相机色彩与成像质感重塑。",
+        details: [
+          chipPrompt(this, "stock", v),
+          levelPhrase(v.grain, "颗粒肌理", ["极细微干净的现代细腻颗粒", "自然耐看的经典 400 度银盐颗粒感", "浓郁怀旧的复古胶片颗粒质感", "粗犷纪实风格的高感颗粒表现"]),
+          levelPhrase(v.halation, "高光卤化光晕", ["极克制的高光柔化", "亮部边缘透出温柔细腻的胶片红橙卤化光晕", "明显的黑柔滤镜式高光扩散氛围", "浪漫朦胧的强卤化光晕效果"])
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT]
+      });
+    }
+  },
+  {
+    id: "bg-season-transform",
+    category: "background",
+    title: "四季天气实景变换",
+    titleEn: "Season & Weather Shift",
+    summary: "在保留人物与场景建筑结构基础上，一键将环境转换为春樱、盛夏、秋枫或冬雪。",
+    summaryEn: "Transform the scene into spring cherry blossoms, lush summer, golden autumn, or snowy winter while preserving the subject.",
+    tags: ["换季节", "四季", "秋天", "红枫", "冬天", "雪景", "春天", "樱花", "season", "autumn", "winter"],
+    controls: [
+      chips("season", "目标季节", "Target Season", [
+        ["autumn", "金秋红枫暖阳", "Golden Autumn", "将场景植被与地面转为金黄与火红交织的深秋枫叶与银杏落叶，伴随温暖柔和的秋日斜阳"],
+        ["winter", "冬日银装初雪", "Snowy Winter", "将场景转为洁白纯净的冬日雪景，树枝屋檐与地面覆盖自然蓬松积雪，空气清冽通透并飘落细雪"],
+        ["spring", "春日樱花花海", "Spring Blossoms", "将场景树木转为盛开的粉白樱花与嫩绿新芽，地面点缀零星落英，春日微风明媚清透"],
+        ["summer", "盛夏清透绿荫", "Lush Summer", "将场景植被转为生机勃勃的翠绿树荫，阳光透过树冠洒下明亮通透的夏日清凉光斑"]
+      ], "autumn"),
+      slider("relightSync", "人物环境光同步融合", "Subject Relight Sync", 70, { desc: "让人物肤色与衣物受光自然融入新季节色温" }),
+      toggle("keepLayout", "锁定原场景建筑与机位透视", "Keep Scene Structure", true, "严格保留原图的建筑轮廓、道路透视与人物站位关系，仅置换季节植被、地表覆盖物与天气光影")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "对画面背景环境进行逼真的跨季节天气实景变换，同时保持人物身份、姿态与服装款式完全一致。",
+        details: [
+          chipPrompt(this, "season", v),
+          levelPhrase(v.relightSync, "主体环境光融合", ["仅微调边缘环境色反射", "自然统一人物受光色温与暗部冷暖，无抠图贴片感", "深度同步人物光影与新季节大气散射，浑然一体", "电影级全画幅色温与光影重融"]),
+          togglePrompt(this, "keepLayout", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PATTERN, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "bg-ecommerce-white",
+    category: "background",
+    title: "电商白底与商业阴影",
+    titleEn: "E-Commerce Clean Whiteout",
+    summary: "将随手拍的商品/主体一键变为电商级纯白或极简棚拍底图，自动补全真实接触投影。",
+    summaryEn: "Convert raw product or subject shots into clean commercial white-background cutouts with realistic contact shadows.",
+    tags: ["电商", "白底", "纯白", "抠图", "产品", "商品", "投影", "ecommerce", "white background", "product"],
+    controls: [
+      chips("backdrop", "商业底色", "Backdrop Tone", [
+        ["pureWhite", "纯白底 (#FFFFFF)", "Pure White", "将背景彻底净化为干净无杂色的商业电商纯白色（#FFFFFF），边缘锐利无毛刺"],
+        ["softGray", "极简高级浅灰", "Minimal Soft Gray", "将背景替换为极简商业画册级均匀柔和浅灰无影棚背景"],
+        ["warmCream", "奶油暖白棚拍", "Warm Cream", "将背景替换为高级温柔的奶油暖白无缝影棚背景"]
+      ], "pureWhite"),
+      slider("shadow", "底部真实接触阴影", "Contact Shadow", 55, { desc: "避免悬浮贴图感，数值越高落地投影越清晰" }),
+      toggle("lockLabel", "严格锁定商品文字与包装细节", "Lock Product Labels", true, "像素级锁定主体产品的外形轮廓、品牌 LOGO、印刷文字、色号与材质纹理，绝不畸变或改写文字")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "将画面核心主体/商品精修为专业商业电商主图，净化杂乱背景并重构柔和均匀的棚拍柔光箱照明与自然落地投影。",
+        details: [
+          chipPrompt(this, "backdrop", v),
+          levelPhrase(v.shadow, "底部接触阴影", ["仅保留极浅的底部接触暗线", "在主体底部生成柔和真实的棚拍自然落地接触阴影", "清晰立体的商业静物级接触影与微弱地面漫反射", "强立体感高定广告级镜面/柔光阴影"]),
+          togglePrompt(this, "lockLabel", v)
+        ],
+        guardrails: [GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "bg-editorial-stage",
+    category: "background",
+    title: "电商大牌实景台面",
+    titleEn: "Commercial Product Staging",
+    summary: "把单调产品图一键置入湿润黑岩、奶油桌面、大理石或阳光原木台面，直出小红书/大牌主图。",
+    summaryEn: "Stage products onto wet slate, minimalist cream desks, marble, or sunlit wood for commercial hero shots.",
+    tags: ["电商", "产品", "静物", "海报", "台面", "美妆", "护肤", "小红书", "product", "staging", "commercial"],
+    controls: [
+      chips("surface", "置入场景台面", "Staging Surface", [
+        ["slate", "湿润暗色天然岩石", "Wet Dark Slate", "将主体稳稳置于一块湿润深灰天然板岩台面上，四周点缀清澈水膜倒影，采用高端美妆大牌侧逆光棚拍布光"],
+        ["creamDesk", "奶油 Ins 风好物桌面", "Cream Aesthetic Desk", "将主体置于干净奶油白圆桌与柔和亚麻桌布上，右上角有纱窗柔和漫射自然光影，呈现小红书高级好物分享质感"],
+        ["marble", "极简亮面大理石", "Luxury Marble", "将主体置于带有淡雅纹理的浅色大理石几何展台上，配合柔和大型柔光箱反射光带与通透阴影"],
+        ["sunWood", "午后阳光原木窗台", "Sunlit Wood Sill", "将主体置于温润质感原木窗台，午后斜阳穿过窗外树叶投下柔和斑驳光影，生活感与高级感兼备"]
+      ], "slate"),
+      slider("props", "氛围元素（水花/光影）", "Atmosphere & Props", 50),
+      toggle("lockProduct", "严格锁定主体造型与包装文字", "Strict Product Lock", true, "严格保持原产品本体的几何比例、配色、材质与全部包装印刷文字丝毫不变，仅为其重配环境光影反射与落地阴影")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "将画面主体产品无缝置入专业商业广告级实景展示台面，匹配真实物理反射、焦外景深与棚拍布光。",
+        details: [
+          chipPrompt(this, "surface", v),
+          levelPhrase(v.props, "商业氛围点缀", ["保持极简克制，仅保留台面与干净光影", "适度点缀自然水珠、微弱光斑或极简陪衬元素提升层次", "融入富有冲击力的微距飞溅水花/动态光影氛围", "杂志封面级华丽商业广告质感与精致微距折射"]),
+          togglePrompt(this, "lockProduct", v)
+        ],
+        guardrails: [GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "fullbody-camera-angle",
+    category: "fullbody",
+    title: "机位视角与焦段重构",
+    titleEn: "Camera Angle & Lens Shift",
+    summary: "在保持同一人物与场景前提下，重塑 85mm 大光圈人像、低机位仰拍大长腿或俯拍视角。",
+    summaryEn: "Reframe the shot with 85mm portrait compression, dramatic low-angle, or elevated perspective while keeping subject identity.",
+    tags: ["机位", "视角", "仰拍", "俯拍", "广角", "85mm", "焦段", "camera angle", "lens"],
+    controls: [
+      chips("angle", "目标镜头与机位", "Camera Angle", [
+        ["lowHero", "低机位微仰拍（显高显腿长）", "Low-Angle Hero", "将机位下移至腰膝高度略微仰拍，采用 35mm 镜头自然拉长人物腿部比例与画面气场，地面透视真实不畸变"],
+        ["portrait85", "85mm f/1.4 质感人像压缩", "85mm f/1.4 Portrait", "以经典 85mm f/1.4 人像定焦重新构图，背景呈现柔和空间压缩与奶油焦外虚化，焦点锐利锁定眼部"],
+        ["highSoft", "微俯拍温柔叙事视角", "Elevated Soft Angle", "将机位略微抬高呈 30° 温柔俯拍视角，增强画面灵动故事感与空间纵深"],
+        ["cineWide", "24mm 电影宽银幕叙事", "24mm Cinema Wide", "采用 24mm 电影广角视角拓展环境空间张力，突出人物与周遭建筑环境的电影级叙事关系"]
+      ], "lowHero"),
+      slider("bokeh", "镜头景深虚化", "Depth of Field", 55)
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "在严格保持原图同一人物长相、发型、服装及所处环境要素一致的前提下，重构摄影机位视角与光学镜头透视。",
+        details: [
+          chipPrompt(this, "angle", v),
+          levelPhrase(v.bokeh, "背景景深虚化", ["保持较深景深与清晰环境交代", "柔和自然的光学虚化层次", "大光圈奶油质感虚化突出主体", "极浅景深梦幻电影虚化表现"])
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PATTERN, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "fullbody-old-photo-restore",
+    category: "fullbody",
+    title: "老照片修复与自然上色",
+    titleEn: "Old Photo Restore & Colorize",
+    summary: "清除老照片折痕、划痕、泛黄霉斑与严重模糊，高清复原五官细节并支持黑白自然上色。",
+    summaryEn: "Remove scratches, creases, and blur from vintage photos with sharp facial restoration and optional natural colorization.",
+    tags: ["老照片", "修复", "翻新", "上色", "黑白上色", "去划痕", "restore", "colorize", "vintage"],
+    controls: [
+      slider("damageFix", "划痕折痕清除强度", "Scratch & Tear Removal", 85),
+      slider("clarity", "清晰度与面部复原", "Detail Restoration", 75),
+      chips("colorMode", "色彩还原方式", "Color Mode", [
+        ["colorize", "黑白自然真实上色", "Natural Colorize", "为黑白或严重褪色画面赋予符合年代与真实物理规律的自然色彩，肤色红润真实、衣料与环境色调克制不艳俗"],
+        ["restoreOriginal", "还原褪色原彩", "Restore Faded Color", "去除老照片发黄偏红的年代色偏，恢复清晰通透的真实白平衡与自然色彩"],
+        ["keepBW", "保留高级黑白胶片质感", "Keep Crisp B&W", "保持经典高阶黑白影调，优化灰阶过渡与清晰度而不额外着色"]
+      ], "colorize")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "对破损模糊的老旧照片进行博物馆级高清复原，无痕修复物理损伤、重塑清晰自然五官与衣料质感，严格保留人物原本相貌特征。",
+        details: [
+          levelPhrase(v.damageFix, "物理损伤修复", ["轻度清理细小灰尘噪点", "自然去除折痕、水渍与轻微划痕", "彻底修复明显破损、折痕裂纹与褪色霉斑", "深度无痕重建严重受损与缺失边缘区域"]),
+          levelPhrase(v.clarity, "画质高清重建", ["柔和去雾并轻微提锐", "恢复清晰真实的五官轮廓与发丝纹理", "大幅提升面部毛孔、衣物织纹与背景细节清晰度", "现代高像素相机直出级极致清晰复原且拒绝塑料磨皮感"]),
+          chipPrompt(this, "colorMode", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT]
+      });
+    }
+  },
+  {
+    id: "cleanup-shadow-reflection",
+    category: "cleanup",
+    title: "杂乱阴影与油光消除",
+    titleEn: "Harsh Shadow & Shine Removal",
+    summary: "清除落在人物脸上的杂乱树影/鼻影、额头出油反光或玻璃杂乱倒影，让画面回归干净通透。",
+    summaryEn: "Eliminate distracting harsh shadows on faces, oily skin hotspots, or messy reflections cleanly.",
+    tags: ["去阴影", "去油光", "树影", "脏影", "高光油光", "反光", "shadow removal", "de-shine"],
+    controls: [
+      slider("shadowClean", "杂乱阴影抚平", "Harsh Shadow Soften", 75, { desc: "清除切过面部或身体的杂乱硬阴影" }),
+      slider("oilControl", "面部油光哑光控制", "Skin Oil Control", 60, { desc: "压制T区额头鼻梁多余油亮反光，保留健康微光" }),
+      toggle("keepVolume", "保持面部正常立体光影", "Keep Natural Contour", true, "仅消除干扰性的杂乱投影与油光斑，完整保留符合主光方向的正常立体明暗结构")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "清理画面人物面部与衣物上的杂乱硬阴影、过亮出油光斑及干扰反光，使皮肤与布料明暗过渡均匀干净。",
+        details: [
+          levelPhrase(v.shadowClean, "杂乱阴影清理", ["柔化面部边缘生硬暗影", "均匀抹除落在脸部或衣面的干扰性杂乱树影与断层影", "彻底清除难看的局部强阴影并无缝还原受光肤色", "影棚级干净均匀的柔和受光过渡"]),
+          levelPhrase(v.oilControl, "去油光修饰", ["轻度收敛鼻尖额头局部油光", "自然柔和T区油亮反光呈现清透丝绒妆感", "明显消除满面油光转为高级干净哑光肤质", "商业级极致干爽清透肌肤光泽"]),
+          togglePrompt(this, "keepVolume", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "cleanup-cable-stand",
+    category: "cleanup",
+    title: "灯架电线与穿帮清理",
+    titleEn: "Cables, Stands & Rig Cleanup",
+    summary: "一键无痕擦除棚拍灯架、电源线、安全出口标志、垃圾桶及衣角穿帮夹子。",
+    summaryEn: "Seamlessly erase studio light stands, power cables, exit signs, trash bins, and wardrobe clips.",
+    tags: ["去电线", "灯架", "穿帮", "安全出口", "杂物", "清理", "cables", "light stand", "rig"],
+    controls: [
+      slider("cleanStrength", "穿帮元素清理彻底度", "Cleanup Thoroughness", 85),
+      textField("extraTarget", "补充指定要去掉的穿帮物（选填）", "Specific Items (Optional)", {
+        placeholder: "例如：背景绿色安全出口牌、地上的反光板和黑线",
+        suggestions: ["绿色安全出口牌", "地面电线插座", "背景灯架反光板"]
+      })
+    ],
+    build(v) {
+      const target = cleanTextVal(v, "extraTarget");
+      return assemblePrompt({
+        task: "无痕清理画面中的拍摄穿帮物与现代视觉杂音，包括灯架、电线、插座、标识牌、地面杂物与衣物固定夹，自然补全被遮挡的背景纹理。",
+        details: [
+          levelPhrase(v.cleanStrength, "穿帮清理", ["清除最显眼的电线与穿帮杂物", "彻底擦除背景中的灯架、线缆、插座与标识牌", "深度净化画面中全部现代穿帮痕迹并严密延续墙地透视纹理", "商业广告级洁净无穿帮成片"]),
+          target ? `重点确保彻底去除：${target}` : ""
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_PATTERN, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "fx-rain-droplets",
+    category: "effects",
+    title: "雨丝水滴与湿润玻璃",
+    titleEn: "Rain Streaks & Wet Glass",
+    summary: "添加自然电影感斜落雨丝、飞溅雨雾或前景挂珠雨窗效果，情绪故事感瞬间成型。",
+    summaryEn: "Add cinematic falling rain streaks, mist splashes, or raindrop-covered foreground glass atmosphere.",
+    tags: ["下雨", "雨丝", "雨滴", "雨天", "水滴", "玻璃", "情绪", "rain", "droplets"],
+    controls: [
+      chips("rainStyle", "雨景形式", "Rain Style", [
+        ["fineRain", "细密电影斜雨丝", "Fine Cinema Rain", "在画面前中后景加入自然带动态模糊的细密斜落雨丝，逆光处微微泛亮，远景略带朦胧雨雾"],
+        ["heavyRain", "倾盆动感暴雨", "Heavy Dynamic Rain", "加入富有视觉张力的密集雨丝，人物肩头与地面呈现细腻水花溅射与湿润高光反射"],
+        ["windowGlass", "隔窗雨滴前景", "Rainy Window Glass", "在镜头极近前景营造一层带有清晰透明水珠与滑落水痕的玻璃质感，透过雨窗望向清晰主体"]
+      ], "fineRain"),
+      slider("density", "雨势与氛围浓度", "Rain Density", 55),
+      toggle("wetEnv", "联动环境湿润冷调氛围", "Sync Damp Atmosphere", true, "轻微压低环境高光燥感并增添微润空气冷调反射，使雨丝与原场景光影浑然一体")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "在严格保留原图人物五官、姿态与构图的前提下，为画面注入具有真实景深层次与光学折射的电影级雨景特效。",
+        details: [
+          chipPrompt(this, "rainStyle", v),
+          levelPhrase(v.density, "雨滴密度", ["稀疏含蓄的初雨点缀", "自然舒适的中等电影感雨势", "浓郁湿润的明显降雨与前景虚化雨滴", "极具情绪冲击力的磅礴雨幕氛围"]),
+          togglePrompt(this, "wetEnv", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "fx-snow-winter",
+    category: "effects",
+    title: "漫天飘雪与冬日冷雾",
+    titleEn: "Falling Snow & Winter Mist",
+    summary: "加入近大远小带景深虚化的自然飘雪、微弱呼气白雾与清冷浪漫的冬日氛围。",
+    summaryEn: "Add depth-layered falling snowflakes, crisp cold air mist, and romantic winter atmosphere.",
+    tags: ["下雪", "飘雪", "雪花", "冬天", "冷雾", "snow", "snowflakes", "winter"],
+    controls: [
+      slider("density", "雪花飘落密度", "Snow Density", 55),
+      slider("bokehFlakes", "前景大颗虚化雪花", "Foreground Bokeh Snow", 50),
+      toggle("coldTint", "叠加清冷冬日空气感", "Crisp Winter Air", true, "背景融入淡淡清冷冬日薄雾与冷白空气透视，人物发丝与肩头点缀极少量自然落雪，面部保持清晰干净不被遮挡")
+    ],
+    build(v) {
+      return assemblePrompt({
+        task: "在严格保留原图人物与主体构图的前提下，叠加具有近景大光圈虚化与远景细腻层次的电影级冬日飘雪特效。",
+        details: [
+          levelPhrase(v.density, "飘雪密度", ["零星浪漫的轻盈初雪", "自然唯美的中等漫天飘雪", "密集富有动感的冬日大雪纷飞", "极富戏剧氛围的暴风雪感飘雪（避开遮挡面部五官）"]),
+          levelPhrase(v.bokehFlakes, "前景焦外雪花", ["基本保持细小均匀雪粒", "前景适当点缀柔和半透明的焦外大光斑雪花", "丰富立体的大光圈镜头前虚化雪片纵深感", "梦幻电影级浓郁前景散景雪花"]),
+          togglePrompt(this, "coldTint", v)
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT, GUARDRAIL_OPTICS]
+      });
+    }
+  },
+  {
+    id: "other-doodle-mixed",
+    category: "other",
+    title: "实景手绘涂鸦与拼贴",
+    titleEn: "Real Photo + 2D Doodle Art",
+    summary: "保留真实摄影主体，在周围巧妙叠绘白色马克笔线条、可爱涂鸦或杂志风排版装饰。",
+    summaryEn: "Keep the real photo intact while blending playful white-marker doodles, whimsical wings, or editorial graphics around it.",
+    tags: ["涂鸦", "手绘", "拼贴", "马克笔", "杂志", "小红书", "创意", "doodle", "mixed media"],
+    controls: [
+      chips("style", "涂鸦装饰风格", "Doodle Style", [
+        ["whiteMarker", "白色马克笔极简线稿", "White Marker Line Art", "在真实照片主体周围用灵动俏皮的白色马克笔手绘涂鸦线条（如星星、小闪电、虚线箭头、手绘光环与简笔小翅膀），形成3D实景与2D手绘碰撞的创意视觉"],
+        ["neonSticker", "彩色潮流贴纸涂鸦", "Colorful Pop Doodles", "围绕主体点缀活泼亮眼的荧光涂鸦线条、潮流手绘气泡与波普创意贴纸元素，年轻时尚"],
+        ["editorialMag", "时尚杂志排版艺术", "Editorial Magazine", "为照片四周巧妙叠加克制高级的时尚杂志极简几何线框、手写体装饰笔触与呼吸感视觉层次"]
+      ], "whiteMarker"),
+      slider("amount", "涂鸦元素丰富度", "Doodle Density", 55),
+      textField("motif", "想画的涂鸦元素（选填）", "Custom Motifs (Optional)", {
+        placeholder: "例如：手绘小猫耳朵、发光小翅膀、爱心虚线",
+        suggestions: ["手绘小翅膀与星星", "发光王冠与爱心", "潮流闪电与音符"]
+      })
+    ],
+    build(v) {
+      const motif = cleanTextVal(v, "motif");
+      return assemblePrompt({
+        task: "保留原摄影照片主体与真实质感的完整清晰度，在画面周围与前景巧妙融入实景+2D手绘涂鸦的混媒（Mixed Media）创意视觉效果。",
+        details: [
+          chipPrompt(this, "style", v),
+          levelPhrase(v.amount, "涂鸦装饰密度", ["仅在局部角落点缀极简几笔灵动线条", "围绕主体错落分布适中且有呼吸感的创意手绘元素", "丰富有趣、充满视觉张力的环绕涂鸦装饰", "高密度杂志潮牌海报级手绘混媒视觉"]),
+          motif ? `手绘涂鸦内容重点包含：${motif}` : "",
+          "手绘线条干净利落且绝不遮挡人物五官面部"
+        ],
+        guardrails: [GUARDRAIL_IDENTITY, GUARDRAIL_PORTRAIT]
+      });
+    }
   }
 ];
 

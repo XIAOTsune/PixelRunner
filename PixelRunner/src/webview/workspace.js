@@ -4473,7 +4473,15 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       message.includes("enotfound") ||
       message.includes("etimedout") ||
       message.includes("socket") ||
-      message.includes("temporarily unavailable")
+      message.includes("temporarily unavailable") ||
+      message.includes("end-of-file") ||
+      message.includes("end of file") ||
+      message.includes("意外遇到文件尾") ||
+      message.includes("文件尾") ||
+      message.includes("truncated") ||
+      message.includes("截断") ||
+      message.includes("图片数据不完整") ||
+      message.includes("写入不完整")
     );
   }
 
@@ -4963,6 +4971,32 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     try {
       response = await modules.runtime.callHost(placementRequest.method, [placementRequest.payload], { timeoutMs: placementRequest.timeoutMs });
     } catch (error) {
+      const errMsg = getAutoPlacementErrorMessage(error).toLowerCase();
+      const isTruncatedEof =
+        errMsg.includes("end-of-file") ||
+        errMsg.includes("end of file") ||
+        errMsg.includes("意外遇到文件尾") ||
+        errMsg.includes("文件尾") ||
+        errMsg.includes("truncated") ||
+        errMsg.includes("截断") ||
+        errMsg.includes("图片数据不完整");
+      const canRedownloadCleanly =
+        isTruncatedEof &&
+        options._eofRecovered !== true &&
+        Boolean(String(preparedResult && preparedResult.outputUrl || "").trim());
+      if (canRedownloadCleanly) {
+        modules.ui.logToWorkspace("检测到回贴图片文件不完整（意外遇到文件尾），正在清除残缺缓存并重新下载...", "warn");
+        return autoPlaceResult(
+          {
+            ...preparedResult,
+            filePath: "",
+            dataUrl: "",
+            cachedResult: false,
+            refreshResultReference: false
+          },
+          { ...options, _eofRecovered: true }
+        );
+      }
       if (isAutoPlacementBlockedError(error)) {
         const queued = queueAutoPlacement(preparedResult);
         const retryMessage = error && error.message ? error.message : String(error || "自动贴回 Photoshop 暂不可用");

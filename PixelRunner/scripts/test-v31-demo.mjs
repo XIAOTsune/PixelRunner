@@ -137,4 +137,63 @@ assert.ok(!appHtml.includes('id="btnGalleryViewGrid"'), "grid/single switcher re
 assert.ok(appHtml.includes('id="resultGalleryModal"'), "app.html keeps streamlined compare modal");
 assert.ok(appHtml.includes("v3.1.0"), "app.html displays v3.1.0");
 
-console.log("V3.1 demo tests passed (focused single-effect cross-engine, fused task-card gallery, quick switches).");
+// 3. Image completeness validation & truncated-download auto-retry (unexpected EOF guard)
+const { validateImageCompleteness, fetchBinaryWithMetadata } = await import("../src/host/photoshop/deps.js");
+
+// Complete minimal PNG (header + IHDR + IEND)
+const validPng = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00,
+  0x90, 0x77, 0x53, 0xde,
+  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+]).buffer;
+assert.equal(validateImageCompleteness(validPng, "png").valid, true, "accepts complete PNG with IEND");
+
+// Truncated PNG (missing IEND)
+const truncatedPng = validPng.slice(0, validPng.byteLength - 6);
+assert.equal(validateImageCompleteness(truncatedPng, "png").valid, false, "rejects truncated PNG missing IEND");
+
+// Complete vs truncated JPEG
+const validJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]).buffer;
+const truncatedJpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).buffer;
+assert.equal(validateImageCompleteness(validJpg, "jpg").valid, true, "accepts complete JPEG with FFD9");
+assert.equal(validateImageCompleteness(truncatedJpg, "jpg").valid, false, "rejects truncated JPEG missing FFD9");
+
+// Complete vs truncated WebP (RIFF size header check)
+const validWebp = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, // RIFF + 12 bytes payload => 20 bytes total
+  0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, 0x00, 0x00, 0x00, 0x00
+]).buffer;
+const truncatedWebp = validWebp.slice(0, 16);
+assert.equal(validateImageCompleteness(validWebp, "webp").valid, true, "accepts complete WebP");
+assert.equal(validateImageCompleteness(truncatedWebp, "webp").valid, false, "rejects truncated WebP");
+
+// Verify fetchBinaryWithMetadata automatically retries when first download is truncated
+const origFetch = globalThis.fetch;
+let fetchCalls = 0;
+globalThis.fetch = async () => {
+  fetchCalls += 1;
+  const payload = fetchCalls === 1 ? truncatedPng : validPng;
+  return {
+    ok: true,
+    status: 200,
+    url: "https://example.com/result.png",
+    headers: new Map([
+      ["content-type", "image/png"],
+      ["content-length", String(validPng.byteLength)]
+    ]),
+    async arrayBuffer() {
+      return payload;
+    }
+  };
+};
+try {
+  const downloaded = await fetchBinaryWithMetadata("https://example.com/result.png", { maxAttempts: 3 });
+  assert.equal(fetchCalls, 2, "retries truncated download automatically and succeeds on 2nd attempt");
+  assert.equal(downloaded.buffer.byteLength, validPng.byteLength);
+} finally {
+  globalThis.fetch = origFetch;
+}
+
+console.log("V3.1 demo tests passed (focused single-effect cross-engine, fused task-card gallery, quick switches, EOF guard).");

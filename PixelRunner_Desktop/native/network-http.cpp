@@ -102,6 +102,27 @@ Json perform(const Json& input, HttpRequest& job) {
       if(output.size()+bytes>256*1024*1024)throw std::runtime_error("Download exceeds 256 MB");
       output.insert(output.end(),buffer,buffer+bytes);
     }
+    // Guard against silent truncated bodies when CDN/proxy closes connection early
+    const std::string reqMethod = input.value("method", "GET");
+    if (reqMethod != "HEAD" && status >= 200 && status < 300 && status != 204) {
+      bool hasContentEncoding = false;
+      size_t expectedLength = 0;
+      for (const auto& hdr : responseHeaders) {
+        std::string k = hdr.at(0).get<std::string>();
+        std::transform(k.begin(), k.end(), k.begin(), [](unsigned char ch){ return static_cast<char>(std::tolower(ch)); });
+        const std::string v = hdr.at(1).get<std::string>();
+        if (k == "content-encoding" && !v.empty() && v != "identity") hasContentEncoding = true;
+        if (k == "content-length" && !v.empty()) {
+          try { expectedLength = static_cast<size_t>(std::stoull(v)); } catch (...) { expectedLength = 0; }
+        }
+      }
+      if (!hasContentEncoding && expectedLength > 0 && output.size() < expectedLength) {
+        throw HttpError(
+          "Truncated HTTP response (expected " + std::to_string(expectedLength) + " bytes, received " + std::to_string(output.size()) + " bytes)",
+          0, false, true
+        );
+      }
+    }
     {std::lock_guard<std::mutex> lock(job.mutex);if(job.handle){WinHttpCloseHandle(job.handle);job.handle=nullptr;}}
     return Json{{"status",status},{"headers",responseHeaders},{"bodyBase64",base64(output)},{"url",input.at("url")}};
   } catch (const std::exception& error) {

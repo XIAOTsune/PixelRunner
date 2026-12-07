@@ -3,7 +3,8 @@ import {
   detectImageFileType,
   ensureDeps,
   fetchBinaryWithMetadata,
-  parseDataUrl
+  parseDataUrl,
+  validateImageCompleteness
 } from "./deps.js";
 import {
   activateDocument,
@@ -1960,6 +1961,45 @@ export async function runToolAction(payload = {}) {
   return runToolActionByName(payload, context);
 }
 
+async function writeBinaryFileVerified(tempFolder, fileName, buffer, formats) {
+  const expectedLength = Number(buffer && buffer.byteLength) || 0;
+  if (!(expectedLength > 0)) {
+    throw new Error("图片数据为空，无法写入临时文件");
+  }
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const attemptName = attempt === 1 ? fileName : fileName.replace(/(\.[^.]+)$/, `-r${attempt}$1`);
+    const file = await tempFolder.createFile(attemptName, { overwrite: true });
+    try {
+      await file.write(buffer, { format: formats.binary });
+      if (typeof file.getMetadata === "function") {
+        const meta = await file.getMetadata();
+        const diskSize = Number(meta && meta.size);
+        if (Number.isFinite(diskSize) && diskSize > 0 && diskSize !== expectedLength) {
+          throw new Error(`临时图片写入不完整（预期 ${expectedLength} 字节，实际 ${diskSize} 字节）`);
+        }
+      }
+      return file;
+    } catch (error) {
+      lastError = error;
+      await deleteFileQuietly(file);
+    }
+  }
+  throw lastError || new Error("临时图片文件写入失败");
+}
+
+function isUnexpectedEofError(error) {
+  const msg = String(error && error.message || error || "").toLowerCase();
+  return (
+    msg.includes("end-of-file") ||
+    msg.includes("end of file") ||
+    msg.includes("意外遇到文件尾") ||
+    msg.includes("文件尾") ||
+    msg.includes("truncated") ||
+    msg.includes("截断")
+  );
+}
+
 export async function placeImageFromUrl(payload, runtime = {}) {
   const options = payload && typeof payload === "object" ? payload : {};
   const url = String(options.url || "").trim();
@@ -1993,31 +2033,61 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   } else if (base64) {
     buffer = base64ToArrayBuffer(base64);
   } else if (filePath) {
-    localSourceFile = await getTemporaryFileByNativePath(
-      storage.localFileSystem,
-      filePath,
-      "未找到宿主临时结果文件"
-    );
-    const filename = filePath.split(/[\\/]/).pop() || "";
-    const extension = String((filename.match(/\.([a-z0-9]+)$/i) || [])[1] || "").toLowerCase();
-    const localTypes = {
-      png: { extension: "png", mimeType: "image/png" },
-      jpg: { extension: "jpg", mimeType: "image/jpeg" },
-      jpeg: { extension: "jpg", mimeType: "image/jpeg" },
-      webp: { extension: "webp", mimeType: "image/webp" }
-    };
-    if (!localTypes[extension]) throw new Error("宿主临时结果文件必须是 PNG、JPEG 或 WebP 图片");
-    localResultFileType = { ...localTypes[extension], detectedBy: "local-temporary-file" };
-    sourceMimeType = localResultFileType.mimeType;
-    responseUrl = filePath;
-    if (extension === "png" && typeof localSourceFile.read === "function") {
-      const rawBuffer = await localSourceFile.read({ format: storage.formats.binary });
-      buffer = rawBuffer instanceof ArrayBuffer
-        ? rawBuffer
-        : ArrayBuffer.isView(rawBuffer)
-          ? rawBuffer.buffer.slice(rawBuffer.byteOffset, rawBuffer.byteOffset + rawBuffer.byteLength)
-          : new Uint8Array(rawBuffer || []).buffer;
-      if (!buffer.byteLength) throw new Error("宿主临时结果 PNG 文件为空");
+    let localInvalidReason = "";
+    try {
+      localSourceFile = await getTemporaryFileByNativePath(
+        storage.localFileSystem,
+        filePath,
+        "未找到宿主临时结果文件"
+      );
+      const filename = filePath.split(/[\\/]/).pop() || "";
+      const extension = String((filename.match(/\.([a-z0-9]+)$/i) || [])[1] || "").toLowerCase();
+      const localTypes = {
+        png: { extension: "png", mimeType: "image/png" },
+        jpg: { extension: "jpg", mimeType: "image/jpeg" },
+        jpeg: { extension: "jpg", mimeType: "image/jpeg" },
+        webp: { extension: "webp", mimeType: "image/webp" }
+      };
+      if (!localTypes[extension]) throw new Error("宿主临时结果文件必须是 PNG、JPEG 或 WebP 图片");
+      localResultFileType = { ...localTypes[extension], detectedBy: "local-temporary-file" };
+      sourceMimeType = localResultFileType.mimeType;
+      responseUrl = filePath;
+      if (typeof localSourceFile.read === "function") {
+        const rawBuffer = await localSourceFile.read({ format: storage.formats.binary });
+        buffer = rawBuffer instanceof ArrayBuffer
+          ? rawBuffer
+          : ArrayBuffer.isView(rawBuffer)
+            ? rawBuffer.buffer.slice(rawBuffer.byteOffset, rawBuffer.byteOffset + rawBuffer.byteLength)
+            : new Uint8Array(rawBuffer || []).buffer;
+        if (!buffer.byteLength) {
+          localInvalidReason = "宿主临时结果文件为空";
+        } else {
+          const check = validateImageCompleteness(buffer, localResultFileType);
+          if (!check.valid) {
+            localInvalidReason = check.reason;
+          }
+        }
+      }
+    } catch (localErr) {
+      if (!url) throw localErr;
+      localInvalidReason = String(localErr && localErr.message || "本地缓存文件不可用");
+    }
+    if (localInvalidReason) {
+      if (url) {
+        console.warn(`[PixelRunner/Photoshop] cached file invalid (${localInvalidReason}), re-downloading from URL...`);
+        await deleteFileQuietly(localSourceFile);
+        localSourceFile = null;
+        localResultFileType = null;
+        buffer = null;
+        const downloaded = await fetchBinaryWithMetadata(url, {
+          timeoutMs: Math.max(30000, Number(options.downloadTimeoutMs) || 120000)
+        });
+        buffer = downloaded.buffer;
+        sourceMimeType = downloaded.mimeType;
+        responseUrl = downloaded.responseUrl || url;
+      } else {
+        throw new Error(`临时结果文件已损坏或截断：${localInvalidReason}`);
+      }
     }
   } else {
     const downloaded = await fetchBinaryWithMetadata(url, {
@@ -2036,6 +2106,12 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     throw new Error(
       `RunningHub 返回内容不是可识别的图片（MIME: ${sourceMimeType || "未知"}，大小: ${buffer && buffer.byteLength || 0} 字节）`
     );
+  }
+  if (buffer) {
+    const integrity = validateImageCompleteness(buffer, resultFileType);
+    if (!integrity.valid) {
+      throw new Error(`图片数据不完整（${integrity.reason}）`);
+    }
   }
   const parsedPngInfo = buffer ? await parsePngInfo(buffer) : null;
   const pngInfo = mergeCachedPngInfo(parsedPngInfo, options.resultImage);
@@ -2071,7 +2147,8 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     .replace(/[^a-z0-9_-]+/gi, "-")
     .replace(/^-+|-+$/g, "")
     .slice(-64) || `placement-${Date.now()}`;
-  const tempFileName = `pixelrunner-result-${placementFileKey}.${resultFileType.extension}`;
+  const placementNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const tempFileName = `pixelrunner-result-${placementFileKey}-${placementNonce}.${resultFileType.extension}`;
   let placementByteLength = Number(placementBuffer && placementBuffer.byteLength) || 0;
   if (localSourceFile && typeof localSourceFile.getMetadata === "function") {
     try {
@@ -2090,15 +2167,9 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   let tempFile = localSourceFile;
   const shouldDeleteTempFile = !localSourceFile || options.cleanupLocalSource === true;
   if (!tempFile) {
-    tempFile = await tempFolder.createFile(tempFileName, { overwrite: true });
-    try {
-      await tempFile.write(placementBuffer, { format: formats.binary });
-    } catch (error) {
-      await deleteFileQuietly(tempFile);
-      throw error;
-    }
+    tempFile = await writeBinaryFileVerified(tempFolder, tempFileName, placementBuffer, formats);
   } else if (placementBuffer && placementBuffer !== buffer) {
-    await tempFile.write(placementBuffer, { format: formats.binary });
+    tempFile = await writeBinaryFileVerified(tempFolder, tempFileName, placementBuffer, formats);
   }
   if (options.cacheOnly === true) {
     const cachedFilePath = String(tempFile && tempFile.nativePath || "").trim();
@@ -2127,7 +2198,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   const requirePlacementMask = options.requirePlacementMask === true;
   const selectionSnapshotChannelName = String(options.selectionSnapshotChannelName || "").trim();
   const selectionMaskExpansion = Math.max(0, Math.min(128, Number(options.selectionMaskExpansion) || 0));
-  const selectionMaskFeather = Math.max(0, Math.min(128, Number(options.selectionMaskFeather) || 0));
+  const selectionMaskFeather = Math.max(0, Math.min(256, Number(options.selectionMaskFeather) || 0));
   const restoreActiveLayerId = Math.max(0, Number(options.restoreActiveLayerId) || 0);
   let placementMaskSessionToken = "";
   let placementMaskInfo = null;
@@ -2138,8 +2209,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       if (!parsedMask || !parsedMask.base64) throw new Error("Placement mask is not a valid base64 image");
       const maskBuffer = base64ToArrayBuffer(parsedMask.base64);
       placementMaskInfo = await parsePngInfo(maskBuffer);
-      placementMaskFile = await tempFolder.createFile(`pixelrunner-result-mask-${placementFileKey}.png`, { overwrite: true });
-      await placementMaskFile.write(maskBuffer, { format: formats.binary });
+      placementMaskFile = await writeBinaryFileVerified(tempFolder, `pixelrunner-result-mask-${placementFileKey}-${placementNonce}.png`, maskBuffer, formats);
       placementMaskSessionToken = await fs.createSessionToken(placementMaskFile);
     } catch (error) {
       await Promise.all([
@@ -2363,6 +2433,27 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       : commitPlacement());
     placementCompleted = true;
     return response;
+  } catch (error) {
+    if (isUnexpectedEofError(error) && url && options._eofRetried !== true) {
+      console.warn(`[PixelRunner/Photoshop] Place hit unexpected EOF (${error.message}), re-downloading cleanly once...`);
+      await Promise.all([
+        deleteFileQuietly(tempFile),
+        deleteFileQuietly(placementMaskFile)
+      ]);
+      tempFile = null;
+      placementMaskFile = null;
+      return placeImageFromUrl(
+        {
+          ...options,
+          filePath: "",
+          dataUrl: "",
+          base64: "",
+          _eofRetried: true
+        },
+        runtime
+      );
+    }
+    throw error;
   } finally {
     await Promise.all([
       shouldDeleteTempFile && (!localSourceFile || placementCompleted) ? deleteFileQuietly(tempFile) : Promise.resolve(),
