@@ -10,6 +10,7 @@ import {
   formatComfyPromptError,
   groupWorkflowsByCategory,
   injectUploadedImagesIntoPrompt,
+  isComfyCoreExpandedNode,
   isPsctV2Workflow,
   localizeComfyParamName,
   normalizeComfyServerList,
@@ -740,4 +741,204 @@ try {
   clearComfyObjectInfoCache();
 }
 
-console.log("ComfyUI bridge V2 (PSCT V2, subgraphs, live preview, timings, upload dedup, presets, server controls) tests passed.");
+// 9. ComfyUI V3 COMFY_DYNAMICCOMBO_V3 (SaveImageAdvanced), dynamic connected slots & expanded output extraction
+const v3ObjectInfo = {
+  ...mockObjectInfo,
+  SaveImageAdvanced: {
+    input: {
+      required: {
+        images: ["IMAGE"],
+        filename_prefix: ["STRING", { default: "ComfyUI" }],
+        format: [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+            options: [
+              {
+                key: "png",
+                inputs: {
+                  required: {
+                    bit_depth: ["COMBO", { options: ["8-bit", "16-bit"], default: "8-bit" }],
+                    input_color_space: ["COMBO", { options: ["sRGB", "linear"], default: "sRGB" }]
+                  }
+                }
+              },
+              {
+                key: "jpeg",
+                inputs: {
+                  required: {
+                    quality: ["INT", { default: 95, min: 1, max: 100 }]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  DynamicImageBatch: {
+    input: {
+      required: {
+        images: ["COMFY_AUTOGROW_V3", { template: { prefix: "image_" } }],
+        mode: [["concat", "stack"], { default: "concat" }]
+      }
+    }
+  }
+};
+
+const v3Workflow = {
+  nodes: [
+    { id: 1, type: "LoadImage", widgets_values: ["src.png"], outputs: [{ name: "IMAGE", type: "IMAGE", links: [1] }] },
+    {
+      id: 2,
+      type: "DynamicImageBatch",
+      inputs: [{ name: "image_1", type: "IMAGE", link: 1 }, { name: "image_5_1", type: "IMAGE", link: 1 }],
+      outputs: [{ name: "IMAGE", type: "IMAGE", links: [2] }],
+      widgets_values: ["concat"]
+    },
+    {
+      id: 3,
+      type: "SaveImageAdvanced",
+      inputs: [{ name: "images", type: "IMAGE", link: 2 }],
+      widgets_values: ["QwenOut", "png", "16-bit", "sRGB"]
+    }
+  ],
+  links: [
+    [1, 1, 0, 2, 0, "IMAGE"],
+    [2, 2, 0, 3, 0, "IMAGE"]
+  ]
+};
+
+const v3Parsed = parseWorkflowWidgets(v3Workflow, v3ObjectInfo);
+const saveAdvNode = v3Parsed.find((n) => n.id === "3");
+assert.ok(saveAdvNode, "parses SaveImageAdvanced node");
+assert.equal(saveAdvNode.widgets.find((w) => w.name === "format")?.value, "png");
+assert.equal(saveAdvNode.widgets.find((w) => w.name === "format.bit_depth")?.value, "16-bit");
+assert.equal(saveAdvNode.widgets.find((w) => w.name === "format.input_color_space")?.value, "sRGB");
+
+const v3Converted = convertToApiPrompt(v3Workflow, v3ObjectInfo, {});
+assert.deepEqual(v3Converted.prompt["2"].inputs.image_1, ["1", 0], "preserves COMFY_AUTOGROW_V3 connected slot image_1");
+assert.deepEqual(v3Converted.prompt["2"].inputs.image_5_1, ["1", 0], "preserves COMFY_AUTOGROW_V3 connected slot image_5_1");
+assert.equal(v3Converted.prompt["3"].inputs.filename_prefix, "QwenOut");
+assert.equal(v3Converted.prompt["3"].inputs.format, "png", "serializes required V3 dynamic combo format");
+assert.equal(v3Converted.prompt["3"].inputs["format.bit_depth"], "16-bit");
+assert.equal(v3Converted.prompt["3"].inputs["format.input_color_space"], "sRGB");
+
+// Switching DynamicCombo format via edits switches to jpeg sub-inputs cleanly
+const v3Switched = convertToApiPrompt(v3Workflow, v3ObjectInfo, { "3.format": "jpeg" });
+assert.equal(v3Switched.prompt["3"].inputs.format, "jpeg");
+assert.equal(v3Switched.prompt["3"].inputs["format.quality"], 95);
+assert.equal(v3Switched.prompt["3"].inputs["format.bit_depth"], undefined);
+
+// Missing widgets_values still falls back to default V3 format
+const v3EmptyWidgets = convertToApiPrompt(
+  { ...v3Workflow, nodes: v3Workflow.nodes.map((n) => (n.id === 3 ? { ...n, widgets_values: ["Fallback"] } : n)) },
+  v3ObjectInfo,
+  {}
+);
+assert.equal(v3EmptyWidgets.prompt["3"].inputs.format, "png");
+assert.equal(v3EmptyWidgets.prompt["3"].inputs["format.bit_depth"], "8-bit");
+
+// Expanded output extraction (webp, avif, ui.images, deduplication, skip mp4)
+const multiSaveHistory = {
+  outputs: {
+    "10": {
+      webp: [{ filename: "anim.webp", subfolder: "", type: "output" }],
+      ui: { images: [{ filename: "custom.avif", subfolder: "sub", type: "output" }, { filename: "anim.webp", subfolder: "", type: "output" }] },
+      gifs: [{ filename: "clip.mp4", subfolder: "", type: "output" }, { filename: "loop.gif", subfolder: "", type: "output" }]
+    }
+  }
+};
+const extractedMulti = extractComfyOutputImages(multiSaveHistory);
+assert.deepEqual(
+  extractedMulti.map((i) => i.filename),
+  ["loop.gif", "anim.webp", "custom.avif"],
+  "extracts images across gifs/webp/ui.images, skips mp4, deduplicates"
+);
+
+// 10. Core expanded node classification (prompts, input images, aspect ratio, resolution expanded; loaders/samplers/save collapsed)
+assert.equal(
+  isComfyCoreExpandedNode({ type: "LoadImage", widgets: [{ name: "image", widgetType: "COMBO", isImageInput: true }] }),
+  true,
+  "LoadImage expanded by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "CLIPTextEncode", widgets: [{ name: "text", widgetType: "STRING", config: { multiline: true } }] }),
+  true,
+  "Prompt node expanded by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "EmptyLatentImage", widgets: [{ name: "width", widgetType: "INT" }, { name: "height", widgetType: "INT" }] }),
+  true,
+  "Resolution/dimensions node expanded by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "AspectRatioSelector", widgets: [{ name: "aspect_ratio", widgetType: "COMBO" }] }),
+  true,
+  "Aspect ratio node expanded by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "CLIPLoaderGGUF", widgets: [{ name: "clip_name", widgetType: "COMBO" }] }),
+  false,
+  "CLIPLoaderGGUF collapsed by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "VAELoader", widgets: [{ name: "vae_name", widgetType: "COMBO" }] }),
+  false,
+  "VAELoader collapsed by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "KSampler", widgets: [{ name: "steps", widgetType: "INT" }, { name: "cfg", widgetType: "FLOAT" }] }),
+  false,
+  "KSampler collapsed by default"
+);
+assert.equal(
+  isComfyCoreExpandedNode({ type: "SaveImageAdvanced", widgets: [{ name: "filename_prefix", widgetType: "STRING" }, { name: "format", widgetType: "COMBO" }] }),
+  false,
+  "SaveImageAdvanced collapsed by default"
+);
+
+// 11. /api/view fallback & cache: "no-store"
+const origFetchFallback = globalThis.fetch;
+try {
+  const seenCaches = [];
+  const seenViewUrls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    seenCaches.push(init.cache);
+    const u = String(url);
+    if (u.includes("/history/api-view-test")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          "api-view-test": {
+            status: { completed: true },
+            outputs: { "3": { images: [{ filename: "qwen.avif", subfolder: "", type: "output" }] } }
+          }
+        })
+      };
+    }
+    if (u.includes("/view?")) {
+      seenViewUrls.push(u);
+      if (u.includes("/api/view?")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "" },
+          arrayBuffer: async () => new Uint8Array([0x00, 0x00, 0x00, 0x1c]).buffer
+        };
+      }
+      return { ok: false, status: 404 };
+    }
+    return { ok: false, status: 404 };
+  };
+  const fallbackPoll = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: "api-view-test", pollIntervalMs: 500 }]);
+  assert.equal(fallbackPoll.ok, true, "falls back from /view to /api/view");
+  assert.equal(fallbackPoll.outputs[0].mimeType, "image/avif", "detects avif mime type");
+  assert.ok(seenViewUrls.some((u) => u.includes("/api/view?")), "called /api/view fallback");
+  assert.ok(seenCaches.every((c) => c === "no-store"), "all ComfyUI requests set cache: no-store");
+} finally {
+  globalThis.fetch = origFetchFallback;
+}
+
+console.log("ComfyUI bridge V2 (PSCT V2, subgraphs, V3 DynamicCombo, Autogrow, multi-save, core-collapse, live preview, presets) tests passed.");

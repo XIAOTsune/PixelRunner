@@ -973,6 +973,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function normalizeTaskFailureMessage(message, task = null) {
     const taskProvider = String(task && task.provider || "").trim();
+    if (taskProvider === "comfyui") {
+      const rawComfy = compactTaskMessage(message, 500);
+      if (!rawComfy) return "ComfyUI 任务执行失败，请检查工作流配置或查看 ComfyUI 终端日志。";
+      if (/^任务已取消[。.]?$|comfyui 任务已被中断|task polling cancelled|cancelled|canceled/i.test(rawComfy)) {
+        return rawComfy.includes("ComfyUI") ? rawComfy : "任务已取消。";
+      }
+      return rawComfy;
+    }
     const providerLabel = taskProvider === "gemini" ? "Gemini" : isThirdPartyTaskRecord(task) ? "GRS" : "RunningHub";
     if (!isThirdPartyTaskRecord(task)) return getRunningHubSafeError(message, task?.errorCode).message;
     const raw = compactTaskMessage(message, 500);

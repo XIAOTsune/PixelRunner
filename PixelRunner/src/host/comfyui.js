@@ -94,6 +94,9 @@ function filenameToMime(filename, headerMime = "") {
   if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
   if (ext === "webp") return "image/webp";
   if (ext === "gif") return "image/gif";
+  if (ext === "avif") return "image/avif";
+  if (ext === "bmp") return "image/bmp";
+  if (ext === "tif" || ext === "tiff") return "image/tiff";
   return "image/png";
 }
 
@@ -131,6 +134,7 @@ async function fetchWithTimeout(
 
   try {
     const requestOptions = { ...options };
+    if (!requestOptions.cache) requestOptions.cache = "no-store";
     if (controller) requestOptions.signal = controller.signal;
     const response = await fetch(url, requestOptions);
     let body = null;
@@ -1182,17 +1186,24 @@ async function downloadComfyOutputs(baseUrl, imageInfos, task) {
   for (let i = 0; i < imageInfos.length; i += 1) {
     const info = imageInfos[i];
     if (task && task.cancelled) throw createAbortError();
-    const viewUrl =
-      `${baseUrl}/view?filename=${encodeURIComponent(info.filename)}` +
+    const query =
+      `filename=${encodeURIComponent(info.filename)}` +
       `&subfolder=${encodeURIComponent(info.subfolder || "")}` +
       `&type=${encodeURIComponent(info.type || "output")}`;
-    const imgReq = await fetchWithTimeout(
-      viewUrl,
-      { method: "GET" },
-      { timeoutMs: DOWNLOAD_TIMEOUT_MS, task, label: `下载第 ${i + 1} 张 ComfyUI 输出`, bodyMode: "arrayBuffer" }
-    );
-    if (!imgReq.response.ok || !imgReq.body) {
-      throw new Error(`下载 ComfyUI 输出图失败（HTTP ${imgReq.response.status}）：${info.filename}`);
+    const candidates = [`${baseUrl}/view?${query}`, `${baseUrl}/api/view?${query}`];
+    let viewUrl = candidates[0];
+    let imgReq = null;
+    for (let c = 0; c < candidates.length; c += 1) {
+      viewUrl = candidates[c];
+      imgReq = await fetchWithTimeout(
+        viewUrl,
+        { method: "GET" },
+        { timeoutMs: DOWNLOAD_TIMEOUT_MS, task, label: `下载第 ${i + 1} 张 ComfyUI 输出`, bodyMode: "arrayBuffer" }
+      );
+      if (imgReq.response.ok && imgReq.body) break;
+    }
+    if (!imgReq || !imgReq.response.ok || !imgReq.body) {
+      throw new Error(`下载 ComfyUI 输出图失败（HTTP ${imgReq ? imgReq.response.status : 0}）：${info.filename}`);
     }
     const headerMime = imgReq.response.headers && typeof imgReq.response.headers.get === "function"
       ? imgReq.response.headers.get("content-type")
@@ -1328,7 +1339,21 @@ export async function pollComfyUiTask(args = []) {
             const imageInfos = extractComfyOutputImages(entry, { includeTemp, outputNodeId });
             let outputs = [];
             if (imageInfos.length > 0) {
-              outputs = await downloadComfyOutputs(url, imageInfos, task);
+              try {
+                outputs = await downloadComfyOutputs(url, imageInfos, task);
+              } catch (downloadErr) {
+                if (task.cancelled || (downloadErr && (downloadErr.cancelled || downloadErr.name === "AbortError"))) {
+                  throw createAbortError();
+                }
+                return {
+                  ok: false,
+                  failed: true,
+                  taskId: promptId,
+                  status: "failed",
+                  message: String((downloadErr && downloadErr.message) || downloadErr || "下载 ComfyUI 输出图失败"),
+                  nodeTimings: snapshotFinalNodeTimings(task)
+                };
+              }
             } else if (task.monitor && task.monitor.websocketOutputs.length > 0) {
               // PSCT V2 / SaveImageWebsocket outputs captured directly over WebSocket!
               outputs = task.monitor.websocketOutputs.slice();
@@ -1340,7 +1365,7 @@ export async function pollComfyUiTask(args = []) {
                 failed: true,
                 taskId: promptId,
                 status: "failed",
-                message: "工作流已执行完成，但没有产生可下载的图像输出（请确认包含 SaveImage、PreviewImage 或 SaveImageWebsocket 节点）",
+                message: "工作流已执行完成，但没有产生可下载的图像输出（请确认包含 SaveImage、SaveImageAdvanced、PreviewImage 或 SaveImageWebsocket 等图像输出节点）",
                 nodeTimings: snapshotFinalNodeTimings(task)
               };
             }

@@ -56,6 +56,13 @@ export const COMFY_PARAM_ZH_MAP = Object.freeze({
   scale_by: "缩放倍率",
   crop: "裁剪方式",
   filename_prefix: "文件名前缀",
+  format: "保存格式",
+  output_format: "输出格式",
+  bit_depth: "位深度",
+  input_color_space: "色彩空间",
+  quality: "质量",
+  lossless: "无损压缩",
+  compression: "压缩级别",
   model_name: "模型名称",
   shift: "偏移 (Shift)",
   feather: "羽化",
@@ -74,7 +81,9 @@ export const COMFY_PARAM_ZH_MAP = Object.freeze({
   reference: "参考图像",
   reference_image: "参考图像",
   aspect_ratio: "画幅比例",
+  ratio: "画幅比例",
   resolution: "分辨率",
+  size: "尺寸",
   megapixels: "像素数 (MP)",
   start_at_step: "起始步数",
   end_at_step: "结束步数",
@@ -341,6 +350,24 @@ export function classifyComfyInput(inputDef) {
           isImageUpload: Boolean(rawConfig.image_upload)
         };
       }
+      case "COMFY_DYNAMICCOMBO_V3": {
+        const dynamicOptions = parseDynamicComboOptions(rawConfig);
+        const optionKeys = dynamicOptions.map((opt) => opt.key);
+        const defaultKey =
+          rawConfig.default != null && optionKeys.includes(String(rawConfig.default))
+            ? String(rawConfig.default)
+            : optionKeys[0] ?? "";
+        return {
+          widgetType: "DYNAMIC_COMBO",
+          config: {
+            ...rawConfig,
+            options: optionKeys,
+            default: defaultKey,
+            dynamicOptions
+          },
+          isImageUpload: false
+        };
+      }
       case "BOOLEAN":
         return {
           widgetType: "BOOL",
@@ -357,17 +384,47 @@ export function classifyComfyInput(inputDef) {
   return { widgetType: "CONNECTED", config: {} };
 }
 
-function getAllNodeInputDefs(nodeInfo) {
+function normalizeInputSectionDefs(inputSection) {
   const all = {};
-  if (nodeInfo && nodeInfo.input) {
-    if (nodeInfo.input.required && typeof nodeInfo.input.required === "object") {
-      Object.assign(all, nodeInfo.input.required);
+  if (!inputSection || typeof inputSection !== "object") return all;
+  if (
+    (inputSection.required && typeof inputSection.required === "object") ||
+    (inputSection.optional && typeof inputSection.optional === "object")
+  ) {
+    if (inputSection.required && typeof inputSection.required === "object") {
+      Object.assign(all, inputSection.required);
     }
-    if (nodeInfo.input.optional && typeof nodeInfo.input.optional === "object") {
-      Object.assign(all, nodeInfo.input.optional);
+    if (inputSection.optional && typeof inputSection.optional === "object") {
+      Object.assign(all, inputSection.optional);
     }
+    return all;
+  }
+  for (const [k, v] of Object.entries(inputSection)) {
+    if (Array.isArray(v)) all[k] = v;
   }
   return all;
+}
+
+function parseDynamicComboOptions(rawConfig) {
+  const rawOptions = Array.isArray(rawConfig && rawConfig.options) ? rawConfig.options : [];
+  const normalized = [];
+  for (const opt of rawOptions) {
+    if (typeof opt === "string" || typeof opt === "number") {
+      normalized.push({ key: String(opt), inputs: {} });
+    } else if (opt && typeof opt === "object") {
+      const key = String(opt.key ?? opt.value ?? opt.name ?? "");
+      if (!key) continue;
+      normalized.push({
+        key,
+        inputs: normalizeInputSectionDefs(opt.inputs)
+      });
+    }
+  }
+  return normalized;
+}
+
+function getAllNodeInputDefs(nodeInfo) {
+  return normalizeInputSectionDefs(nodeInfo && nodeInfo.input);
 }
 
 function isObjectWidgetValues(widgetsValues) {
@@ -1165,86 +1222,149 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
     // Known node type using object_info
     const allInputs = getAllNodeInputDefs(nodeInfo);
     const arrValues = Array.isArray(widgetValues) ? widgetValues : [];
-    let widgetValueIndex = 0;
+    const cursor = { index: 0 };
 
-    for (const [inputName, inputDef] of Object.entries(allInputs)) {
-      const { widgetType, config, typeName, isImageUpload } = classifyComfyInput(inputDef);
+    const appendParsedInputDefs = (inputDefs, keyPrefix = "", embeddedObj = null) => {
+      for (const [inputName, inputDef] of Object.entries(inputDefs)) {
+        const fullName = keyPrefix ? `${keyPrefix}.${inputName}` : inputName;
+        const { widgetType, config, typeName, isImageUpload } = classifyComfyInput(inputDef);
 
-      if (widgetType === "CONNECTED") {
-        if (connectedInputNames.has(inputName)) {
-          widgets.push({
-            name: inputName,
-            widgetType: "CONNECTED",
-            config: { typeName: typeName || "CONNECTED" },
-            value: "已连接",
-            isConnected: true,
-            isImageInput: false,
-            isMaskInput: false,
-            isSeed: false
-          });
+        if (widgetType === "CONNECTED") {
+          if (connectedInputNames.has(fullName) || (!keyPrefix && connectedInputNames.has(inputName))) {
+            widgets.push({
+              name: fullName,
+              widgetType: "CONNECTED",
+              config: { typeName: typeName || "CONNECTED" },
+              value: "已连接",
+              isConnected: true,
+              isImageInput: false,
+              isMaskInput: false,
+              isSeed: false
+            });
+          }
+          continue;
         }
-        continue;
-      }
 
-      const isConnected = connectedInputNames.has(inputName);
-      let currentValue = config.default;
-      if (objWidgetValues && Object.prototype.hasOwnProperty.call(widgetValues, inputName)) {
-        currentValue = widgetValues[inputName];
-      } else if (!objWidgetValues) {
-        if (widgetValueIndex < arrValues.length) {
-          currentValue = arrValues[widgetValueIndex];
-        }
-        widgetValueIndex += 1;
-      }
+        if (widgetType === "DYNAMIC_COMBO") {
+          const isConnected = connectedInputNames.has(fullName);
+          let rawVal;
+          if (embeddedObj && Object.prototype.hasOwnProperty.call(embeddedObj, inputName)) {
+            rawVal = embeddedObj[inputName];
+          } else if (objWidgetValues) {
+            rawVal = Object.prototype.hasOwnProperty.call(widgetValues, fullName)
+              ? widgetValues[fullName]
+              : !keyPrefix && Object.prototype.hasOwnProperty.call(widgetValues, inputName)
+                ? widgetValues[inputName]
+                : undefined;
+          } else {
+            rawVal = cursor.index < arrValues.length ? arrValues[cursor.index] : undefined;
+            cursor.index += 1;
+          }
 
-      const isImage = Boolean(isImageUpload || isLikelyImageWidget(classType, inputName, config));
-      const isMask = isImage && isMaskImageNodeType(classType);
-      const seedLike = isSeedLikeInt(inputName, inputDef);
+          let nestedObj = null;
+          let selectedKey = config.default;
+          if (isObjectWidgetValues(rawVal)) {
+            nestedObj = rawVal;
+            const candidate = rawVal[inputName] ?? rawVal.key ?? rawVal.value;
+            if (candidate !== undefined && candidate !== null && candidate !== "") {
+              selectedKey = String(candidate);
+            }
+          } else if (rawVal !== undefined && rawVal !== null && rawVal !== "") {
+            selectedKey = String(rawVal);
+          }
 
-      widgets.push({
-        name: inputName,
-        widgetType,
-        config,
-        value: currentValue,
-        isConnected,
-        isImageInput: isImage,
-        isMaskInput: isMask,
-        isSeed: seedLike
-      });
-
-      // ComfyUI frontend appends `control_after_generate` immediately after seed INT widgets.
-      if (seedLike) {
-        if (objWidgetValues && typeof widgetValues.control_after_generate === "string" && SEED_CONTROL_SET.has(widgetValues.control_after_generate)) {
           widgets.push({
-            name: "control_after_generate",
+            name: fullName,
             widgetType: "COMBO",
-            config: { options: [...SEED_CONTROL_VALUES] },
-            value: widgetValues.control_after_generate,
-            isConnected: false,
+            config: { ...config, isDynamicCombo: true },
+            value: selectedKey,
+            isConnected,
             isImageInput: false,
             isMaskInput: false,
             isSeed: false
           });
-        } else if (
-          !objWidgetValues &&
-          widgetValueIndex < arrValues.length &&
-          typeof arrValues[widgetValueIndex] === "string" &&
-          SEED_CONTROL_SET.has(arrValues[widgetValueIndex])
-        ) {
-          widgets.push({
-            name: "control_after_generate",
-            widgetType: "COMBO",
-            config: { options: [...SEED_CONTROL_VALUES] },
-            value: arrValues[widgetValueIndex],
-            isConnected: false,
-            isImageInput: false,
-            isMaskInput: false,
-            isSeed: false
-          });
-          widgetValueIndex += 1;
+
+          const dynOptions = Array.isArray(config.dynamicOptions) ? config.dynamicOptions : [];
+          const matchedOpt =
+            dynOptions.find((opt) => opt.key === selectedKey) ||
+            dynOptions.find((opt) => opt.key === config.default) ||
+            dynOptions[0] ||
+            null;
+          if (matchedOpt && matchedOpt.inputs && Object.keys(matchedOpt.inputs).length > 0) {
+            appendParsedInputDefs(matchedOpt.inputs, fullName, nestedObj);
+          }
+          continue;
+        }
+
+        const isConnected = connectedInputNames.has(fullName);
+        let currentValue = config.default;
+        if (embeddedObj && Object.prototype.hasOwnProperty.call(embeddedObj, inputName)) {
+          currentValue = embeddedObj[inputName];
+        } else if (objWidgetValues) {
+          if (Object.prototype.hasOwnProperty.call(widgetValues, fullName)) {
+            currentValue = widgetValues[fullName];
+          } else if (!keyPrefix && Object.prototype.hasOwnProperty.call(widgetValues, inputName)) {
+            currentValue = widgetValues[inputName];
+          }
+        } else {
+          if (cursor.index < arrValues.length) {
+            currentValue = arrValues[cursor.index];
+          }
+          cursor.index += 1;
+        }
+
+        const isImage = Boolean(isImageUpload || isLikelyImageWidget(classType, inputName, config));
+        const isMask = isImage && isMaskImageNodeType(classType);
+        const seedLike = isSeedLikeInt(inputName, inputDef);
+
+        widgets.push({
+          name: fullName,
+          widgetType,
+          config,
+          value: currentValue,
+          isConnected,
+          isImageInput: isImage,
+          isMaskInput: isMask,
+          isSeed: seedLike
+        });
+
+        // ComfyUI frontend appends `control_after_generate` immediately after seed INT widgets.
+        if (seedLike) {
+          if (objWidgetValues && typeof widgetValues.control_after_generate === "string" && SEED_CONTROL_SET.has(widgetValues.control_after_generate)) {
+            widgets.push({
+              name: "control_after_generate",
+              widgetType: "COMBO",
+              config: { options: [...SEED_CONTROL_VALUES] },
+              value: widgetValues.control_after_generate,
+              isConnected: false,
+              isImageInput: false,
+              isMaskInput: false,
+              isSeed: false
+            });
+          } else if (
+            !objWidgetValues &&
+            !embeddedObj &&
+            cursor.index < arrValues.length &&
+            typeof arrValues[cursor.index] === "string" &&
+            SEED_CONTROL_SET.has(arrValues[cursor.index])
+          ) {
+            widgets.push({
+              name: "control_after_generate",
+              widgetType: "COMBO",
+              config: { options: [...SEED_CONTROL_VALUES] },
+              value: arrValues[cursor.index],
+              isConnected: false,
+              isImageInput: false,
+              isMaskInput: false,
+              isSeed: false
+            });
+            cursor.index += 1;
+          }
         }
       }
-    }
+    };
+
+    appendParsedInputDefs(allInputs);
 
     if (isLoadImageNodeType(classType) && !widgets.some((w) => w.name === "image")) {
       widgets.unshift({
@@ -1683,70 +1803,195 @@ export function convertToApiPrompt(rawWorkflow, objectInfo = {}, editedValues = 
 
     const allInputDefs = getAllNodeInputDefs(nodeInfo);
     const arrValues = Array.isArray(widgetValues) ? widgetValues : [];
-    let widgetValueIndex = 0;
+    const cursor = { index: 0 };
 
-    for (const [inputName, inputDef] of Object.entries(allInputDefs)) {
-      const { widgetType } = classifyComfyInput(inputDef);
-
-      if (widgetType === "CONNECTED") {
-        if (Object.prototype.hasOwnProperty.call(connectedInputs, inputName)) {
-          inputs[inputName] = connectedInputs[inputName];
-        } else if (!isNodeIgnored && isLoadImageNodeType(classType) && Object.prototype.hasOwnProperty.call(safeEdits, `${nodeId}.${inputName}`)) {
-          inputs[inputName] = safeEdits[`${nodeId}.${inputName}`];
-        }
-        continue;
-      }
-
-      const seedLike = isSeedLikeInt(inputName, inputDef);
-      let origVal;
-      let workflowSeedControl;
-
-      if (objWidgetValues) {
-        origVal = Object.prototype.hasOwnProperty.call(widgetValues, inputName) ? widgetValues[inputName] : undefined;
-        if (seedLike && typeof widgetValues.control_after_generate === "string" && SEED_CONTROL_SET.has(widgetValues.control_after_generate)) {
-          workflowSeedControl = widgetValues.control_after_generate;
-        }
-      } else {
-        origVal = widgetValueIndex < arrValues.length ? arrValues[widgetValueIndex] : undefined;
-        widgetValueIndex += 1;
-        if (
-          seedLike &&
-          widgetValueIndex < arrValues.length &&
-          typeof arrValues[widgetValueIndex] === "string" &&
-          SEED_CONTROL_SET.has(arrValues[widgetValueIndex])
-        ) {
-          workflowSeedControl = arrValues[widgetValueIndex];
-          widgetValueIndex += 1;
-        }
-      }
-
-      if (Object.prototype.hasOwnProperty.call(connectedInputs, inputName)) {
-        const editKey = `${nodeId}.${inputName}`;
-        if (!isNodeIgnored && isLoadImageNodeType(classType) && Object.prototype.hasOwnProperty.call(safeEdits, editKey)) {
-          inputs[inputName] = safeEdits[editKey];
-        } else {
-          inputs[inputName] = connectedInputs[inputName];
-        }
-        continue;
-      }
-
-      const editKey = `${nodeId}.${inputName}`;
-      let value = !isNodeIgnored && Object.prototype.hasOwnProperty.call(safeEdits, editKey)
-        ? coerceEditedValue(safeEdits[editKey], widgetType, origVal)
-        : origVal;
-
-      if (value !== undefined) {
-        if (seedLike && !isNodeIgnored) {
-          const controlKey = `${nodeId}.control_after_generate`;
-          const controlMode = Object.prototype.hasOwnProperty.call(safeEdits, controlKey)
-            ? safeEdits[controlKey]
-            : workflowSeedControl;
-          if (controlMode && controlMode !== "fixed") {
-            value = applySeedControl(value, controlMode, inputDef);
-            seedUpdates[editKey] = value;
+    const consumeArraySubValues = (subDefs, keyPrefix, targetMap) => {
+      for (const [subName, subDef] of Object.entries(subDefs || {})) {
+        const subFullKey = `${keyPrefix}.${subName}`;
+        const { widgetType: subType, config: subConfig } = classifyComfyInput(subDef);
+        if (subType === "CONNECTED") continue;
+        const val = cursor.index < arrValues.length ? arrValues[cursor.index] : undefined;
+        cursor.index += 1;
+        targetMap[subFullKey] = val;
+        if (subType === "DYNAMIC_COMBO") {
+          if (!isObjectWidgetValues(val)) {
+            const subKey = val !== undefined && val !== null && val !== "" ? String(val) : subConfig.default;
+            const dynOpts = Array.isArray(subConfig.dynamicOptions) ? subConfig.dynamicOptions : [];
+            const matched = dynOpts.find((o) => o.key === subKey) || dynOpts[0] || null;
+            if (matched && matched.inputs) consumeArraySubValues(matched.inputs, subFullKey, targetMap);
           }
+        } else if (
+          isSeedLikeInt(subName, subDef) &&
+          cursor.index < arrValues.length &&
+          typeof arrValues[cursor.index] === "string" &&
+          SEED_CONTROL_SET.has(arrValues[cursor.index])
+        ) {
+          cursor.index += 1;
         }
-        inputs[inputName] = value;
+      }
+    };
+
+    const serializeInputDefs = (inputDefs, keyPrefix = "", embeddedObj = null, preReadMap = null) => {
+      for (const [inputName, inputDef] of Object.entries(inputDefs)) {
+        const fullKey = keyPrefix ? `${keyPrefix}.${inputName}` : inputName;
+        const { widgetType, config } = classifyComfyInput(inputDef);
+
+        if (widgetType === "CONNECTED") {
+          if (Object.prototype.hasOwnProperty.call(connectedInputs, fullKey)) {
+            inputs[fullKey] = connectedInputs[fullKey];
+          } else if (!keyPrefix && Object.prototype.hasOwnProperty.call(connectedInputs, inputName)) {
+            inputs[inputName] = connectedInputs[inputName];
+          } else if (!isNodeIgnored && isLoadImageNodeType(classType) && Object.prototype.hasOwnProperty.call(safeEdits, `${nodeId}.${fullKey}`)) {
+            inputs[fullKey] = safeEdits[`${nodeId}.${fullKey}`];
+          }
+          continue;
+        }
+
+        if (widgetType === "DYNAMIC_COMBO") {
+          let rawVal;
+          if (preReadMap && Object.prototype.hasOwnProperty.call(preReadMap, fullKey)) {
+            rawVal = preReadMap[fullKey];
+          } else if (embeddedObj && Object.prototype.hasOwnProperty.call(embeddedObj, inputName)) {
+            rawVal = embeddedObj[inputName];
+          } else if (objWidgetValues) {
+            rawVal = Object.prototype.hasOwnProperty.call(widgetValues, fullKey)
+              ? widgetValues[fullKey]
+              : !keyPrefix && Object.prototype.hasOwnProperty.call(widgetValues, inputName)
+                ? widgetValues[inputName]
+                : undefined;
+          } else {
+            rawVal = cursor.index < arrValues.length ? arrValues[cursor.index] : undefined;
+            cursor.index += 1;
+          }
+
+          let nestedObj = null;
+          let origKey = config.default;
+          if (isObjectWidgetValues(rawVal)) {
+            nestedObj = rawVal;
+            const candidate = rawVal[inputName] ?? rawVal.key ?? rawVal.value;
+            if (candidate !== undefined && candidate !== null && candidate !== "") {
+              origKey = String(candidate);
+            }
+          } else if (rawVal !== undefined && rawVal !== null && rawVal !== "") {
+            origKey = String(rawVal);
+          }
+
+          const dynOptions = Array.isArray(config.dynamicOptions) ? config.dynamicOptions : [];
+          const origOpt =
+            dynOptions.find((o) => o.key === origKey) ||
+            dynOptions.find((o) => o.key === config.default) ||
+            dynOptions[0] ||
+            null;
+
+          // Consume the original option's array slots in order before resolving any edited option switch.
+          const consumedSubMap = preReadMap ? { ...preReadMap } : {};
+          if (!objWidgetValues && !embeddedObj && !nestedObj && !preReadMap && origOpt && origOpt.inputs) {
+            consumeArraySubValues(origOpt.inputs, fullKey, consumedSubMap);
+          }
+
+          if (Object.prototype.hasOwnProperty.call(connectedInputs, fullKey)) {
+            inputs[fullKey] = connectedInputs[fullKey];
+            continue;
+          }
+
+          const editKey = `${nodeId}.${fullKey}`;
+          const selectedKey = !isNodeIgnored && Object.prototype.hasOwnProperty.call(safeEdits, editKey)
+            ? String(safeEdits[editKey])
+            : origKey != null
+              ? String(origKey)
+              : "";
+          if (selectedKey !== "") {
+            inputs[fullKey] = selectedKey;
+          }
+
+          const activeOpt =
+            dynOptions.find((o) => o.key === selectedKey) ||
+            origOpt ||
+            dynOptions[0] ||
+            null;
+          if (activeOpt && activeOpt.inputs && Object.keys(activeOpt.inputs).length > 0) {
+            const useConsumed = !objWidgetValues && !nestedObj && activeOpt === origOpt ? consumedSubMap : null;
+            serializeInputDefs(activeOpt.inputs, fullKey, nestedObj, useConsumed);
+          }
+          continue;
+        }
+
+        const seedLike = isSeedLikeInt(inputName, inputDef);
+        let origVal;
+        let workflowSeedControl;
+
+        if (preReadMap && Object.prototype.hasOwnProperty.call(preReadMap, fullKey)) {
+          origVal = preReadMap[fullKey];
+        } else if (embeddedObj && Object.prototype.hasOwnProperty.call(embeddedObj, inputName)) {
+          origVal = embeddedObj[inputName];
+        } else if (objWidgetValues) {
+          if (Object.prototype.hasOwnProperty.call(widgetValues, fullKey)) {
+            origVal = widgetValues[fullKey];
+          } else if (!keyPrefix && Object.prototype.hasOwnProperty.call(widgetValues, inputName)) {
+            origVal = widgetValues[inputName];
+          } else {
+            origVal = undefined;
+          }
+          if (seedLike && typeof widgetValues.control_after_generate === "string" && SEED_CONTROL_SET.has(widgetValues.control_after_generate)) {
+            workflowSeedControl = widgetValues.control_after_generate;
+          }
+        } else if (!keyPrefix) {
+          origVal = cursor.index < arrValues.length ? arrValues[cursor.index] : undefined;
+          cursor.index += 1;
+          if (
+            seedLike &&
+            cursor.index < arrValues.length &&
+            typeof arrValues[cursor.index] === "string" &&
+            SEED_CONTROL_SET.has(arrValues[cursor.index])
+          ) {
+            workflowSeedControl = arrValues[cursor.index];
+            cursor.index += 1;
+          }
+        } else {
+          origVal = undefined;
+        }
+
+        if (Object.prototype.hasOwnProperty.call(connectedInputs, fullKey)) {
+          const editKey = `${nodeId}.${fullKey}`;
+          if (!isNodeIgnored && isLoadImageNodeType(classType) && Object.prototype.hasOwnProperty.call(safeEdits, editKey)) {
+            inputs[fullKey] = safeEdits[editKey];
+          } else {
+            inputs[fullKey] = connectedInputs[fullKey];
+          }
+          continue;
+        }
+
+        const editKey = `${nodeId}.${fullKey}`;
+        let value = !isNodeIgnored && Object.prototype.hasOwnProperty.call(safeEdits, editKey)
+          ? coerceEditedValue(safeEdits[editKey], widgetType, origVal)
+          : origVal;
+
+        if (value === undefined && keyPrefix && config && config.default !== undefined) {
+          value = config.default;
+        }
+
+        if (value !== undefined) {
+          if (seedLike && !isNodeIgnored) {
+            const controlKey = `${nodeId}.control_after_generate`;
+            const controlMode = Object.prototype.hasOwnProperty.call(safeEdits, controlKey)
+              ? safeEdits[controlKey]
+              : workflowSeedControl;
+            if (controlMode && controlMode !== "fixed") {
+              value = applySeedControl(value, controlMode, inputDef);
+              seedUpdates[editKey] = value;
+            }
+          }
+          inputs[fullKey] = value;
+        }
+      }
+    };
+
+    serializeInputDefs(allInputDefs);
+
+    // Preserve dynamic/autogrow connected inputs (e.g. COMFY_AUTOGROW_V3 slots like image_1, image_2, image_5_1)
+    for (const [connName, connVal] of Object.entries(connectedInputs)) {
+      if (!Object.prototype.hasOwnProperty.call(inputs, connName)) {
+        inputs[connName] = connVal;
       }
     }
 
@@ -1872,16 +2117,78 @@ export function classifyComfyNodePriority(node) {
   if (/cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline/.test(text)) {
     return 10;
   }
+  if (
+    /emptylatent|latentimage|sd3latent|empty.*latent|imageresize|imagescale|repaint|aspect.?ratio|resolution|dimensions|megapixel/.test(text) ||
+    (/\bwidth\b/.test(widgetNames) && /\bheight\b/.test(widgetNames)) ||
+    /\b(aspect_ratio|ratio|resolution|megapixels|min_long_side|max_long_side)\b/.test(widgetNames)
+  ) {
+    return 15;
+  }
   if (/ksampler|samplercustom|sampler|scheduler|fluxguidance|cfgguider|basicscheduler|randomnoise/.test(text) || /\b(seed|noise_seed|steps|cfg|denoise|guidance)\b/.test(widgetNames)) {
     return 20;
-  }
-  if (/emptylatent|latentimage|sd3latent|empty.*latent|imageresize|imagescale|repaint/.test(text) || (/\bwidth\b/.test(widgetNames) && /\bheight\b/.test(widgetNames))) {
-    return 30;
   }
   if (/checkpoint|unetloader|diffusionmodel|vaeloader|cliploader|loraloader|controlnet|ipadapter|upscalemodel|colorrepair/.test(text)) {
     return 40;
   }
   return -1;
+}
+
+/**
+ * Determine whether a ComfyUI node should be expanded by default in the side panel.
+ * Only core user-facing inputs (input images/masks, prompts, aspect ratio, resolution/dimensions)
+ * stay expanded by default; model loaders, samplers, save nodes, and misc controls default to collapsed.
+ */
+export function isComfyCoreExpandedNode(node) {
+  if (!node || typeof node !== "object") return false;
+  const editableWidgets = (Array.isArray(node.widgets) ? node.widgets : []).filter((w) => w && !w.isConnected);
+  if (editableWidgets.length === 0) return false;
+
+  if (node.isPsctMain || node.hasAt37Tag) return true;
+
+  const typeText = String(node.type || node.class_type || "").toLowerCase();
+  const titleText = String(node.title || node.name || "").toLowerCase();
+  const widgetNames = editableWidgets.map((w) => String(w.name || "").toLowerCase()).join(" ");
+  const text = `${typeText} ${titleText}`;
+
+  // 1. Input images & masks
+  if (
+    editableWidgets.some((w) => w.isImageInput || w.isMaskInput) ||
+    /loadimage|ps\s*bridge.*image|image\s*loader|load.*mask/.test(text)
+  ) {
+    return true;
+  }
+
+  // Exclude explicit save/model/sampler nodes from accidentally matching prompt/dimension heuristics
+  const isLoaderOrSamplerOrSave =
+    /saveimage|previewimage|saveanimated|checkpoint|unetloader|diffusionmodel|vaeloader|cliploader|loraloader|ksampler|samplercustom|controlnetloader|upscalemodel/.test(
+      typeText
+    );
+  if (isLoaderOrSamplerOrSave) return false;
+
+  // 2. Prompts & multiline text inputs
+  if (
+    /cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline|提示词|描述/.test(text) ||
+    editableWidgets.some(
+      (w) =>
+        w.widgetType === "STRING" &&
+        (Boolean(w.config && w.config.multiline) || /^(?:prompt|positive|negative|caption|text|system_prompt|user_prompt)$/i.test(String(w.name || "")))
+    )
+  ) {
+    return true;
+  }
+
+  // 3. Aspect ratio, resolution & canvas dimensions
+  if (
+    /emptylatent|latentimage|sd3latent|empty.*latent|imageresize|imagescale|repaint.?size|aspect.?ratio|resolution|dimensions|megapixel|比例|分辨率|尺寸/.test(
+      text
+    ) ||
+    (/\bwidth\b/.test(widgetNames) && /\bheight\b/.test(widgetNames)) ||
+    /\b(aspect_ratio|ratio|resolution|megapixels|min_long_side|max_long_side|output_size|image_size)\b/.test(widgetNames)
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 export function getFriendlyComfyNodeTitle(node) {
@@ -2011,22 +2318,46 @@ export function extractComfyOutputImages(historyEntry, options = {}) {
   const outputNodeId = String((options && options.outputNodeId) || "").trim();
   if (!historyEntry || typeof historyEntry !== "object" || !historyEntry.outputs) return [];
 
+  const NON_IMAGE_EXT_RE = /\.(?:mp4|webm|mkv|mov|avi|flv|wmv|mp3|wav|flac|ogg|m4a|aac|txt|json|csv|zip|pdf|glb|obj)$/i;
+  const OUTPUT_LIST_KEYS = ["images", "gifs", "webp", "png", "jpg", "jpeg", "avif", "previews"];
+
   const collectFromOutput = (nodeId, output) => {
     const collected = [];
+    const seen = new Set();
     if (!output || typeof output !== "object") return collected;
-    const lists = [];
-    if (Array.isArray(output.images)) lists.push(output.images);
-    if (Array.isArray(output.gifs)) lists.push(output.gifs);
-    for (const list of lists) {
+
+    const pushList = (list, defaultType = "output") => {
+      if (!Array.isArray(list)) return;
       for (const item of list) {
-        if (!item || !item.filename) continue;
+        if (!item || typeof item !== "object" || !item.filename) continue;
+        const filename = String(item.filename).trim();
+        if (!filename || NON_IMAGE_EXT_RE.test(filename)) continue;
+        const subfolder = String(item.subfolder || "");
+        const type = String(item.type || defaultType || "output");
+        const dedupKey = `${type}\0${subfolder}\0${filename}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
         collected.push({
-          filename: String(item.filename),
-          subfolder: String(item.subfolder || ""),
-          type: String(item.type || "output"),
+          filename,
+          subfolder,
+          type,
           nodeId: String(nodeId)
         });
       }
+    };
+
+    const scanContainer = (container) => {
+      if (!container || typeof container !== "object") return;
+      for (const key of OUTPUT_LIST_KEYS) {
+        if (Array.isArray(container[key])) {
+          pushList(container[key], key === "previews" ? "temp" : "output");
+        }
+      }
+    };
+
+    scanContainer(output);
+    if (output.ui && typeof output.ui === "object") {
+      scanContainer(output.ui);
     }
     return collected;
   };

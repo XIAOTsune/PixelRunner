@@ -9,6 +9,7 @@ import {
   getFriendlyComfyNodeTitle,
   getSelectionExpansionPreset,
   groupWorkflowsByCategory,
+  isComfyCoreExpandedNode,
   isPsctV2Workflow,
   localizeComfyParamName,
   normalizeComfyServerList,
@@ -1013,14 +1014,23 @@ import { pickLocaleText } from "../shared/i18n.js";
     };
   }
 
-  function isNodeCollapsed(nodeId) {
+  function isNodeCollapsed(nodeOrId) {
     const comfy = getComfyState();
+    const node = nodeOrId && typeof nodeOrId === "object"
+      ? nodeOrId
+      : (Array.isArray(comfy.currentNodes) ? comfy.currentNodes : []).find(
+          (item) => item && String(item.nodeId || item.id) === String(nodeOrId)
+        ) || null;
+    const nodeId = node ? String(node.nodeId || node.id) : String(nodeOrId || "");
     const wfKey = comfy.currentWorkflowKey || "default";
     const map = comfy.collapsedByWorkflow && comfy.collapsedByWorkflow[wfKey];
     if (map && Object.prototype.hasOwnProperty.call(map, nodeId)) {
       return Boolean(map[nodeId]);
     }
-    return false;
+    if (node) {
+      return !isComfyCoreExpandedNode(node);
+    }
+    return true;
   }
 
   function setNodeCollapsed(nodeId, collapsed) {
@@ -1623,7 +1633,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     const nodeId = String(node.nodeId || node.id);
     const title = getFriendlyComfyNodeTitle(node);
     const typeName = String(node.type || "");
-    const collapsed = isNodeCollapsed(nodeId);
+    const collapsed = isNodeCollapsed(node);
     const ignored = isNodeIgnored(nodeId);
     const rawWidgets = (Array.isArray(node.widgets) ? node.widgets : []).filter((w) => {
       if (!w) return false;
