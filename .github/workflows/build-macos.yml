@@ -1,0 +1,165 @@
+name: Build macOS Desktop & Hybrid Panel
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_hybrid_panel:
+        description: "同时构建原版 UXP 混合网络面板（macOS 双架构）"
+        required: false
+        default: true
+        type: boolean
+      run_native_tests:
+        description: "运行 macOS 原生测试（Keychain / WebSocket 二进制帧 / WKWebView）"
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64 + x86_64)
+    runs-on: macos-14
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify Xcode toolchain
+        run: |
+          xcode-select -p
+          xcrun --sdk macosx --show-sdk-path
+          xcrun clang++ --version
+
+      - name: Install dependencies (PixelRunner & macOS)
+        run: |
+          npm --prefix PixelRunner ci
+          npm --prefix PixelRunner_Macos ci
+
+      - name: Setup native headers (nlohmann/json)
+        working-directory: PixelRunner_Macos
+        run: npm run setup:native
+
+      - name: Import Developer ID signing certificate (optional)
+        id: signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_SIGN_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/pixelrunner-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+            CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+            printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+            rm -f "$CERT_PATH"
+            echo "PIXELRUNNER_SIGN_IDENTITY=$MACOS_SIGN_IDENTITY" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Developer ID certificate imported."
+          else
+            echo "PIXELRUNNER_SIGN_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No Developer ID secret found; using ad-hoc signing (codesign --sign -)."
+          fi
+
+      - name: Build macOS Desktop edition (UI + arm64/x64 native)
+        working-directory: PixelRunner_Macos
+        run: npm run build
+
+      - name: Run JavaScript & installer tests
+        working-directory: PixelRunner_Macos
+        run: |
+          npm test
+          npm run test:installer
+
+      - name: Run macOS native tests (Keychain, HTTP/WS binary, WKWebView)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_native_tests }}
+        working-directory: PixelRunner_Macos
+        run: npm run test:native
+
+      - name: Package macOS Desktop ZIP
+        working-directory: PixelRunner_Macos
+        run: node scripts/package.mjs
+
+      - name: Package UXP Hybrid Network Panel for macOS (optional)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_hybrid_panel }}
+        working-directory: PixelRunner
+        run: node scripts/package-test.mjs --release --network-panel
+
+      - name: Notarize macOS ZIPs with Apple (optional, requires Developer ID)
+        if: ${{ steps.signing.outputs.signed == 'true' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "Apple notarization secrets not configured; skipping notarization."
+            exit 0
+          fi
+          for archive in PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip PixelRunner/release/*-Hybrid-Network-macOS.zip; do
+            [ -f "$archive" ] || continue
+            echo "Submitting $archive for Apple notarization..."
+            xcrun notarytool submit "$archive" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+          done
+
+      - name: Inspect built macOS archives
+        run: |
+          ls -lh PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
+          shasum -a 256 PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
+          if ls PixelRunner/release/*-Hybrid-Network-macOS.zip >/dev/null 2>&1; then
+            ls -lh PixelRunner/release/*-Hybrid-Network-macOS.zip
+            shasum -a 256 PixelRunner/release/*-Hybrid-Network-macOS.zip
+          fi
+
+      - name: Upload macOS Desktop ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixelRunner-Desktop-macOS
+          path: PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload macOS Hybrid Network Panel artifact
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_hybrid_panel }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixelRunner-Hybrid-Network-macOS
+          path: PixelRunner/release/*-Hybrid-Network-macOS.zip
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Attach macOS ZIPs to GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip --clobber
+            if ls PixelRunner/release/*-Hybrid-Network-macOS.zip >/dev/null 2>&1; then
+              gh release upload "$TAG" PixelRunner/release/*-Hybrid-Network-macOS.zip --clobber
+            fi
+          else
+            echo "Release $TAG does not exist yet; artifacts are available in workflow run."
+          fi

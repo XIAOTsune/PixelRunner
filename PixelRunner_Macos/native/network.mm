@@ -16,7 +16,8 @@
 namespace {
 using Json=nlohmann::json;
 constexpr NSUInteger maximumBody=256ULL*1024*1024;
-constexpr NSUInteger maximumSocketMessage=1024*1024;
+constexpr NSUInteger maximumSocketTextMessage=1024*1024;
+constexpr NSUInteger maximumSocketMessage=32ULL*1024*1024;
 
 NSString* ns(const std::string& value){
   NSString* result=[[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];
@@ -68,10 +69,13 @@ bool connectionFailure(NSError* error) {
     code == NSURLErrorCannotConnectToHost || code == NSURLErrorNotConnectedToInternet ||
     code == NSURLErrorTimedOut;
 }
-void socketEvent(const std::string& id,const char* event,const std::string& data={}){
+void socketEvent(const std::string& id,const char* event,const std::string& data={},bool binary=false){
   try{
     Json message{{"type","pixelrunner.native.socket"},{"id",id},{"event",event}};
-    if(std::string(event)=="message")message["data"]=data;
+    if(std::string(event)=="message"){
+      message["data"]=data;
+      if(binary)message["binary"]=true;
+    }
     pixelrunner::queueHostMessage(message.dump());
   }catch(...){/* Host teardown or a full queue must not escape a delegate. */}
 }
@@ -231,10 +235,18 @@ void socketEvent(const std::string& id,const char* event,const std::string& data
         if(controller->_stopping||job.cancelled||controller->_socketTasks[@(job.task.taskIdentifier)]!=job)return;
       }
       if(error){[controller finishSocket:job.task error:job.task.closeCode==NSURLSessionWebSocketCloseCodeInvalid];return;}
-      if(message.type!=NSURLSessionWebSocketMessageTypeString){[controller finishSocket:job.task error:YES];return;}
-      NSData* bytes=[message.string dataUsingEncoding:NSUTF8StringEncoding];
-      if(!bytes||bytes.length>maximumSocketMessage){[controller finishSocket:job.task error:YES];return;}
-      socketEvent(job->identifier,"message",bytes.length?std::string(static_cast<const char*>(bytes.bytes),bytes.length):std::string());
+      if(message.type==NSURLSessionWebSocketMessageTypeString){
+        NSData* bytes=[message.string dataUsingEncoding:NSUTF8StringEncoding];
+        if(!bytes||bytes.length>maximumSocketTextMessage){[controller finishSocket:job.task error:YES];return;}
+        socketEvent(job->identifier,"message",bytes.length?std::string(static_cast<const char*>(bytes.bytes),bytes.length):std::string(),false);
+      }else if(message.type==NSURLSessionWebSocketMessageTypeData){
+        NSData* data=message.data;
+        if(!data||data.length>maximumSocketMessage){[controller finishSocket:job.task error:YES];return;}
+        NSString* encoded=[data base64EncodedStringWithOptions:0];
+        socketEvent(job->identifier,"message",utf8(encoded),true);
+      }else{
+        [controller finishSocket:job.task error:YES];return;
+      }
       [controller receiveSocket:job];
     }catch(...){[controller finishSocket:job.task error:YES];}
   }];

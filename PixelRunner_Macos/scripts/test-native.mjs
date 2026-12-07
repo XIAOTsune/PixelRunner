@@ -85,9 +85,31 @@ try{
   console.log("Independent macOS network helper passed fallback, binary transfer, ambiguous submission and cancellation");
 }finally{transport.dispose();cloud.closeAllConnections();await new Promise(resolve=>cloud.close(resolve));}
 const ws=http.createServer(),sockets=new Set();
-ws.on("upgrade",(request,socket)=>{sockets.add(socket);socket.on("error",()=>{});const accept=createHash("sha1").update(request.headers["sec-websocket-key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);const text=Buffer.from('步骤 🎨');socket.write(Buffer.concat([Buffer.from([129,text.length]),text]));socket.write(Buffer.from([136,2,3,232]));});
+const binaryPreview=Buffer.from([0,0,0,1,0,0,0,2,0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
+ws.on("upgrade",(request,socket)=>{
+  sockets.add(socket);socket.on("error",()=>{});
+  const accept=createHash("sha1").update(request.headers["sec-websocket-key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  if(request.url==="/binary"){
+    socket.write(Buffer.concat([Buffer.from([130,binaryPreview.length]),binaryPreview]));
+    socket.write(Buffer.from([136,2,3,232]));
+    return;
+  }
+  const text=Buffer.from('步骤 🎨');
+  socket.write(Buffer.concat([Buffer.from([129,text.length]),text]));
+  socket.write(Buffer.from([136,2,3,232]));
+});
 await new Promise(resolve=>ws.listen(0,"127.0.0.1",resolve));
-try{const events=(await run(["websocket",`ws://127.0.0.1:${ws.address().port}/`])).split(/\n/).map(line=>JSON.parse(line));assert.deepEqual(events.map(event=>event.event),["open","message","close"]);assert.equal(events[1].data,"步骤 🎨");console.log("NSURLSession WebSocket progress passed");}finally{for(const socket of sockets)socket.destroy();await new Promise(resolve=>ws.close(resolve));}
+try{
+  const textEvents=(await run(["websocket",`ws://127.0.0.1:${ws.address().port}/`])).split(/\n/).map(line=>JSON.parse(line));
+  assert.deepEqual(textEvents.map(event=>event.event),["open","message","close"]);
+  assert.equal(textEvents[1].data,"步骤 🎨");
+  const binEvents=(await run(["websocket",`ws://127.0.0.1:${ws.address().port}/binary`])).split(/\n/).map(line=>JSON.parse(line));
+  assert.deepEqual(binEvents.map(event=>event.event),["open","message","close"]);
+  assert.equal(binEvents[1].binary,true);
+  assert.deepEqual(Buffer.from(binEvents[1].data,"base64"),binaryPreview);
+  console.log("NSURLSession WebSocket text + binary progress passed");
+}finally{for(const socket of sockets)socket.destroy();await new Promise(resolve=>ws.close(resolve));}
 const windowFixture=path.join(root,".build/window-fixture");await fs.mkdir(windowFixture,{recursive:true});await fs.writeFile(path.join(windowFixture,"manifest.json"),"{}");
 await fs.writeFile(path.join(windowFixture,"app.html"),'<!doctype html><meta charset="utf-8"><script>window.PixelRunnerNativeReceive=payload=>{const message=JSON.parse(payload);if(message.id==="window-ping")webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));};webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({type:"pixelrunner.native.ready"}));webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({id:"window-ping",method:"test.ping"}));</script>');
 console.log(await run(["window",windowFixture]));console.log(await run(["workspace",path.join(root,"out/plugin")]));

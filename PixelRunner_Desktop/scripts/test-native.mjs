@@ -159,6 +159,7 @@ try {
   }
 }
 const progress=JSON.stringify({message:"原生步骤进度 🎨",progress:42});
+const binaryPreview=Buffer.from([0,0,0,1,0,0,0,2,0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3,4]);
 const websocketServer=http.createServer((_request,response)=>{response.writeHead(400);response.end();});
 const connected=new Set();
 function frame(opcode,bytes,final=true){return Buffer.concat([Buffer.from([(final?128:0)|opcode,bytes.length]),bytes]);}
@@ -167,6 +168,13 @@ websocketServer.on("upgrade",(request,socket)=>{
   if(request.url==="/reject"){socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");return;}
   const accept=createHash("sha1").update(request.headers["sec-websocket-key"]+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  if(request.url==="/binary"){
+    // Split a ComfyUI binary preview frame across fragments to exercise native binary reassembly.
+    socket.write(frame(2,binaryPreview.subarray(0,10),false));
+    socket.write(frame(0,binaryPreview.subarray(10)));
+    socket.write(frame(8,Buffer.from([3,232])));
+    return;
+  }
   const bytes=Buffer.from(progress),split=14;
   // Split a UTF-8 character across frames to exercise native reassembly.
   socket.write(frame(1,bytes.subarray(0,split),false));socket.write(frame(0,bytes.subarray(split)));
@@ -174,14 +182,17 @@ websocketServer.on("upgrade",(request,socket)=>{
 });
 await new Promise((resolve)=>websocketServer.listen(0,"127.0.0.1",resolve));
 try{
-  for(const [mode,endpoint]of [["websocket","progress"],["websocket-cancel","cancel"],["websocket-stop","stop"],["websocket","reject"]]){
+  for(const [mode,endpoint]of [["websocket","progress"],["websocket","binary"],["websocket-cancel","cancel"],["websocket-stop","stop"],["websocket","reject"]]){
     const raw=await run([mode,`ws://127.0.0.1:${websocketServer.address().port}/${endpoint}`]);
     const events=raw.trim().split(/\r?\n/).map((line)=>JSON.parse(line));
     const expected=endpoint==="reject"?["error","close"]:["open","message","close"];
     if(JSON.stringify(events.map((event)=>event.event))!==JSON.stringify(expected))throw new Error(`WebSocket ${endpoint} event mismatch: ${raw}`);
-    if(endpoint!=="reject"&&events[1].data!==progress)throw new Error("Native WebSocket Unicode message mismatch");
+    if(endpoint==="binary"){
+      if(events[1].binary!==true)throw new Error(`Native WebSocket binary flag missing: ${raw}`);
+      if(!Buffer.from(events[1].data,"base64").equals(binaryPreview))throw new Error("Native WebSocket binary frame payload mismatch");
+    } else if(endpoint!=="reject"&&events[1].data!==progress)throw new Error("Native WebSocket Unicode message mismatch");
   }
-  console.log("native WebSocket receive, reject, cancel and shutdown passed");
+  console.log("native WebSocket text + binary receive, reject, cancel and shutdown passed");
 }finally{for(const socket of connected)socket.destroy();await new Promise((resolve)=>websocketServer.close(resolve));}
 const fixture=path.join(output,"window-fixture");await fs.mkdir(path.join(fixture,"win/x64"),{recursive:true});
 await fs.writeFile(path.join(fixture,"manifest.json"),"{}");

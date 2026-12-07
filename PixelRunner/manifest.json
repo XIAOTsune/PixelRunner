@@ -132,7 +132,7 @@
   "requiredPermissions": {
     "localFileSystem": "fullAccess",
     "launchProcess": {
-      "schemes": ["https", "file"],
+      "schemes": ["https", "http", "file"],
       "extensions": ["", ".html", ".htm"]
     },
     "webview": {

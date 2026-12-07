@@ -16,9 +16,12 @@ void check(BOOL value, const char* operation) {
   if (!value) throw std::runtime_error(std::string(operation) + " failed (Windows " + std::to_string(GetLastError()) + ")");
 }
 
-void emit(const std::function<void(std::string)>& emitMessage, const std::string& id, const char* event, const std::string& data = "") {
+void emit(const std::function<void(std::string)>& emitMessage, const std::string& id, const char* event, const std::string& data = "", bool binary = false) {
   Json message{{"type", "pixelrunner.native.socket"}, {"id", id}, {"event", event}};
-  if (event == std::string("message")) message["data"] = data;
+  if (event == std::string("message")) {
+    message["data"] = data;
+    if (binary) message["binary"] = true;
+  }
   emitMessage(message.dump());
 }
 }
@@ -79,6 +82,9 @@ void runWebSocketSession(
     emit(emitMessage, id, "open");
     unsigned char buffer[65536];
     std::string text;
+    std::vector<unsigned char> binaryData;
+    constexpr size_t maximumTextMessage = 1024 * 1024;
+    constexpr size_t maximumBinaryMessage = 32 * 1024 * 1024;
     while (!closed) {
       DWORD count = 0;
       WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
@@ -86,14 +92,24 @@ void runWebSocketSession(
       if (result == ERROR_WINHTTP_TIMEOUT) continue;
       if (result != NO_ERROR) throw std::runtime_error("WebSocket receive failed");
       if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) break;
-      if (type != WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE && type != WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
-        throw std::runtime_error("Binary progress messages are unsupported");
-      }
-      if (text.size() + count > 1024 * 1024) throw std::runtime_error("WebSocket progress message exceeds 1 MB");
-      text.append(reinterpret_cast<char*>(buffer), count);
-      if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
-        emit(emitMessage, id, "message", text);
-        text.clear();
+      if (type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+        if (!binaryData.empty()) binaryData.clear();
+        if (text.size() + count > maximumTextMessage) throw std::runtime_error("WebSocket text message exceeds 1 MB");
+        text.append(reinterpret_cast<char*>(buffer), count);
+        if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
+          emit(emitMessage, id, "message", text, false);
+          text.clear();
+        }
+      } else if (type == WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
+        if (!text.empty()) text.clear();
+        if (binaryData.size() + count > maximumBinaryMessage) throw std::runtime_error("WebSocket binary message exceeds 32 MB");
+        binaryData.insert(binaryData.end(), buffer, buffer + count);
+        if (type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
+          emit(emitMessage, id, "message", base64(binaryData), true);
+          binaryData.clear();
+        }
+      } else {
+        throw std::runtime_error("Unsupported WebSocket buffer type");
       }
     }
   } catch (...) {
