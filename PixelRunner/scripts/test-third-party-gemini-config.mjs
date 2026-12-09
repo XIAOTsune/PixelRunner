@@ -1398,8 +1398,9 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     assert.deepEqual(cnB3Req.body.generationConfig.imageConfig, {
       aspectRatio: "1:1",
       imageSize: "8K",
-      background: "transparent"
+      background: "TRANSPARENT"
     });
+    assert.equal(cnB3Req.body.generationConfig.responseFormat, undefined);
 
     // Default "auto" background must be OMITTED from imageConfig (prevents HTTP 400 invalid background on Momo/Maiguang)
     const cnB3AutoBgReq = buildGeminiGenerateRequest({
@@ -1471,7 +1472,7 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
       assert.deepEqual(body.generationConfig.imageConfig, {
         aspectRatio: "16:9",
         imageSize: "8K",
-        background: "opaque"
+        background: "OPAQUE"
       });
       return {
         ok: true,
@@ -1546,7 +1547,7 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     assert.deepEqual(customPureGeminiGenReq.body.generationConfig.imageConfig, {
       aspectRatio: "1:1",
       imageSize: "8K",
-      background: "transparent"
+      background: "TRANSPARENT"
     });
     assert.equal(isOpenAiImageProtocolModel("custom-model-name", "custom", "https://gemini-proxy.example.workers.dev", "gemini"), false);
 
@@ -1619,7 +1620,7 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
         assert.deepEqual(body.generationConfig.imageConfig, {
           aspectRatio: "1:1",
           imageSize: "8K",
-          background: "transparent"
+          background: "TRANSPARENT"
         });
         return {
           ok: true,
@@ -1670,13 +1671,15 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     assert.equal(googleCheck.ok, true);
     assert.match(googleCheck.message, /Gemini 官方接口可访问/);
 
-    // 9. Explicit background uppercase retry when relay rejects lowercase with HTTP 400 "invalid background"
+    // 9. Explicit background defaults to UPPERCASE ("TRANSPARENT"), falls back to lowercase if relay rejects uppercase,
+    // and Momo channel attaches responseFormat.image.mimeType = "IMAGE_PNG" for transparent PNG.
     const seenBgValues = [];
     globalThis.fetch = async (url, options = {}) => {
       const body = JSON.parse(options.body);
       const bg = body.generationConfig.imageConfig.background;
       seenBgValues.push(bg);
-      if (bg === "transparent") {
+      assert.deepEqual(body.generationConfig.responseFormat, { image: { mimeType: "IMAGE_PNG" } });
+      if (bg === "TRANSPARENT") {
         return {
           ok: false,
           status: 400,
@@ -1684,7 +1687,7 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
           text: async () => JSON.stringify({ error: { message: "invalid background" } })
         };
       }
-      assert.equal(bg, "TRANSPARENT");
+      assert.equal(bg, "transparent");
       return {
         ok: true,
         status: 200,
@@ -1701,9 +1704,74 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     }]);
     const bgRetryRes = await pollThirdPartyGeminiTask([{ taskId: bgRetrySub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
     assert.equal(bgRetryRes.status, "SUCCEEDED");
-    assert.deepEqual(seenBgValues, ["transparent", "TRANSPARENT"]);
+    assert.deepEqual(seenBgValues, ["TRANSPARENT", "transparent"]);
 
-    // 10. When relay rejects BOTH lowercase & uppercase background, surface clear guidance
+    // 10. Banana 3 thinkingLevel & UPSCALE pure upscale mode
+    const thinkingReq = buildGeminiGenerateRequest({
+      apiUrl: "https://api.momoapi.icu",
+      apiKey: "momo-key",
+      channelId: "momo",
+      model: "[Mo]nano-banana3",
+      prompt: "split into 3 layers",
+      aspectRatio: "1:1",
+      resolution: "2K",
+      background: "transparent",
+      thinkingLevel: "HIGH"
+    });
+    assert.deepEqual(thinkingReq.body.generationConfig.thinkingConfig, { thinkingLevel: "HIGH" });
+    assert.deepEqual(thinkingReq.body.generationConfig.responseFormat, { image: { mimeType: "IMAGE_PNG" } });
+    assert.equal(thinkingReq.body.generationConfig.imageConfig.background, "TRANSPARENT");
+
+    const upscaleReq = buildGeminiGenerateRequest({
+      apiUrl: "https://api.momoapi.icu",
+      apiKey: "momo-key",
+      channelId: "momo",
+      model: "[Mo]nano-banana3",
+      prompt: "ignored prompt",
+      images: [{ mimeType: "image/png", data: "aW1n" }],
+      aspectRatio: "16:9",
+      resolution: "8K",
+      background: "transparent",
+      task: "UPSCALE",
+      thinkingLevel: "HIGH"
+    });
+    assert.equal(upscaleReq.body.contents[0].parts.length, 1, "UPSCALE omits text prompt part");
+    assert.equal(upscaleReq.body.contents[0].parts[0].inlineData.data, "aW1n");
+    assert.deepEqual(upscaleReq.body.generationConfig.imageConfig, { task: "UPSCALE", imageSize: "8K" });
+    assert.deepEqual(upscaleReq.body.generationConfig.responseFormat, { image: { mimeType: "IMAGE_PNG" } });
+    assert.equal(upscaleReq.body.generationConfig.thinkingConfig, undefined);
+
+    // End-to-end UPSCALE submit without prompt succeeds; without input image rejects cleanly
+    globalThis.fetch = async (url, options = {}) => {
+      const body = JSON.parse(options.body);
+      assert.equal(body.generationConfig.imageConfig.task, "UPSCALE");
+      assert.equal(body.generationConfig.imageConfig.imageSize, "4K");
+      assert.equal(body.contents[0].parts.length, 1);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "dXBzY2FsZQ==" } }] } }]
+        })
+      };
+    };
+    const upscaleSub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://api.momoapi.icu", apiKey: "momo-key", channelId: "momo", selectedModel: "[Mo]nano-banana3" },
+      inputs: { model: "[Mo]nano-banana3", prompt: "", mainImage: { mimeType: "image/png", base64: "aW1n" }, task: "UPSCALE", resolution: "4K" },
+      timeoutMs: 1000
+    }]);
+    const upscalePolled = await pollThirdPartyGeminiTask([{ taskId: upscaleSub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(upscalePolled.status, "SUCCEEDED");
+    assert.equal(upscalePolled.dataUrl, "data:image/png;base64,dXBzY2FsZQ==");
+
+    // WebView getThirdPartyApp in UPSCALE mode hides prompt/aspectRatio/background and requires mainImage
+    const b3UpscaleApp = stateModule.getThirdPartyApp({ model: "H原生-nano-banana-3", task: "UPSCALE" });
+    assert.deepEqual(b3UpscaleApp.inputs.map((i) => i.key), ["mainImage", "model", "task", "resolution"]);
+    assert.equal(b3UpscaleApp.inputs.find((i) => i.key === "mainImage").required, true);
+    assert.deepEqual(b3UpscaleApp.inputs.find((i) => i.key === "resolution").options, ["2K", "4K", "8K"]);
+
+    // 11. When relay rejects BOTH uppercase & lowercase background, surface clear guidance
     globalThis.fetch = async () => ({
       ok: false,
       status: 400,

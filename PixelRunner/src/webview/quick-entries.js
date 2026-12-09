@@ -66,7 +66,9 @@
       aspectRatio: String(tp.aspectRatio || "").trim(),
       aspectRatioCustom: String(tp.aspectRatioCustom || "").trim(),
       resolution: String(tp.resolution || "").trim(),
-      background: String(tp.background || "").trim()
+      background: String(tp.background || "").trim(),
+      task: String(tp.task || "").trim(),
+      thinkingLevel: String(tp.thinkingLevel || "").trim()
     };
   }
 
@@ -210,7 +212,9 @@
           aspectRatio: String(formValues.aspectRatio || "").trim(),
           aspectRatioCustom: String(formValues.aspectRatioCustom || "").trim(),
           resolution: String(formValues.resolution || "").trim(),
-          background: String(formValues.background || "").trim()
+          background: String(formValues.background || "").trim(),
+          task: String(formValues.task || "").trim(),
+          thinkingLevel: String(formValues.thinkingLevel || "").trim()
         },
         inputValues: normalizeInputValues(formValues, app),
         imageBindings: normalizeImageBindings([], app),

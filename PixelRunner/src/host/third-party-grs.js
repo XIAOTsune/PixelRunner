@@ -834,7 +834,7 @@ export async function submitThirdPartyGrsTask(args = []) {
   const baseTimeoutMs = Math.max(10000, Number(payload.settings && payload.settings.timeout || 180) * 1000);
   const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
   const highResMinTimeoutMs = !payload.timeoutMs
-    ? (requestedResolution === "8K" ? 360000 : requestedResolution === "4K" ? 240000 : 0)
+    ? (requestedResolution === "8K" ? 600000 : requestedResolution === "4K" ? 240000 : 0)
     : 0;
   const timeoutMs = Math.max(baseTimeoutMs, highResMinTimeoutMs);
 

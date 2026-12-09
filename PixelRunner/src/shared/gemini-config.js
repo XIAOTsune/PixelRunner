@@ -302,8 +302,11 @@ export const GEMINI_BANANA3_ASPECT_RATIOS = Object.freeze([
 
 export const GEMINI_RESOLUTIONS = Object.freeze(["1K", "2K", "4K"]);
 export const GEMINI_BANANA3_RESOLUTIONS = Object.freeze(["1K", "2K", "4K", "8K"]);
+export const GEMINI_BANANA3_UPSCALE_RESOLUTIONS = Object.freeze(["2K", "4K", "8K"]);
 export const GEMINI_BACKGROUND_OPTIONS = Object.freeze(["auto", "opaque", "transparent"]);
 export const GEMINI_DEFAULT_BACKGROUND = "auto";
+export const GEMINI_THINKING_LEVELS = Object.freeze(["", "MINIMAL", "MEDIUM", "HIGH"]);
+export const GEMINI_BANANA3_TASKS = Object.freeze(["", "UPSCALE"]);
 
 const BANANA3_MODEL_PATTERN = /(?:nano[\s_-]*banana|banana|香蕉)[\s_-]*3(?:\.\d+)?(?:$|[\s_-])/i;
 
@@ -316,6 +319,15 @@ export function isBanana3Model(value) {
 export function normalizeGeminiBackground(value) {
   const normalized = String(value || "").trim().toLowerCase();
   return GEMINI_BACKGROUND_OPTIONS.includes(normalized) ? normalized : GEMINI_DEFAULT_BACKGROUND;
+}
+
+export function normalizeGeminiThinkingLevel(value) {
+  const normalized = String(value || "").trim().toUpperCase();
+  return ["MINIMAL", "MEDIUM", "HIGH"].includes(normalized) ? normalized : "";
+}
+
+export function normalizeGeminiTask(value) {
+  return String(value || "").trim().toUpperCase() === "UPSCALE" ? "UPSCALE" : "";
 }
 
 export function matchClosestStandardAspectRatio(width, height, candidates = GEMINI_BANANA3_STANDARD_ASPECT_RATIOS) {
@@ -382,6 +394,11 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
     supportsBackground: banana3,
     backgrounds: banana3 ? [...GEMINI_BACKGROUND_OPTIONS] : [],
     defaultBackground: banana3 ? GEMINI_DEFAULT_BACKGROUND : "",
+    supportsThinkingLevel: banana3,
+    thinkingLevels: banana3 ? [...GEMINI_THINKING_LEVELS] : [],
+    defaultThinkingLevel: "",
+    supportsUpscaleTask: banana3,
+    upscaleResolutions: banana3 ? [...GEMINI_BANANA3_UPSCALE_RESOLUTIONS] : [],
     experimental: false
   };
 }
@@ -662,8 +679,11 @@ export function buildGeminiGenerateRequest(config = {}) {
   const model = normalizeGeminiModelId(config.model);
   const prompt = String(config.prompt || "").trim();
   const images = Array.isArray(config.images) ? config.images : [];
+  const banana3 = isBanana3Model(model);
+  const effectiveTask = banana3 ? normalizeGeminiTask(config.task) : "";
+  const isUpscale = effectiveTask === "UPSCALE";
   const parts = [];
-  if (prompt) parts.push({ text: prompt });
+  if (prompt && !isUpscale) parts.push({ text: prompt });
   images.forEach((image) => {
     const data = String(image && (image.data || image.base64) || "").trim();
     if (!data) return;
@@ -679,25 +699,40 @@ export function buildGeminiGenerateRequest(config = {}) {
     ? config.responseModalities.map((item) => String(item || "").trim().toUpperCase()).filter(Boolean)
     : ["TEXT", "IMAGE"];
   const generationConfig = { responseModalities };
-  const banana3 = isBanana3Model(model);
   const rawAspectRatio = String(config.aspectRatio || "").trim();
-  const effectiveAspectRatio = banana3
-    ? resolveBanana3AspectRatio(rawAspectRatio, config.sourceImage || images[0] || null)
-    : (rawAspectRatio && rawAspectRatio.toLowerCase() !== "auto" ? rawAspectRatio : "");
+  const effectiveAspectRatio = isUpscale
+    ? ""
+    : banana3
+      ? resolveBanana3AspectRatio(rawAspectRatio, config.sourceImage || images[0] || null)
+      : (rawAspectRatio && rawAspectRatio.toLowerCase() !== "auto" ? rawAspectRatio : "");
   const imageSize = String(config.imageSize || config.resolution || "").trim().toUpperCase();
-  const allowedImageSizes = banana3 ? GEMINI_BANANA3_RESOLUTIONS : GEMINI_RESOLUTIONS;
+  const allowedImageSizes = isUpscale
+    ? GEMINI_BANANA3_UPSCALE_RESOLUTIONS
+    : banana3
+      ? GEMINI_BANANA3_RESOLUTIONS
+      : GEMINI_RESOLUTIONS;
   const effectiveImageSize = allowedImageSizes.includes(imageSize) ? imageSize : "";
-  const normalizedBackground = banana3 ? normalizeGeminiBackground(config.background) : "";
+  const normalizedBackground = banana3 && !isUpscale ? normalizeGeminiBackground(config.background) : "";
   const explicitBackground = normalizedBackground && normalizedBackground !== GEMINI_DEFAULT_BACKGROUND
-    ? (String(config.backgroundCase || "").trim().toLowerCase() === "upper"
-      ? normalizedBackground.toUpperCase()
-      : normalizedBackground)
+    ? (String(config.backgroundCase || "").trim().toLowerCase() === "lower"
+      ? normalizedBackground.toLowerCase()
+      : normalizedBackground.toUpperCase())
     : "";
-  if (responseModalities.includes("IMAGE") && (effectiveAspectRatio || effectiveImageSize || explicitBackground)) {
+  const effectiveThinkingLevel = banana3 && !isUpscale ? normalizeGeminiThinkingLevel(config.thinkingLevel) : "";
+  const isMomo = isMomoChannel(config.channelId, config.apiUrl);
+
+  if (responseModalities.includes("IMAGE") && (effectiveAspectRatio || effectiveImageSize || explicitBackground || isUpscale)) {
     generationConfig.imageConfig = {};
+    if (isUpscale) generationConfig.imageConfig.task = "UPSCALE";
     if (effectiveAspectRatio) generationConfig.imageConfig.aspectRatio = effectiveAspectRatio;
     if (effectiveImageSize) generationConfig.imageConfig.imageSize = effectiveImageSize;
     if (explicitBackground) generationConfig.imageConfig.background = explicitBackground;
+  }
+  if (responseModalities.includes("IMAGE") && isMomo && (normalizedBackground === "transparent" || isUpscale)) {
+    generationConfig.responseFormat = { image: { mimeType: "IMAGE_PNG" } };
+  }
+  if (effectiveThinkingLevel) {
+    generationConfig.thinkingConfig = { thinkingLevel: effectiveThinkingLevel };
   }
 
   const body = {
@@ -883,6 +918,12 @@ export function isMaiguangChannel(channelId = "", apiUrl = "") {
   if (String(channelId || "").trim().toLowerCase() === "maiguang") return true;
   const host = String(apiUrl || "").trim().replace(/^https?:\/\//i, "");
   return /(^|\.)maiguang\.top(?::\d+)?(?:\/|$)/i.test(host);
+}
+
+export function isMomoChannel(channelId = "", apiUrl = "") {
+  if (String(channelId || "").trim().toLowerCase() === "momo") return true;
+  const host = String(apiUrl || "").trim().replace(/^https?:\/\//i, "");
+  return /(^|\.)momoapi\.icu(?::\d+)?(?:\/|$)/i.test(host);
 }
 
 export function getOpenAiImageSizeTier(resolution, options = {}) {

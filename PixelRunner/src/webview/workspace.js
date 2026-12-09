@@ -3292,14 +3292,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     });
   }
 
-  function updateThirdPartyDynamicOptions(modelValue = "") {
+  function updateThirdPartyDynamicOptions(modelValue = "", taskValue = undefined) {
     const state = modules.state.state;
     if (!modules.state.isThirdPartyApp(state.currentApp)) return false;
     const model = String(modelValue || state.formValues.model || "").trim();
     const rawMode = String(state.formValues.mode || "relax").trim().toLowerCase();
     const selectedMode = ["fast", "relax", "turbo"].includes(rawMode) ? rawMode : "relax";
     const capabilities = modules.state.getThirdPartyModelCapabilities(model);
-    const currentApp = modules.state.getThirdPartyApp({ model });
+    const activeTask = capabilities.supportsUpscaleTask
+      ? modules.state.normalizeGeminiTask(taskValue !== undefined ? taskValue : state.formValues.task)
+      : "";
+    const currentApp = modules.state.getThirdPartyApp({ model, task: activeTask });
     const currentKeys = (state.currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     const nextKeys = (currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     if (currentKeys !== nextKeys) {
@@ -3309,6 +3312,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         ...state.formValues,
         model,
         mode: selectedMode,
+        ...(capabilities.supportsUpscaleTask ? { task: activeTask } : {}),
         ...(capabilities.midjourneyProtocol === "maiguang-mj" ? { hd: capabilities.defaultHd || "false" } : {})
       };
     }
@@ -3316,6 +3320,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const ratioInput = inputs.find((input) => String(input.key || "") === "aspectRatio");
     const resolutionInput = inputs.find((input) => String(input.key || "") === "resolution");
     const backgroundInput = inputs.find((input) => String(input.key || "") === "background");
+    const thinkingInput = inputs.find((input) => String(input.key || "") === "thinkingLevel");
+    const taskInput = inputs.find((input) => String(input.key || "") === "task");
     if (ratioInput) {
       ratioInput.options = capabilities.allowCustomAspectRatio
         ? [...capabilities.aspectRatios, { value: "__custom__", label: "自定义比例" }]
@@ -3324,23 +3330,28 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       ratioInput.customKey = "aspectRatioCustom";
       ratioInput.customPlaceholder = "例如 5:4、7:5 或 1328x768";
     }
+    const effectiveResolutions = activeTask === "UPSCALE" && Array.isArray(capabilities.upscaleResolutions) && capabilities.upscaleResolutions.length
+      ? capabilities.upscaleResolutions
+      : capabilities.resolutions;
     if (resolutionInput) {
-      resolutionInput.options = capabilities.resolutions;
+      resolutionInput.options = effectiveResolutions;
     }
     if (capabilities.midjourneyProtocol === "maiguang-mj") {
       state.formValues.hd = capabilities.defaultHd || "false";
     }
 
     const currentRatio = String(state.formValues.aspectRatio || "").trim();
-    if (!currentRatio || (!capabilities.aspectRatios.includes(currentRatio) && !capabilities.allowCustomAspectRatio)) {
+    if (ratioInput && (!currentRatio || (!capabilities.aspectRatios.includes(currentRatio) && !capabilities.allowCustomAspectRatio))) {
       state.formValues.aspectRatio = capabilities.defaultAspectRatio;
-    } else if (capabilities.allowCustomAspectRatio && !capabilities.aspectRatios.includes(currentRatio)) {
+    } else if (ratioInput && capabilities.allowCustomAspectRatio && !capabilities.aspectRatios.includes(currentRatio)) {
       state.formValues.aspectRatioCustom = currentRatio;
     }
 
     const currentResolution = String(state.formValues.resolution || "").trim();
-    if (resolutionInput && (!currentResolution || !capabilities.resolutions.includes(currentResolution))) {
-      state.formValues.resolution = capabilities.defaultResolution;
+    if (resolutionInput && (!currentResolution || !effectiveResolutions.includes(currentResolution))) {
+      state.formValues.resolution = activeTask === "UPSCALE"
+        ? (effectiveResolutions[0] || "2K")
+        : capabilities.defaultResolution;
     }
 
     if (backgroundInput) {
@@ -3351,6 +3362,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       state.formValues.background = allowedBackgrounds.includes(currentBackground)
         ? currentBackground
         : (capabilities.defaultBackground || "auto");
+    }
+    if (thinkingInput) {
+      state.formValues.thinkingLevel = modules.state.normalizeGeminiThinkingLevel(state.formValues.thinkingLevel);
+    }
+    if (taskInput) {
+      state.formValues.task = activeTask;
     }
     return true;
   }
@@ -3367,7 +3384,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       aspectRatio: String(state.formValues.aspectRatio || state.formValues.aspectRatioCustom || "").trim(),
       aspectRatioCustom: String(state.formValues.aspectRatioCustom || "").trim(),
       resolution: String(state.formValues.resolution || "").trim(),
-      background: String(state.formValues.background || "").trim()
+      background: String(state.formValues.background || "").trim(),
+      task: String(state.formValues.task || "").trim(),
+      thinkingLevel: String(state.formValues.thinkingLevel || "").trim()
     };
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_LAST_SELECTION, JSON.stringify(snapshot));
     const normalizedCurrent = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -4443,7 +4462,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         throw new Error(`快捷入口锁定的 ${channelDisplay} 未配置服务地址，请在第三方支持中配置`);
       }
 
-      const app = modules.state.getThirdPartyApp({ model: tp.model, descriptor });
+      const app = modules.state.getThirdPartyApp({ model: tp.model, task: tp.task, descriptor });
       const imageInput = getQuickEntryImageInput(entry, app);
       const docInfo = await ensureSelectionForQuickEntry(entry);
 
@@ -4456,6 +4475,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (tp.aspectRatioCustom) lockedOverrides.aspectRatioCustom = tp.aspectRatioCustom;
       if (tp.resolution) lockedOverrides.resolution = tp.resolution;
       if (tp.background) lockedOverrides.background = tp.background;
+      if (tp.task) lockedOverrides.task = tp.task;
+      if (tp.thinkingLevel) lockedOverrides.thinkingLevel = tp.thinkingLevel;
 
       const values = {
         ...modules.state.buildDefaultFormValues(app),
@@ -6628,9 +6649,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (isNumericInput(inputMeta) && element.matches('input[type="number"]')) {
           element.value = formatNumericInputValue(inputMeta, nextValue);
         }
-        if (modules.state.isThirdPartyApp(modules.state.state.currentApp) && key === "model") {
+        if (modules.state.isThirdPartyApp(modules.state.state.currentApp) && (key === "model" || key === "task")) {
           collectFormValuesFromDom();
-          updateThirdPartyDynamicOptions(nextValue);
+          updateThirdPartyDynamicOptions(
+            key === "model" ? nextValue : modules.state.state.formValues.model,
+            key === "task" ? nextValue : modules.state.state.formValues.task
+          );
           renderWorkspace();
         } else if (inputMeta.allowCustom) {
           renderWorkspace();

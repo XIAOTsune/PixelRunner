@@ -25,6 +25,8 @@ import {
   normalizeGeminiBackground,
   normalizeGeminiFailure,
   normalizeGeminiModelId,
+  normalizeGeminiTask,
+  normalizeGeminiThinkingLevel,
   isMomoMidjourneyModel,
   MOMO_MIDJOURNEY_MODEL_ID,
   parseGeminiImageResponse,
@@ -999,10 +1001,11 @@ export async function submitThirdPartyGeminiTask(args = []) {
   const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
   const prompt = String(inputs.prompt || "").trim();
+  const isUpscaleTask = isBanana3Model(model) && normalizeGeminiTask(inputs.task) === "UPSCALE";
   if (!apiUrl) throw new Error("请先在第三方支持中配置 NewAPI 服务地址");
   if (!apiKey) throw new Error("请先在第三方支持中配置当前 NewAPI 渠道的 API Key");
   if (!model) throw new Error("请先选择 Gemini 生图模型");
-  if (!prompt) throw new Error("请先填写提示词");
+  if (!prompt && !isUpscaleTask) throw new Error("请先填写提示词");
 
   let forceOpenAiFallback = false;
   if (isMidjourneyTaskPayload(payload)) {
@@ -1036,7 +1039,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
       const baseTimeoutMs = getTimeoutMs(payload);
       const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
       const banana3MinTimeoutMs = !payload.timeoutMs && isBanana3Model(model)
-        ? (requestedResolution === "8K" ? 360000 : requestedResolution === "4K" ? 240000 : 0)
+        ? (requestedResolution === "8K" ? 600000 : requestedResolution === "4K" ? 240000 : 0)
         : 0;
       const timeoutMs = Math.max(baseTimeoutMs, banana3MinTimeoutMs);
       const isMaiguangMj = isMaiguangMidjourneyModel(model, channelId, apiUrl);
@@ -1105,8 +1108,13 @@ export async function submitThirdPartyGeminiTask(args = []) {
       }
 
       const isBanana3 = isBanana3Model(model);
-      const requestedBackground = isBanana3 ? normalizeGeminiBackground(inputs.background) : "";
+      const requestedTask = isBanana3 ? normalizeGeminiTask(inputs.task) : "";
+      if (requestedTask === "UPSCALE" && images.length === 0) {
+        throw new Error("UPSCALE 超分模式需要至少提供 1 张输入主图");
+      }
+      const requestedBackground = isBanana3 && requestedTask !== "UPSCALE" ? normalizeGeminiBackground(inputs.background) : "";
       const hasExplicitBackground = Boolean(requestedBackground && requestedBackground !== "auto");
+      const requestedThinkingLevel = isBanana3 && requestedTask !== "UPSCALE" ? normalizeGeminiThinkingLevel(inputs.thinkingLevel) : "";
       const baseGenerateConfig = {
         apiUrl,
         apiKey,
@@ -1119,6 +1127,8 @@ export async function submitThirdPartyGeminiTask(args = []) {
         aspectRatio: inputs.aspectRatio,
         resolution: inputs.resolution,
         background: inputs.background,
+        task: requestedTask,
+        thinkingLevel: requestedThinkingLevel,
         responseModalities: ["TEXT", "IMAGE"]
       };
       let responseEnvelope;
@@ -1131,7 +1141,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
         if (hasExplicitBackground && isBackgroundReject) {
           try {
             responseEnvelope = await fetchGeminiJson(
-              buildGeminiGenerateRequest({ ...baseGenerateConfig, backgroundCase: "upper" }),
+              buildGeminiGenerateRequest({ ...baseGenerateConfig, backgroundCase: "lower" }),
               { controller, timeoutMs }
             );
           } catch (retryError) {
@@ -1149,9 +1159,10 @@ export async function submitThirdPartyGeminiTask(args = []) {
           }
         } else if (isBanana3 && status === 400 && requestedResolution === "8K") {
           const primaryImage = images[0] || null;
-          const longSide = primaryImage ? Math.max(Number(primaryImage.width) || 0, Number(primaryImage.height) || 0) : 0;
-          const hint = primaryImage && longSide > 0 && longSide < 2048
-            ? "（提示：部分第三方中转的 Banana 3 暂最高仅支持 4K，且官方 8K 图生图通常要求输入图长边 ≥ 2048px；建议改选 4K 或提高捕获尺寸后重试）"
+          const pixelArea = primaryImage ? (Number(primaryImage.width) || 0) * (Number(primaryImage.height) || 0) : 0;
+          const min8kPixels = 2048 * 2048 * 0.9;
+          const hint = primaryImage && pixelArea > 0 && pixelArea < min8kPixels
+            ? "（提示：8K 超分/图生图通常要求输入图达到 2K 级像素量 ≥ 2048×2048 的 90%，且部分第三方中转暂最高仅支持 4K；建议先放大至 2K、提高捕获尺寸或改选 4K 重试）"
             : "（提示：部分第三方中转的 Banana 3 暂最高仅支持 4K，建议改选 4K 后重试）";
           const wrapped = new Error(`${msg} ${hint}`);
           wrapped.code = firstError.code || "request";
