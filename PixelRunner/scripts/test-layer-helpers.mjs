@@ -60,6 +60,7 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
 
   const baseLayer = makeLayer("Background", "pixel");
   const duplicateSnapshots = [];
+  const openTempDocs = new Set();
   const doc = {
     id: 1,
     name: "Retouch.psd",
@@ -91,15 +92,20 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
     async duplicate(name) {
       duplicateSnapshots.push({
         name,
-        visibleLayerNames: doc.layers.filter((l) => l.visible !== false).map((l) => l.name)
+        visibleLayerNames: doc.layers.filter((l) => l.visible !== false).map((l) => l.name),
+        openTempDocsAtCreate: openTempDocs.size
       });
       const stamped = makeLayer(name || "Stamped", "pixel");
-      return {
-        id: 99,
+      const tempDoc = {
+        id: ++nextId,
         name,
         activeLayers: [stamped],
-        async close() {}
+        async close() {
+          openTempDocs.delete(tempDoc.id);
+        }
       };
+      openTempDocs.add(tempDoc.id);
+      return tempDoc;
     }
   };
 
@@ -412,6 +418,47 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
   const highLayer = groupedCtx.findLayer(groupedRes.highLayerId);
   assert.equal(highLayer.blendMode, "linearLight");
   assert.equal(highLayer.opacity, 90);
+
+  // 9. Blend Match + Detail Transfer together: target layer carries a feather user mask (hasUserMask: true)
+  //    Must copy mask via load-selection -> revealSelection (never `_obj: "duplicate"` channel `to: layer`),
+  //    close tempDocAi before creating tempDocOrig, honor explicit payload.layerId, and restore RGB channel.
+  const maskedCtx = createMockPhotoshop();
+  const blendLayer = await maskedCtx.document.createLayer({ name: "像素起子 对齐与校色 - AI 返图" });
+  blendLayer.hasUserMask = true;
+  const decoyTopLayer = await maskedCtx.document.createLayer({ name: "无关顶层" });
+  maskedCtx.document.activeLayers = [decoyTopLayer];
+
+  const maskedRes = await runToolActionByName(
+    { action: "detailTransfer", blurRadius: 5, detailStrength: 100, outputMode: "merged", layerId: blendLayer.id },
+    maskedCtx
+  );
+  assert.equal(maskedRes.ok, true);
+  assert.equal(maskedRes.sourceLayerId, blendLayer.id, "explicit layerId targets Blend Match result layer");
+  assert.equal(maskedRes.maskInherited, true, "feather mask from Blend Match is inherited safely");
+  assert.equal(maskedCtx.duplicateSnapshots.length, 2);
+  assert.equal(maskedCtx.duplicateSnapshots[0].openTempDocsAtCreate, 0);
+  assert.equal(
+    maskedCtx.duplicateSnapshots[1].openTempDocsAtCreate,
+    0,
+    "tempDocAi must be closed before creating tempDocOrig to avoid peak memory spikes"
+  );
+  assert.equal(
+    maskedCtx.commands.some((c) => c._obj === "duplicate" && Array.isArray(c._target) && c._target.some((t) => t._value === "mask")),
+    false,
+    "must never execute crash-prone batchPlay duplicate of mask channel to layer"
+  );
+  assert.ok(
+    maskedCtx.commands.some((c) => c._obj === "set" && c.to && !Array.isArray(c.to) && c.to._ref === "channel" && c.to._value === "mask"),
+    "loads mask selection with single-object channel reference"
+  );
+  assert.ok(
+    maskedCtx.commands.some((c) => c._obj === "make" && c.using && c.using._value === "revealSelection"),
+    "creates copied mask via revealSelection"
+  );
+  const lastSelectChannel = [...maskedCtx.commands].reverse().find(
+    (c) => c._obj === "select" && Array.isArray(c._target) && c._target[0]?._ref === "channel"
+  );
+  assert.equal(lastSelectChannel?._target[0]?._value, "RGB", "restores composite RGB channel after copying mask");
 }
 
 console.log("Layer helper tests passed.");

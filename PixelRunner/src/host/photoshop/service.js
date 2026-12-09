@@ -1863,6 +1863,9 @@ async function captureDocumentPreviewInternal(options = {}) {
           previewHeight = actualHeight;
         }
         if (!base64) throw new Error("Photoshop returned an empty capture payload");
+        const omitDuplicatePayload = options.omitDuplicatePayload === true;
+        const rawBase64Only = options.rawBase64Only === true;
+        const resolvedMimeType = captureFormat === "png" ? "image/png" : "image/jpeg";
         const result = {
         ok: true,
         kind: "captured-document-image",
@@ -1890,14 +1893,14 @@ async function captureDocumentPreviewInternal(options = {}) {
         height: previewHeight,
         originalWidth: sourceWidth,
         originalHeight: sourceHeight,
-        mimeType: captureFormat === "png" ? "image/png" : "image/jpeg",
+        mimeType: resolvedMimeType,
         quality: previewQuality,
         maxDimension,
-        base64,
-        dataUrl: buildDataUrl(captureFormat === "png" ? "image/png" : "image/jpeg", base64),
+        base64: rawBase64Only ? base64 : (omitDuplicatePayload ? "" : base64),
+        dataUrl: rawBase64Only ? "" : buildDataUrl(resolvedMimeType, base64),
         uploadMimeType: uploadAsset.mimeType,
-        uploadBase64: uploadAsset.base64,
-        uploadDataUrl: uploadAsset.dataUrl,
+        uploadBase64: omitDuplicatePayload ? "" : uploadAsset.base64,
+        uploadDataUrl: omitDuplicatePayload ? "" : uploadAsset.dataUrl,
         uploadBytes: uploadAsset.bytes,
         uploadWidth: uploadAsset.width,
         uploadHeight: uploadAsset.height,
@@ -2006,7 +2009,13 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   const dataUrl = String(options.dataUrl || "").trim();
   const base64 = String(options.base64 || "").trim();
   const filePath = String(options.filePath || "").trim();
-  if (!url && !dataUrl && !base64 && !filePath) throw new Error("Result image is missing");
+  const binaryBuffer = options.binaryBuffer;
+  const hasBinaryBuffer = Boolean(
+    binaryBuffer &&
+    ((binaryBuffer instanceof ArrayBuffer && binaryBuffer.byteLength > 0) ||
+      (ArrayBuffer.isView(binaryBuffer) && binaryBuffer.byteLength > 0))
+  );
+  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) throw new Error("Result image is missing");
 
   const { photoshop, storage } = await ensureDeps();
   const app = photoshop.app;
@@ -2025,7 +2034,12 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   let responseUrl = url;
   let localSourceFile = null;
   let localResultFileType = null;
-  if (dataUrl) {
+  if (hasBinaryBuffer) {
+    buffer = binaryBuffer instanceof ArrayBuffer
+      ? binaryBuffer
+      : binaryBuffer.buffer.slice(binaryBuffer.byteOffset, binaryBuffer.byteOffset + binaryBuffer.byteLength);
+    sourceMimeType = String(options.mimeType || "image/png").trim() || "image/png";
+  } else if (dataUrl) {
     const parsed = parseDataUrl(dataUrl);
     if (!parsed || !parsed.base64) throw new Error("Result dataUrl is not a valid base64 image");
     buffer = base64ToArrayBuffer(parsed.base64);

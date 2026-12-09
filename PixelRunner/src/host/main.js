@@ -85,6 +85,58 @@ import {
 } from "./photoshop-bridge.js";
 import { createHostLicenseEnforcer } from "./license-enforcement.js";
 import { createHostLicenseStorage } from "./license-storage.js";
+import {
+  BRIDGE_TRANSFER_INLINE_LIMIT_CHARS,
+  appendUploadTransferChunk,
+  consumeUploadTransfer,
+  createUploadTransfer,
+  readDownloadTransferChunk,
+  releaseBridgeTransfer,
+  stageDownloadTransfer
+} from "./bridge-transfer.js";
+
+function finalizeCapturedImageTransfer(captured, allowChunkedTransfer = false) {
+  if (!captured || typeof captured !== "object") return captured;
+  const rawBase64 = String(captured.base64 || "");
+  const mimeType = String(captured.mimeType || "image/png");
+  if (allowChunkedTransfer && rawBase64.length > BRIDGE_TRANSFER_INLINE_LIMIT_CHARS) {
+    const transfer = stageDownloadTransfer({ base64: rawBase64, mimeType });
+    return {
+      ...captured,
+      base64: "",
+      dataUrl: "",
+      uploadBase64: "",
+      uploadDataUrl: "",
+      transfer
+    };
+  }
+  const inlineDataUrl = captured.dataUrl || (rawBase64 ? `data:${mimeType};base64,${rawBase64}` : "");
+  return {
+    ...captured,
+    base64: "",
+    dataUrl: inlineDataUrl,
+    uploadBase64: "",
+    uploadDataUrl: ""
+  };
+}
+
+function hydratePlacementTransferArgs(args = []) {
+  const first = args && args[0] && typeof args[0] === "object" ? args[0] : null;
+  const transferId = String(first && first.transferId || "").trim();
+  if (!transferId) return args;
+  const consumed = consumeUploadTransfer(transferId);
+  return [
+    {
+      ...first,
+      transferId: "",
+      dataUrl: "",
+      base64: "",
+      binaryBuffer: consumed.buffer,
+      mimeType: consumed.mimeType || first.mimeType || "image/png"
+    },
+    ...args.slice(1)
+  ];
+}
 
 // Result downloads run outside this queue; only Photoshop-critical stages are serialized here.
 const PHOTOSHOP_BRIDGE_PRIORITY = Object.freeze({
@@ -523,27 +575,51 @@ async function handleBridgeRequest(message, responseTarget) {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
         });
         break;
-      case "photoshop.captureLicensedPostFxPreview":
-        result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxPreview([{
-          ...(message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {}),
+      case "bridge.readTransferChunk":
+        result = readDownloadTransferChunk(message.args && message.args[0]);
+        break;
+      case "bridge.createUploadTransfer":
+        result = createUploadTransfer(message.args && message.args[0]);
+        break;
+      case "bridge.appendUploadTransferChunk":
+        result = appendUploadTransferChunk(message.args && message.args[0]);
+        break;
+      case "bridge.releaseTransfer":
+        result = releaseBridgeTransfer(message.args && message.args[0]);
+        break;
+      case "photoshop.captureLicensedPostFxPreview": {
+        const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
+        const allowChunkedTransfer = req.allowChunkedTransfer === true;
+        const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxPreview([{
+          ...req,
           fullResolution: false,
           skipUploadAsset: false,
-          useImagingUpload: true
+          useImagingUpload: true,
+          omitDuplicatePayload: true,
+          rawBase64Only: allowChunkedTransfer
         }]), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
         });
+        result = finalizeCapturedImageTransfer(captured, allowChunkedTransfer);
         break;
-      case "photoshop.captureLicensedPostFxSource":
-        result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxSource([{
-          expectedDocumentId: Number(message.args && message.args[0] && message.args[0].expectedDocumentId) || 0,
+      }
+      case "photoshop.captureLicensedPostFxSource": {
+        const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
+        const allowChunkedTransfer = req.allowChunkedTransfer === true;
+        const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxSource([{
+          expectedDocumentId: Number(req.expectedDocumentId) || 0,
           fullResolution: true,
           skipUploadAsset: true,
           captureFormat: "png",
-          ignoreSelection: true
+          ignoreSelection: true,
+          omitDuplicatePayload: true,
+          rawBase64Only: allowChunkedTransfer
         }]), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
         });
+        result = finalizeCapturedImageTransfer(captured, allowChunkedTransfer);
         break;
+      }
       case "photoshop.captureLicensedSpaceFxSource":
         result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
           expectedDocumentId: Number(message.args && message.args[0] && message.args[0].expectedDocumentId) || 0,
@@ -579,7 +655,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "photoshop.placeLicensedPostFxResult":
         result = await runDeduplicatedPhotoshopPlacement(
           message,
-          () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
+          () => placeResultIntoPhotoshop(hydratePlacementTransferArgs(message.args), createPhotoshopPlacementRuntime(message))
         );
         break;
       case "photoshop.placeResultWithBlendMatch":

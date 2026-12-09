@@ -11,12 +11,16 @@ import {
   const PREVIEW_CAPTURE_MAX_DIMENSION = 4000;
   const PREVIEW_MAX_SCALE = 24;
   const PREVIEW_DEBOUNCE_MS = 90;
+  // Keep every Host <-> WebView IPC message <= ~2MB base64 (1.5MB binary) to prevent
+  // WebView2 / UXP / WKWebView large-image IPC crashes (especially on high-entropy Shatter PNGs).
+  const UPLOAD_CHUNK_BYTES = 1536 * 1024;
   const state = {
     bound: false,
     open: false,
     spaceComparePreviousMode: null,
     captured: null,
     sourceImage: null,
+    previewObjectUrl: "",
     params: normalizePostFxParams({ ...FILM_DEFAULTS, effectType: "film" }),
     previewTimer: 0,
     previewBusy: false,
@@ -54,24 +58,175 @@ import {
     });
   }
 
+  function releaseCanvasBacking(canvas) {
+    if (!canvas) return;
+    try {
+      canvas.width = 0;
+      canvas.height = 0;
+    } catch (_) {}
+  }
+
+  function revokePreviewObjectUrl() {
+    if (!state.previewObjectUrl) return;
+    try {
+      URL.revokeObjectURL(state.previewObjectUrl);
+    } catch (_) {}
+    state.previewObjectUrl = "";
+  }
+
+  function decodeBase64ChunkToUint8Array(base64Chunk) {
+    const binary = atob(String(base64Chunk || ""));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function encodeUint8ArrayToBase64(bytes) {
+    const chunkSize = 0x8000;
+    const parts = [];
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
+      parts.push(String.fromCharCode.apply(null, slice));
+    }
+    return btoa(parts.join(""));
+  }
+
+  function dataUrlToUint8Array(dataUrl) {
+    const raw = String(dataUrl || "");
+    const comma = raw.indexOf(",");
+    const base64 = comma >= 0 ? raw.slice(comma + 1) : raw;
+    return decodeBase64ChunkToUint8Array(base64);
+  }
+
+  function canvasToBlob(canvas, mimeType = "image/png") {
+    return new Promise((resolve, reject) => {
+      if (canvas && typeof canvas.toBlob === "function") {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("Canvas 导出图像数据失败"));
+        }, mimeType);
+        return;
+      }
+      try {
+        const dataUrl = canvas.toDataURL(mimeType);
+        resolve(new Blob([dataUrlToUint8Array(dataUrl)], { type: mimeType }));
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
   function imageToImageData(image) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, image.naturalWidth || image.width || 1);
     canvas.height = Math.max(1, image.naturalHeight || image.height || 1);
     const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("当前环境不支持 Canvas 预览");
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return context.getImageData(0, 0, canvas.width, canvas.height);
+    if (!context) {
+      releaseCanvasBacking(canvas);
+      throw new Error("当前环境不支持 Canvas 预览");
+    }
+    try {
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return context.getImageData(0, 0, canvas.width, canvas.height);
+    } finally {
+      releaseCanvasBacking(canvas);
+    }
   }
 
-  function imageDataToDataUrl(imageData) {
+  async function imageDataToBlob(imageData, mimeType = "image/png") {
     const canvas = document.createElement("canvas");
     canvas.width = imageData.width;
     canvas.height = imageData.height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("当前环境不支持 Canvas 输出");
-    context.putImageData(imageData, 0, 0);
-    return canvas.toDataURL("image/png");
+    if (!context) {
+      releaseCanvasBacking(canvas);
+      throw new Error("当前环境不支持 Canvas 输出");
+    }
+    try {
+      context.putImageData(imageData, 0, 0);
+      return await canvasToBlob(canvas, mimeType);
+    } finally {
+      releaseCanvasBacking(canvas);
+    }
+  }
+
+  async function resolveCapturedImageSource(captured, onProgress) {
+    if (captured && captured.transfer && captured.transfer.id) {
+      const transfer = captured.transfer;
+      const transferId = String(transfer.id);
+      const totalChunks = Math.max(1, Number(transfer.totalChunks) || 1);
+      const mimeType = String(transfer.mimeType || captured.mimeType || "image/png");
+      const byteParts = [];
+      let completed = false;
+      try {
+        for (let index = 0; index < totalChunks; index += 1) {
+          if (typeof onProgress === "function") onProgress(index + 1, totalChunks);
+          const part = await modules.runtime.callHost("bridge.readTransferChunk", [{ transferId, index }], { timeoutMs: 60000 });
+          byteParts.push(decodeBase64ChunkToUint8Array(part && part.chunk));
+        }
+        completed = true;
+      } finally {
+        if (!completed) {
+          void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId }], { timeoutMs: 10000 }).catch(() => {});
+        }
+      }
+      const blob = new Blob(byteParts, { type: mimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      return {
+        url: objectUrl,
+        objectUrl,
+        revoke() {
+          try {
+            URL.revokeObjectURL(objectUrl);
+          } catch (_) {}
+        }
+      };
+    }
+    const inlineUrl = String(captured && captured.dataUrl || "").trim();
+    if (!inlineUrl) throw new Error("Photoshop 未返回可用图像");
+    return {
+      url: inlineUrl,
+      objectUrl: "",
+      revoke() {}
+    };
+  }
+
+  async function stageBlobForPlacement(blob, mimeType = "image/png", onProgress) {
+    const arrayBuffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    if (bytes.byteLength <= UPLOAD_CHUNK_BYTES) {
+      return {
+        dataUrl: `data:${mimeType};base64,${encodeUint8ArrayToBase64(bytes)}`,
+        transferId: ""
+      };
+    }
+    const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / UPLOAD_CHUNK_BYTES));
+    const created = await modules.runtime.callHost("bridge.createUploadTransfer", [{
+      mimeType,
+      totalChunks,
+      totalBytes: bytes.byteLength
+    }], { timeoutMs: 30000 });
+    const transferId = String(created && created.transferId || "").trim();
+    if (!transferId) throw new Error("无法初始化大图分片传输会话");
+    try {
+      for (let index = 0; index < totalChunks; index += 1) {
+        if (typeof onProgress === "function") onProgress(index + 1, totalChunks);
+        const start = index * UPLOAD_CHUNK_BYTES;
+        const slice = bytes.subarray(start, Math.min(bytes.byteLength, start + UPLOAD_CHUNK_BYTES));
+        const chunk = encodeUint8ArrayToBase64(slice);
+        await modules.runtime.callHost("bridge.appendUploadTransferChunk", [{
+          transferId,
+          index,
+          chunk
+        }], { timeoutMs: 60000 });
+      }
+      return { dataUrl: "", transferId };
+    } catch (error) {
+      void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId }], { timeoutMs: 10000 }).catch(() => {});
+      throw error;
+    }
   }
 
   function setStatus(message, type = "info") {
@@ -453,9 +608,12 @@ import {
       quality: 92,
       captureFormat: "jpeg",
       uploadTargetBytes: 18_000_000,
-      uploadHardLimitBytes: 24_000_000
+      uploadHardLimitBytes: 24_000_000,
+      allowChunkedTransfer: true
     }], { timeoutMs: 60000 });
-    if (!captured || !String(captured.dataUrl || "").trim()) throw new Error("Photoshop 未返回可用图像");
+    if (!captured || (!String(captured.dataUrl || "").trim() && !(captured.transfer && captured.transfer.id))) {
+      throw new Error("Photoshop 未返回可用图像");
+    }
     return captured;
   }
 
@@ -486,11 +644,19 @@ import {
         const imageData = renderPostFxImageData(source, state.params);
         result = { imageData, width: imageData.width, height: imageData.height };
       }
-      if (job !== state.renderJob) return;
-      state.lastRender = result;
-      if (result.canvas) drawPreviewCanvas(result.canvas);
-      else if (result.imageData) drawPreview(result.imageData);
-      else if (result.dataUrl) drawPreviewDataUrl(result.dataUrl);
+      if (job !== state.renderJob) {
+        if (result && result.ownsCanvas && result.canvas) releaseCanvasBacking(result.canvas);
+        return;
+      }
+      state.lastRender = { width: result.width, height: result.height, backend };
+      if (result.canvas) {
+        drawPreviewCanvas(result.canvas);
+        if (result.ownsCanvas) releaseCanvasBacking(result.canvas);
+      } else if (result.imageData) {
+        drawPreview(result.imageData);
+      } else if (result.dataUrl) {
+        drawPreviewDataUrl(result.dataUrl);
+      }
       const elapsed = Math.round(performance.now() - startedAt);
       setBadge("实时预览", "success");
       setMeta(`预览 ${result.width}×${result.height} · ${elapsed}ms · ${backend} · ${effectLabel}`);
@@ -534,13 +700,24 @@ import {
     setMeta("正在读取 Photoshop 当前可见内容...");
     try {
       const captured = await capturePreview();
-      const image = await loadImage(captured.dataUrl);
+      const resolved = await resolveCapturedImageSource(captured, (current, total) => {
+        if (total > 1) setStatus(`正在分片接收预览图像（${current}/${total}）...`, "info");
+      });
+      let image = null;
+      try {
+        image = await loadImage(resolved.url);
+      } catch (loadError) {
+        resolved.revoke();
+        throw loadError;
+      }
+      revokePreviewObjectUrl();
+      state.previewObjectUrl = resolved.objectUrl || "";
       state.captured = captured;
       state.sourceImage = image;
       resetPreviewTransform();
       const sourceImage = getById("postFxSourceImage");
       if (sourceImage) {
-        sourceImage.src = captured.dataUrl;
+        sourceImage.src = resolved.url;
         sourceImage.classList.remove("is-active");
       }
       const inline = getById("postFxInlinePreview");
@@ -565,12 +742,18 @@ import {
       expectedDocumentId: state.captured.documentId,
       fullResolution: true,
       ignoreSelection: true,
-      captureFormat: "png"
+      captureFormat: "png",
+      allowChunkedTransfer: true
     }], { timeoutMs: 180000 });
-    if (!captured || !String(captured.dataUrl || "").trim()) throw new Error("Photoshop 未返回原始尺寸图像");
+    if (!captured || (!String(captured.dataUrl || "").trim() && !(captured.transfer && captured.transfer.id))) {
+      throw new Error("Photoshop 未返回原始尺寸图像");
+    }
     const expected = getFullBounds(state.captured);
     const actual = getFullBounds(captured);
     if (expected.right !== actual.right || expected.bottom !== actual.bottom) {
+      if (captured.transfer && captured.transfer.id) {
+        void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: captured.transfer.id }], { timeoutMs: 10000 }).catch(() => {});
+      }
       throw new Error("Photoshop 文档尺寸已变化，请重新捕获后再应用");
     }
     return captured;
@@ -591,13 +774,19 @@ import {
     setBadge("正在应用", "pending");
     setStatus("正在重新捕获原始尺寸的盖印图像...", "info");
     setMeta("原始尺寸应用不会使用低分辨率预览像素。");
+    let resolvedFullSource = null;
+    let stagedTransferId = "";
     try {
       const fullCapture = await captureFullResolution();
-      const fullImage = await loadImage(fullCapture.dataUrl);
+      resolvedFullSource = await resolveCapturedImageSource(fullCapture, (current, total) => {
+        if (total > 1) setStatus(`正在分片接收原始尺寸图像（${current}/${total}）...`, "info");
+      });
+      const fullImage = await loadImage(resolvedFullSource.url);
       const expectedBounds = getFullBounds(fullCapture);
       const params = readParams();
       setStatus("正在按预览参数处理原始尺寸图像...", "info");
       let result = null;
+      let resultBlob = null;
       let backend = "cpu";
       const gpuRenderer = modules.postFxWebglRenderer;
       const sourceWidth = Number(fullImage.naturalWidth || fullImage.width) || 0;
@@ -609,25 +798,40 @@ import {
       }
       if (gpuRenderer && gpuRenderer.canRender(sourceWidth, sourceHeight)) {
         try {
-          result = gpuRenderer.renderImage(fullImage, params);
+          result = gpuRenderer.renderImage(fullImage, params, { returnDataUrl: false });
           backend = result.backend || "webgl2";
+          if (result && result.canvas) {
+            try {
+              resultBlob = await canvasToBlob(result.canvas, "image/png");
+            } finally {
+              if (result.ownsCanvas) releaseCanvasBacking(result.canvas);
+            }
+          }
         } catch (error) {
           console.warn("[PixelRunner] WebGL2 post FX apply failed, falling back to CPU:", error);
+          if (result && result.ownsCanvas && result.canvas) releaseCanvasBacking(result.canvas);
+          result = null;
+          resultBlob = null;
         }
       }
-      if (!result) {
+      if (!result || !resultBlob) {
         const source = imageToImageData(fullImage);
         const imageData = renderPostFxImageData(source, params);
-        result = { dataUrl: imageDataToDataUrl(imageData), width: imageData.width, height: imageData.height };
+        resultBlob = await imageDataToBlob(imageData, "image/png");
+        result = { width: imageData.width, height: imageData.height };
       }
-      const dataUrl = result.dataUrl;
       if (Number(result.width) !== Number(fullCapture.width) || Number(result.height) !== Number(fullCapture.height)) {
         throw new Error(`后期结果尺寸不一致：结果 ${result.width}×${result.height}，来源 ${fullCapture.width}×${fullCapture.height}`);
       }
+      setStatus("正在将处理结果传输回 Photoshop...", "info");
+      const staged = await stageBlobForPlacement(resultBlob, "image/png", (current, total) => {
+        if (total > 1) setStatus(`正在分片传回处理结果（${current}/${total}）...`, "info");
+      });
+      stagedTransferId = staged.transferId || "";
       const bounds = getFullBounds(fullCapture, result.width, result.height);
       const label = (getPostFxEffects().find((item) => item.id === params.effectType) || {}).label || "自定义";
       const response = await modules.runtime.callHost("photoshop.placeLicensedPostFxResult", [{
-        dataUrl,
+        ...(staged.transferId ? { transferId: staged.transferId, mimeType: "image/png" } : { dataUrl: staged.dataUrl }),
         targetDocumentId: fullCapture.documentId,
         sourceDocumentId: fullCapture.documentId,
         targetBounds: bounds,
@@ -643,14 +847,19 @@ import {
         blendMode: "normal",
         layerName: `像素起子 镜头与后期 - ${label}`
       }], { timeoutMs: 180000 });
+      stagedTransferId = "";
       setBadge("已应用", "success");
       setStatus(response && response.message ? response.message : `已生成盖印结果层：像素起子 镜头与后期 - ${label}`, "success");
       setMeta(`已按 ${result.width}×${result.height} 原始尺寸生成新结果层（${backend}）。`);
       modules.ui && modules.ui.logToWorkspace && modules.ui.logToWorkspace(`镜头与后期已应用：${label}，${result.width}×${result.height}。`, "success");
     } catch (error) {
+      if (stagedTransferId) {
+        void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: stagedTransferId }], { timeoutMs: 10000 }).catch(() => {});
+      }
       setBadge("应用失败", "error");
       setStatus(`镜头与后期应用失败：${error.message}`, "error");
     } finally {
+      if (resolvedFullSource) resolvedFullSource.revoke();
       if (applyButton) applyButton.disabled = false;
     }
   }

@@ -54,7 +54,12 @@ export async function placeResultIntoPhotoshop(args = [], runtime = {}) {
   const dataUrl = String(payload.dataUrl || "").trim();
   const base64 = String(payload.base64 || "").trim();
   const filePath = String(payload.filePath || "").trim();
-  if (!url && !dataUrl && !base64 && !filePath) {
+  const hasBinaryBuffer = Boolean(
+    payload.binaryBuffer &&
+    ((payload.binaryBuffer instanceof ArrayBuffer && payload.binaryBuffer.byteLength > 0) ||
+      (ArrayBuffer.isView(payload.binaryBuffer) && payload.binaryBuffer.byteLength > 0))
+  );
+  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) {
     throw new Error("Result image is missing");
   }
 

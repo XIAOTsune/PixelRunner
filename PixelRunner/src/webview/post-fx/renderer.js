@@ -710,17 +710,33 @@ function renderShatter(sourceImageData, params) {
       const crossDistance = scatter * nearestSite.cross * 0.34 * amount;
       const sourceX = nearestSite.x + rotatedX - dx * scatterDistance - perpendicularX * crossDistance;
       const sourceY = nearestSite.y + rotatedY - dy * scatterDistance - perpendicularY * crossDistance;
-      const fragment = sampleColor(source, width, height, sourceX, sourceY);
+      // Zero-allocation scalar sampling & blending to prevent GC/OOM spikes on high-res canvases.
+      const sx = clamp(sourceX, 0, width - 1, 0);
+      const sy = clamp(sourceY, 0, height - 1, 0);
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const x1 = Math.min(width - 1, x0 + 1);
+      const y1 = Math.min(height - 1, y0 + 1);
+      const tx = sx - x0;
+      const ty = sy - y0;
+      const i00 = (y0 * width + x0) * 4;
+      const i10 = (y0 * width + x1) * 4;
+      const i01 = (y1 * width + x0) * 4;
+      const i11 = (y1 * width + x1) * 4;
+      const fragR = lerp(lerp(source[i00], source[i10], tx), lerp(source[i01], source[i11], tx), ty) / 255;
+      const fragG = lerp(lerp(source[i00 + 1], source[i10 + 1], tx), lerp(source[i01 + 1], source[i11 + 1], tx), ty) / 255;
+      const fragB = lerp(lerp(source[i00 + 2], source[i10 + 2], tx), lerp(source[i01 + 2], source[i11 + 2], tx), ty) / 255;
       const boundaryGap = Math.max(0, Math.sqrt(secondDistance) - Math.sqrt(nearestDistance));
       const crack = smoothstep(0, size * (0.008 + crackStrength * 0.052), boundaryGap);
       const crackEdge = 1 - crack;
       const aberration = crackEdge * crackStrength * 0.05;
       const shaded = 1 - crackEdge * crackStrength * 0.72;
-      const fragmentColor = [fragment[0] + aberration, fragment[1] * (0.96 + crack * 0.04), fragment[2] + aberration * 1.25];
-      const color = blendColor([source[index] / 255, source[index + 1] / 255, source[index + 2] / 255], fragmentColor.map((value) => value * shaded), amount);
-      output[index] = Math.round(clamp(color[0], 0, 1, 0) * 255);
-      output[index + 1] = Math.round(clamp(color[1], 0, 1, 0) * 255);
-      output[index + 2] = Math.round(clamp(color[2], 0, 1, 0) * 255);
+      const outR = lerp(source[index] / 255, (fragR + aberration) * shaded, amount);
+      const outG = lerp(source[index + 1] / 255, fragG * (0.96 + crack * 0.04) * shaded, amount);
+      const outB = lerp(source[index + 2] / 255, (fragB + aberration * 1.25) * shaded, amount);
+      output[index] = Math.round(clamp(outR, 0, 1, 0) * 255);
+      output[index + 1] = Math.round(clamp(outG, 0, 1, 0) * 255);
+      output[index + 2] = Math.round(clamp(outB, 0, 1, 0) * 255);
     }
   }
   return createImageData(width, height, output);

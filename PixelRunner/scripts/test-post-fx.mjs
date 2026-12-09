@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { FILM_DEFAULTS, POST_FX_DEFAULTS, getFilmPresets, getPostFxEffects, normalizeFilmParams, normalizePostFxParams, renderFilmImageData, renderPostFxImageData } from "../src/webview/post-fx/renderer.js";
+import {
+  appendUploadTransferChunk,
+  consumeUploadTransfer,
+  createUploadTransfer,
+  readDownloadTransferChunk,
+  releaseBridgeTransfer,
+  stageDownloadTransfer
+} from "../src/host/bridge-transfer.js";
 
 const webglSource = await readFile(new URL("../src/webview/post-fx/webgl-renderer.js", import.meta.url), "utf8");
 const rendererSource = await readFile(new URL("../src/webview/post-fx/renderer.js", import.meta.url), "utf8");
@@ -226,5 +234,49 @@ const highlightGrain = grainStatistics(224);
 assert.ok(darkGrain.deviation > midGrain.deviation, "shadows carry more grain than midtones");
 assert.ok(midGrain.deviation > highlightGrain.deviation * 1.5, "highlights remain visibly cleaner than midtones");
 assert.ok(midGrain.colorDifference < 1, "film grain remains predominantly neutral even at maximum color-grain setting");
+
+// Tiled WebGL2 & chunked bridge transfer regression assertions
+assert.match(webglSource, /uTileRect/, "WebGL2 vertex shader supports seamless tile UV mapping");
+assert.match(webglSource, /uTilePixelOrigin/, "WebGL2 fragment shader maps global pixel coordinates for tiled rendering");
+assert.match(webglSource, /webglcontextlost/, "WebGL2 renderer recovers cleanly on GPU context loss");
+assert.match(webviewSource, /allowChunkedTransfer: true/, "Post FX capture requests chunked large-image transfer");
+assert.match(webviewSource, /stageBlobForPlacement/, "Post FX apply streams large PNG outputs in chunks");
+
+// Bridge chunked download transfer round-trip
+{
+  const payloadBytes = Uint8Array.from({ length: 4096 }, (_, i) => (i * 31 + 7) & 255);
+  const fullBase64 = Buffer.from(payloadBytes).toString("base64");
+  const staged = stageDownloadTransfer({ base64: fullBase64, mimeType: "image/png", chunkSize: 1024 });
+  assert.ok(staged.totalChunks > 1, "large base64 payload splits into multiple aligned chunks");
+  assert.equal(staged.chunkSize % 4, 0, "each download chunk size is a multiple of 4 base64 chars");
+  const reassembled = [];
+  for (let i = 0; i < staged.totalChunks; i += 1) {
+    const part = readDownloadTransferChunk({ transferId: staged.id, index: i });
+    assert.equal(part.done, i === staged.totalChunks - 1);
+    reassembled.push(Buffer.from(part.chunk, "base64"));
+  }
+  assert.deepEqual(Buffer.concat(reassembled), Buffer.from(payloadBytes), "chunked download preserves exact bytes");
+  assert.throws(() => readDownloadTransferChunk({ transferId: staged.id, index: 0 }), /已过期或不存在/);
+}
+
+// Bridge chunked upload transfer round-trip & release cleanup
+{
+  const payloadBytes = Uint8Array.from({ length: 5000 }, (_, i) => (i * 17 + 3) & 255);
+  const chunkBytes = 1500;
+  const totalChunks = Math.ceil(payloadBytes.length / chunkBytes);
+  const created = createUploadTransfer({ mimeType: "image/png", totalChunks, totalBytes: payloadBytes.length });
+  for (let i = 0; i < totalChunks; i += 1) {
+    const slice = payloadBytes.subarray(i * chunkBytes, Math.min(payloadBytes.length, (i + 1) * chunkBytes));
+    appendUploadTransferChunk({ transferId: created.transferId, index: i, chunk: Buffer.from(slice).toString("base64") });
+  }
+  const consumed = consumeUploadTransfer(created.transferId);
+  assert.equal(consumed.mimeType, "image/png");
+  assert.equal(consumed.byteLength, payloadBytes.length);
+  assert.deepEqual(new Uint8Array(consumed.buffer), payloadBytes, "chunked upload reconstructs exact binary ArrayBuffer");
+
+  const aborted = createUploadTransfer({ mimeType: "image/png", totalChunks: 2, totalBytes: 10 });
+  assert.equal(releaseBridgeTransfer({ transferId: aborted.transferId }).released, true);
+  assert.throws(() => consumeUploadTransfer(aborted.transferId), /已失效/);
+}
 
 console.log("Post FX renderer tests passed.");

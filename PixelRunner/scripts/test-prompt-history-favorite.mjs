@@ -20,6 +20,10 @@ const historyRecord = {
 const badge = { textContent: "" };
 const status = { textContent: "" };
 const list = { innerHTML: "", parentElement: { classList: { add() {} } } };
+const pickerList = { innerHTML: "" };
+const pickerStats = { textContent: "" };
+const managerList = { innerHTML: "" };
+const managerSummary = { textContent: "" };
 
 const modules = {
   state: {
@@ -46,6 +50,9 @@ const modules = {
       templateCategories: [{ id: "default", name: "默认分类" }],
       templateManagerCategoryId: "default",
       templatePicker: { categoryId: "default", selectedIds: [] }
+    },
+    fuzzyMatchText(text, keyword) {
+      return String(text || "").toLowerCase().includes(String(keyword || "").trim().toLowerCase());
     },
     resolveAppId() { return ""; },
     normalizeTemplateRecord(template, index = 0) {
@@ -74,7 +81,15 @@ const modules = {
     readJsonText(value, fallback) { try { return JSON.parse(value); } catch { return fallback; } },
     escapeHtml(value) { return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); },
     getById(id) {
-      return ({ promptHistorySettingsSummary: badge, promptHistorySettingsStatus: status, promptHistorySettingsList: list })[id] || null;
+      return ({
+        promptHistorySettingsSummary: badge,
+        promptHistorySettingsStatus: status,
+        promptHistorySettingsList: list,
+        templatePickerList: pickerList,
+        templatePickerStats: pickerStats,
+        savedTemplatesList: managerList,
+        savedTemplatesSummary: managerSummary
+      })[id] || null;
     },
     setSummaryStatus(element, message) { if (element) element.textContent = message; }
   },
@@ -143,6 +158,40 @@ const preexistingFavorite = await modules.templates.savePromptHistoryToDefaultCa
 assert.equal(preexistingFavorite.previousFavorite, true);
 await modules.templates.removePromptHistoryTemplate({ id: "history-pre-favorite", content: "本来未收藏", savedTemplateId: preexistingFavorite.template.id, savedTemplateOwned: false, savedTemplatePreviousFavorite: true });
 assert.equal(modules.state.state.templates[0].favorite, true);
+
+// All-category preset search regression test (picker + manager)
+{
+  modules.state.state.templateCategories = [
+    { id: "default", name: "默认分类" },
+    { id: "portrait", name: "人像精修" },
+    { id: "lighting", name: "光影氛围" }
+  ];
+  modules.state.state.templates = [
+    { id: "tpl-a", title: "清透肌肤", content: "保留毛孔质感", categoryId: "portrait", favorite: false },
+    { id: "tpl-b", title: "电影逆光", content: "金色轮廓光影", categoryId: "lighting", favorite: false },
+    { id: "tpl-c", title: "基础扩图", content: "自然延展背景", categoryId: "default", favorite: false }
+  ];
+  modules.state.state.templatePicker = { categoryId: "default", keyword: "", selectedIds: [], mode: "single", maxSelection: 1 };
+  modules.templates.renderTemplatePickerList();
+  assert.match(pickerList.innerHTML, /基础扩图/);
+  assert.doesNotMatch(pickerList.innerHTML, /电影逆光/, "without search keyword, picker shows only active category");
+
+  modules.state.state.templatePicker.keyword = "逆光";
+  modules.templates.renderTemplatePickerList();
+  assert.match(pickerList.innerHTML, /电影逆光/, "picker search matches presets across all categories");
+  assert.match(pickerList.innerHTML, /光影氛围/, "picker search shows matched preset category name");
+  assert.match(pickerStats.textContent, /全部分类 · 1 \/ 3/);
+
+  modules.state.state.templatePicker.keyword = "人像精修";
+  modules.templates.renderTemplatePickerList();
+  assert.match(pickerList.innerHTML, /清透肌肤/, "picker search also matches category name across all categories");
+
+  modules.state.state.templateManagerCategoryId = "default";
+  modules.state.state.templateManagerKeyword = "毛孔";
+  modules.templates.renderSavedTemplatesList();
+  assert.match(managerList.innerHTML, /清透肌肤/, "manager search matches presets across all categories");
+  assert.match(managerSummary.textContent, /全部分类：1 \/ 3 条/);
+}
 
 delete globalThis.window;
 console.log("Prompt history favorite toggle tests passed.");

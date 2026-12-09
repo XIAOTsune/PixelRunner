@@ -5074,10 +5074,20 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (autoDetailEnabled && modules.runtime.isPluginRuntime()) {
       const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
       const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
+      const detailTargetLayerId =
+        fusionResponse && fusionResponse.ok && Number(fusionResponse.layerId) > 0
+          ? Number(fusionResponse.layerId)
+          : Number(response.layerId) || 0;
       try {
         detailTransferResponse = await modules.runtime.callHost(
           "photoshop.runToolAction",
-          [{ action: "detailTransfer", blurRadius, detailStrength: 100, outputMode }],
+          [{
+            action: "detailTransfer",
+            blurRadius,
+            detailStrength: 100,
+            outputMode,
+            ...(detailTargetLayerId > 0 ? { layerId: detailTargetLayerId } : {})
+          }],
           { timeoutMs: 60000 }
         );
       } catch (detailError) {

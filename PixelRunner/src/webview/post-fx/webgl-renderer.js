@@ -3,9 +3,11 @@
 
   const VERTEX_SHADER = `#version 300 es
     in vec2 aPosition;
+    uniform vec4 uTileRect;
     out vec2 vUv;
     void main() {
-      vUv = aPosition * 0.5 + 0.5;
+      vec2 localUv = aPosition * 0.5 + 0.5;
+      vUv = uTileRect.xy + localUv * uTileRect.zw;
       gl_Position = vec4(aPosition, 0.0, 1.0);
     }
   `;
@@ -15,6 +17,7 @@
     uniform sampler2D uSource;
     uniform vec2 uResolution;
     uniform vec2 uOrigin;
+    uniform vec2 uTilePixelOrigin;
     uniform float uAmount;
     uniform float uExposure;
     uniform float uContrast;
@@ -130,9 +133,10 @@
       // Use normalized screen height so scanline density scales with the
       // rendered image instead of staying locked to two physical pixels.
       float scanlineCount = 18.0 + (uCrtScanlines / 100.0) * 142.0;
-      float scanPhase = 0.5 + 0.5 * cos(((gl_FragCoord.y - 0.5) / max(1.0, uResolution.y)) * scanlineCount * 6.2831853);
+      vec2 globalFragCoord = gl_FragCoord.xy + uTilePixelOrigin;
+      float scanPhase = 0.5 + 0.5 * cos(((globalFragCoord.y - 0.5) / max(1.0, uResolution.y)) * scanlineCount * 6.2831853);
       float scan = 1.0 - uCrtScanlines / 100.0 * (0.035 + luma * 0.13) * scanPhase;
-      float grillePhase = mod(floor(gl_FragCoord.x) + mod(floor(gl_FragCoord.y), 2.0), 3.0);
+      float grillePhase = mod(floor(globalFragCoord.x) + mod(floor(globalFragCoord.y), 2.0), 3.0);
       float grid = uCrtPixelGrid / 100.0 * 0.038;
       float redMask = grid * (grillePhase < 0.5 ? 1.15 : -0.32);
       float greenMask = grid * (grillePhase > 0.5 && grillePhase < 1.5 ? 1.05 : -0.24);
@@ -314,7 +318,8 @@
 
       float grainStrength = filmEnabled * uGrain / 100.0 * uAmount / 100.0 * 0.22;
       if (grainStrength > 0.0) {
-        vec2 fragmentPoint = vec2(gl_FragCoord.x - 0.5, uResolution.y - gl_FragCoord.y - 0.5) + uOrigin;
+        vec2 globalFragCoord = gl_FragCoord.xy + uTilePixelOrigin;
+        vec2 fragmentPoint = vec2(globalFragCoord.x - 0.5, uResolution.y - globalFragCoord.y - 0.5) + uOrigin;
         float mono = grainNoise(floor(fragmentPoint), uGrainSize, uSeed) - 0.5;
         float chroma = grainNoise(floor(fragmentPoint) + vec2(17.0, -11.0), uGrainSize, uSeed + 97.0) - 0.5;
         float grainLuma = luminance(outputColor);
@@ -341,9 +346,11 @@
 
   const FULLSCREEN_TRIANGLE = new Float32Array([-1, -1, 3, -1, -1, 3]);
   // Large canvases can pass MAX_TEXTURE_SIZE yet still be clipped by the
-  // browser's total framebuffer/bitmap allocation limit. Fall back to CPU
-  // before that silent truncation can reach Photoshop.
+  // browser's total framebuffer/bitmap allocation limit. Above this pixel count,
+  // render in 2048px WebGL2 tiles onto a 2D canvas so we stay fast on GPU without
+  // allocating an oversized WebGL framebuffer or triggering CPU OOM.
   const MAX_RENDER_PIXELS = 12000000;
+  const TILE_MAX_DIMENSION = 2048;
 
   function compileShader(gl, type, source) {
     const shader = gl.createShader(type);
@@ -386,12 +393,22 @@
     }
 
     ensureContext() {
-      if (this.gl) return this.gl;
+      if (this.gl) {
+        if (typeof this.gl.isContextLost === "function" && this.gl.isContextLost()) {
+          this.reset();
+        } else {
+          return this.gl;
+        }
+      }
       if (this.failed) throw this.failed;
       try {
         this.canvas = document.createElement("canvas");
         this.canvas.width = 1;
         this.canvas.height = 1;
+        this.canvas.addEventListener("webglcontextlost", (event) => {
+          if (event && typeof event.preventDefault === "function") event.preventDefault();
+          this.reset();
+        }, false);
         this.gl = this.canvas.getContext("webgl2", {
           alpha: true,
           antialias: false,
@@ -414,7 +431,7 @@
         gl.bufferData(gl.ARRAY_BUFFER, FULLSCREEN_TRIANGLE, gl.STATIC_DRAW);
         this.locations = {};
         [
-          "uSource", "uResolution", "uOrigin", "uAmount", "uExposure", "uContrast", "uSaturation", "uWarmth",
+          "uSource", "uResolution", "uOrigin", "uTileRect", "uTilePixelOrigin", "uAmount", "uExposure", "uContrast", "uSaturation", "uWarmth",
           "uShadowLift", "uHighlightRollOff", "uHalation", "uHalationThreshold", "uHalationRadius", "uGrain",
           "uGrainSize", "uGrainColor", "uVignette", "uVignetteMidpoint", "uVignetteFeather", "uDispersion",
           "uDispersionRadius", "uDispersionHighlightsOnly", "uSeed", "uEffectType", "uEffectEnabled", "uEffectAmount",
@@ -439,8 +456,7 @@
         const maxTextureSize = Number(report && report.maxTextureSize) || Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
         return Boolean(
           maxTextureSize > 0 && width > 0 && height > 0 &&
-          width <= maxTextureSize && height <= maxTextureSize &&
-          width * height <= MAX_RENDER_PIXELS
+          width <= maxTextureSize && height <= maxTextureSize
         );
       } catch (_) {
         return false;
@@ -453,9 +469,6 @@
       if (!this.canRender(width, height)) throw new Error("当前 WebGL2 设备无法处理该图像尺寸");
       const gl = this.ensureContext();
       const canvas = this.canvas;
-      canvas.width = width;
-      canvas.height = height;
-      gl.viewport(0, 0, width, height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -470,6 +483,7 @@
       const p = params || {};
       const set1 = (name, value) => gl.uniform1f(this.locations[name], Number(value) || 0);
       const set2 = (name, x, y) => gl.uniform2f(this.locations[name], Number(x) || 0, Number(y) || 0);
+      const set4 = (name, x, y, z, w) => gl.uniform4f(this.locations[name], Number(x) || 0, Number(y) || 0, Number(z) || 0, Number(w) || 0);
       gl.uniform1i(this.locations.uSource, 0);
       set2("uResolution", width, height);
       set2("uOrigin", Number(options.originX) || 0, Number(options.originY) || 0);
@@ -494,15 +508,79 @@
       set2("uShatterDirection", Math.cos(shatterRadians), Math.sin(shatterRadians));
       set1("uFilmFinish", p.filmFinish === true ? 1 : 0);
       gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.flush();
+
+      if (width * height <= MAX_RENDER_PIXELS) {
+        canvas.width = width;
+        canvas.height = height;
+        gl.viewport(0, 0, width, height);
+        set4("uTileRect", 0, 0, 1, 1);
+        set2("uTilePixelOrigin", 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.flush();
+        if (typeof gl.isContextLost === "function" && gl.isContextLost()) {
+          this.reset();
+          throw new Error("WebGL2 渲染上下文丢失");
+        }
+        return {
+          dataUrl: options.returnDataUrl === false ? "" : canvas.toDataURL("image/png"),
+          canvas,
+          ownsCanvas: false,
+          width,
+          height,
+          backend: "webgl2"
+        };
+      }
+
+      const outputCanvas = document.createElement("canvas");
+      outputCanvas.width = width;
+      outputCanvas.height = height;
+      const outCtx = outputCanvas.getContext("2d");
+      if (!outCtx) {
+        outputCanvas.width = 0;
+        outputCanvas.height = 0;
+        throw new Error("无法创建大图分块合成画布");
+      }
+      try {
+        for (let tileY = 0; tileY < height; tileY += TILE_MAX_DIMENSION) {
+          const tileH = Math.min(TILE_MAX_DIMENSION, height - tileY);
+          for (let tileX = 0; tileX < width; tileX += TILE_MAX_DIMENSION) {
+            const tileW = Math.min(TILE_MAX_DIMENSION, width - tileX);
+            if (canvas.width !== tileW || canvas.height !== tileH) {
+              canvas.width = tileW;
+              canvas.height = tileH;
+            }
+            gl.viewport(0, 0, tileW, tileH);
+            const bottomY = height - (tileY + tileH);
+            set4("uTileRect", tileX / width, bottomY / height, tileW / width, tileH / height);
+            set2("uTilePixelOrigin", tileX, bottomY);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.finish();
+            if (typeof gl.isContextLost === "function" && gl.isContextLost()) {
+              this.reset();
+              throw new Error("WebGL2 分块渲染上下文丢失");
+            }
+            outCtx.drawImage(canvas, tileX, tileY);
+          }
+        }
+      } catch (error) {
+        outputCanvas.width = 0;
+        outputCanvas.height = 0;
+        throw error;
+      } finally {
+        if (this.canvas) {
+          this.canvas.width = 1;
+          this.canvas.height = 1;
+        }
+      }
       return {
-        dataUrl: options.returnDataUrl === false ? "" : canvas.toDataURL("image/png"),
-        canvas,
+        dataUrl: options.returnDataUrl === false ? "" : outputCanvas.toDataURL("image/png"),
+        canvas: outputCanvas,
+        ownsCanvas: true,
         width,
         height,
-        backend: "webgl2"
+        backend: "webgl2-tiled"
       };
     }
 

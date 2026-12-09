@@ -3437,7 +3437,19 @@ async function makeInwardFeatherMaskFromActiveLayerTransparency(action, radius) 
   return true;
 }
 
-async function applyFeatherBestEffort(action, radius, logs) {
+async function selectCompositeChannelBestEffort(action, docInfo = null) {
+  const mode = String(docInfo && docInfo.mode || "").toLowerCase();
+  const channelName = mode.includes("cmyk") ? "CMYK" : mode.includes("gray") ? "gray" : "RGB";
+  try {
+    await action.batchPlay([{
+      _obj: "select",
+      _target: [{ _ref: "channel", _enum: "channel", _value: channelName }],
+      makeVisible: false
+    }], {});
+  } catch (_) {}
+}
+
+async function applyFeatherBestEffort(action, radius, logs, docInfo = null) {
   if (!(radius > 0)) {
     logs.push("[对齐与校色] 羽化半径为 0，已跳过边缘羽化。");
     return false;
@@ -3445,17 +3457,12 @@ async function applyFeatherBestEffort(action, radius, logs) {
   try {
     const result = await makeInwardFeatherMaskFromActiveLayerTransparency(action, radius);
     const insetRadius = result && result.insetRadius ? result.insetRadius : radius;
+    await selectCompositeChannelBestEffort(action, docInfo);
     logs.push(`[对齐与校色] 已基于当前图层透明度创建向内羽化蒙版：羽化 ${insetRadius}px。`);
     return true;
   } catch (error) {
     logs.push(`[对齐与校色] 蒙版羽化未完成：${error.message || "Photoshop 未接受蒙版命令"}。已保留校色结果层。`);
-    try {
-      await action.batchPlay([{
-        _obj: "select",
-        _target: [{ _ref: "channel", _enum: "channel", _value: "RGB" }],
-        makeVisible: false
-      }], {});
-    } catch (_) {}
+    await selectCompositeChannelBestEffort(action, docInfo);
     return false;
   }
 }
@@ -6565,10 +6572,11 @@ export async function blendMatchActiveLayer(payload = {}, context) {
       logs.push("[对齐与校色] 整画布不透明，跳过羽化蒙版。");
       timing.mark("跳过羽化蒙版");
     } else {
-      featherApplied = await applyFeatherBestEffort(action, config.featherRadius, logs);
+      featherApplied = await applyFeatherBestEffort(action, config.featherRadius, logs, docInfo);
       timing.mark("羽化蒙版", { applied: featherApplied });
     }
     await selectLayerById(action, resultLayerId);
+    await selectCompositeChannelBestEffort(action, docInfo);
     timing.mark("选择结果层");
     timing.logTo(logs);
 

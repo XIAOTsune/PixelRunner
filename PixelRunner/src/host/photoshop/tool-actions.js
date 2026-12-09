@@ -737,6 +737,83 @@ export function analyzeDetailTransferStack(layers, targetLayerId) {
   return walk(layers);
 }
 
+function hasUserMaskOnLayerObject(layer) {
+  if (!layer || typeof layer !== "object") return false;
+  if (layer.hasUserMask === true) return true;
+  return false;
+}
+
+export async function detectLayerHasUserMask(action, layer, layerId) {
+  if (hasUserMaskOnLayerObject(layer)) return true;
+  if (!action || typeof action.batchPlay !== "function" || !(Number(layerId) > 0)) return false;
+  try {
+    const desc = await action.batchPlay([
+      {
+        _obj: "get",
+        _target: [
+          { _property: "hasUserMask" },
+          { _ref: "layer", _id: Number(layerId) }
+        ],
+        _options: { dialogOptions: "dontDisplay" }
+      }
+    ], {});
+    const first = Array.isArray(desc) ? desc[0] : null;
+    return Boolean(first && first.hasUserMask === true);
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function copyUserMaskBetweenLayers(action, sourceLayerId, targetLayerId, document = null) {
+  const srcId = Number(sourceLayerId);
+  const dstId = Number(targetLayerId);
+  if (!action || typeof action.batchPlay !== "function" || !(srcId > 0) || !(dstId > 0)) return false;
+  const compositeChannel = document ? getDocumentCompositeChannelName(document) : "RGB";
+  let selectionLoaded = false;
+  try {
+    // Avoid `_obj: "duplicate"` on a mask channel with `to: { _ref: "layer" }`,
+    // which can trigger a native Photoshop crash when Blend Match + Detail Transfer run together.
+    await selectLayerById(action, srcId);
+    const loadRes = await action.batchPlay([
+      {
+        _obj: "set",
+        _target: [{ _ref: "channel", _property: "selection" }],
+        to: { _ref: "channel", _enum: "channel", _value: "mask" },
+        _options: { dialogOptions: "dontDisplay" }
+      }
+    ], {});
+    assertBatchPlaySucceeded(loadRes, "Load Source Mask Selection");
+    selectionLoaded = true;
+
+    await selectLayerById(action, dstId);
+    const makeRes = await action.batchPlay([
+      {
+        _obj: "make",
+        new: { _class: "channel" },
+        at: { _ref: "channel", _enum: "channel", _value: "mask" },
+        using: { _enum: "userMaskEnabled", _value: "revealSelection" },
+        _options: { dialogOptions: "dontDisplay" }
+      }
+    ], {});
+    assertBatchPlaySucceeded(makeRes, "Apply Copied Mask");
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    if (selectionLoaded) {
+      try {
+        await clearSelection(action);
+      } catch (_) {}
+    }
+    try {
+      await selectLayerById(action, dstId);
+    } catch (_) {}
+    try {
+      await selectChannel(action, compositeChannel);
+    } catch (_) {}
+  }
+}
+
 function findLayerByIdInLayers(layers, layerId) {
   const targetId = Number(layerId);
   if (!(targetId > 0)) return null;
@@ -1128,7 +1205,9 @@ async function selectLayerById(action, layerId) {
 async function activateDocumentByRef(app, action, docRef) {
   const documentId = Number(docRef && docRef.id);
   if (documentId > 0) {
-    return activateDocument(app, action, documentId);
+    try {
+      return await activateDocument(app, action, documentId);
+    } catch (_) {}
   }
   if (docRef) {
     try {
@@ -2997,10 +3076,19 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       const blurRadius = clampNumber(payload.blurRadius ?? payload.radius, 1, 30, 5);
       const detailStrength = clampNumber(payload.detailStrength ?? payload.strength, 10, 100, 100);
       const outputMode = String(payload.outputMode || "merged").trim().toLowerCase() === "grouped" ? "grouped" : "merged";
+      const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
+      if (requestedLayerId > 0 && findDocumentLayerById(document, requestedLayerId)) {
+        await selectLayerById(action, requestedLayerId);
+      }
       const sourceLayerId = getActiveLayerId(app);
       if (!(sourceLayerId > 0)) {
         throw new Error(pickLocaleText("请先选中需要迁移细节的 AI 图层。", "Please select the AI layer first."));
       }
+
+      const compositeChannel = getDocumentCompositeChannelName(document);
+      try {
+        await selectChannel(action, compositeChannel);
+      } catch (_) {}
 
       const stack = analyzeDetailTransferStack(document.layers, sourceLayerId);
       if (!stack.found || !stack.targetLayer) {
@@ -3052,7 +3140,10 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           throw new Error(pickLocaleText("无法捕获当前 AI 图层画面。", "Unable to capture the active AI layer."));
         }
         const importedAiLayer = await aiTempLayer.duplicate(document);
-        app.activeDocument = document;
+        // Close tempDocAi immediately before duplicating tempDocOrig to halve peak Photoshop memory usage.
+        try { await tempDocAi.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+        tempDocAi = null;
+        await activateDocumentByRef(app, action, document);
         aiLowLayerId = Number((importedAiLayer && importedAiLayer.id) || getActiveLayerId(app) || 0);
         if (!(aiLowLayerId > 0)) {
           throw new Error(pickLocaleText("AI 低频层创建失败。", "Failed to create AI low-frequency layer."));
@@ -3072,7 +3163,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           throw new Error(pickLocaleText("无法捕获下方原始图层画面。", "Unable to capture the underlying original layers."));
         }
         const importedOrigLayer = await origTempLayer.duplicate(document);
-        app.activeDocument = document;
+        try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+        tempDocOrig = null;
+        await activateDocumentByRef(app, action, document);
         origHighLayerId = Number((importedOrigLayer && importedOrigLayer.id) || getActiveLayerId(app) || 0);
         if (!(origHighLayerId > 0)) {
           throw new Error(pickLocaleText("原图高频层创建失败。", "Failed to create original high-frequency layer."));
@@ -3089,7 +3182,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         if (tempDocOrig) {
           try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
         }
-        try { app.activeDocument = document; } catch (_) {}
+        try { await activateDocumentByRef(app, action, document); } catch (_) {}
         try { await setLayerVisible(action, targetLayer, wasTargetVisible); } catch (_) {}
         for (const layer of hiddenAboveLayers) {
           try { await setLayerVisible(action, layer, true); } catch (_) {}
@@ -3152,90 +3245,6 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         await selectLayerById(action, origHighLayerId);
         await setActiveLayerStyle(action, detailStrength, "linearLight");
 
-  function hasUserMaskOnLayerObject(layer) {
-    if (!layer || typeof layer !== "object") return false;
-    if (layer.hasUserMask === true) return true;
-    return false;
-  }
-
-  async function detectLayerHasUserMask(action, layer, layerId) {
-    if (hasUserMaskOnLayerObject(layer)) return true;
-    if (!action || typeof action.batchPlay !== "function" || !(Number(layerId) > 0)) return false;
-    try {
-      const desc = await action.batchPlay([
-        {
-          _obj: "get",
-          _target: [
-            { _property: "hasUserMask" },
-            { _ref: "layer", _id: Number(layerId) }
-          ],
-          _options: { dialogOptions: "dontDisplay" }
-        }
-      ], {});
-      const first = Array.isArray(desc) ? desc[0] : null;
-      return Boolean(first && first.hasUserMask === true);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  async function copyUserMaskBetweenLayers(action, sourceLayerId, targetLayerId) {
-    const srcId = Number(sourceLayerId);
-    const dstId = Number(targetLayerId);
-    if (!action || typeof action.batchPlay !== "function" || !(srcId > 0) || !(dstId > 0)) return false;
-    try {
-      const dupRes = await action.batchPlay([
-        {
-          _obj: "duplicate",
-          _target: [
-            { _ref: "channel", _enum: "channel", _value: "mask" },
-            { _ref: "layer", _id: srcId }
-          ],
-          to: { _ref: "layer", _id: dstId },
-          _options: { dialogOptions: "dontDisplay" }
-        }
-      ], {});
-      assertBatchPlaySucceeded(dupRes, "Duplicate Layer Mask");
-      return true;
-    } catch (_) {
-      // Fallback: load source layer mask as selection, create revealSelection mask on target layer, deselect.
-      try {
-        const loadRes = await action.batchPlay([
-          {
-            _obj: "set",
-            _target: [{ _ref: "channel", _property: "selection" }],
-            to: [
-              { _ref: "channel", _enum: "channel", _value: "mask" },
-              { _ref: "layer", _id: srcId }
-            ],
-            _options: { dialogOptions: "dontDisplay" }
-          }
-        ], {});
-        assertBatchPlaySucceeded(loadRes, "Load Source Mask Selection");
-        await selectLayerById(action, dstId);
-        const makeRes = await action.batchPlay([
-          {
-            _obj: "make",
-            new: { _class: "channel" },
-            at: { _ref: "channel", _enum: "channel", _value: "mask" },
-            using: { _enum: "userMaskEnabled", _value: "revealSelection" },
-            _options: { dialogOptions: "dontDisplay" }
-          },
-          {
-            _obj: "set",
-            _target: [{ _ref: "channel", _property: "selection" }],
-            to: { _enum: "ordinal", _value: "none" },
-            _options: { dialogOptions: "dontDisplay" }
-          }
-        ], {});
-        assertBatchPlaySucceeded(makeRes, "Apply Copied Mask");
-        return true;
-      } catch (__) {
-        return false;
-      }
-    }
-  }
-
         const targetHadUserMask = await detectLayerHasUserMask(action, currentTargetLayer, sourceLayerId);
 
         if (outputMode === "grouped") {
@@ -3247,12 +3256,19 @@ async function runModalToolAction(actionName, payload, app, document, action, co
             highLayerId: origHighLayerId
           });
           if (targetHadUserMask && groupId > 0) {
-            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, groupId);
+            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, groupId, document);
           }
           await selectLayerById(action, origHighLayerId);
+          try {
+            await selectChannel(action, compositeChannel);
+          } catch (_) {}
           resultLayerId = groupId || origHighLayerId;
         } else {
           // Merge Original High-Frequency (Linear Light @ detailStrength%) down into AI Low-Frequency -> one crisp layer.
+          await selectLayerById(action, origHighLayerId);
+          try {
+            await selectChannel(action, compositeChannel);
+          } catch (_) {}
           await setActiveLayerClippingMask(action, true, currentOrigHigh);
           const mergeResult = await action.batchPlay([{
             _obj: "mergeLayersNew",
@@ -3264,8 +3280,12 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           await renameActiveLayer(action, detailResultName);
           await setActiveLayerClippingMask(action, false, findDocumentLayerById(document, resultLayerId));
           if (targetHadUserMask && resultLayerId > 0) {
-            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, resultLayerId);
+            maskInherited = await copyUserMaskBetweenLayers(action, sourceLayerId, resultLayerId, document);
           }
+          await selectLayerById(action, resultLayerId);
+          try {
+            await selectChannel(action, compositeChannel);
+          } catch (_) {}
         }
       } catch (error) {
         if (origLowTempId > 0) {

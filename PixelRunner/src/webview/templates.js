@@ -1723,10 +1723,14 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     const state = modules.state.state;
     const keyword = String(state.templateManagerKeyword || "").trim();
     const activeCategoryId = getActiveManagerCategoryId();
-    const categoryTemplates = state.templates.filter((item) => String(item.categoryId || getDefaultCategoryId()) === activeCategoryId);
     const list = !keyword
-      ? [...categoryTemplates]
-      : categoryTemplates.filter((item) => modules.state.fuzzyMatchText(`${item.title || ""}\n${item.content || ""}`, keyword));
+      ? state.templates.filter((item) => String(item.categoryId || getDefaultCategoryId()) === activeCategoryId)
+      : state.templates.filter((item) =>
+          modules.state.fuzzyMatchText(
+            `${item.title || ""}\n${getCategoryName(item.categoryId)}\n${item.content || ""}`,
+            keyword
+          )
+        );
 
     const sortMode = String(state.templateManagerSort || "manual");
     if (sortMode === "manual") return list;
@@ -1769,17 +1773,22 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
 
     const templates = getVisibleTemplates();
     const keyword = String(modules.state.state.templateManagerKeyword || "").trim();
+    const totalTemplatesCount = modules.state.state.templates.length;
     modules.runtime.setSummaryStatus(
       summaryEl,
-      keyword ? `${getCategoryName(getActiveManagerCategoryId())}：${templates.length} / ${getCategoryTemplateCount(getActiveManagerCategoryId())} 条` : `${getCategoryName(getActiveManagerCategoryId())}：${templates.length} 条`,
+      keyword
+        ? `全部分类：${templates.length} / ${totalTemplatesCount} 条`
+        : `${getCategoryName(getActiveManagerCategoryId())}：${templates.length} 条`,
       "info"
     );
 
     if (templates.length === 0) {
       listEl.innerHTML =
-        modules.state.state.templates.length === 0
+        totalTemplatesCount === 0
           ? `<div class="picker-empty"><strong>还没有已保存模板</strong><p>点击“创建模板”开始整理常用提示词。</p></div>`
-          : `<div class="picker-empty"><strong>当前分类没有匹配模板</strong><p>切换分类或换个关键词再试试。</p></div>`;
+          : keyword
+            ? `<div class="picker-empty"><strong>全部分类没有匹配模板</strong><p>换个关键词再试试。</p></div>`
+            : `<div class="picker-empty"><strong>当前分类没有匹配模板</strong><p>切换分类或换个关键词再试试。</p></div>`;
       return;
     }
 
@@ -1847,7 +1856,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
 
     if (titleEl) titleEl.textContent = picker.mode === "single" ? "选择提示词模板" : "组合提示词模板";
     if (infoEl) infoEl.textContent = getPickerSelectionInfo();
-    if (searchInput) searchInput.value = picker.keyword || "";
+    if (searchInput && searchInput.value !== (picker.keyword || "")) searchInput.value = picker.keyword || "";
     if (applyButton) {
       applyButton.hidden = picker.mode === "single";
       applyButton.disabled = picker.selectedIds.length === 0;
@@ -1866,21 +1875,33 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     const categoryTemplates = templates.filter((item) => String(item.categoryId || getDefaultCategoryId()) === activeCategoryId);
     const visibleTemplates = !keyword
       ? categoryTemplates
-      : categoryTemplates.filter((item) => modules.state.fuzzyMatchText(`${item.title || ""}\n${item.content || ""}`, keyword));
+      : templates.filter((item) =>
+          modules.state.fuzzyMatchText(
+            `${item.title || ""}\n${getCategoryName(item.categoryId)}\n${item.content || ""}`,
+            keyword
+          )
+        );
 
-    if (statsEl) statsEl.textContent = `${getCategoryName(activeCategoryId)} · ${visibleTemplates.length} / ${categoryTemplates.length} · 替换写入`;
+    if (statsEl) {
+      statsEl.textContent = keyword
+        ? `全部分类 · ${visibleTemplates.length} / ${templates.length} · 替换写入`
+        : `${getCategoryName(activeCategoryId)} · ${visibleTemplates.length} / ${categoryTemplates.length} · 替换写入`;
+    }
     renderTemplateCategoryTabs("templatePickerCategoryTabs", activeCategoryId, { action: "select-picker-template-category", inlineManage: true });
 
     const createCard = `<article class="picker-item template-preset-tile template-preset-create"><button class="template-preset-select" type="button" data-action="create-picker-template"><span class="picker-item-title">+ 新建预设</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(getCategoryName(activeCategoryId))}</span><span>保存当前字段内容</span></span></button></article>`;
     const emptyCard =
       visibleTemplates.length === 0
-        ? `<div class="picker-empty template-picker-inline-empty"><strong>${templates.length === 0 ? "还没有可用模板" : "当前分类没有匹配模板"}</strong><p>${templates.length === 0 ? "点击“新建预设”保存当前字段内容。" : "切换分类或换个关键词再试试。"}</p></div>`
+        ? `<div class="picker-empty template-picker-inline-empty"><strong>${templates.length === 0 ? "还没有可用模板" : keyword ? "全部分类没有匹配模板" : "当前分类没有匹配模板"}</strong><p>${templates.length === 0 ? "点击“新建预设”保存当前字段内容。" : keyword ? "换个关键词再试试。" : "切换分类或换个关键词再试试。"}</p></div>`
         : "";
     const templateCards = visibleTemplates
       .map((item) => {
         const isSelected = picker.selectedIds.includes(String(item.id));
         const escapedId = modules.runtime.escapeHtml(String(item.id));
-        return `<article class="picker-item template-preset-tile is-draggable ${item.favorite ? "is-favorite" : ""} ${isSelected ? "active" : ""}" draggable="true" data-template-id="${escapedId}" title="${modules.runtime.escapeHtml(item.title)}"><button class="template-preset-select" type="button" data-template-id="${escapedId}"><span class="picker-item-title">${modules.runtime.escapeHtml(item.title)}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(`${getTextLength(item.content)} 字`)}</span><span>${modules.runtime.escapeHtml(getTailPreview(item.content, 20))}</span></span></button><div class="template-preset-actions" aria-label="预设操作"><button class="template-preset-favorite" type="button" data-action="toggle-template-favorite" data-template-id="${escapedId}" title="${item.favorite ? "取消收藏" : "收藏提示词"}" aria-label="${item.favorite ? "取消收藏" : "收藏提示词"}">${item.favorite ? "★" : "☆"}</button><button class="template-card-menu template-preset-menu" type="button" data-action="open-picker-template-menu" data-template-id="${escapedId}" title="预设操作" aria-label="预设操作">•••</button></div></article>`;
+        const metaPrimary = keyword
+          ? `${getCategoryName(item.categoryId)} · ${getTextLength(item.content)} 字`
+          : `${getTextLength(item.content)} 字`;
+        return `<article class="picker-item template-preset-tile is-draggable ${item.favorite ? "is-favorite" : ""} ${isSelected ? "active" : ""}" draggable="true" data-template-id="${escapedId}" title="${modules.runtime.escapeHtml(item.title)}"><button class="template-preset-select" type="button" data-template-id="${escapedId}"><span class="picker-item-title">${modules.runtime.escapeHtml(item.title)}</span><span class="picker-item-meta"><span>${modules.runtime.escapeHtml(metaPrimary)}</span><span>${modules.runtime.escapeHtml(getTailPreview(item.content, 20))}</span></span></button><div class="template-preset-actions" aria-label="预设操作"><button class="template-preset-favorite" type="button" data-action="toggle-template-favorite" data-template-id="${escapedId}" title="${item.favorite ? "取消收藏" : "收藏提示词"}" aria-label="${item.favorite ? "取消收藏" : "收藏提示词"}">${item.favorite ? "★" : "☆"}</button><button class="template-card-menu template-preset-menu" type="button" data-action="open-picker-template-menu" data-template-id="${escapedId}" title="预设操作" aria-label="预设操作">•••</button></div></article>`;
       })
       .join("");
     listEl.innerHTML = `${createCard}${emptyCard}${templateCards}`;
@@ -2192,6 +2213,8 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       const managerCategoryTarget = event.target && event.target.closest("[data-action='select-template-category'][data-template-category-id]");
       if (managerCategoryTarget) {
         modules.state.state.templateManagerCategoryId = managerCategoryTarget.getAttribute("data-template-category-id") || getDefaultCategoryId();
+        modules.state.state.templateManagerKeyword = "";
+        if (managerSearchInput) managerSearchInput.value = "";
         await fillTemplateEditor(null, { force: true });
         renderTemplateCategoryControls();
         renderSavedTemplatesList();
@@ -2201,6 +2224,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       const pickerCategoryTarget = event.target && event.target.closest("[data-action='select-picker-template-category'][data-template-category-id]");
       if (pickerCategoryTarget) {
         modules.state.state.templatePicker.categoryId = pickerCategoryTarget.getAttribute("data-template-category-id") || getDefaultCategoryId();
+        modules.state.state.templatePicker.keyword = "";
         modules.state.state.templatePicker.selectedIds = [];
         renderTemplatePickerList();
         return;
@@ -2355,6 +2379,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     deletePromptBundle,
     renamePromptBundle,
     renderSavedTemplatesList,
+    renderTemplatePickerList,
     saveEditedTemplate,
     deleteTemplateById,
     reorderTemplateById,
