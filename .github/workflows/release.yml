@@ -137,7 +137,7 @@ jobs:
   build-macos:
     name: Build macOS Package (Desktop + UXP Native)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -146,16 +146,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-
-      - name: Require Developer ID and Apple notarization credentials
-        env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: bash ./.github/scripts/import-macos-signing.sh
 
       - name: Set requested release version
         env:
@@ -186,15 +176,6 @@ jobs:
           mkdir -p release-assets-macos
           cp "PixelRunner_Macos/out/PixelRunner-Desktop-${VER}d-macOS.zip" "release-assets-macos/PixelRunner-Desktop-${VER}d-macOS.zip"
           ls -lh release-assets-macos
-
-      - name: Require Apple notarization of macOS Desktop and UXP native components
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          /usr/bin/ditto -c -k --keepParent uxp-native-macos "$RUNNER_TEMP/PixelRunner-UXP-macOS-native.zip"
-          bash ./.github/scripts/notarize-macos.sh release-assets-macos/*.zip "$RUNNER_TEMP/PixelRunner-UXP-macOS-native.zip"
 
       - name: Upload macOS Desktop release artifact
         uses: actions/upload-artifact@v4

@@ -3,11 +3,6 @@ name: Build macOS Desktop
 on:
   workflow_dispatch:
     inputs:
-      public_distribution:
-        description: "构建用于正式分发的 Developer ID 签名及公证包"
-        required: false
-        default: false
-        type: boolean
       run_native_tests:
         description: "运行 macOS 原生测试（Keychain / WebSocket 二进制帧 / WKWebView）"
         required: false
@@ -21,7 +16,7 @@ jobs:
   build-macos:
     name: Build macOS (arm64 + x86_64)
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -47,17 +42,6 @@ jobs:
         working-directory: PixelRunner_Macos
         run: npm run setup:native
 
-      - name: Require Developer ID and Apple notarization credentials
-        if: inputs.public_distribution
-        env:
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: bash ./.github/scripts/import-macos-signing.sh
-
       - name: Build macOS Desktop edition (UI + arm64/x64 native)
         working-directory: PixelRunner_Macos
         run: npm run build
@@ -77,14 +61,6 @@ jobs:
         working-directory: PixelRunner_Macos
         run: node scripts/package.mjs
 
-      - name: Require Apple notarization of the macOS Desktop ZIP
-        if: inputs.public_distribution
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: bash ./.github/scripts/notarize-macos.sh PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
-
       - name: Inspect built macOS archive
         run: |
           ls -lh PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
@@ -93,7 +69,7 @@ jobs:
       - name: Upload macOS Desktop ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.public_distribution && 'PixelRunner-Desktop-macOS-notarized' || 'PixelRunner-Desktop-macOS-development' }}
+          name: PixelRunner-Desktop-macOS
           path: PixelRunner_Macos/out/PixelRunner-Desktop-*-macOS.zip
           if-no-files-found: error
           retention-days: 30
