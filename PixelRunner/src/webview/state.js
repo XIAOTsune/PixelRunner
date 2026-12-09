@@ -17,13 +17,10 @@ import {
   GEMINI_ASPECT_RATIOS,
   GEMINI_BACKGROUND_OPTIONS,
   GEMINI_BANANA3_RESOLUTIONS,
-  GEMINI_BANANA3_TASKS,
-  GEMINI_BANANA3_UPSCALE_RESOLUTIONS,
   GEMINI_CHANNEL_PRESETS,
   GEMINI_CHAT_MODEL_IDS,
   GEMINI_IMAGE_MODEL_IDS,
   GEMINI_RESOLUTIONS,
-  GEMINI_THINKING_LEVELS,
   MOMO_MIDJOURNEY_MODEL_ID,
   MOMO_SERVICE_ENDPOINTS,
   MOMO_DEFAULT_API_URL,
@@ -41,8 +38,6 @@ import {
   normalizeGeminiBackground,
   normalizeGeminiChannelId,
   normalizeGeminiSettings,
-  normalizeGeminiTask,
-  normalizeGeminiThinkingLevel,
   normalizeMomoEndpoint
 } from "../shared/gemini-config.js";
 
@@ -709,41 +704,26 @@ import {
     const mjProtocol = descriptor.id === "gemini" ? String(capabilities.midjourneyProtocol || "") : "";
     const isMjProxy = mjProtocol === "mj-proxy";
     const isMaiguangMj = mjProtocol === "maiguang-mj";
-    const supportsUpscale = descriptor.id === "gemini" && Boolean(capabilities.supportsUpscaleTask);
-    const activeTask = supportsUpscale ? normalizeGeminiTask(options.task) : "";
-    const isUpscale = activeTask === "UPSCALE";
     const promptHint = isMjProxy
       ? "支持直接捕获画布/参考图垫图；下方选择比例后自动附带 --ar，也可在提示词末尾附带 --v、--stylize、--chaos、--cref 等 MJ 原生参数。"
       : isMaiguangMj
         ? "单次提交最多返回 4 张独立成图并全部自动贴回；比例、画质与 2K 高清可在下方直接选择。"
         : "";
-    const modelInput = {
-      key: "model",
-      label: "模型",
-      name: "模型",
-      type: "select",
-      required: true,
-      options: modelOptionsSource.map((model) => ({
-        value: model,
-        label: descriptor.id === "grs" ? getGrsImageModelLabel(model) : model
-      }))
-    };
-    const inputs = isUpscale
-      ? [modelInput]
-      : [
-          { key: "prompt", label: "提示词", name: "提示词", type: "textarea", required: true, hint: promptHint },
-          modelInput
-        ];
-    if (isUpscale) {
-      inputs.unshift({
-        key: "mainImage",
-        label: "待超分主图",
-        name: "待超分主图",
-        type: "image",
+    const inputs = [
+      { key: "prompt", label: "提示词", name: "提示词", type: "textarea", required: true, hint: promptHint },
+      {
+        key: "model",
+        label: "模型",
+        name: "模型",
+        type: "select",
         required: true,
-        hint: "8K 超分需输入图达到 2K 级像素量（≥ 2048×2048 的 90%）；1K 小图请先超分到 2K。"
-      });
-    } else if (isMaiguangMj) {
+        options: modelOptionsSource.map((model) => ({
+          value: model,
+          label: descriptor.id === "grs" ? getGrsImageModelLabel(model) : model
+        }))
+      }
+    ];
+    if (isMaiguangMj) {
       inputs.unshift(
         { key: "mainImage", label: "参考图（最多 1 张）", name: "参考图", type: "image", required: false }
       );
@@ -846,50 +826,7 @@ import {
           ]
         }
       );
-    } else if (isUpscale) {
-      inputs.push(
-        {
-          key: "task",
-          label: "任务模式",
-          name: "任务模式",
-          type: "select",
-          required: false,
-          default: "",
-          options: [
-            { value: "", label: "普通生图 / 编辑（默认）" },
-            { value: "UPSCALE", label: "UPSCALE 纯超分" }
-          ],
-          hint: "纯超分模式保留原图内容提升分辨率，不传提示词、比例和背景（需渠道支持）。"
-        },
-        {
-          key: "resolution",
-          label: "目标分辨率",
-          name: "目标分辨率",
-          type: "select",
-          required: true,
-          default: "4K",
-          options: capabilities.upscaleResolutions && capabilities.upscaleResolutions.length
-            ? capabilities.upscaleResolutions
-            : GEMINI_BANANA3_UPSCALE_RESOLUTIONS,
-          hint: "2K 图可直接超分到 8K；1K 小图请先超分到 2K 再超分到 8K。"
-        }
-      );
     } else {
-      if (supportsUpscale) {
-        inputs.push({
-          key: "task",
-          label: "任务模式",
-          name: "任务模式",
-          type: "select",
-          required: false,
-          default: "",
-          options: [
-            { value: "", label: "普通生图 / 编辑（默认）" },
-            { value: "UPSCALE", label: "UPSCALE 纯超分" }
-          ],
-          hint: "普通模式支持文生图/改图/拆图层；切换到 UPSCALE 可做无重绘纯超分。"
-        });
-      }
       inputs.push({
         key: "aspectRatio",
         label: "比例",
@@ -929,23 +866,6 @@ import {
             { value: "transparent", label: "透明背景 (transparent)" }
           ],
           hint: "默认 auto 不传该字段以兼容所有中转；选择 transparent 可输出带透明通道的 PNG（需渠道支持）。"
-        });
-      }
-      if (descriptor.id === "gemini" && capabilities.supportsThinkingLevel) {
-        inputs.push({
-          key: "thinkingLevel",
-          label: "思考深度",
-          name: "思考深度",
-          type: "select",
-          required: false,
-          default: "",
-          options: [
-            { value: "", label: "默认（不指定）" },
-            { value: "MINIMAL", label: "MINIMAL（最快）" },
-            { value: "MEDIUM", label: "MEDIUM（均衡）" },
-            { value: "HIGH", label: "HIGH（深度推理）" }
-          ],
-          hint: "默认不传以兼容所有中转；复杂排版、多图层拆解可选 HIGH（需渠道支持）。"
         });
       }
     }
@@ -1259,13 +1179,10 @@ import {
     GEMINI_ASPECT_RATIOS,
     GEMINI_BACKGROUND_OPTIONS,
     GEMINI_BANANA3_RESOLUTIONS,
-    GEMINI_BANANA3_TASKS,
-    GEMINI_BANANA3_UPSCALE_RESOLUTIONS,
     GEMINI_CHANNEL_PRESETS,
     GEMINI_CHAT_MODEL_IDS,
     GEMINI_IMAGE_MODEL_IDS,
     GEMINI_RESOLUTIONS,
-    GEMINI_THINKING_LEVELS,
     DEFAULT_SETTINGS,
     DEFAULT_THIRD_PARTY_SETTINGS,
     THIRD_PARTY_APP_ID,
@@ -1281,8 +1198,6 @@ import {
     normalizeCustomApiFormat,
     normalizeGeminiChannelId,
     normalizeGeminiBackground,
-    normalizeGeminiTask,
-    normalizeGeminiThinkingLevel,
     normalizeMomoEndpoint,
     getGeminiChannelModelDefaults,
     getGeminiChannelPreset,

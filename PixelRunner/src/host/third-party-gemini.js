@@ -25,8 +25,6 @@ import {
   normalizeGeminiBackground,
   normalizeGeminiFailure,
   normalizeGeminiModelId,
-  normalizeGeminiTask,
-  normalizeGeminiThinkingLevel,
   isMomoMidjourneyModel,
   MOMO_MIDJOURNEY_MODEL_ID,
   parseGeminiImageResponse,
@@ -1001,11 +999,10 @@ export async function submitThirdPartyGeminiTask(args = []) {
   const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
   const prompt = String(inputs.prompt || "").trim();
-  const isUpscaleTask = isBanana3Model(model) && normalizeGeminiTask(inputs.task) === "UPSCALE";
   if (!apiUrl) throw new Error("请先在第三方支持中配置 NewAPI 服务地址");
   if (!apiKey) throw new Error("请先在第三方支持中配置当前 NewAPI 渠道的 API Key");
   if (!model) throw new Error("请先选择 Gemini 生图模型");
-  if (!prompt && !isUpscaleTask) throw new Error("请先填写提示词");
+  if (!prompt) throw new Error("请先填写提示词");
 
   let forceOpenAiFallback = false;
   if (isMidjourneyTaskPayload(payload)) {
@@ -1108,13 +1105,8 @@ export async function submitThirdPartyGeminiTask(args = []) {
       }
 
       const isBanana3 = isBanana3Model(model);
-      const requestedTask = isBanana3 ? normalizeGeminiTask(inputs.task) : "";
-      if (requestedTask === "UPSCALE" && images.length === 0) {
-        throw new Error("UPSCALE 超分模式需要至少提供 1 张输入主图");
-      }
-      const requestedBackground = isBanana3 && requestedTask !== "UPSCALE" ? normalizeGeminiBackground(inputs.background) : "";
+      const requestedBackground = isBanana3 ? normalizeGeminiBackground(inputs.background) : "";
       const hasExplicitBackground = Boolean(requestedBackground && requestedBackground !== "auto");
-      const requestedThinkingLevel = isBanana3 && requestedTask !== "UPSCALE" ? normalizeGeminiThinkingLevel(inputs.thinkingLevel) : "";
       const baseGenerateConfig = {
         apiUrl,
         apiKey,
@@ -1127,8 +1119,6 @@ export async function submitThirdPartyGeminiTask(args = []) {
         aspectRatio: inputs.aspectRatio,
         resolution: inputs.resolution,
         background: inputs.background,
-        task: requestedTask,
-        thinkingLevel: requestedThinkingLevel,
         responseModalities: ["TEXT", "IMAGE"]
       };
       let responseEnvelope;
