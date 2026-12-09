@@ -209,6 +209,14 @@ jobs:
         with:
           node-version: 24
 
+      - name: Set requested release version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if [ -n "$RELEASE_VERSION" ]; then
+            node ./scripts/set-release-version.mjs "$RELEASE_VERSION"
+          fi
+
       - name: Download Desktop release artifacts
         uses: actions/download-artifact@v4
         with:
