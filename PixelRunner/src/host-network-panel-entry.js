@@ -22,7 +22,7 @@ registerPanelNetwork(async () => {
     throw new Error("插件联网组件不完整");
   }
   if (destroyed) return;
-  transport = installNativeNetwork(addon, { preferHelper: true });
+  transport = installNativeNetwork(addon, { preferHelper: true, fallbackToDirect: true });
   timer = setInterval(() => {
     try {
       for (const message of JSON.parse(addon.takeHttpMessages())) transport.receive(message);

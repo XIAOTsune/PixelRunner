@@ -12,6 +12,8 @@ export const libraries=["-luser32","-lshell32","-lole32","-luuid","-lwinhttp","-
 export async function compile(args){
   await fs.access(compiler).catch(()=>{throw new Error("编译器未就绪，请运行 npm install 或设置 PIXELRUNNER_ZIG");});
   await fs.access(path.join(include,"WebView2.h")).catch(()=>{throw new Error("WebView2 SDK 未就绪，请运行 npm run setup:native");});
+  await fs.mkdir(path.join(root,".build/zig-cache"),{recursive:true});
+  await fs.mkdir(path.join(root,".build/zig-local"),{recursive:true});
   const env={...process.env,ZIG_LIB_DIR:process.env.ZIG_LIB_DIR||path.join(root,"node_modules/@zigc/lib"),ZIG_GLOBAL_CACHE_DIR:path.join(root,".build/zig-cache"),ZIG_LOCAL_CACHE_DIR:path.join(root,".build/zig-local")};
   const status=await new Promise((resolve,reject)=>{const child=spawn(compiler,["c++",...flags,...args,...libraries],{cwd:root,env,stdio:"inherit",windowsHide:true});child.on("error",reject);child.on("exit",resolve);});
   if(status!==0)throw new Error(`原生编译失败：${status}`);

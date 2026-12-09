@@ -269,17 +269,44 @@ function assertReleaseArchiveSafety(files) {
   }
 }
 
+function readArgValue(name) {
+  const index = process.argv.indexOf(name);
+  if (index === -1) return null;
+  return process.argv[index + 1] || null;
+}
+
+async function copyPrebuiltNativeDir(nativeDir, packageDir) {
+  const resolved = path.resolve(nativeDir);
+  let copiedAny = false;
+  for (const subDir of ["win", "mac", "third-party"]) {
+    const src = path.join(resolved, subDir);
+    try {
+      const info = await stat(src);
+      if (!info.isDirectory()) continue;
+      await cp(src, path.join(packageDir, subDir), { recursive: true });
+      if (subDir === "win" || subDir === "mac") copiedAny = true;
+    } catch (error) {
+      if (error && error.code !== "ENOENT") throw error;
+    }
+  }
+  if (!copiedAny) {
+    throw new Error(`未在 --native-dir (${resolved}) 中找到 win/ 或 mac/ 原生联网组件目录。`);
+  }
+}
+
 async function main() {
   const version = await readManifestVersion();
   const channel = getBuildChannel();
   const hardened = isHardenedRelease();
-  const networkPanel = process.argv.includes("--network-panel");
-  if (networkPanel && (channel !== "release" || hardened)) throw new Error("Hybrid 验证包需要普通 release 构建。");
+  const noHybridNetwork = process.argv.includes("--no-hybrid-network");
+  const explicitNetworkPanel = process.argv.includes("--network-panel");
+  const nativeDir = readArgValue("--native-dir");
+  const hybridNetwork = channel === "release" && !hardened && !noHybridNetwork && (
+    explicitNetworkPanel || Boolean(nativeDir) || process.platform === "win32" || process.platform === "darwin"
+  );
+  if (explicitNetworkPanel && (channel !== "release" || hardened)) throw new Error("Hybrid 联网打包需要普通 release 构建。");
   if (hardened && channel !== "release") throw new Error("--hardened 仅能与 --release 一起使用");
-  const { packageDirName: baseDirName, entries } = getIncludedEntries(version, channel, hardened);
-  const platformName = process.platform === "win32" ? "Windows" : "macOS";
-  const packageDirName = networkPanel ? `${baseDirName}-Hybrid-Network-${platformName}` : baseDirName;
-  const packageZipName = `${packageDirName}.zip`;
+  const { packageDirName, packageZipName, entries } = getIncludedEntries(version, channel, hardened);
   const packageDir = path.join(releaseRoot, packageDirName);
   const packageZip = path.join(releaseRoot, packageZipName);
   const packageDocs = [
@@ -300,21 +327,22 @@ async function main() {
   }
 
   if (channel === "release") {
-    if (networkPanel) {
+    if (hybridNetwork) {
       const { buildPanelNative, addonName } = await import("./build-network-panel.mjs");
-      await buildPanelNative(packageDir);
+      if (nativeDir) {
+        await copyPrebuiltNativeDir(nativeDir, packageDir);
+      } else {
+        await buildPanelNative(packageDir);
+      }
       const manifestPath = path.join(packageDir, "manifest.json");
       const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
       manifest.manifestVersion = 6;
       manifest.host.data = { apiVersion: 2, loadEvent: "startup" };
       manifest.requiredPermissions.enableAddon = true;
-      // The UXP message bridge uses localAndRemote; keep this WebView on its
-      // packaged page by removing permission to navigate to external domains.
-      manifest.requiredPermissions.webview.domains = [];
       manifest.addon = { name: addonName };
       await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
     }
-    await buildReleaseDist(packageDir, hardened, networkPanel);
+    await buildReleaseDist(packageDir, hardened, hybridNetwork);
     await hardenReleasePackage(packageDir);
   }
 

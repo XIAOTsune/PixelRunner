@@ -734,7 +734,7 @@ function mountWebView() {
     }
   };
   const networkReady = startPanelNetwork?.(reportNetwork).catch(() => {
-    reportNetwork("像素起子联网组件加载失败，已使用原有 Photoshop 直连。请检查 Hybrid 验证包是否完整。");
+    reportNetwork("像素起子内置联网加速组件未就绪，已自动回退为 Photoshop 原生直连。");
   });
 
   const onMessage = (event) => {

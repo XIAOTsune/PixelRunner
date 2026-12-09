@@ -7,8 +7,6 @@ export const UPDATER_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 export const BUILD_FLAVORS = Object.freeze({
   UXP_STANDARD: "uxp-standard",
-  UXP_HYBRID_WIN: "uxp-hybrid-win",
-  UXP_HYBRID_MACOS: "uxp-hybrid-macos",
   DESKTOP_WIN: "desktop-win",
   DESKTOP_MACOS: "desktop-macos"
 });
@@ -22,24 +20,6 @@ export const BUILD_FLAVOR_META = Object.freeze({
     assetPatterns: [
       /PixelRunner-UXP-v?[\d.]+\.zip$/i,
       /像素起子V[\d.]+\.zip$/i
-    ]
-  }),
-  [BUILD_FLAVORS.UXP_HYBRID_WIN]: Object.freeze({
-    id: BUILD_FLAVORS.UXP_HYBRID_WIN,
-    labelZh: "Windows 混合网络增强版",
-    labelEn: "Windows Hybrid Network Panel",
-    platform: "win",
-    assetPatterns: [
-      /Hybrid-Network-Windows\.zip$/i
-    ]
-  }),
-  [BUILD_FLAVORS.UXP_HYBRID_MACOS]: Object.freeze({
-    id: BUILD_FLAVORS.UXP_HYBRID_MACOS,
-    labelZh: "macOS 混合网络增强版",
-    labelEn: "macOS Hybrid Network Panel",
-    platform: "macos",
-    assetPatterns: [
-      /Hybrid-Network-macOS\.zip$/i
     ]
   }),
   [BUILD_FLAVORS.DESKTOP_WIN]: Object.freeze({

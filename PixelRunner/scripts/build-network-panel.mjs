@@ -18,6 +18,11 @@ export async function buildPanelNative(packageDir) {
     const sources = ["native/network.cpp", "native/network-http.cpp"];
     await compile([entry, "-I", path.join(project, "native"), ...sources, "-shared", "-O2", "-o", path.join(platformDir, addonName)]);
     await compile(["native/network-helper.cpp", "native/network-http.cpp", "native/websocket-core.cpp", "-O2", "-o", path.join(platformDir, "PixelRunnerNetworkHelper.exe")]);
+    for (const fileName of await fs.readdir(platformDir)) {
+      if (/\.(?:pdb|lib)$/i.test(fileName)) {
+        await fs.rm(path.join(platformDir, fileName), { force: true });
+      }
+    }
     await fs.copyFile(path.join(project, ".tools/json/LICENSE.MIT"), path.join(notices, "nlohmann-json-LICENSE.txt"));
   } else if (process.platform === "darwin") {
     const project = path.join(workspace, "PixelRunner_Macos");
@@ -34,6 +39,17 @@ export async function buildPanelNative(packageDir) {
     }
     await fs.copyFile(path.join(project, ".tools/json/LICENSE.MIT"), path.join(notices, "nlohmann-json-LICENSE.txt"));
   } else {
-    throw new Error("Hybrid 验证包需要 Windows x64 或 macOS 构建环境。");
+    throw new Error("Hybrid 联网组件需要 Windows x64 或 macOS 构建环境。");
   }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const outIdx = process.argv.indexOf("--outdir");
+  const outDir = outIdx >= 0 && process.argv[outIdx + 1] ? path.resolve(process.argv[outIdx + 1]) : "";
+  if (!outDir) {
+    console.error("Usage: node ./scripts/build-network-panel.mjs --outdir <dir>");
+    process.exit(1);
+  }
+  await buildPanelNative(outDir);
+  console.log(`Built UXP hybrid network native binaries into: ${outDir}`);
 }

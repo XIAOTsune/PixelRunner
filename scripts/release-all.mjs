@@ -18,13 +18,13 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const PLUGIN_DIR = path.join(ROOT_DIR, "PixelRunner");
 const DESKTOP_DIR = path.join(ROOT_DIR, "PixelRunner_Desktop");
 const MACOS_DIR = path.join(ROOT_DIR, "PixelRunner_Macos");
+const RELEASE_ACTIONS_URL = "https://github.com/XIAOTsune/PixelRunner/actions/workflows/release.yml";
 const MACOS_ACTIONS_URL = "https://github.com/XIAOTsune/PixelRunner/actions/workflows/build-macos.yml";
 
 function parseArgs(argv) {
   const opts = {
     version: "",
     skipTests: false,
-    skipNetworkPanel: false,
     push: false,
     message: ""
   };
@@ -36,8 +36,6 @@ function parseArgs(argv) {
       opts.version = arg.slice("--version=".length).trim().replace(/^v/i, "");
     } else if (arg === "--skip-tests") {
       opts.skipTests = true;
-    } else if (arg === "--skip-network-panel") {
-      opts.skipNetworkPanel = true;
     } else if (arg === "--push") {
       opts.push = true;
     } else if (arg === "--message" || arg === "-m") {
@@ -129,17 +127,7 @@ function main() {
     PLUGIN_DIR
   );
 
-  // 3. Package Hybrid Network Windows Release
-  if (!opts.skipNetworkPanel) {
-    runStep(
-      `打包混合网络增强版 (像素起子V${targetVersion}-Hybrid-Network-Windows.zip)`,
-      process.execPath,
-      ["./scripts/package-test.mjs", "--release", "--network-panel"],
-      PLUGIN_DIR
-    );
-  }
-
-  // 4. Build & Package Windows Desktop Edition (+ Chinese alias)
+  // 3. Build & Package Windows Desktop Edition (+ Chinese alias)
   runStep("构建 Windows 桌面版 UI", process.execPath, ["./scripts/build.mjs"], DESKTOP_DIR);
   runStep(
     `打包 Windows 桌面版 (PixelRunner-Desktop-${targetVersion}d-Windows.zip)`,
@@ -176,10 +164,9 @@ function main() {
     runStep("推送到 GitHub (git push origin main)", "git", ["push", "origin", "main"], ROOT_DIR);
   }
 
-  // 7. Print summary
+  // 6. Print summary
   const artifacts = [
     path.join(PLUGIN_DIR, "release", `像素起子V${targetVersion}.zip`),
-    path.join(PLUGIN_DIR, "release", `像素起子V${targetVersion}-Hybrid-Network-Windows.zip`),
     desktopZip,
     desktopAliasZip,
     path.join(MACOS_DIR, "out", `PixelRunner-macOS-${targetVersion}d-Source.zip`)
@@ -196,7 +183,9 @@ function main() {
     }
   }
   console.log("------------------------------------------------------------");
-  console.log(`GitHub Actions macOS 打包页面（点击右上角 Run workflow）：`);
+  console.log(`GitHub Actions 全平台发版与在线更新清单工作流（点击 Run workflow）：`);
+  console.log(`  ${RELEASE_ACTIONS_URL}`);
+  console.log(`GitHub Actions macOS 桌面版单独构建页面：`);
   console.log(`  ${MACOS_ACTIONS_URL}`);
   console.log("============================================================\n");
 }

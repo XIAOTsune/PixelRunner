@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows Packages (UXP + Hybrid + Desktop)
+    name: Build Windows Packages (UXP + Desktop)
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -45,38 +45,65 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: |
-          npm --prefix PixelRunner ci
-          npm --prefix PixelRunner_Desktop ci
-
-      - name: Setup & build Windows native binaries (WebView2 + Zig)
-        working-directory: PixelRunner_Desktop
-        run: |
-          npm run setup:native
-          npm run build:native
-
-      - name: Run core tests & build Windows releases
         shell: pwsh
         run: |
-          $ver = (Get-Content -Raw PixelRunner/manifest.json | ConvertFrom-Json).version
+          npm --prefix PixelRunner ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix PixelRunner_Desktop ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Setup Windows native SDK (WebView2 + nlohmann/json)
+        working-directory: PixelRunner_Desktop
+        run: npm run setup:native
+
+      - name: Build Windows native binaries (Zig)
+        working-directory: PixelRunner_Desktop
+        run: npm run build:native
+
+      - name: Build PixelRunner & run core tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
           node ./PixelRunner/scripts/build.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/check-dist-sync.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/test-third-party-gemini-config.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/test-grs-config.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/test-updater.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/test-i18n.mjs
-          node ./PixelRunner/scripts/package-test.mjs --release
-          node ./PixelRunner/scripts/package-test.mjs --release --network-panel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix PixelRunner_Desktop test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build UXP Hybrid network binaries (Windows) & package Windows Desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          node ./PixelRunner/scripts/build-network-panel.mjs --outdir ./uxp-native-win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner_Desktop/scripts/build.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner_Desktop/scripts/package.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          New-Item -ItemType Directory -Force -Path release-assets-win | Out-Null
-          Copy-Item "PixelRunner/release/像素起子V$ver.zip" "release-assets-win/PixelRunner-UXP-$ver.zip"
-          Copy-Item "PixelRunner/release/像素起子V$ver-Hybrid-Network-Windows.zip" "release-assets-win/PixelRunner-UXP-$ver-Hybrid-Network-Windows.zip"
-          Copy-Item "PixelRunner_Desktop/out/PixelRunner-Desktop-${ver}d-Windows.zip" "release-assets-win/PixelRunner-Desktop-${ver}d-Windows.zip"
-          Get-ChildItem release-assets-win
+      - name: Stage Windows release assets
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const ver = JSON.parse(fs.readFileSync('PixelRunner/manifest.json', 'utf8')).version;
+            const outDir = 'release-assets-win';
+            fs.mkdirSync(outDir, { recursive: true });
+            const desktopSrc = path.join('PixelRunner_Desktop/out', 'PixelRunner-Desktop-' + ver + 'd-Windows.zip');
+            fs.copyFileSync(desktopSrc, path.join(outDir, 'PixelRunner-Desktop-' + ver + 'd-Windows.zip'));
+            console.log('Staged Windows assets:', fs.readdirSync(outDir));
+          "
 
-      - name: Upload Windows release artifacts
+      - name: Upload Windows Desktop release artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-assets-win
@@ -84,8 +111,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload UXP Hybrid network binaries (Windows)
+        uses: actions/upload-artifact@v4
+        with:
+          name: uxp-native-win
+          path: uxp-native-win
+          if-no-files-found: error
+          retention-days: 7
+
   build-macos:
-    name: Build macOS Packages (Desktop + Hybrid)
+    name: Build macOS Package (Desktop + UXP Native)
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -106,27 +141,32 @@ jobs:
         working-directory: PixelRunner_Macos
         run: npm run setup:native
 
-      - name: Build & package macOS Desktop + Hybrid Panel
+      - name: Build & package macOS Desktop + UXP Hybrid network binaries
         run: |
           VER="$(node -p "require('./PixelRunner/manifest.json').version")"
           npm --prefix PixelRunner_Macos run build
           npm --prefix PixelRunner_Macos test
           npm --prefix PixelRunner_Macos run test:installer
           node PixelRunner_Macos/scripts/package.mjs
-          node PixelRunner/scripts/package-test.mjs --release --network-panel
+          node PixelRunner/scripts/build-network-panel.mjs --outdir ./uxp-native-macos
 
           mkdir -p release-assets-macos
           cp "PixelRunner_Macos/out/PixelRunner-Desktop-${VER}d-macOS.zip" "release-assets-macos/PixelRunner-Desktop-${VER}d-macOS.zip"
-          for f in PixelRunner/release/*-Hybrid-Network-macOS.zip; do
-            [ -f "$f" ] && cp "$f" "release-assets-macos/PixelRunner-UXP-${VER}-Hybrid-Network-macOS.zip"
-          done
           ls -lh release-assets-macos
 
-      - name: Upload macOS release artifacts
+      - name: Upload macOS Desktop release artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-assets-macos
           path: release-assets-macos/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload UXP Hybrid network binaries (macOS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: uxp-native-macos
+          path: uxp-native-macos
           if-no-files-found: error
           retention-days: 7
 
@@ -145,11 +185,40 @@ jobs:
         with:
           node-version: 24
 
-      - name: Download all platform artifacts
+      - name: Download Desktop release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: release-assets-*
           path: release-assets
           merge-multiple: true
+
+      - name: Download UXP Hybrid network binaries (Windows)
+        uses: actions/download-artifact@v4
+        with:
+          name: uxp-native-win
+          path: uxp-native-win
+
+      - name: Download UXP Hybrid network binaries (macOS)
+        uses: actions/download-artifact@v4
+        with:
+          name: uxp-native-macos
+          path: uxp-native-macos
+
+      - name: Assemble universal Standard UXP package (Win + macOS Hybrid fallback)
+        run: |
+          npm --prefix PixelRunner ci
+          mkdir -p uxp-native-all
+          cp -R uxp-native-win/* uxp-native-all/
+          cp -R uxp-native-macos/* uxp-native-all/
+          node ./PixelRunner/scripts/package-test.mjs --release --native-dir ./uxp-native-all
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const ver = JSON.parse(fs.readFileSync("PixelRunner/manifest.json", "utf8")).version;
+          const src = path.join("PixelRunner/release", `像素起子V${ver}.zip`);
+          fs.copyFileSync(src, path.join("release-assets", `PixelRunner-UXP-${ver}.zip`));
+          EOF
+          ls -lh release-assets
 
       - name: Generate update-manifest.json
         id: manifest
@@ -193,10 +262,13 @@ jobs:
         run: |
           BODY="$NOTES"
           if [ -z "$BODY" ]; then
-            BODY="PixelRunner ${TAG} 全平台安装包（Windows UXP / 混合网络版 / Windows 桌面版 / macOS 桌面版 / macOS 混合网络版），已附带 update-manifest.json 与 SHA-256 校验。"
+            BODY="PixelRunner ${TAG} 全平台安装包（标准 UXP 插件版 / Windows 桌面版 / macOS 桌面版），已附带 update-manifest.json 与 SHA-256 校验。"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
+            if [ -n "$NOTES" ]; then
+              gh release edit "$TAG" --notes "$BODY"
+            fi
           else
             gh release create "$TAG" release-assets/* --title "PixelRunner ${TAG}" --notes "$BODY"
           fi
@@ -209,5 +281,6 @@ jobs:
           git add update-manifest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): update update-manifest.json for ${{ steps.manifest.outputs.tag }} [skip ci]"
+            git pull --rebase origin main
             git push origin main
           fi

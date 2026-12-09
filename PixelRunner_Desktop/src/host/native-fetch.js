@@ -58,7 +58,7 @@ class TransportHeaders {
   [Symbol.iterator](){return this.entries();}
 }
 
-export function createNativeFetch(addon,{defaultTimeoutMs=120000,onHelperUsed,preferHelper=false}={}) {
+export function createNativeFetch(addon,{defaultTimeoutMs=120000,onHelperUsed,preferHelper=false,fallbackToDirect=false}={}) {
   const pending=new Map();
   const helperRoutes=new Map();
   const canUseHelper=typeof addon.startHelperHttp==="function";
@@ -125,7 +125,14 @@ export function createNativeFetch(addon,{defaultTimeoutMs=120000,onHelperUsed,pr
         throw error;
       }
     };
-    if(preferHelper&&canUseHelper)return sendViaHelper();
+    if(preferHelper&&canUseHelper) {
+      try {
+        return await sendViaHelper();
+      } catch(error) {
+        if(!fallbackToDirect||error.helperUnavailable!==true||error.responseUnknown||disposed||options.signal?.aborted)throw error;
+        return await send(false);
+      }
+    }
     if(helperRoutes.get(origin)>Date.now())return sendViaHelper();
     helperRoutes.delete(origin);
     try {

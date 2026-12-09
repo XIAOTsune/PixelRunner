@@ -118,6 +118,24 @@ test("preferHelper routes every request directly through the network helper with
   assert.equal(helperCalls[0].connectTimeoutMs,undefined);
 });
 
+test("preferHelper with fallbackToDirect falls back to direct HTTP only when helper is unavailable",async()=>{
+  const directCalls=[];
+  const network=createNativeFetch({
+    startHttp(text){
+      const request=JSON.parse(text);directCalls.push(request);
+      queueMicrotask(()=>network.receive({id:request.id,result:{status:200,headers:[["content-type","application/json"]],bodyBase64:Buffer.from('{"fallback":"direct"}').toString("base64")}}));
+    },
+    startHelperHttp(text){
+      const request=JSON.parse(text);
+      queueMicrotask(()=>network.receive({id:request.id,error:{message:"Helper failed to launch",helperUnavailable:true}}));
+    },
+    cancelHttp(){}
+  },{preferHelper:true,fallbackToDirect:true});
+  const response=await network.fetch("https://api.example.test/fallback",{method:"POST",body:"{}"});
+  assert.deepEqual(await response.json(),{fallback:"direct"});
+  assert.equal(directCalls.length,1);
+});
+
 test("host dispatcher does not mount a UXP webview, and manifest enables native addon",async()=>{
   const fs=await import("node:fs/promises");
   const manifest=JSON.parse(await fs.readFile(new URL("../plugin/manifest.json",import.meta.url),"utf8"));

@@ -35,10 +35,9 @@ assert.equal(normalizeBuildFlavor("desktop-win"), BUILD_FLAVORS.DESKTOP_WIN);
 assert.equal(normalizeBuildFlavor("unknown"), BUILD_FLAVORS.UXP_STANDARD);
 assert.equal(matchAssetFlavorByName("PixelRunner-UXP-3.2.0.zip"), BUILD_FLAVORS.UXP_STANDARD);
 assert.equal(matchAssetFlavorByName("像素起子V3.2.0.zip"), BUILD_FLAVORS.UXP_STANDARD);
-assert.equal(matchAssetFlavorByName("PixelRunner-UXP-3.2.0-Hybrid-Network-Windows.zip"), BUILD_FLAVORS.UXP_HYBRID_WIN);
-assert.equal(matchAssetFlavorByName("PixelRunner-UXP-3.2.0-Hybrid-Network-macOS.zip"), BUILD_FLAVORS.UXP_HYBRID_MACOS);
 assert.equal(matchAssetFlavorByName("PixelRunner-Desktop-3.2.0d-Windows.zip"), BUILD_FLAVORS.DESKTOP_WIN);
 assert.equal(matchAssetFlavorByName("PixelRunner-Desktop-3.2.0d-macOS.zip"), BUILD_FLAVORS.DESKTOP_MACOS);
+assert.equal(matchAssetFlavorByName("PixelRunner-UXP-3.2.0-Hybrid-Network-Windows.zip"), "");
 assert.equal(matchAssetFlavorByName("README.txt"), "");
 
 // 3. Pure-JS SHA-256 matches Node crypto

@@ -37,15 +37,12 @@ const coreConfig = {
   globalName: "PixelRunnerCoreBundle"
 };
 
-const networkPanelFlavor = process.platform === "darwin" ? "uxp-hybrid-macos" : "uxp-hybrid-win";
-
 const webviewConfig = {
   ...sharedOptions,
   entryPoints: [path.join(rootDir, "src", "webview-entry.js")],
   outfile: path.join(distDir, "app.bundle.js"),
   format: "iife",
-  globalName: "PixelRunnerWebviewBundle",
-  ...(networkPanel ? { define: { PIXELRUNNER_BUILD_FLAVOR: JSON.stringify(networkPanelFlavor) } } : {})
+  globalName: "PixelRunnerWebviewBundle"
 };
 
 const hostConfig = {
