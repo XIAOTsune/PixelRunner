@@ -66,6 +66,14 @@ out/plugin/mac/x64/pixelrunner-window.uxpaddon
 
 默认使用 ad hoc 签名，供开发验收。公共分发应配置 `PIXELRUNNER_SIGN_IDENTITY` 为 Developer ID Application 身份，在实际 Photoshop 中验证签名和 Hardened Runtime，然后完成适用的 Apple 公证与 Gatekeeper 下载场景测试。仅有 ad hoc 签名不代表可以无提示分发。此工程不会自动关闭 Gatekeeper、清理全盘隔离标记或修改 Photoshop.app 本体。
 
+GitHub Actions 的全平台发布需要配置以下仓库 Secrets。
+
+- `MACOS_CERT_P12_BASE64` 和 `MACOS_CERT_PASSWORD` 保存包含签名私钥的 Developer ID Application 证书及其导出密码。
+- `MACOS_SIGN_IDENTITY` 填写该证书的完整签名身份或证书 SHA-1 指纹。
+- `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 用于提交 Apple 公证，密码使用 App 专用密码。
+
+全平台发布使用同一个 Developer ID 为 Mac 桌面版和通用 UXP 包的原生组件签名。两个提交都需取得 Apple 的 `Accepted` 结果，发布作业才会上传安装包并更新在线版本清单。单独的 Mac 构建可以生成开发验收包，勾选正式分发选项时会使用相同的签名和公证检查。
+
 若 Adobe UXP 需要的原生加载方式与当前动态库形式不符，先按官方 SDK 调整构建产物，再进行分发。当前打包器检查真实 Mach-O、arm64/x64 架构和签名；缺少组件时拒绝产生可安装 ZIP。
 
 ## 发给用户
