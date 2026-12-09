@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      release_version:
+        description: "本次构建版本号（用于重建历史发布版时覆盖当前清单版本）"
+        required: false
+        default: ""
+        type: string
       release_notes:
         description: "中文更新说明（会展示在插件更新弹窗和 GitHub Release 页面）"
         required: false
@@ -43,6 +48,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Set requested release version
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if (![string]::IsNullOrWhiteSpace($env:RELEASE_VERSION)) {
+            node ./scripts/set-release-version.mjs $env:RELEASE_VERSION
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Install dependencies
         shell: pwsh
@@ -132,6 +147,14 @@ jobs:
         with:
           node-version: 24
 
+      - name: Set requested release version
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if [ -n "$RELEASE_VERSION" ]; then
+            node ./scripts/set-release-version.mjs "$RELEASE_VERSION"
+          fi
+
       - name: Install dependencies
         run: |
           npm --prefix PixelRunner ci
@@ -178,7 +201,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Setup Node.js 24
@@ -292,15 +315,33 @@ jobs:
             gh release create "$TAG" release-assets/* --title "PixelRunner ${TAG}" --notes "$BODY"
           fi
 
+      - name: Checkout main for update manifest
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_manifest_to_main }}
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-sync
+
       - name: Sync update-manifest.json to main branch
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.sync_manifest_to_main }}
+        working-directory: main-sync
+        env:
+          RELEASE_VERSION: ${{ steps.manifest.outputs.version }}
         run: |
+          git fetch origin main
+          git reset --hard origin/main
+          MAIN_VERSION="$(node -p "require('./PixelRunner/manifest.json').version")"
+          if [ "$MAIN_VERSION" != "$RELEASE_VERSION" ]; then
+            echo "Skipping update-manifest sync for v${RELEASE_VERSION}; main is v${MAIN_VERSION}."
+            exit 0
+          fi
+
+          cp ../update-manifest.json ./update-manifest.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add update-manifest.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): update update-manifest.json for ${{ steps.manifest.outputs.tag }} [skip ci]"
-            git pull --rebase origin main
-            git push origin main
+            git push origin HEAD:main
           fi
           curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/update-manifest.json" || true
