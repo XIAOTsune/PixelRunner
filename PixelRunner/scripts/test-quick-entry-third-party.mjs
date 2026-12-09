@@ -315,6 +315,35 @@ assert.equal(importedEntry.thirdParty.model, "gemini-3.1-flash-image-preview");
 const serializedExport = JSON.stringify(imported.entries);
 assert.doesNotMatch(serializedExport, /momo-secret-key|grs-secret-key|apiKey/i, "exported quick entries must not contain API keys");
 
+// 7. Banana 3 quick entry preserves 8K & background, and switching away clamps 8K cleanly
+appState.thirdPartySettings = normalizeThirdPartySettings({
+  provider: "gemini",
+  gemini: {
+    channelId: "maiguang",
+    channels: {
+      maiguang: {
+        apiKey: "mg-secret-key",
+        selectedModel: "H原生-nano-banana-3",
+        imageModels: ["H原生-nano-banana-3", "AS原生-gemini-3-pro-image-preview"]
+      }
+    }
+  }
+});
+appState.currentApp = getThirdPartyApp();
+appState.formValues = {
+  prompt: "transparent sticker",
+  model: "H原生-nano-banana-3",
+  aspectRatio: "auto",
+  resolution: "8K",
+  background: "transparent"
+};
+const b3Entry = await quickEntries.createFromCurrentApp("麦光 Banana3 透明 8K");
+assert.equal(b3Entry.thirdParty.resolution, "8K");
+assert.equal(b3Entry.thirdParty.background, "transparent");
+workspace.updateThirdPartyDynamicOptions("AS原生-gemini-3-pro-image-preview");
+assert.equal(appState.formValues.resolution, "1K", "switching away from Banana 3 clamps 8K back to 1K");
+assert.equal(appState.currentApp.inputs.find((i) => i.key === "background"), undefined);
+
 for (const t of activeTimeouts) clearTimeout(t);
 for (const t of activeIntervals) clearInterval(t);
 

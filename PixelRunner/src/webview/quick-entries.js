@@ -65,7 +65,8 @@
       mode: String(tp.mode || "").trim(),
       aspectRatio: String(tp.aspectRatio || "").trim(),
       aspectRatioCustom: String(tp.aspectRatioCustom || "").trim(),
-      resolution: String(tp.resolution || "").trim()
+      resolution: String(tp.resolution || "").trim(),
+      background: String(tp.background || "").trim()
     };
   }
 
@@ -208,7 +209,8 @@
           mode: String(formValues.mode || "").trim(),
           aspectRatio: String(formValues.aspectRatio || "").trim(),
           aspectRatioCustom: String(formValues.aspectRatioCustom || "").trim(),
-          resolution: String(formValues.resolution || "").trim()
+          resolution: String(formValues.resolution || "").trim(),
+          background: String(formValues.background || "").trim()
         },
         inputValues: normalizeInputValues(formValues, app),
         imageBindings: normalizeImageBindings([], app),

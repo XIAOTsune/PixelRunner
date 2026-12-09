@@ -12,8 +12,11 @@ import {
   normalizeGrsRegion
 } from "../shared/grs-config.js";
 import {
+  CUSTOM_API_FORMATS,
   DEFAULT_GEMINI_SETTINGS,
   GEMINI_ASPECT_RATIOS,
+  GEMINI_BACKGROUND_OPTIONS,
+  GEMINI_BANANA3_RESOLUTIONS,
   GEMINI_CHANNEL_PRESETS,
   GEMINI_CHAT_MODEL_IDS,
   GEMINI_IMAGE_MODEL_IDS,
@@ -23,9 +26,15 @@ import {
   MOMO_DEFAULT_API_URL,
   getGeminiChannelModelDefaults,
   getGeminiChannelPreset,
+  getGeminiImageModelCapabilities,
   getMidjourneyProtocol,
+  isBanana3Model,
   isMidjourneyModel,
   isMomoMidjourneyModel,
+  isOfficialGoogleGeminiChannel,
+  isPureGeminiProtocol,
+  normalizeCustomApiFormat,
+  normalizeGeminiBackground,
   normalizeGeminiChannelId,
   normalizeGeminiSettings,
   normalizeMomoEndpoint
@@ -671,22 +680,7 @@ import {
       const geminiSettings = state.thirdPartySettings && state.thirdPartySettings.gemini;
       const channelId = String(options && options.channelId || (geminiSettings && geminiSettings.channelId) || "").trim();
       const apiUrl = String(options && options.apiUrl || (geminiSettings && geminiSettings.apiUrl) || "").trim();
-      const midjourneyProtocol = getMidjourneyProtocol(normalizedModel, channelId, apiUrl);
-      const midjourney = Boolean(midjourneyProtocol);
-      return {
-        model: normalizedModel,
-        family: "gemini",
-        midjourney,
-        midjourneyProtocol,
-        aspectRatios: [...GEMINI_ASPECT_RATIOS],
-        resolutions: midjourney ? [] : [...GEMINI_RESOLUTIONS],
-        allowCustomAspectRatio: false,
-        defaultAspectRatio: "auto",
-        defaultResolution: "1K",
-        defaultHd: /2k|4k|hd/i.test(normalizedModel) ? "true" : "false",
-        supportsImageSize: !midjourney,
-        experimental: false
-      };
+      return getGeminiImageModelCapabilities(normalizedModel, channelId, apiUrl);
     }
     return getGrsImageModelCapabilities(model);
   }
@@ -841,9 +835,38 @@ import {
         options: capabilities.allowCustomAspectRatio ? [...capabilities.aspectRatios, { value: "__custom__", label: "自定义比例" }] : capabilities.aspectRatios,
         allowCustom: capabilities.allowCustomAspectRatio,
         customKey: "aspectRatioCustom",
-        customPlaceholder: "例如 5:4、7:5 或 1328x768"
+        customPlaceholder: "例如 5:4、7:5 或 1328x768",
+        ...(capabilities.isBanana3 && descriptor.id === "gemini"
+          ? { hint: "选择 auto 时，有输入图将自动匹配最接近的标准比例，无输入图默认 1:1。" }
+          : {})
       });
-      inputs.push({ key: "resolution", label: "分辨率", name: "分辨率", type: "select", required: true, options: capabilities.resolutions });
+      inputs.push({
+        key: "resolution",
+        label: "分辨率",
+        name: "分辨率",
+        type: "select",
+        required: true,
+        options: capabilities.resolutions,
+        ...(Array.isArray(capabilities.resolutions) && capabilities.resolutions.includes("8K")
+          ? { hint: "支持 1K / 2K / 4K / 8K；部分第三方中转暂最高支持 4K，8K 耗时与体积较大。" }
+          : {})
+      });
+      if (capabilities.supportsBackground) {
+        inputs.push({
+          key: "background",
+          label: "背景",
+          name: "背景",
+          type: "select",
+          required: true,
+          default: capabilities.defaultBackground || "auto",
+          options: [
+            { value: "auto", label: "自动 (auto · 默认)" },
+            { value: "opaque", label: "不透明背景 (opaque)" },
+            { value: "transparent", label: "透明背景 (transparent)" }
+          ],
+          hint: "默认 auto 不传该字段以兼容所有中转；选择 transparent 可输出带透明通道的 PNG（需渠道支持）。"
+        });
+      }
     }
     return {
       id: THIRD_PARTY_APP_ID,
@@ -1151,7 +1174,10 @@ import {
     MOMO_SERVICE_ENDPOINTS,
     MOMO_DEFAULT_API_URL,
     MOMO_MIDJOURNEY_MODEL_ID,
+    CUSTOM_API_FORMATS,
     GEMINI_ASPECT_RATIOS,
+    GEMINI_BACKGROUND_OPTIONS,
+    GEMINI_BANANA3_RESOLUTIONS,
     GEMINI_CHANNEL_PRESETS,
     GEMINI_CHAT_MODEL_IDS,
     GEMINI_IMAGE_MODEL_IDS,
@@ -1168,12 +1194,18 @@ import {
     normalizeTheme,
     normalizeRunningHubRegion,
     normalizeGrsRegion,
+    normalizeCustomApiFormat,
     normalizeGeminiChannelId,
+    normalizeGeminiBackground,
     normalizeMomoEndpoint,
     getGeminiChannelModelDefaults,
     getGeminiChannelPreset,
+    getGeminiImageModelCapabilities,
     getMidjourneyProtocol,
+    isBanana3Model,
     isMidjourneyModel,
+    isOfficialGoogleGeminiChannel,
+    isPureGeminiProtocol,
     getGrsRegionConfig,
     getGrsApiUrl,
     getGrsImageModelLabel,

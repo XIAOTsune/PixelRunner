@@ -751,7 +751,7 @@
                     <span>GRS</span><small data-i18n="settings.thirdParty.grsDesc">原有渠道</small>
                   </button>
                   <button class="region-segmented-btn" type="button" data-third-party-provider="gemini" aria-pressed="false">
-                    <span>NewAPI / OpenAI</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 麦光 / OpenAI / 自定义</small>
+                    <span>NewAPI / OpenAI / Gemini</span><small data-i18n="settings.thirdParty.newApiDesc">Aji / Momo / 麦光 / OpenAI / Gemini / 自定义</small>
                   </button>
                 </div>
               </div>
@@ -820,8 +820,11 @@
                     <button class="region-segmented-btn" type="button" data-gemini-channel="openai" aria-pressed="false">
                       <span data-i18n="settings.thirdParty.channelOpenAi">OpenAI 官方</span>
                     </button>
+                    <button class="region-segmented-btn" type="button" data-gemini-channel="google" aria-pressed="false">
+                      <span data-i18n="settings.thirdParty.channelGoogle">Gemini 官方</span>
+                    </button>
                     <button class="region-segmented-btn" type="button" data-gemini-channel="custom" aria-pressed="false">
-                      <span data-i18n="settings.thirdParty.channelCustom">自定义 NewAPI / OpenAI</span>
+                      <span data-i18n="settings.thirdParty.channelCustom">自定义 API</span>
                     </button>
                   </div>
                 </div>
@@ -833,9 +836,16 @@
                 </div>
                 <div id="thirdPartyCustomNewApiGroup" hidden>
                   <label class="field">
-                    <span class="field-label" data-i18n="settings.thirdParty.customUrlLabel">NewAPI 服务地址</span>
+                    <span class="field-label" data-i18n="settings.thirdParty.customUrlLabel">服务根地址</span>
                     <input id="thirdPartyCustomNewApiUrlInput" class="field-input" type="url" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://api.example.com" />
-                    <span class="field-hint" data-i18n="settings.thirdParty.customUrlHint">填写服务根地址，不要附加 /v1 或具体接口路径。</span>
+                    <span class="field-hint" data-i18n="settings.thirdParty.customUrlHint">填写服务根地址（支持 NewAPI、OpenAI 兼容及纯 Gemini 原生反代，含或不含 /v1 均可）。</span>
+                  </label>
+                  <label class="field">
+                    <span class="field-label" data-i18n="settings.thirdParty.customApiFormatLabel">接口协议格式</span>
+                    <select id="thirdPartyCustomApiFormatInput" class="field-input">
+                      <option value="auto" data-i18n="settings.thirdParty.customApiFormatAuto">自动兼容（NewAPI / OpenAI / 混合中转）</option>
+                      <option value="gemini" data-i18n="settings.thirdParty.customApiFormatGemini">Gemini 原生格式（仅 x-goog-api-key + v1beta）</option>
+                    </select>
                   </label>
                 </div>
                 <div class="field">

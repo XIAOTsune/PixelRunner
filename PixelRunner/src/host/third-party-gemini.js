@@ -14,10 +14,15 @@ import {
   getOpenAiImageSize,
   getOpenAiImageSizeTier,
   isMaiguangChannel,
+  isBanana3Model,
   isMaiguangMidjourneyModel,
   isMidjourneyProxyModel,
+  isOfficialGoogleGeminiChannel,
   isOfficialOpenAiChannel,
   isOpenAiImageProtocolModel,
+  isPureGeminiProtocol,
+  normalizeCustomApiFormat,
+  normalizeGeminiBackground,
   normalizeGeminiFailure,
   normalizeGeminiModelId,
   isMomoMidjourneyModel,
@@ -36,7 +41,7 @@ import { BRIDGE_TRANSFER_INLINE_LIMIT_CHARS, stageDownloadTransfer } from "./bri
 const geminiTaskControllers = new Map();
 const geminiTaskResults = new Map();
 const GEMINI_RESULT_TTL_MS = 30 * 60 * 1000;
-const MAX_DATA_URL_FALLBACK_LENGTH = 28 * 1024 * 1024;
+const MAX_DATA_URL_FALLBACK_LENGTH = 48 * 1024 * 1024;
 const MAX_INLINE_PREVIEW_DATA_URL_LENGTH = BRIDGE_TRANSFER_INLINE_LIMIT_CHARS;
 
 function parseJsonSafe(text) {
@@ -82,21 +87,121 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
+function extractImageDimensionsFromBytes(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 16) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A, IHDR width/height at offsets 16..23
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
+    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) {
+    const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+    const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+  // JPEG: FF D8 ... SOF marker (C0..C3, C5..C7, C9..CB, CD..CF)
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+    let offset = 2;
+    while (offset + 4 < bytes.length) {
+      if (bytes[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      while (offset < bytes.length && bytes[offset] === 0xff) offset += 1;
+      if (offset >= bytes.length) break;
+      const marker = bytes[offset];
+      offset += 1;
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+      if (offset + 2 > bytes.length) break;
+      const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+      if (segmentLength < 2) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && offset + 7 < bytes.length) {
+        const height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+        const width = (bytes[offset + 5] << 8) | bytes[offset + 6];
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      offset += segmentLength;
+    }
+    return null;
+  }
+  // WebP: RIFF....WEBP (VP8X / VP8L / VP8 )
+  if (
+    bytes.length >= 30 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === "VP8X" && bytes.length >= 30) {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === "VP8L" && bytes.length >= 25 && bytes[20] === 0x2f) {
+      const b0 = bytes[21];
+      const b1 = bytes[22];
+      const b2 = bytes[23];
+      const b3 = bytes[24];
+      const width = 1 + (b0 | ((b1 & 0x3f) << 8));
+      const height = 1 + (((b1 & 0xc0) >> 6) | (b2 << 2) | ((b3 & 0x0f) << 10));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === "VP8 " && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+      const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+  return null;
+}
+
+function extractImageDimensionsFromBase64(base64) {
+  try {
+    const normalized = normalizeBase64Text(base64);
+    if (!normalized) return null;
+    // Reading the first 64 KB of base64 (~48 KB binary) is enough for PNG/WebP and almost all JPEG SOF headers.
+    const prefixLen = Math.min(normalized.length, 65536);
+    const alignedLen = prefixLen - (prefixLen % 4);
+    const slice = alignedLen >= 4 ? normalized.slice(0, alignedLen) : normalized;
+    const binary = atob(slice);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return extractImageDimensionsFromBytes(bytes);
+  } catch (_) {
+    return null;
+  }
+}
+
+function attachImageDimensions(inline, source = null) {
+  if (!inline || !inline.data) return inline;
+  const metaWidth = Number(source && (source.width || source.uploadWidth || source.originalWidth));
+  const metaHeight = Number(source && (source.height || source.uploadHeight || source.originalHeight));
+  if (Number.isFinite(metaWidth) && Number.isFinite(metaHeight) && metaWidth > 0 && metaHeight > 0) {
+    return { ...inline, width: metaWidth, height: metaHeight };
+  }
+  const detected = extractImageDimensionsFromBase64(inline.data);
+  return detected ? { ...inline, width: detected.width, height: detected.height } : inline;
+}
+
 async function imageValueToInlineData(value) {
   if (!value) return null;
   if (typeof value === "string") {
     const dataUrl = parseDataUrl(value);
-    if (dataUrl) return dataUrl;
-    if (/^https?:\/\//i.test(value.trim())) return fetchImageAsInlineData(value.trim());
+    if (dataUrl) return attachImageDimensions(dataUrl);
+    if (/^https?:\/\//i.test(value.trim())) return attachImageDimensions(await fetchImageAsInlineData(value.trim()));
     return null;
   }
   if (typeof value !== "object") return null;
   const dataUrl = parseDataUrl(value.dataUrl || value.uploadDataUrl);
-  if (dataUrl) return dataUrl;
+  if (dataUrl) return attachImageDimensions(dataUrl, value);
   const data = normalizeBase64Text(value.base64 || value.uploadBase64);
-  if (data) return { mimeType: String(value.mimeType || value.uploadMimeType || "image/png"), data };
+  if (data) return attachImageDimensions({ mimeType: String(value.mimeType || value.uploadMimeType || "image/png"), data }, value);
   const url = String(value.url || "").trim();
-  return /^https?:\/\//i.test(url) ? fetchImageAsInlineData(url) : null;
+  return /^https?:\/\//i.test(url) ? attachImageDimensions(await fetchImageAsInlineData(url), value) : null;
 }
 
 async function fetchImageAsInlineData(url) {
@@ -116,6 +221,7 @@ function getTimeoutMs(payload, fallbackMs = 180000) {
 
 async function fetchGeminiJson(request, options = {}) {
   const controller = options.controller || (typeof AbortController !== "undefined" ? new AbortController() : null);
+  const effectiveTimeoutMs = Math.max(100, Number(options.timeoutMs) || 180000);
   let timedOut = false;
   const timer = controller
     ? setTimeout(() => {
@@ -123,11 +229,12 @@ async function fetchGeminiJson(request, options = {}) {
         try {
           controller.abort();
         } catch (_) {}
-      }, Math.max(100, Number(options.timeoutMs) || 180000))
+      }, effectiveTimeoutMs)
     : null;
   try {
     const response = await fetch(request.url, {
       ...request.options,
+      timeoutMs: effectiveTimeoutMs,
       signal: controller ? controller.signal : undefined
     });
     const rawText = await response.text().catch(() => "");
@@ -258,6 +365,7 @@ function getConfig(payload) {
 
 async function fetchGeminiBinary(request, options = {}) {
   const controller = options.controller || (typeof AbortController !== "undefined" ? new AbortController() : null);
+  const effectiveTimeoutMs = Math.max(100, Number(options.timeoutMs) || 180000);
   let timedOut = false;
   const timer = controller
     ? setTimeout(() => {
@@ -265,11 +373,12 @@ async function fetchGeminiBinary(request, options = {}) {
         try {
           controller.abort();
         } catch (_) {}
-      }, Math.max(100, Number(options.timeoutMs) || 180000))
+      }, effectiveTimeoutMs)
     : null;
   try {
     const response = await fetch(request.url, {
       ...request.options,
+      timeoutMs: effectiveTimeoutMs,
       signal: controller ? controller.signal : undefined
     });
     if (!response.ok) {
@@ -311,6 +420,8 @@ function getMidjourneyModel(payload) {
   const config = getConfig(payload);
   const channelId = String(config.channelId || payload && payload.channelId || "").trim().toLowerCase();
   const apiUrl = String(config.apiUrl || payload && payload.apiUrl || "").trim();
+  const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload && payload.apiFormat);
+  if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) return "";
   const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
   return isMidjourneyProxyModel(model, channelId, apiUrl) ? model : "";
 }
@@ -666,10 +777,18 @@ export async function fetchThirdPartyGeminiAccountStatus(args = []) {
   const apiUrl = getApiBaseUrl(payload);
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
   const channelId = String(config.channelId || payload.channelId || "").trim();
+  const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   if (!apiUrl) throw new Error("当前第三方渠道缺少 API 地址");
   if (!apiKey) throw new Error("请先配置当前第三方渠道的 API Key");
   if (isOfficialOpenAiChannel(channelId, apiUrl)) {
     throw new Error("OpenAI 官方 API Key 不提供余额查询接口，请点击「充值」前往 OpenAI 控制台查看账单。");
+  }
+  if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) {
+    throw new Error(
+      isOfficialGoogleGeminiChannel(channelId, apiUrl)
+        ? "Gemini 官方 API Key 不提供余额查询接口，请点击「充值」前往 Google AI Studio 查看用量与账单。"
+        : "纯 Gemini 原生格式接口不提供余额查询。"
+    );
   }
 
   const timeoutMs = getTimeoutMs(payload, 15000);
@@ -877,6 +996,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
   const apiUrl = String(config.apiUrl || payload.apiUrl || "").trim();
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
   const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
+  const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   const model = normalizeGeminiModelId(inputs.model || config.selectedModel);
   const prompt = String(inputs.prompt || "").trim();
   if (!apiUrl) throw new Error("请先在第三方支持中配置 NewAPI 服务地址");
@@ -913,9 +1033,14 @@ export async function submitThirdPartyGeminiTask(args = []) {
         const image = await imageValueToInlineData(value);
         if (image) images.push(image);
       }
-      const timeoutMs = getTimeoutMs(payload);
+      const baseTimeoutMs = getTimeoutMs(payload);
+      const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
+      const banana3MinTimeoutMs = !payload.timeoutMs && isBanana3Model(model)
+        ? (requestedResolution === "8K" ? 360000 : requestedResolution === "4K" ? 240000 : 0)
+        : 0;
+      const timeoutMs = Math.max(baseTimeoutMs, banana3MinTimeoutMs);
       const isMaiguangMj = isMaiguangMidjourneyModel(model, channelId, apiUrl);
-      const useOpenAiImage = forceOpenAiFallback || isOpenAiImageProtocolModel(model, channelId, apiUrl);
+      const useOpenAiImage = forceOpenAiFallback || isOpenAiImageProtocolModel(model, channelId, apiUrl, apiFormat);
 
       if (useOpenAiImage) {
         const request = isMaiguangMj
@@ -979,17 +1104,64 @@ export async function submitThirdPartyGeminiTask(args = []) {
         return;
       }
 
-      const request = buildGeminiGenerateRequest({
+      const isBanana3 = isBanana3Model(model);
+      const requestedBackground = isBanana3 ? normalizeGeminiBackground(inputs.background) : "";
+      const hasExplicitBackground = Boolean(requestedBackground && requestedBackground !== "auto");
+      const baseGenerateConfig = {
         apiUrl,
         apiKey,
+        channelId,
+        apiFormat,
         model,
         prompt,
         images,
+        sourceImage: images[0] || null,
         aspectRatio: inputs.aspectRatio,
         resolution: inputs.resolution,
+        background: inputs.background,
         responseModalities: ["TEXT", "IMAGE"]
-      });
-      const { json, requestId } = await fetchGeminiJson(request, { controller, timeoutMs });
+      };
+      let responseEnvelope;
+      try {
+        responseEnvelope = await fetchGeminiJson(buildGeminiGenerateRequest(baseGenerateConfig), { controller, timeoutMs });
+      } catch (firstError) {
+        const status = Number(firstError && firstError.status) || 0;
+        const msg = String(firstError && firstError.message || "");
+        const isBackgroundReject = status === 400 && /background/i.test(msg);
+        if (hasExplicitBackground && isBackgroundReject) {
+          try {
+            responseEnvelope = await fetchGeminiJson(
+              buildGeminiGenerateRequest({ ...baseGenerateConfig, backgroundCase: "upper" }),
+              { controller, timeoutMs }
+            );
+          } catch (retryError) {
+            const retryStatus = Number(retryError && retryError.status) || 0;
+            const retryMsg = String(retryError && retryError.message || "");
+            if (retryStatus === 400 && /background/i.test(retryMsg)) {
+              const wrapped = new Error(
+                `当前渠道的模型（${model}）暂不支持 background="${requestedBackground}" 参数（${retryMsg}）。请将「背景」切回「自动 (auto · 默认)」，或切换至支持透明背景的渠道（如 Gemini 官方）。`
+              );
+              wrapped.code = retryError.code || "request";
+              wrapped.status = retryStatus;
+              throw wrapped;
+            }
+            throw retryError;
+          }
+        } else if (isBanana3 && status === 400 && requestedResolution === "8K") {
+          const primaryImage = images[0] || null;
+          const longSide = primaryImage ? Math.max(Number(primaryImage.width) || 0, Number(primaryImage.height) || 0) : 0;
+          const hint = primaryImage && longSide > 0 && longSide < 2048
+            ? "（提示：部分第三方中转的 Banana 3 暂最高仅支持 4K，且官方 8K 图生图通常要求输入图长边 ≥ 2048px；建议改选 4K 或提高捕获尺寸后重试）"
+            : "（提示：部分第三方中转的 Banana 3 暂最高仅支持 4K，建议改选 4K 后重试）";
+          const wrapped = new Error(`${msg} ${hint}`);
+          wrapped.code = firstError.code || "request";
+          wrapped.status = status;
+          throw wrapped;
+        } else {
+          throw firstError;
+        }
+      }
+      const { json, requestId } = responseEnvelope;
       const parsed = parseGeminiImageResponse(json);
       if (!parsed.image) {
         const failure = normalizeGeminiFailure({ json });
@@ -1107,12 +1279,25 @@ export async function checkThirdPartyGeminiEndpoint(args = []) {
   const apiUrl = String(payload.apiUrl || "").trim().replace(/\/+$/, "");
   const apiKey = String(payload.apiKey || "").trim();
   const channelId = String(payload.channelId || "").trim().toLowerCase();
+  const apiFormat = normalizeCustomApiFormat(payload.apiFormat);
   if (!apiUrl) throw new Error("缺少要检测的 API 地址");
   const timeoutMs = Math.max(5000, Number(payload.timeoutMs) || 15000);
   if (isOfficialOpenAiChannel(channelId, apiUrl)) {
     try {
       await fetchGeminiJson(buildNewApiModelsRequest({ apiUrl, apiKey }), { timeoutMs });
       return { ok: true, apiUrl, message: "OpenAI 官方接口可访问" };
+    } catch (error) {
+      return { ok: false, apiUrl, message: String(error.message || "服务地址不可达") };
+    }
+  }
+  if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) {
+    try {
+      await fetchGeminiJson(buildGeminiModelsRequest({ apiUrl, apiKey, channelId, apiFormat }), { timeoutMs });
+      return {
+        ok: true,
+        apiUrl,
+        message: isOfficialGoogleGeminiChannel(channelId, apiUrl) ? "Gemini 官方接口可访问" : "Gemini 原生接口可访问"
+      };
     } catch (error) {
       return { ok: false, apiUrl, message: String(error.message || "服务地址不可达") };
     }
@@ -1137,15 +1322,49 @@ export async function listThirdPartyGeminiModels(args = []) {
   const apiUrl = String(config.apiUrl || payload.apiUrl || "").trim();
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
   const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
+  const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   if (!apiUrl) throw new Error("请先填写有效的 NewAPI 服务根地址");
-  if (!apiKey) throw new Error("请先在第三方支持中配置当前 NewAPI 渠道的 API Key");
+  if (!apiKey) throw new Error("请先在第三方支持中配置当前渠道的 API Key");
   const timeoutMs = getTimeoutMs(payload, 30000);
   const officialOpenAi = isOfficialOpenAiChannel(channelId, apiUrl);
+  const pureGemini = isPureGeminiProtocol(channelId, apiUrl, apiFormat);
+  if (pureGemini) {
+    const baseRequest = buildGeminiModelsRequest({ apiUrl, apiKey, channelId, apiFormat });
+    const rawModels = [];
+    let nextPageToken = "";
+    for (let page = 0; page < 3; page += 1) {
+      const pageUrl = nextPageToken
+        ? `${baseRequest.url}${baseRequest.url.includes("?") ? "&" : "?"}pageToken=${encodeURIComponent(nextPageToken)}`
+        : baseRequest.url;
+      const { json } = await fetchGeminiJson({ url: pageUrl, options: baseRequest.options }, { timeoutMs });
+      rawModels.push(...parseGeminiModelsResponse(json));
+      nextPageToken = String(json && json.nextPageToken || "").trim();
+      if (!nextPageToken) break;
+    }
+    const geminiModels = rawModels.filter((item) => {
+      const methods = item.supportedGenerationMethods;
+      return !methods.length || methods.some((method) => String(method || "").toLowerCase() === "generatecontent");
+    });
+    const classified = classifyNewApiModels({ openAiModels: [], geminiModels, pricingModels: [] });
+    if (!classified.models.length) {
+      throw new Error(
+        isOfficialGoogleGeminiChannel(channelId, apiUrl)
+          ? "Gemini 官方接口未返回可用模型"
+          : "当前 Gemini 原生接口未返回可用模型"
+      );
+    }
+    return {
+      ok: true,
+      ...classified,
+      source: "gemini",
+      endpoints: { openai: false, gemini: true, pricing: false }
+    };
+  }
   const requests = officialOpenAi
     ? [{ id: "openai", request: buildNewApiModelsRequest({ apiUrl, apiKey }) }]
     : [
         { id: "openai", request: buildNewApiModelsRequest({ apiUrl, apiKey }) },
-        { id: "gemini", request: buildGeminiModelsRequest({ apiUrl, apiKey }) },
+        { id: "gemini", request: buildGeminiModelsRequest({ apiUrl, apiKey, channelId, apiFormat }) },
         { id: "pricing", request: buildNewApiPricingRequest({ apiUrl }) }
       ];
   const responses = await Promise.all(requests.map(async ({ id, request }) => {
@@ -1200,18 +1419,39 @@ export async function runThirdPartyGeminiPromptOptimize(args = []) {
   const config = getConfig(payload);
   const apiUrl = String(config.apiUrl || payload.apiUrl || "").trim();
   const apiKey = String(config.apiKey || payload.apiKey || "").trim();
+  const channelId = String(config.channelId || payload.channelId || "").trim().toLowerCase();
+  const apiFormat = normalizeCustomApiFormat(config.apiFormat || payload.apiFormat);
   const model = normalizeGeminiModelId(config.chatModel || config.selectedModel);
   const prompt = String(payload.prompt || "").trim();
-  if (!apiUrl) throw new Error("请先在第三方支持中配置 NewAPI 服务地址");
-  if (!apiKey) throw new Error("请先在第三方支持中配置当前 NewAPI 渠道的 API Key");
-  if (!model) throw new Error("请先选择 Gemini AI 优化文本模型");
+  if (!apiUrl) throw new Error("请先在第三方支持中配置服务地址");
+  if (!apiKey) throw new Error("请先在第三方支持中配置当前渠道的 API Key");
+  if (!model) throw new Error("请先选择 AI 优化文本模型");
   if (!prompt) throw new Error("请先填写要优化的提示词");
+  const systemInstruction = "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。";
+  if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) {
+    const request = buildGeminiGenerateRequest({
+      apiUrl,
+      apiKey,
+      channelId,
+      apiFormat,
+      model,
+      prompt,
+      systemInstruction,
+      responseModalities: ["TEXT"]
+    });
+    const { json } = await fetchGeminiJson(request, { timeoutMs: getTimeoutMs(payload) });
+    const text = parseGeminiTextResponse(json);
+    if (!text) {
+      throw new Error("当前 Gemini 原生文字模型未返回可用提示词");
+    }
+    return { ok: true, text, model };
+  }
   const request = buildNewApiChatRequest({
     apiUrl,
     apiKey,
     model,
     prompt,
-    systemInstruction: "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。"
+    systemInstruction
   });
   const { json } = await fetchGeminiJson(request, { timeoutMs: getTimeoutMs(payload) });
   const text = parseNewApiChatResponse(json);

@@ -166,6 +166,7 @@
         "https://maiguang.top",
         "https://*.maiguang.top",
         "https://api.openai.com",
+        "https://generativelanguage.googleapis.com",
         "https://*.oaiusercontent.com",
         "https://*.midjourney.com",
         "https://*.discordapp.com",

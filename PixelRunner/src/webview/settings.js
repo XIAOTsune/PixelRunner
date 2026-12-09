@@ -748,20 +748,27 @@
       .join("");
   }
 
-  function fillGeminiCapabilitySelects(selectedAspectRatio, selectedResolution) {
+  function fillGeminiCapabilitySelects(model, selectedAspectRatio, selectedResolution, channelId = "") {
     const ratioSelect = modules.runtime.getById("thirdPartyGeminiDefaultRatioInput");
     const resolutionSelect = modules.runtime.getById("thirdPartyGeminiDefaultResolutionInput");
-    const ratio = modules.state.GEMINI_ASPECT_RATIOS.includes(String(selectedAspectRatio || "")) ? String(selectedAspectRatio) : "auto";
-    const resolution = modules.state.GEMINI_RESOLUTIONS.includes(String(selectedResolution || "").toUpperCase())
+    const capabilities = modules.state.getThirdPartyModelCapabilities(model, "gemini", { channelId });
+    const ratios = Array.isArray(capabilities.aspectRatios) && capabilities.aspectRatios.length
+      ? capabilities.aspectRatios
+      : modules.state.GEMINI_ASPECT_RATIOS;
+    const resolutions = Array.isArray(capabilities.resolutions) && capabilities.resolutions.length
+      ? capabilities.resolutions
+      : modules.state.GEMINI_RESOLUTIONS;
+    const ratio = ratios.includes(String(selectedAspectRatio || "")) ? String(selectedAspectRatio) : "auto";
+    const resolution = resolutions.includes(String(selectedResolution || "").toUpperCase())
       ? String(selectedResolution).toUpperCase()
       : "1K";
     if (ratioSelect) {
-      ratioSelect.innerHTML = modules.state.GEMINI_ASPECT_RATIOS
+      ratioSelect.innerHTML = ratios
         .map((value) => `<option value="${value}" ${value === ratio ? "selected" : ""}>${value}</option>`)
         .join("");
     }
     if (resolutionSelect) {
-      resolutionSelect.innerHTML = modules.state.GEMINI_RESOLUTIONS
+      resolutionSelect.innerHTML = resolutions
         .map((value) => `<option value="${value}" ${value === resolution ? "selected" : ""}>${value}</option>`)
         .join("");
     }
@@ -791,24 +798,28 @@
     if (visible) fillMomoEndpointSelect(currentApiUrl);
   }
 
-  function renderCustomNewApiControls(channelId, currentApiUrl) {
+  function renderCustomNewApiControls(channelId, currentApiUrl, currentApiFormat = "auto") {
     const group = modules.runtime.getById("thirdPartyCustomNewApiGroup");
     const input = modules.runtime.getById("thirdPartyCustomNewApiUrlInput");
+    const formatSelect = modules.runtime.getById("thirdPartyCustomApiFormatInput");
     const visible = channelId === "custom";
     if (group) group.hidden = !visible;
     if (input) input.value = visible ? String(currentApiUrl || "") : "";
+    if (formatSelect) {
+      formatSelect.value = visible ? modules.state.normalizeCustomApiFormat(currentApiFormat) : "auto";
+    }
   }
 
   function fillGeminiSettingsForm(gemini) {
     const active = gemini.channels?.[gemini.channelId] || gemini;
     const modelDefaults = modules.state.getGeminiChannelModelDefaults(gemini.channelId);
-    renderCustomNewApiControls(gemini.channelId, active.apiUrl);
+    renderCustomNewApiControls(gemini.channelId, active.apiUrl, active.apiFormat);
     if (modules.runtime.getById("thirdPartyGeminiApiKeyInput")) {
       modules.runtime.getById("thirdPartyGeminiApiKeyInput").value = active.apiKey || "";
     }
     fillGeminiModelSelect("thirdPartyGeminiDefaultModelInput", active.imageModels, active.selectedModel, modelDefaults.imageModels);
     fillGeminiModelSelect("thirdPartyGeminiChatModelInput", active.chatModels, active.chatModel, modelDefaults.chatModels);
-    fillGeminiCapabilitySelects(active.aspectRatio, active.resolution);
+    fillGeminiCapabilitySelects(active.selectedModel, active.aspectRatio, active.resolution, gemini.channelId);
     renderMomoEndpointControls(gemini.channelId, active.apiUrl);
   }
 
@@ -865,6 +876,11 @@
     const customApiUrl = channelId === "custom"
       ? modules.runtime.getById("thirdPartyCustomNewApiUrlInput")?.value || ""
       : undefined;
+    const customApiFormat = channelId === "custom"
+      ? modules.state.normalizeCustomApiFormat(modules.runtime.getById("thirdPartyCustomApiFormatInput")?.value)
+      : channelId === "google"
+        ? "gemini"
+        : "auto";
     const activeGemini = {
       ...(current.gemini.channels?.[channelId] || {}),
       apiUrl: channelId === "momo"
@@ -872,6 +888,7 @@
         : channelId === "custom"
           ? customApiUrl
           : current.gemini.channels?.[channelId]?.apiUrl,
+      apiFormat: customApiFormat,
       apiKey: modules.runtime.getById("thirdPartyGeminiApiKeyInput")?.value || "",
       selectedModel: modules.runtime.getById("thirdPartyGeminiDefaultModelInput")?.value || "",
       imageModels: current.gemini.channels?.[channelId]?.imageModels || current.gemini.imageModels || modelDefaults.imageModels,
@@ -2068,7 +2085,8 @@
       "thirdPartyGeminiDefaultRatioInput",
       "thirdPartyGeminiDefaultResolutionInput",
       "thirdPartyMomoEndpointInput",
-      "thirdPartyCustomNewApiUrlInput"
+      "thirdPartyCustomNewApiUrlInput",
+      "thirdPartyCustomApiFormatInput"
     ];
     const advancedSettingFieldIds = [
       "settingsPollIntervalInput",
@@ -2350,6 +2368,15 @@ if (customNewApiUrlInput) {
   });
 }
 
+const customApiFormatInput = runtime.getById("thirdPartyCustomApiFormatInput");
+if (customApiFormatInput) {
+  customApiFormatInput.addEventListener("change", () => {
+    modules.state.state.thirdPartySettings = readThirdPartySettingsForm();
+    refreshThirdPartyWorkspacePreview();
+    renderSettingsStatus("检测到未保存的接口协议格式修改。", "pending");
+  });
+}
+
     if (apiProfileSelect) {
       apiProfileSelect.addEventListener("change", async () => {
         const profile = modules.state.state.apiProfiles.find((item) => String(item.id) === String(apiProfileSelect.value));
@@ -2554,6 +2581,14 @@ if (customNewApiUrlInput) {
       }
       if (["thirdPartyGeminiDefaultModelInput", "thirdPartyGeminiDefaultRatioInput", "thirdPartyGeminiDefaultResolutionInput"].includes(id)) {
         element.addEventListener("change", () => {
+          if (id === "thirdPartyGeminiDefaultModelInput") {
+            fillGeminiCapabilitySelects(
+              element.value,
+              runtime.getById("thirdPartyGeminiDefaultRatioInput")?.value,
+              runtime.getById("thirdPartyGeminiDefaultResolutionInput")?.value,
+              getSelectedGeminiChannel()
+            );
+          }
           modules.state.state.thirdPartySettings = readThirdPartySettingsForm();
           refreshThirdPartyWorkspacePreview();
         });

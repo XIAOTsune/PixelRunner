@@ -182,8 +182,22 @@ export function getGrsImageModelLabel(value) {
   return definition ? definition.label : id;
 }
 
+export const GRS_BACKGROUND_OPTIONS = Object.freeze(["auto", "opaque", "transparent"]);
+export const GRS_DEFAULT_BACKGROUND = "auto";
+
+const GRS_BANANA3_MODEL_PATTERN = /(?:nano[\s_-]*banana|banana)[\s_-]*3(?:\.\d+)?(?:$|[\s_-])/i;
+
 export function isGrsNanoBananaModel(value) {
-  return /^nano-banana(?:$|-)/i.test(normalizeGrsModelId(value));
+  return /^(?:gemini-)?nano-banana(?:$|-|\d)/i.test(normalizeGrsModelId(value));
+}
+
+export function isGrsBanana3Model(value) {
+  return GRS_BANANA3_MODEL_PATTERN.test(normalizeGrsModelId(value));
+}
+
+export function normalizeGrsBackground(value) {
+  const normalized = String(value || "").trim().toLowerCase();
+  return GRS_BACKGROUND_OPTIONS.includes(normalized) ? normalized : GRS_DEFAULT_BACKGROUND;
 }
 
 export function isGrsGptImageModel(value) {
@@ -209,15 +223,20 @@ export function getGrsImageModelCapabilities(value) {
   }
 
   if (isGrsNanoBananaModel(model)) {
-    const isBanana2Plus = BANANA_2_MODELS.has(model) || /^nano-banana-(?:[2-9]|\d{2,})(?:\.|-|$)/i.test(model);
+    const isBanana3 = isGrsBanana3Model(model);
+    const isBanana2Plus = isBanana3 || BANANA_2_MODELS.has(model) || /^(?:gemini-)?nano-banana-?(?:[2-9]|\d{2,})(?:\.|-|$)/i.test(model);
     const isLite = /(?:^|-)lite(?:$|-)/i.test(model);
-    const resolutions = BANANA_RESOLUTIONS[model] || (isBanana2Plus && !isLite ? ["1K", "2K", "4K"] : ["1K"]);
+    const fixedResMatch = model.match(/(?:^|-)([1248]k)(?:$|-)/i);
+    const resolutions = BANANA_RESOLUTIONS[model]
+      || (fixedResMatch ? [fixedResMatch[1].toUpperCase()] : null)
+      || (isBanana3 && !isLite ? ["1K", "2K", "4K", "8K"] : isBanana2Plus && !isLite ? ["1K", "2K", "4K"] : ["1K"]);
     const aspectRatios = isBanana2Plus
       ? [...GRS_COMMON_BANANA_RATIOS, ...GRS_BANANA_2_EXTRA_RATIOS]
       : [...GRS_COMMON_BANANA_RATIOS];
     return {
       model,
       family: "nano-banana",
+      isBanana3,
       aspectRatios,
       resolutions: [...resolutions],
       allowCustomAspectRatio: false,
@@ -225,8 +244,12 @@ export function getGrsImageModelCapabilities(value) {
       defaultResolution: resolutions[0] || "1K",
       supportsImageSize:
         Object.prototype.hasOwnProperty.call(BANANA_RESOLUTIONS, model) ||
-        (!isLite && /^nano-banana-(?:[2-9]|\d{2,})(?:\.\d+)?$/i.test(model)) ||
-        (!isLite && /^nano-banana-(?:[3-9]|\d{2,})(?:\.|-|$)/i.test(model)),
+        Boolean(fixedResMatch) ||
+        (!isLite && /^(?:gemini-)?nano-banana-?(?:[2-9]|\d{2,})(?:\.\d+)?$/i.test(model)) ||
+        (!isLite && /^(?:gemini-)?nano-banana-?(?:[3-9]|\d{2,})(?:\.|-|$)/i.test(model)),
+      supportsBackground: isBanana3,
+      backgrounds: isBanana3 ? [...GRS_BACKGROUND_OPTIONS] : [],
+      defaultBackground: isBanana3 ? GRS_DEFAULT_BACKGROUND : "",
       experimental: Boolean(getGrsImageModelDefinition(model)?.experimental)
     };
   }

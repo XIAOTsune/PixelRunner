@@ -3311,11 +3311,11 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         mode: selectedMode,
         ...(capabilities.midjourneyProtocol === "maiguang-mj" ? { hd: capabilities.defaultHd || "false" } : {})
       };
-      return true;
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
     const ratioInput = inputs.find((input) => String(input.key || "") === "aspectRatio");
     const resolutionInput = inputs.find((input) => String(input.key || "") === "resolution");
+    const backgroundInput = inputs.find((input) => String(input.key || "") === "background");
     if (ratioInput) {
       ratioInput.options = capabilities.allowCustomAspectRatio
         ? [...capabilities.aspectRatios, { value: "__custom__", label: "自定义比例" }]
@@ -3342,6 +3342,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (resolutionInput && (!currentResolution || !capabilities.resolutions.includes(currentResolution))) {
       state.formValues.resolution = capabilities.defaultResolution;
     }
+
+    if (backgroundInput) {
+      const allowedBackgrounds = Array.isArray(capabilities.backgrounds) && capabilities.backgrounds.length
+        ? capabilities.backgrounds
+        : ["auto", "opaque", "transparent"];
+      const currentBackground = String(state.formValues.background || "").trim().toLowerCase();
+      state.formValues.background = allowedBackgrounds.includes(currentBackground)
+        ? currentBackground
+        : (capabilities.defaultBackground || "auto");
+    }
     return true;
   }
 
@@ -3356,7 +3366,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       mode: String(state.formValues.mode || "").trim(),
       aspectRatio: String(state.formValues.aspectRatio || state.formValues.aspectRatioCustom || "").trim(),
       aspectRatioCustom: String(state.formValues.aspectRatioCustom || "").trim(),
-      resolution: String(state.formValues.resolution || "").trim()
+      resolution: String(state.formValues.resolution || "").trim(),
+      background: String(state.formValues.background || "").trim()
     };
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_LAST_SELECTION, JSON.stringify(snapshot));
     const normalizedCurrent = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -3466,6 +3477,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         region,
         apiUrl,
         apiKey: config.apiKey || "",
+        apiFormat: config.apiFormat || (descriptor.channelId === "google" ? "gemini" : "auto"),
         chatModel: config.chatModel || "",
         selectedModel,
         channelId: descriptor.channelId,
@@ -4443,6 +4455,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (tp.aspectRatio) lockedOverrides.aspectRatio = tp.aspectRatio;
       if (tp.aspectRatioCustom) lockedOverrides.aspectRatioCustom = tp.aspectRatioCustom;
       if (tp.resolution) lockedOverrides.resolution = tp.resolution;
+      if (tp.background) lockedOverrides.background = tp.background;
 
       const values = {
         ...modules.state.buildDefaultFormValues(app),

@@ -645,17 +645,19 @@ function isFailedStatus(status) {
 }
 
 async function fetchJson(url, options = {}, timeoutMs = 30000, controller = null) {
+  const effectiveTimeoutMs = Math.max(5000, Number(timeoutMs) || 30000);
   const localController = controller || (typeof AbortController !== "undefined" ? new AbortController() : null);
   const timer = localController
     ? setTimeout(() => {
         try {
           localController.abort();
         } catch (_) {}
-      }, Math.max(5000, Number(timeoutMs) || 30000))
+      }, effectiveTimeoutMs)
     : null;
   try {
     const response = await fetch(url, {
       ...options,
+      timeoutMs: effectiveTimeoutMs,
       signal: localController ? localController.signal : options.signal
     });
     const rawText = await response.text().catch(() => "");
@@ -749,6 +751,12 @@ export function buildThirdPartyGrsImageRequest(payload, imageUrls = []) {
     if (capabilities.supportsImageSize) {
       body.imageSize = /^(\d+k)$/i.test(resolution) ? resolution.toUpperCase() : capabilities.defaultResolution;
     }
+    if (capabilities.supportsBackground) {
+      const bg = String(inputs.background || "").trim().toLowerCase();
+      if (bg === "opaque" || bg === "transparent") {
+        body.background = bg;
+      }
+    }
     return {
       endpointPath: "/v1/draw/nano-banana",
       resultEndpointPath: "/v1/draw/result",
@@ -823,7 +831,12 @@ export async function submitThirdPartyGrsTask(args = []) {
   const inputs = payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
   const apiUrl = resolveGrsApiUrl(payload);
   const apiKey = String(config.apiKey || "").trim();
-  const timeoutMs = Math.max(10000, Number(payload.settings && payload.settings.timeout || 180) * 1000);
+  const baseTimeoutMs = Math.max(10000, Number(payload.settings && payload.settings.timeout || 180) * 1000);
+  const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
+  const highResMinTimeoutMs = !payload.timeoutMs
+    ? (requestedResolution === "8K" ? 360000 : requestedResolution === "4K" ? 240000 : 0)
+    : 0;
+  const timeoutMs = Math.max(baseTimeoutMs, highResMinTimeoutMs);
 
   if (!apiKey) throw new Error("请先在第三方支持中配置 GRS API Key");
   if (!String(inputs.prompt || "").trim()) throw new Error("请先填写提示词");

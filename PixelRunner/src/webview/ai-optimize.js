@@ -954,6 +954,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
                   channelId: descriptor.channelId,
                   apiUrl: config.apiUrl,
                   apiKey: config.apiKey,
+                  apiFormat: config.apiFormat || (descriptor.channelId === "google" ? "gemini" : "auto"),
                   chatModel: config.chatModel
                 },
                 prompt: buildAiOptimizePromptText(),

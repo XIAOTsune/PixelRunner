@@ -206,14 +206,26 @@ const migratedCn = stateModule.normalizeThirdPartySettings({
 assert.equal(migratedCn.grs.region, "cn");
 assert.equal(migratedCn.grs.apiUrl, "https://grsai.dakka.com.cn");
 
-// Future Banana 3 support on GRS
+// Banana 3 support on GRS (8K + background + dynamic naming variants)
 const banana3Caps = getGrsImageModelCapabilities("nano-banana-3");
-assert.deepEqual(banana3Caps.resolutions, ["1K", "2K", "4K"]);
+assert.deepEqual(banana3Caps.resolutions, ["1K", "2K", "4K", "8K"]);
 assert.equal(banana3Caps.supportsImageSize, true);
+assert.equal(banana3Caps.supportsBackground, true);
+assert.deepEqual(banana3Caps.backgrounds, ["auto", "opaque", "transparent"]);
+assert.equal(banana3Caps.defaultBackground, "auto");
 assert.ok(banana3Caps.aspectRatios.includes("1:8"));
+assert.deepEqual(getGrsImageModelCapabilities("nano-banana3").resolutions, ["1K", "2K", "4K", "8K"]);
+assert.deepEqual(getGrsImageModelCapabilities("gemini-nano-banana-3").resolutions, ["1K", "2K", "4K", "8K"]);
 const banana3Req = buildThirdPartyGrsImageRequest({
-  inputs: { model: "nano-banana-3", prompt: "multi shot", aspectRatio: "16:9", resolution: "4K" }
+  inputs: { model: "nano-banana-3", prompt: "multi shot", aspectRatio: "16:9", resolution: "8K", background: "transparent" }
 });
-assert.equal(banana3Req.body.imageSize, "4K");
+assert.equal(banana3Req.endpointPath, "/v1/draw/nano-banana");
+assert.equal(banana3Req.body.imageSize, "8K");
+assert.equal(banana3Req.body.background, "transparent");
+const banana3AutoBgReq = buildThirdPartyGrsImageRequest({
+  inputs: { model: "nano-banana-3", prompt: "auto bg", aspectRatio: "1:1", resolution: "4K", background: "auto" }
+});
+assert.equal(banana3AutoBgReq.body.imageSize, "4K");
+assert.equal(banana3AutoBgReq.body.background, undefined);
 
 console.log("GRS region, model catalog, capabilities, and request contract checks passed.");

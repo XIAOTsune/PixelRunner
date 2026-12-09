@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 
 import {
+  GEMINI_BACKGROUND_OPTIONS,
+  GEMINI_BANANA3_RESOLUTIONS,
   GEMINI_MODEL_CATALOG_VERSION,
   GEMINI_CHANNEL_PRESETS,
   buildGeminiGenerateRequest,
@@ -15,19 +17,26 @@ import {
   classifyNewApiModels,
   getGeminiChannelModelDefaults,
   getGeminiChannelPreset,
+  getGeminiImageModelCapabilities,
   getMidjourneyProtocol,
   getNewApiEndpoint,
   getOpenAiImageQuality,
   getOpenAiImageSize,
   getOpenAiImageSizeTier,
+  isBanana3Model,
   isMaiguangChannel,
   isLikelyGeminiImageModel,
   isLikelyTextGenerationModel,
   isMaiguangMidjourneyModel,
   isMidjourneyModel,
   isMidjourneyProxyModel,
+  isOfficialGoogleGeminiChannel,
   isOfficialOpenAiChannel,
   isOpenAiImageProtocolModel,
+  isPureGeminiProtocol,
+  matchClosestStandardAspectRatio,
+  normalizeCustomApiFormat,
+  normalizeGeminiBackground,
   normalizeGeminiFailure,
   normalizeGeminiSettings,
   normalizeCustomNewApiUrl,
@@ -38,6 +47,7 @@ import {
   parseNewApiModelsResponse,
   parseNewApiPricingResponse,
   parseOpenAiImageResponse,
+  resolveBanana3AspectRatio,
   MOMO_SERVICE_ENDPOINTS,
   MOMO_DEFAULT_API_URL,
   MOMO_MIDJOURNEY_MODEL_ID,
@@ -63,9 +73,22 @@ assert.equal(getGeminiChannelPreset("maiguang").rechargePageUrl, "https://maigua
 assert.equal(getGeminiChannelPreset("openai").apiUrl, "https://api.openai.com");
 assert.equal(getGeminiChannelPreset("openai").apiKeyPageUrl, "https://platform.openai.com/api-keys");
 assert.equal(getGeminiChannelPreset("openai").rechargePageUrl, "https://platform.openai.com/settings/organization/billing/overview");
+assert.equal(getGeminiChannelPreset("google").apiUrl, "https://generativelanguage.googleapis.com");
+assert.equal(getGeminiChannelPreset("google").label, "Gemini 官方");
+assert.equal(getGeminiChannelPreset("google").apiKeyPageUrl, "https://aistudio.google.com/apikey");
+assert.equal(getGeminiChannelPreset("google").rechargePageUrl, "https://aistudio.google.com/usage");
 assert.equal(getGeminiChannelPreset("unknown").id, "aji");
-assert.deepEqual(Object.keys(GEMINI_CHANNEL_PRESETS), ["aji", "momo", "maiguang", "openai", "custom"]);
+assert.deepEqual(Object.keys(GEMINI_CHANNEL_PRESETS), ["aji", "momo", "maiguang", "openai", "google", "custom"]);
 assert.equal(getGeminiChannelPreset("custom").label, "自定义 NewAPI");
+assert.ok(getGeminiChannelModelDefaults("google").imageModels.includes("gemini-nano-banana-3"));
+assert.ok(getGeminiChannelModelDefaults("google").chatModels.includes("gemini-2.5-flash"));
+assert.equal(isOfficialGoogleGeminiChannel("google", ""), true);
+assert.equal(isOfficialGoogleGeminiChannel("custom", "https://generativelanguage.googleapis.com/v1beta"), true);
+assert.equal(isPureGeminiProtocol("google", "", "auto"), true);
+assert.equal(isPureGeminiProtocol("custom", "https://my-gemini-proxy.workers.dev", "gemini"), true);
+assert.equal(isPureGeminiProtocol("custom", "https://my-newapi.example.com", "auto"), false);
+assert.equal(normalizeCustomApiFormat("gemini"), "gemini");
+assert.equal(normalizeCustomApiFormat("other"), "auto");
 assert.ok(getGeminiChannelModelDefaults("openai").imageModels.includes("gpt-image-1"));
 assert.ok(getGeminiChannelModelDefaults("openai").chatModels.includes("gpt-4.1-mini"));
 assert.equal(getNewApiEndpoint("https://api.openai.com/v1", "/v1/images/generations"), "https://api.openai.com/v1/images/generations");
@@ -1321,6 +1344,402 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     assert.equal(banana3Res.outputs[0].dataUrl, "data:image/png;base64,aW1nMQ==");
     assert.equal(banana3Res.outputs[1].dataUrl, "data:image/png;base64,aW1nMg==");
     assert.equal(banana3Res.outputs[2].dataUrl, "data:image/png;base64,aW1nMw==");
+
+    // Banana 3 comprehensive cross-channel adaptation (Maiguang / Momo / Aji / Custom):
+    // 1. Model detection across dynamic pulled names
+    assert.equal(isBanana3Model("gemini-nano-banana-3"), true);
+    assert.equal(isBanana3Model("nano-banana3"), true);
+    assert.equal(isBanana3Model("H原生-nano-banana-3"), true);
+    assert.equal(isBanana3Model("[c]gemini-nano-banana-3"), true);
+    assert.equal(isBanana3Model("[yu]nano-banana-3-preview"), true);
+    assert.equal(isBanana3Model("AJbanana3"), true);
+    assert.equal(isBanana3Model("AJbanana3-4k"), true);
+    assert.equal(isBanana3Model("nano-banana-2"), false);
+    assert.equal(isBanana3Model("H原生-nano-banana-2.1"), false);
+    assert.equal(isBanana3Model("gemini-3-pro-image-preview"), false);
+    assert.equal(isBanana3Model("gemini-3.1-flash-image-preview"), false);
+
+    // 2. Default Maiguang catalog includes documented Banana 3 models, all Banana 3 models route to Gemini native
+    assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("H原生-nano-banana-3"));
+    assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("nano-banana3"));
+    assert.equal(isOpenAiImageProtocolModel("H原生-nano-banana-3", "maiguang", "https://maiguang.top"), false);
+    assert.equal(isOpenAiImageProtocolModel("nano-banana3", "maiguang", "https://maiguang.top"), false);
+    assert.equal(isOpenAiImageProtocolModel("[c]gemini-nano-banana-3", "momo", "https://api.momoapi.icu"), false);
+    assert.equal(isOpenAiImageProtocolModel("gemini-nano-banana-3", "custom", "https://relay.example.com/v1"), false);
+
+    // 3. Capabilities: 8K resolution + background ("auto", "opaque", "transparent") + extended aspect ratios
+    const b3Caps = getGeminiImageModelCapabilities("H原生-nano-banana-3", "maiguang", "https://maiguang.top");
+    assert.equal(b3Caps.isBanana3, true);
+    assert.deepEqual(b3Caps.resolutions, ["1K", "2K", "4K", "8K"]);
+    assert.equal(b3Caps.supportsBackground, true);
+    assert.deepEqual(b3Caps.backgrounds, ["auto", "opaque", "transparent"]);
+    assert.equal(b3Caps.defaultBackground, "auto");
+    assert.ok(b3Caps.aspectRatios.includes("1:8"));
+    assert.ok(b3Caps.aspectRatios.includes("8:1"));
+
+    const nonB3Caps = getGeminiImageModelCapabilities("gemini-3-pro-image-preview", "momo", "https://api.momoapi.icu");
+    assert.equal(nonB3Caps.isBanana3, false);
+    assert.deepEqual(nonB3Caps.resolutions, ["1K", "2K", "4K"]);
+    assert.equal(nonB3Caps.supportsBackground, false);
+
+    // 4. Endpoint normalization strips /v1 and /v1beta and URL-encodes Chinese model names
+    const cnB3Req = buildGeminiGenerateRequest({
+      apiUrl: "https://maiguang.top/v1",
+      apiKey: "mg-key",
+      model: "H原生-nano-banana-3",
+      prompt: "studio product shot",
+      aspectRatio: "auto",
+      resolution: "8K",
+      background: "transparent"
+    });
+    assert.equal(cnB3Req.url, "https://maiguang.top/v1beta/models/H%E5%8E%9F%E7%94%9F-nano-banana-3:generateContent");
+    assert.equal(cnB3Req.options.headers.Authorization, "Bearer mg-key");
+    assert.equal(cnB3Req.options.headers["x-goog-api-key"], "mg-key");
+    assert.deepEqual(cnB3Req.body.generationConfig.imageConfig, {
+      aspectRatio: "1:1",
+      imageSize: "8K",
+      background: "transparent"
+    });
+
+    // Default "auto" background must be OMITTED from imageConfig (prevents HTTP 400 invalid background on Momo/Maiguang)
+    const cnB3AutoBgReq = buildGeminiGenerateRequest({
+      apiUrl: "https://maiguang.top",
+      apiKey: "mg-key",
+      model: "H原生-nano-banana-3",
+      prompt: "studio product shot",
+      aspectRatio: "auto",
+      resolution: "4K",
+      background: "auto"
+    });
+    assert.deepEqual(cnB3AutoBgReq.body.generationConfig.imageConfig, {
+      aspectRatio: "1:1",
+      imageSize: "4K"
+    });
+    assert.equal("background" in cnB3AutoBgReq.body.generationConfig.imageConfig, false);
+
+    // 5. Auto aspect ratio fallback matches closest standard ratio by log distance
+    assert.equal(matchClosestStandardAspectRatio(1920, 1080), "16:9");
+    assert.equal(matchClosestStandardAspectRatio(1080, 1920), "9:16");
+    assert.equal(matchClosestStandardAspectRatio(1200, 1600), "3:4");
+    assert.equal(matchClosestStandardAspectRatio(2560, 1080), "21:9");
+    assert.equal(resolveBanana3AspectRatio("auto", { width: 1200, height: 1600 }), "3:4");
+    assert.equal(resolveBanana3AspectRatio("auto", null), "1:1");
+    assert.equal(resolveBanana3AspectRatio("16:9", { width: 1200, height: 1600 }), "16:9");
+    assert.equal(normalizeGeminiBackground("OPAQUE"), "opaque");
+    assert.equal(normalizeGeminiBackground("invalid"), "auto");
+
+    // Non-Banana3 model ignores 8K and never sends background
+    const legacyModelReq = buildGeminiGenerateRequest({
+      apiUrl: "https://api.momoapi.icu",
+      apiKey: "momo-key",
+      model: "[c]gemini-3-pro-image-preview",
+      prompt: "portrait",
+      aspectRatio: "auto",
+      resolution: "8K",
+      background: "transparent"
+    });
+    assert.equal(legacyModelReq.body.generationConfig.imageConfig, undefined);
+
+    // Settings normalization preserves 8K on Banana 3 models
+    const b3Settings = normalizeGeminiSettings({
+      channelId: "momo",
+      channels: {
+        momo: {
+          apiKey: "momo-key",
+          selectedModel: "[c]gemini-nano-banana-3",
+          imageModels: ["[c]gemini-nano-banana-3"],
+          aspectRatio: "1:8",
+          resolution: "8K"
+        }
+      }
+    });
+    assert.equal(b3Settings.resolution, "8K");
+    assert.equal(b3Settings.aspectRatio, "1:8");
+
+    // 6. End-to-end submitThirdPartyGeminiTask with PNG header auto-aspect-ratio detection + 8K + background
+    const png16x9 = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x07, 0x80, // width = 1920
+      0x00, 0x00, 0x04, 0x38, // height = 1080
+      0x08, 0x02, 0x00, 0x00, 0x00
+    ]);
+    const png16x9Base64 = Buffer.from(png16x9).toString("base64");
+    globalThis.fetch = async (url, options = {}) => {
+      assert.equal(String(url), "https://api.momoapi.icu/v1beta/models/%5Bc%5Dgemini-nano-banana-3:generateContent");
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body.generationConfig.imageConfig, {
+        aspectRatio: "16:9",
+        imageSize: "8K",
+        background: "opaque"
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ inline_data: { mime_type: "image/png", data: "OGs=" } }] } }]
+        })
+      };
+    };
+    const momoB3Sub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://api.momoapi.icu", apiKey: "momo-key", channelId: "momo", selectedModel: "[c]gemini-nano-banana-3" },
+      inputs: {
+        model: "[c]gemini-nano-banana-3",
+        prompt: "upscale to 8K",
+        mainImage: { mimeType: "image/png", base64: png16x9Base64 },
+        aspectRatio: "auto",
+        resolution: "8K",
+        background: "opaque"
+      },
+      timeoutMs: 1000
+    }]);
+    const momoB3Res = await pollThirdPartyGeminiTask([{ taskId: momoB3Sub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(momoB3Res.status, "SUCCEEDED");
+    assert.equal(momoB3Res.dataUrl, "data:image/png;base64,OGs=");
+
+    // 7. WebView getThirdPartyApp dynamically exposes background selector & 8K only for Banana 3
+    stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
+      provider: "gemini",
+      gemini: {
+        channelId: "maiguang",
+        channels: { maiguang: { selectedModel: "H原生-nano-banana-3", imageModels: ["H原生-nano-banana-3", "AS原生-gemini-3-pro-image-preview"] } }
+      }
+    });
+    const b3App = stateModule.getThirdPartyApp();
+    assert.deepEqual(b3App.inputs.find((i) => i.key === "resolution").options, ["1K", "2K", "4K", "8K"]);
+    const bgInput = b3App.inputs.find((i) => i.key === "background");
+    assert.ok(bgInput, "Banana 3 exposes background selector");
+    assert.equal(bgInput.default, "auto");
+    assert.deepEqual(bgInput.options.map((o) => o.value), GEMINI_BACKGROUND_OPTIONS);
+    assert.deepEqual(GEMINI_BANANA3_RESOLUTIONS, ["1K", "2K", "4K", "8K"]);
+
+    const nonB3App = stateModule.getThirdPartyApp({ model: "AS原生-gemini-3-pro-image-preview" });
+    assert.deepEqual(nonB3App.inputs.find((i) => i.key === "resolution").options, ["1K", "2K", "4K"]);
+    assert.equal(nonB3App.inputs.find((i) => i.key === "background"), undefined);
+
+    // 8. Google Gemini Official & Custom Pure Gemini Native protocol tests
+    // Headers: ONLY x-goog-api-key (NEVER Authorization: Bearer)
+    const googleModelsReq = buildGeminiModelsRequest({
+      channelId: "google",
+      apiUrl: "https://generativelanguage.googleapis.com",
+      apiKey: "AIza-test-key"
+    });
+    assert.equal(googleModelsReq.url, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200");
+    assert.equal(googleModelsReq.options.headers["x-goog-api-key"], "AIza-test-key");
+    assert.equal(googleModelsReq.options.headers.Authorization, undefined);
+
+    const customPureGeminiGenReq = buildGeminiGenerateRequest({
+      channelId: "custom",
+      apiFormat: "gemini",
+      apiUrl: "https://gemini-proxy.example.workers.dev/v1beta",
+      apiKey: "AIza-proxy-key",
+      model: "gemini-nano-banana-3",
+      prompt: "glass icon",
+      aspectRatio: "auto",
+      resolution: "8K",
+      background: "transparent"
+    });
+    assert.equal(customPureGeminiGenReq.url, "https://gemini-proxy.example.workers.dev/v1beta/models/gemini-nano-banana-3:generateContent");
+    assert.equal(customPureGeminiGenReq.options.headers["x-goog-api-key"], "AIza-proxy-key");
+    assert.equal(customPureGeminiGenReq.options.headers.Authorization, undefined);
+    assert.deepEqual(customPureGeminiGenReq.body.generationConfig.imageConfig, {
+      aspectRatio: "1:1",
+      imageSize: "8K",
+      background: "transparent"
+    });
+    assert.equal(isOpenAiImageProtocolModel("custom-model-name", "custom", "https://gemini-proxy.example.workers.dev", "gemini"), false);
+
+    // Settings normalize preserves custom apiFormat="gemini" and google apiFormat="gemini"
+    const customPureSettings = normalizeGeminiSettings({
+      channelId: "custom",
+      channels: {
+        custom: {
+          apiUrl: "https://gemini-proxy.example.workers.dev",
+          apiKey: "AIza-proxy-key",
+          apiFormat: "gemini",
+          selectedModel: "gemini-nano-banana-3",
+          imageModels: ["gemini-nano-banana-3"],
+          resolution: "8K"
+        }
+      }
+    });
+    assert.equal(customPureSettings.apiFormat, "gemini");
+    assert.equal(customPureSettings.resolution, "8K");
+
+    // End-to-end Google Official: listModels (with nextPageToken), submitTask, optimizePrompt, checkEndpoint, accountStatus
+    let googleListPages = 0;
+    globalThis.fetch = async (url, options = {}) => {
+      const reqUrl = String(url);
+      assert.equal(options.headers.Authorization, undefined, "pure Gemini must never send Authorization header");
+      assert.equal(options.headers["x-goog-api-key"], "AIza-official");
+      if (reqUrl.startsWith("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200")) {
+        if (reqUrl.includes("pageToken=page-2")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "" },
+            text: async () => JSON.stringify({
+              models: [
+                { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+                { name: "models/veo-2.0-generate-001", supportedGenerationMethods: ["predictLongRunning"] }
+              ]
+            })
+          };
+        }
+        googleListPages += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "" },
+          text: async () => JSON.stringify({
+            models: [
+              { name: "models/gemini-nano-banana-3", supportedGenerationMethods: ["generateContent"] },
+              { name: "models/imagen-4.0-generate-001", supportedGenerationMethods: ["predict"] }
+            ],
+            nextPageToken: "page-2"
+          })
+        };
+      }
+      if (reqUrl === "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent") {
+        const body = JSON.parse(options.body);
+        assert.deepEqual(body.generationConfig.responseModalities, ["TEXT"]);
+        assert.ok(body.systemInstruction.parts[0].text.includes("提示词优化"));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "" },
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "cinematic optimized prompt" }] } }]
+          })
+        };
+      }
+      if (reqUrl === "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent") {
+        const body = JSON.parse(options.body);
+        assert.deepEqual(body.generationConfig.imageConfig, {
+          aspectRatio: "1:1",
+          imageSize: "8K",
+          background: "transparent"
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "" },
+          text: async () => JSON.stringify({
+            candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "Z29vZ2xl" } }] } }]
+          })
+        };
+      }
+      throw new Error(`Unexpected Google URL: ${reqUrl}`);
+    };
+    const googleListed = await listThirdPartyGeminiModels([{
+      config: { channelId: "google", apiUrl: "https://generativelanguage.googleapis.com", apiKey: "AIza-official" }
+    }]);
+    assert.equal(googleListed.source, "gemini");
+    assert.deepEqual(googleListed.endpoints, { openai: false, gemini: true, pricing: false });
+    assert.deepEqual(googleListed.imageModels, ["gemini-nano-banana-3"]);
+    assert.deepEqual(googleListed.chatModels, ["gemini-2.5-flash"]);
+
+    const googleOpt = await runThirdPartyGeminiPromptOptimize([{
+      config: { channelId: "google", apiUrl: "https://generativelanguage.googleapis.com", apiKey: "AIza-official", chatModel: "gemini-2.5-flash" },
+      prompt: "a cat"
+    }]);
+    assert.equal(googleOpt.text, "cinematic optimized prompt");
+
+    const googleSub = await submitThirdPartyGeminiTask([{
+      config: { channelId: "google", apiUrl: "https://generativelanguage.googleapis.com", apiKey: "AIza-official", selectedModel: "gemini-nano-banana-3" },
+      inputs: { model: "gemini-nano-banana-3", prompt: "sticker", aspectRatio: "auto", resolution: "8K", background: "transparent" },
+      timeoutMs: 1000
+    }]);
+    const googlePolled = await pollThirdPartyGeminiTask([{ taskId: googleSub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(googlePolled.status, "SUCCEEDED");
+    assert.equal(googlePolled.dataUrl, "data:image/png;base64,Z29vZ2xl");
+
+    await assert.rejects(
+      () => fetchThirdPartyGeminiAccountStatus([{
+        config: { channelId: "google", apiUrl: "https://generativelanguage.googleapis.com", apiKey: "AIza-official" }
+      }]),
+      /Gemini 官方 API Key 不提供余额查询接口/
+    );
+
+    const googleCheck = await checkThirdPartyGeminiEndpoint([{
+      channelId: "google",
+      apiUrl: "https://generativelanguage.googleapis.com",
+      apiKey: "AIza-official"
+    }]);
+    assert.equal(googleCheck.ok, true);
+    assert.match(googleCheck.message, /Gemini 官方接口可访问/);
+
+    // 9. Explicit background uppercase retry when relay rejects lowercase with HTTP 400 "invalid background"
+    const seenBgValues = [];
+    globalThis.fetch = async (url, options = {}) => {
+      const body = JSON.parse(options.body);
+      const bg = body.generationConfig.imageConfig.background;
+      seenBgValues.push(bg);
+      if (bg === "transparent") {
+        return {
+          ok: false,
+          status: 400,
+          headers: { get: () => "" },
+          text: async () => JSON.stringify({ error: { message: "invalid background" } })
+        };
+      }
+      assert.equal(bg, "TRANSPARENT");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "dHJhbnM=" } }] } }]
+        })
+      };
+    };
+    const bgRetrySub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://api.momoapi.icu", apiKey: "momo-key", channelId: "momo", selectedModel: "[Mo]nano-banana3" },
+      inputs: { model: "[Mo]nano-banana3", prompt: "cutout icon", aspectRatio: "1:1", resolution: "2K", background: "transparent" },
+      timeoutMs: 1000
+    }]);
+    const bgRetryRes = await pollThirdPartyGeminiTask([{ taskId: bgRetrySub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(bgRetryRes.status, "SUCCEEDED");
+    assert.deepEqual(seenBgValues, ["transparent", "TRANSPARENT"]);
+
+    // 10. When relay rejects BOTH lowercase & uppercase background, surface clear guidance
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 400,
+      headers: { get: () => "" },
+      text: async () => JSON.stringify({ error: { message: "invalid background" } })
+    });
+    const bgUnsupSub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://api.momoapi.icu", apiKey: "momo-key", channelId: "momo", selectedModel: "[Mo]nano-banana3" },
+      inputs: { model: "[Mo]nano-banana3", prompt: "cutout icon", aspectRatio: "1:1", resolution: "2K", background: "opaque" },
+      timeoutMs: 1000
+    }]);
+    const bgUnsupRes = await pollThirdPartyGeminiTask([{ taskId: bgUnsupSub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(bgUnsupRes.status, "FAILED");
+    assert.match(bgUnsupRes.message, /暂不支持 background="opaque"/);
+
+    // 11. When 8K hits HTTP 400 (with auto background omitted), surface clear 8K/4K diagnostic hint
+    globalThis.fetch = async (url, options = {}) => {
+      const body = JSON.parse(options.body);
+      assert.equal("background" in body.generationConfig.imageConfig, false, "auto background must not be sent");
+      assert.equal(body.generationConfig.imageConfig.imageSize, "8K");
+      return {
+        ok: false,
+        status: 400,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({ error: { message: "upstream returned an error; generation outcome is unknown" } })
+      };
+    };
+    const mg8kErrSub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang", selectedModel: "H原生-nano-banana-3" },
+      inputs: { model: "H原生-nano-banana-3", prompt: "high res test", aspectRatio: "auto", resolution: "8K", background: "auto" },
+      timeoutMs: 1000
+    }]);
+    const mg8kErrRes = await pollThirdPartyGeminiTask([{ taskId: mg8kErrSub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(mg8kErrRes.status, "FAILED");
+    assert.match(mg8kErrRes.message, /upstream returned an error/);
+    assert.match(mg8kErrRes.message, /建议改选 4K/);
   } finally {
     globalThis.fetch = prevFetch;
   }
