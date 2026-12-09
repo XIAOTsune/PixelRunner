@@ -192,6 +192,57 @@ try {
     /不是有效的 ZIP 安装包/
   );
 
+  // Auto-install mode writes verified ZIP to temp folder and invokes native installer launcher
+  let launchedZipPath = "";
+  let tempWrittenBytes = null;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => validZipBytes.buffer.slice(0)
+  });
+  const dlAuto = await downloadAppUpdatePackage([{
+    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+    fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
+    expectedSha256: validZipSha,
+    autoInstall: true,
+    storageOverride: {
+      formats: { binary: "binary" },
+      localFileSystem: {
+        getTemporaryFolder: async () => ({
+          createFile: async (name) => ({
+            nativePath: `C:\\Users\\Test\\AppData\\Local\\Temp\\${name}`,
+            write: async (buf) => { tempWrittenBytes = new Uint8Array(buf); }
+          })
+        })
+      }
+    },
+    installerLauncherOverride: async (zipPath) => {
+      launchedZipPath = zipPath;
+      return true;
+    }
+  }]);
+  assert.equal(dlAuto.ok, true);
+  assert.equal(dlAuto.autoInstallLaunched, true);
+  assert.equal(launchedZipPath, "C:\\Users\\Test\\AppData\\Local\\Temp\\PixelRunner-Desktop-3.2.0d-Windows.zip");
+  assert.deepEqual(Array.from(tempWrittenBytes), Array.from(validZipBytes));
+
+  // Auto-install rejects SHA-256 mismatch BEFORE writing or launching installer
+  launchedZipPath = "";
+  await assert.rejects(
+    () => downloadAppUpdatePackage([{
+      url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+      expectedSha256: "0".repeat(64),
+      autoInstall: true,
+      storageOverride: mockStorage,
+      installerLauncherOverride: async (zipPath) => {
+        launchedZipPath = zipPath;
+        return true;
+      }
+    }]),
+    /SHA-256 不匹配/
+  );
+  assert.equal(launchedZipPath, "", "corrupt archive must never launch installer");
+
   // User cancels save dialog -> no fetch occurs
   let fetchCalledOnCancel = false;
   globalThis.fetch = async () => { fetchCalledOnCancel = true; return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) }; };

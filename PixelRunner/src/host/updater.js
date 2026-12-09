@@ -145,13 +145,24 @@ export async function downloadAppUpdatePackage(args = []) {
 
   const storage = payload.storageOverride || getUxpStorage();
   const localFileSystem = storage && storage.localFileSystem;
-  if (!localFileSystem || typeof localFileSystem.getFileForSaving !== "function") {
-    throw new Error("当前运行环境不支持本地保存文件，请点击「打开 GitHub 发布页」使用浏览器下载");
-  }
+  const nativeLauncher = typeof payload.installerLauncherOverride === "function"
+    ? payload.installerLauncherOverride
+    : (typeof globalThis.__pixelrunnerLaunchUpdateInstaller === "function"
+        ? globalThis.__pixelrunnerLaunchUpdateInstaller
+        : null);
+  const wantAutoInstall = Boolean(payload.autoInstall) && Boolean(nativeLauncher);
 
-  const targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
-  if (!targetFile) {
-    return { ok: false, cancelled: true, filePath: "", folderPath: "" };
+  let targetFile = null;
+  if (!wantAutoInstall) {
+    if (!localFileSystem || typeof localFileSystem.getFileForSaving !== "function") {
+      throw new Error("当前运行环境不支持本地保存文件，请点击「前往下载页」使用浏览器下载");
+    }
+    targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
+    if (!targetFile) {
+      return { ok: false, cancelled: true, filePath: "", folderPath: "" };
+    }
+  } else if (!localFileSystem) {
+    throw new Error("当前运行环境不支持本地保存文件，请点击「前往下载页」使用浏览器下载");
   }
 
   const response = await fetchWithTimeout(url, { method: "GET", headers: { Accept: "application/octet-stream,*/*" } }, timeoutMs);
@@ -161,7 +172,7 @@ export async function downloadAppUpdatePackage(args = []) {
   const buffer = await response.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
-    throw new Error("下载的文件不是有效的 ZIP 安装包（可能被网络代理拦截），建议改用浏览器打开 GitHub 发布页下载");
+    throw new Error("下载的文件不是有效的 ZIP 安装包（可能被网络代理拦截），建议改用浏览器打开下载页手动下载");
   }
 
   const actualSha256 = await computeSha256Hex(bytes);
@@ -169,11 +180,38 @@ export async function downloadAppUpdatePackage(args = []) {
     throw new Error(`安装包完整性校验失败（SHA-256 不匹配），已阻止写入损坏文件。期望：${expectedSha256.slice(0, 12)}… 实际：${actualSha256.slice(0, 12)}…`);
   }
 
+  if (wantAutoInstall && !targetFile) {
+    if (typeof localFileSystem.getTemporaryFolder === "function") {
+      const tempFolder = await localFileSystem.getTemporaryFolder();
+      if (tempFolder && typeof tempFolder.createFile === "function") {
+        targetFile = await tempFolder.createFile(suggestedName, { overwrite: true });
+      }
+    }
+    if (!targetFile && typeof localFileSystem.getFileForSaving === "function") {
+      targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
+      if (!targetFile) {
+        return { ok: false, cancelled: true, filePath: "", folderPath: "" };
+      }
+    }
+    if (!targetFile) {
+      throw new Error("无法创建临时安装包文件，请点击「前往下载页」手动下载");
+    }
+  }
+
   await targetFile.write(buffer, { format: storage.formats ? storage.formats.binary : undefined });
   const filePath = String(targetFile.nativePath || "");
+  let autoInstallLaunched = false;
+  let autoInstallCancelled = false;
+  if (wantAutoInstall && filePath) {
+    const launched = await nativeLauncher(filePath);
+    autoInstallLaunched = launched === true;
+    autoInstallCancelled = !autoInstallLaunched;
+  }
   return {
     ok: true,
     cancelled: false,
+    autoInstallLaunched,
+    autoInstallCancelled,
     filePath,
     folderPath: getParentFolderPath(filePath),
     fileName: suggestedName,

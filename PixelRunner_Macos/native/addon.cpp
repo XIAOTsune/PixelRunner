@@ -24,6 +24,7 @@ template<Value(*Function)(Env,CallbackInfo)>static Value safe(Env env,CallbackIn
 static Value show(Env env,CallbackInfo info){return boolean(env,showWindow(argument(env,info)));}
 static Value close(Env env,CallbackInfo){return boolean(env,closeWindow());}
 static Value folderOpen(Env env,CallbackInfo info){return boolean(env,openLocalFolder(argument(env,info)));}
+static Value updateInstall(Env env,CallbackInfo info){return boolean(env,launchUpdateInstaller(argument(env,info)));}
 static Value post(Env env,CallbackInfo info){return boolean(env,postWindowMessage(argument(env,info)));}
 static Value take(Env env,CallbackInfo){return text(env,takeWindowMessages());}
 static Value status(Env env,CallbackInfo){return text(env,getWindowStatus());}
@@ -39,7 +40,7 @@ static Value originalRead(Env env,CallbackInfo info){return text(env,readPhotosh
 extern "C" __attribute__((visibility("default"))) pixelrunner::Value uxp_addon_init(pixelrunner::Env env,pixelrunner::Value exports,pixelrunner::AddonApiPrefix&& table){
   using namespace pixelrunner;api=table;
   try{struct Binding{const char* name;Callback callback;};const Binding methods[]={
-    {"showWindow",safe<show>},{"closeWindow",safe<close>},{"openFolder",safe<folderOpen>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"startHelperHttp",safe<helperHttp>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>},{"readUserData",safe<dataRead>},{"writeUserData",safe<dataWrite>},{"readPhotoshopData",safe<originalRead>}};
+    {"showWindow",safe<show>},{"closeWindow",safe<close>},{"openFolder",safe<folderOpen>},{"launchUpdateInstaller",safe<updateInstall>},{"postWindowMessage",safe<post>},{"takeWindowMessages",safe<take>},{"getWindowStatus",safe<status>},{"startHttp",safe<http>},{"startHelperHttp",safe<helperHttp>},{"cancelHttp",safe<cancel>},{"openSocket",safe<socketOpen>},{"closeSocket",safe<socketClose>},{"readUserData",safe<dataRead>},{"writeUserData",safe<dataWrite>},{"readPhotoshopData",safe<originalRead>}};
     for(const auto& binding:methods){Value function=nullptr;check(api.createFunction(env,binding.name,std::strlen(binding.name),binding.callback,nullptr,&function));check(api.setNamedProperty(env,exports,binding.name,function));}return exports;
   }catch(...){api.throwError(env,"PIXELRUNNER_INIT","Unable to initialize PixelRunner macOS addon");return nullptr;}
 }

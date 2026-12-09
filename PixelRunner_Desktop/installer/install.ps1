@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$PhotoshopPath, [switch]$Uninstall)
+param([string]$PhotoshopPath, [switch]$Uninstall, [switch]$WaitForExit)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -25,7 +25,47 @@ function Get-PhotoshopPaths {
     $adobeRoot = Join-Path $programRoot 'Adobe'
     if (Test-Path -LiteralPath $adobeRoot) { $candidates += Get-ChildItem -LiteralPath $adobeRoot -Directory | Where-Object { $_.Name -like 'Adobe Photoshop*' } | Select-Object -ExpandProperty FullName }
   }
-  return @($candidates | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Photoshop.exe')) } | Sort-Object -Unique)
+  $valid = @($candidates | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Photoshop.exe')) } | Sort-Object -Unique)
+  $installed = @($valid | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $_ 'Plug-ins') $componentName) })
+  $others = @($valid | Where-Object { !(Test-Path -LiteralPath (Join-Path (Join-Path $_ 'Plug-ins') $componentName)) })
+  return @($installed + $others)
+}
+function Wait-PhotoshopCloseDialog([string]$TargetPath) {
+  if (!(Get-Process -Name Photoshop -ErrorAction SilentlyContinue)) { return $true }
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = '像素起子自动更新'
+  $form.StartPosition = 'CenterScreen'
+  $form.TopMost = $true
+  $form.ClientSize = New-Object Drawing.Size(460,165)
+  $form.FormBorderStyle = 'FixedDialog'
+  $form.MaximizeBox = $false
+  $form.MinimizeBox = $false
+
+  $label = New-Object Windows.Forms.Label
+  $targetLine = if ($TargetPath) { "`r`n目标目录：$TargetPath" } else { '' }
+  $label.Text = "新版本已校验就绪，请先保存图片并关闭 Photoshop。`r`nPhotoshop 关闭后会自动覆盖升级到原位置（资料全部保留）…$targetLine"
+  $label.SetBounds(20,20,420,86)
+  $form.Controls.Add($label)
+
+  $cancelBtn = New-Object Windows.Forms.Button
+  $cancelBtn.Text = '取消更新'
+  $cancelBtn.SetBounds(330,118,110,30)
+  $cancelBtn.Add_Click({ $form.DialogResult = 'Cancel'; $form.Close() })
+  $form.Controls.Add($cancelBtn)
+
+  $timer = New-Object System.Windows.Forms.Timer
+  $timer.Interval = 400
+  $timer.Add_Tick({
+    if (!(Get-Process -Name Photoshop -ErrorAction SilentlyContinue)) {
+      $timer.Stop()
+      $form.DialogResult = 'OK'
+      $form.Close()
+    }
+  })
+  $form.Add_Shown({ $timer.Start() })
+  $form.Add_FormClosed({ $timer.Stop(); $timer.Dispose() })
+
+  return ($form.ShowDialog() -eq 'OK')
 }
 function Select-Photoshop([string[]]$Paths) {
   $form = New-Object System.Windows.Forms.Form
@@ -60,12 +100,18 @@ try {
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
     if ($PhotoshopPath) { $arguments += ' -PhotoshopPath "' + $PhotoshopPath.Replace('"','') + '"' }
     if ($Uninstall) { $arguments += ' -Uninstall' }
+    if ($WaitForExit) { $arguments += ' -WaitForExit' }
     Start-Process -FilePath powershell.exe -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -Wait | Out-Null
     exit
   }
-  while (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) {
-    $answer = [System.Windows.Forms.MessageBox]::Show('请先保存图片并关闭所有 Photoshop，再点击「重试」继续安装。','请先关闭 Photoshop','RetryCancel','Information')
-    if ($answer -ne 'Retry') { exit }
+  if ($WaitForExit) {
+    if (!(Wait-PhotoshopCloseDialog $PhotoshopPath)) { exit }
+    Start-Sleep -Milliseconds 600
+  } else {
+    while (Get-Process -Name Photoshop -ErrorAction SilentlyContinue) {
+      $answer = [System.Windows.Forms.MessageBox]::Show('请先保存图片并关闭所有 Photoshop，再点击「重试」继续安装。','请先关闭 Photoshop','RetryCancel','Information')
+      if ($answer -ne 'Retry') { exit }
+    }
   }
   if (!$PhotoshopPath) { $PhotoshopPath = Select-Photoshop (Get-PhotoshopPaths) }
   if (!$PhotoshopPath) { exit }
@@ -79,6 +125,11 @@ try {
     Show-Message '程序已卸载。应用、提示词、API 配置和生成图片均已保留；以后重新安装即可继续使用。'; exit
   }
   Install-DesktopPayload $payload (Join-Path $PSScriptRoot 'checksums.json') $pluginsRoot
+  if ($WaitForExit) {
+    $reopen = [System.Windows.Forms.MessageBox]::Show("像素起子桌面版已自动升级完成！`r`n原有应用、提示词、API 密钥与设备授权均已保留。`r`n`r`n是否立即重新打开 Photoshop？",'像素起子升级完成','YesNo','Information')
+    if ($reopen -eq 'Yes') { Start-Process -FilePath $photoshopExe }
+    exit
+  }
   Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。已有资料会自动保留，并自动继承原版 PS 插件的设备授权与 API Key。'
 } catch {
   [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'像素起子安装失败','OK','Error') | Out-Null

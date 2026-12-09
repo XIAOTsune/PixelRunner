@@ -176,6 +176,7 @@ function main() {
   );
 
   // 3. Build & Package Windows Desktop Edition (+ Chinese alias)
+  runStep("构建 Windows 桌面版原生组件 (build-native.mjs)", process.execPath, ["./scripts/build-native.mjs"], DESKTOP_DIR);
   runStep("构建 Windows 桌面版 UI", process.execPath, ["./scripts/build.mjs"], DESKTOP_DIR);
   runStep(
     `打包 Windows 桌面版 (PixelRunner-Desktop-${targetVersion}d-Windows.zip)`,

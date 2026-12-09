@@ -230,6 +230,81 @@ bool openLocalFolder(const std::wstring& folderPath){
   const HINSTANCE launched=ShellExecuteW(nullptr,L"open",folderPath.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
   return reinterpret_cast<INT_PTR>(launched)>32;
 }
+static std::string escapePsSingleQuoted(const std::string& value){
+  std::string out;out.reserve(value.size()+8);
+  for(char ch:value){out.push_back(ch);if(ch=='\'')out.push_back('\'');}
+  return out;
+}
+bool launchUpdateInstaller(const std::wstring& zipPath){
+  if(zipPath.empty())throw std::runtime_error("Update archive path is empty");
+  std::error_code ec;
+  const std::filesystem::path canonicalZip=std::filesystem::canonical(zipPath,ec);
+  if(ec||!std::filesystem::is_regular_file(canonicalZip,ec))throw std::runtime_error("Update archive does not exist");
+  std::wstring ext=canonicalZip.extension().wstring();
+  std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
+  if(ext!=L".zip")throw std::runtime_error("Update archive must be a .zip file");
+
+  std::wstring psDir;
+  wchar_t exeBuf[MAX_PATH*4]{};
+  const DWORD exeLen=GetModuleFileNameW(nullptr,exeBuf,static_cast<DWORD>(std::size(exeBuf)));
+  if(exeLen>0&&exeLen<std::size(exeBuf)){
+    const std::filesystem::path exePath(exeBuf);
+    std::wstring exeName=exePath.filename().wstring();
+    std::transform(exeName.begin(),exeName.end(),exeName.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
+    if(exeName==L"photoshop.exe")psDir=exePath.parent_path().wstring();
+  }
+
+  wchar_t tempBuf[MAX_PATH*2]{};
+  const DWORD tempLen=GetTempPathW(static_cast<DWORD>(std::size(tempBuf)),tempBuf);
+  if(tempLen==0||tempLen>=std::size(tempBuf))throw std::runtime_error("Unable to resolve TEMP folder");
+  const std::filesystem::path updateRoot=std::filesystem::path(tempBuf)/L"PixelRunnerUpdate";
+  std::filesystem::create_directories(updateRoot,ec);
+  if(ec)throw std::runtime_error("Unable to prepare update temp directory");
+
+  const std::wstring scriptName=L"run-update-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64())+L".ps1";
+  const std::filesystem::path scriptPath=updateRoot/scriptName;
+  const std::string zipUtf8=escapePsSingleQuoted(utf8(canonicalZip.wstring()));
+  const std::string psDirUtf8=escapePsSingleQuoted(utf8(psDir));
+  const std::string scriptBody=
+    "$ErrorActionPreference = 'Stop'\r\n"
+    "$ProgressPreference = 'SilentlyContinue'\r\n"
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem\r\n"
+    "Add-Type -AssemblyName System.Windows.Forms\r\n"
+    "$zipPath = '"+zipUtf8+"'\r\n"
+    "$psDir = '"+psDirUtf8+"'\r\n"
+    "$extractDir = Join-Path $env:TEMP ('PixelRunnerUpdate_extract_' + [Guid]::NewGuid().ToString('N'))\r\n"
+    "try {\r\n"
+    "  [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)\r\n"
+    "  $installScript = Get-ChildItem -LiteralPath $extractDir -Filter 'install.ps1' -Recurse -File | Where-Object { $_.Directory.Name -eq 'files' } | Select-Object -First 1\r\n"
+    "  if (!$installScript) { throw '安装包中未找到 files\\install.ps1，请重新下载安装包。' }\r\n"
+    "  $psArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$installScript.FullName,'-WaitForExit')\r\n"
+    "  if ($psDir) { $psArgs += @('-PhotoshopPath',$psDir) }\r\n"
+    "  & powershell.exe @psArgs\r\n"
+    "} catch {\r\n"
+    "  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, '像素起子自动更新失败', 'OK', 'Error') | Out-Null\r\n"
+    "} finally {\r\n"
+    "  if (Test-Path -LiteralPath $extractDir) { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+    "  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n"
+    "}\r\n";
+
+  {
+    std::ofstream out(scriptPath,std::ios::binary|std::ios::trunc);
+    if(!out)throw std::runtime_error("Unable to write update bootstrap script");
+    static constexpr unsigned char bom[3]={0xEF,0xBB,0xBF};
+    out.write(reinterpret_cast<const char*>(bom),3);
+    out.write(scriptBody.data(),static_cast<std::streamsize>(scriptBody.size()));
+    out.flush();
+    if(!out)throw std::runtime_error("Failed to flush update bootstrap script");
+  }
+
+  const std::wstring params=L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+scriptPath.wstring()+L"\"";
+  const HINSTANCE launched=ShellExecuteW(nullptr,L"runas",L"powershell.exe",params.c_str(),nullptr,SW_HIDE);
+  if(reinterpret_cast<INT_PTR>(launched)<=32){
+    std::filesystem::remove(scriptPath,ec);
+    return false;
+  }
+  return true;
+}
 bool postWindowMessage(const std::string& message){
   if(stopping||!hwnd)throw std::runtime_error("Native window is not open");
   auto text=std::make_unique<std::string>(message);if(!PostMessageW(hwnd,sendMessage,0,reinterpret_cast<LPARAM>(text.get())))throw std::runtime_error("Unable to queue native response");text.release();return true;

@@ -2,12 +2,13 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && /bin/pwd -P)"
 . "$SCRIPT_DIR/operations.sh"
-APP_PATH='' UNINSTALL=0 ELEVATED=0
+APP_PATH='' UNINSTALL=0 ELEVATED=0 WAIT_FOR_EXIT=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --app) [ "$#" -ge 2 ] || { fail '缺少 Photoshop 路径。'; exit 1; }; APP_PATH="$2"; shift 2;;
     --uninstall) UNINSTALL=1; shift;;
     --elevated) ELEVATED=1; shift;;
+    --wait-for-exit) WAIT_FOR_EXIT=1; shift;;
     *) fail "未知参数：$1"; exit 1;;
   esac
 done
@@ -21,11 +22,27 @@ photoshop_running() {
   done < <(/bin/ps -ax -o comm=)
   return 1
 }
-while photoshop_running; do
-  /usr/bin/osascript <<'APPLESCRIPT'
+if [ "$WAIT_FOR_EXIT" -eq 1 ]; then
+  if photoshop_running; then
+    /usr/bin/osascript -e 'display notification "请保存图片并退出 Photoshop（Command+Q），退出后将自动完成升级。" with title "像素起子自动更新"' >/dev/null 2>&1 || true
+    WAITED=0
+    while photoshop_running; do
+      /bin/sleep 0.5
+      WAITED=$((WAITED + 1))
+      if [ "$WAITED" -ge 1200 ]; then
+        fail '等待 Photoshop 退出超时，请关闭 Photoshop 后重试更新。'
+        exit 1
+      fi
+    done
+    /bin/sleep 0.6
+  fi
+else
+  while photoshop_running; do
+    /usr/bin/osascript <<'APPLESCRIPT'
 display dialog "请先保存图片并退出所有 Photoshop（Command+Q），然后点击继续。安装程序不会强制关闭 PS。" with title "像素起子 macOS 版" buttons {"取消", "继续"} default button "继续" cancel button "取消"
 APPLESCRIPT
-done
+  done
+fi
 
 choose_photoshop() {
   local candidate choices=()
@@ -92,6 +109,10 @@ APPLESCRIPT
 if [ "$EUID" -ne 0 ] && [ "$NEEDS_ADMIN" -eq 1 ]; then
   printf '[像素起子] 需要管理员授权，以修改 %s\n' "$PLUGINS_ROOT"
   run_staged_installer "$SCRIPT_DIR" "$APP_PATH" "$UNINSTALL"
+  if [ "$WAIT_FOR_EXIT" -eq 1 ] && [ "$UNINSTALL" -eq 0 ]; then
+    REOPEN="$(/usr/bin/osascript -e 'button returned of (display dialog "像素起子 macOS 版已自动升级完成！\n原有应用、提示词、API 密钥与设备授权均已保留。\n\n是否立即重新打开 Photoshop？" with title "像素起子升级完成" buttons {"稍后", "立即打开"} default button "立即打开")' 2>/dev/null || true)"
+    if [ "$REOPEN" = '立即打开' ]; then /usr/bin/open -a "$APP_PATH" >/dev/null 2>&1 || true; fi
+  fi
   exit 0
 fi
 if [ "$UNINSTALL" -eq 1 ]; then
@@ -103,9 +124,14 @@ else
 fi
 printf '[像素起子] %s\n[像素起子] 位置：%s/%s\n' "$MESSAGE" "$PLUGINS_ROOT" "$COMPONENT"
 if [ "$ELEVATED" -eq 0 ]; then
-  /usr/bin/osascript - "$MESSAGE" <<'APPLESCRIPT'
+  if [ "$WAIT_FOR_EXIT" -eq 1 ] && [ "$UNINSTALL" -eq 0 ]; then
+    REOPEN="$(/usr/bin/osascript -e 'button returned of (display dialog "像素起子 macOS 版已自动升级完成！\n原有应用、提示词、API 密钥与设备授权均已保留。\n\n是否立即重新打开 Photoshop？" with title "像素起子升级完成" buttons {"稍后", "立即打开"} default button "立即打开")' 2>/dev/null || true)"
+    if [ "$REOPEN" = '立即打开' ]; then /usr/bin/open -a "$APP_PATH" >/dev/null 2>&1 || true; fi
+  else
+    /usr/bin/osascript - "$MESSAGE" <<'APPLESCRIPT'
 on run argv
   display dialog item 1 of argv with title "像素起子 macOS 版" buttons {"好"} default button "好"
 end run
 APPLESCRIPT
+  fi
 fi

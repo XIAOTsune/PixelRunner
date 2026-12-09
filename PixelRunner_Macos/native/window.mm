@@ -11,7 +11,16 @@
 #include <atomic>
 #include <set>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <fstream>
+#include <ctime>
+#include <vector>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+extern char **environ;
 
 namespace {
 using Json=nlohmann::json;
@@ -196,6 +205,70 @@ bool openLocalFolder(const std::string& folderPath){
   __block BOOL opened=NO;
   onMain(^{opened=[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path isDirectory:YES]];});
   return opened!=NO;
+}
+static std::string shellSingleQuote(const std::string& value){
+  std::string out="'";
+  for(char ch:value){if(ch=='\'')out+="'\\''";else out.push_back(ch);}
+  out.push_back('\'');
+  return out;
+}
+bool launchUpdateInstaller(const std::string& zipPath){
+  if(zipPath.empty())throw std::runtime_error("Update archive path is empty");
+  std::error_code ec;
+  const std::filesystem::path canonicalZip=std::filesystem::canonical(zipPath,ec);
+  if(ec||!std::filesystem::is_regular_file(canonicalZip,ec))throw std::runtime_error("Update archive does not exist");
+  std::string ext=canonicalZip.extension().string();
+  std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+  if(ext!=".zip")throw std::runtime_error("Update archive must be a .zip file");
+
+  std::string psAppPath;
+  @autoreleasepool {
+    NSString* bundlePath=[[NSBundle mainBundle] bundlePath];
+    if(bundlePath&&[[bundlePath lastPathComponent] hasPrefix:@"Adobe Photoshop"]&&[bundlePath hasSuffix:@".app"]){
+      psAppPath=utf8(bundlePath);
+    }
+  }
+
+  const std::string scriptPath="/tmp/pixelrunner-macos-update-"+std::to_string(getpid())+"-"+std::to_string(static_cast<long long>(std::time(nullptr)))+".sh";
+  const std::string scriptBody=
+    "#!/bin/bash\n"
+    "set -euo pipefail\n"
+    "trap '' HUP\n"
+    "ZIP_PATH="+shellSingleQuote(canonicalZip.string())+"\n"
+    "PS_APP="+shellSingleQuote(psAppPath)+"\n"
+    "EXTRACT_DIR=\"$(/usr/bin/mktemp -d /tmp/pixelrunner-update.XXXXXX)\"\n"
+    "cleanup() { /bin/rm -rf \"$EXTRACT_DIR\" \"$0\" >/dev/null 2>&1 || true; }\n"
+    "trap cleanup EXIT\n"
+    "/usr/bin/ditto -xk \"$ZIP_PATH\" \"$EXTRACT_DIR\"\n"
+    "INSTALL_SH=\"$(/usr/bin/find \"$EXTRACT_DIR\" -type f -path '*/files/install.sh' | /usr/bin/head -n 1)\"\n"
+    "if [ -z \"$INSTALL_SH\" ]; then\n"
+    "  /usr/bin/osascript -e 'display dialog \"安装包中未找到 files/install.sh，请重新下载完整安装包。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
+    "  exit 1\n"
+    "fi\n"
+    "if [ -n \"$PS_APP\" ]; then\n"
+    "  /bin/bash \"$INSTALL_SH\" --app \"$PS_APP\" --wait-for-exit\n"
+    "else\n"
+    "  /bin/bash \"$INSTALL_SH\" --wait-for-exit\n"
+    "fi\n";
+  {
+    std::ofstream out(scriptPath,std::ios::binary|std::ios::trunc);
+    if(!out)throw std::runtime_error("Unable to write macOS update bootstrap script");
+    out.write(scriptBody.data(),static_cast<std::streamsize>(scriptBody.size()));
+    out.flush();
+    if(!out)throw std::runtime_error("Failed to flush macOS update bootstrap script");
+  }
+  ::chmod(scriptPath.c_str(),0700);
+  pid_t childPid=0;
+  char bashArg[]="/bin/bash";
+  std::vector<char> scriptArg(scriptPath.begin(),scriptPath.end());
+  scriptArg.push_back('\0');
+  char* argv[]={bashArg,scriptArg.data(),nullptr};
+  const int spawned=::posix_spawn(&childPid,"/bin/bash",nullptr,nullptr,argv,environ);
+  if(spawned!=0){
+    std::filesystem::remove(scriptPath,ec);
+    throw std::runtime_error("Unable to launch macOS update script");
+  }
+  return true;
 }
 bool postWindowMessage(const std::string& message){
   {std::lock_guard<std::mutex> lock(stateMutex);if(!windowOpen)throw std::runtime_error("Native window is not open");}

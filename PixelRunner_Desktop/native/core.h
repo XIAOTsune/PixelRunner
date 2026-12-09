@@ -5,6 +5,7 @@ namespace pixelrunner {
 bool showWindow(const std::wstring& pluginRoot);
 bool closeWindow();
 bool openLocalFolder(const std::wstring& folderPath);
+bool launchUpdateInstaller(const std::wstring& zipPath);
 bool postWindowMessage(const std::string& message);
 std::string takeWindowMessages();
 std::string getWindowStatus();

@@ -212,7 +212,7 @@ import {
       downloadBtn.disabled = updaterState.downloading || !pkg;
       downloadBtn.textContent = updaterState.downloading
         ? pickText("正在下载并校验...", "Downloading & verifying...")
-        : pickText("下载安装包", "Download Package");
+        : pickText("下载并自动更新", "Download & Auto-Update");
     }
     if (openFolderBtn) {
       const hasFolder = Boolean(updaterState.lastDownload && updaterState.lastDownload.folderPath);
@@ -336,7 +336,10 @@ import {
 
     updaterState.downloading = true;
     renderUpdateModal();
-    setModalStatus(pickText("请选择保存位置，正在下载并校验安装包完整性...", "Choose save location. Downloading and verifying package..."), "info");
+    setModalStatus(
+      pickText("正在下载并校验安装包，完成后将自动启动更新程序...", "Downloading and verifying package; installer will launch automatically..."),
+      "info"
+    );
 
     try {
       const downloaded = await modules.runtime.callHost(
@@ -345,6 +348,7 @@ import {
           url: pkg.url,
           fileName: pkg.name,
           expectedSha256: pkg.sha256 || "",
+          autoInstall: true,
           timeoutMs: 300000
         }],
         { timeoutMs: 320000 }
@@ -358,13 +362,31 @@ import {
       const verifyNote = downloaded.verified
         ? pickText("SHA-256 校验通过", "SHA-256 verified")
         : pickText("下载完成", "Downloaded");
-      const installGuide = updaterState.flavor.startsWith("desktop-")
-        ? pickText("请关闭 Photoshop，完整解压后运行安装脚本即可升级（所有资料会自动保留）。", "Close Photoshop, unzip completely, and run the installer to upgrade (all data is preserved).")
-        : pickText("请解压 ZIP 并替换插件目录后重启 Photoshop。", "Unzip and replace the plugin folder, then restart Photoshop.");
-      setModalStatus(
-        `${verifyNote}${sizeText ? `（${sizeText}）` : ""}：${downloaded.filePath || downloaded.fileName}。${installGuide}`,
-        "success"
-      );
+      if (downloaded.autoInstallLaunched) {
+        setModalStatus(
+          pickText(
+            `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，自动更新程序已启动！请先在系统授权提示中点「是」，再保存图片并关闭 Photoshop，关闭后会自动覆盖升级到原位置并询问是否重新打开 Photoshop。`,
+            `${verifyNote}${sizeText ? ` (${sizeText})` : ""}. Auto-updater launched! Approve UAC, save your work, and close Photoshop to finish upgrading automatically.`
+          ),
+          "success"
+        );
+      } else if (downloaded.autoInstallCancelled) {
+        setModalStatus(
+          pickText(
+            `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，但未获得管理员权限，自动安装未启动。你可重新点击「下载并自动更新」并允许授权，或点击「打开保存位置」手动解压安装。`,
+            `${verifyNote}${sizeText ? ` (${sizeText})` : ""}, but administrator permission was cancelled. Retry auto-update or open the folder to install manually.`
+          ),
+          "warn"
+        );
+      } else {
+        const installGuide = updaterState.flavor.startsWith("desktop-")
+          ? pickText("请关闭 Photoshop，完整解压后运行安装脚本即可升级（所有资料会自动保留）。", "Close Photoshop, unzip completely, and run the installer to upgrade (all data is preserved).")
+          : pickText("请解压 ZIP 并替换插件目录后重启 Photoshop。", "Unzip and replace the plugin folder, then restart Photoshop.");
+        setModalStatus(
+          `${verifyNote}${sizeText ? `（${sizeText}）` : ""}：${downloaded.filePath || downloaded.fileName}。${installGuide}`,
+          "success"
+        );
+      }
     } catch (error) {
       setModalStatus(
         pickText(
