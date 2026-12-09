@@ -62,6 +62,7 @@
             </button>
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
+              <button id="btnHeaderUpdateBadge" class="update-badge-btn" type="button" hidden></button>
               <span class="version-text">v3.1.0</span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
@@ -379,6 +380,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
+            <button id="btnSettingsUpdateBadge" class="update-badge-btn" type="button" hidden></button>
             <span class="version-text">v3.1.0</span>
           </div>
         </div>
@@ -886,6 +888,33 @@
                 <button id="btnSaveThirdPartySettings" class="primary-btn" type="button" data-i18n="settings.thirdParty.save">保存第三方设置</button>
               </div>
               <div id="thirdPartyStatusSummary" class="summary-strip" data-i18n="settings.thirdParty.summary">第三方 API 卡片始终显示在工作台应用切换中；运行前请完成当前供应商配置。</div>
+            </div>
+          </details>
+
+          <details id="updateSettingsDetails" class="surface-card settings-collapsible">
+            <summary class="settings-collapse-summary">
+              <span class="settings-collapse-title" data-i18n="settings.update.title">在线更新</span>
+              <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25 8 10l3.75-3.75"></path></svg></span>
+            </summary>
+            <div class="form-stack collapsible-body">
+              <div class="update-version-row">
+                <span class="field-label" data-i18n="settings.update.currentLabel">当前版本与形态</span>
+                <span id="updateCurrentVersionText" class="update-current-version">v3.1.1</span>
+              </div>
+              <label class="checkbox-field">
+                <input id="settingsAutoCheckUpdateInput" type="checkbox" checked />
+                <span data-i18n="settings.update.autoCheckLabel">启动时自动检查 GitHub 新版本（每 12 小时最多一次）</span>
+              </label>
+              <label class="field">
+                <span class="field-label" data-i18n="settings.update.mirrorUrlLabel">自定义更新清单镜像（可选）</span>
+                <input id="settingsUpdateMirrorUrlInput" class="field-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-mirror.example.com/update-manifest.json" />
+                <span class="field-hint" data-i18n="settings.update.mirrorUrlHint">留空则依次通过 jsDelivr CDN 与 GitHub 自动检查；如有自建 Cloudflare 加速地址可填在此处。</span>
+              </label>
+              <div class="action-row">
+                <button id="btnCheckUpdate" class="primary-btn" type="button" data-i18n="settings.update.checkNow">检查更新</button>
+                <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">GitHub 发布页</button>
+              </div>
+              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」获取最新版本与对应形态的安装包（含 SHA-256 校验）。</div>
             </div>
           </details>
         </div>
@@ -2062,6 +2091,38 @@
         <button id="btnImageSplitExport" class="primary-btn" type="button" disabled data-i18n="tools.imageSplitter.export">导出切片</button>
       </div>
       <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</div>
+    </section>
+  </div>
+
+  <div id="updateModal" class="overlay-modal" aria-hidden="true">
+    <div id="updateModalBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card update-modal-card" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+      <div class="card-head">
+        <div>
+          <p class="card-kicker" data-i18n="settings.update.title">在线更新</p>
+          <h3 id="updateModalTitle" class="card-title" data-i18n="settings.update.modalTitle">发现新版本</h3>
+        </div>
+        <button id="updateModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+      <div class="update-modal-body">
+        <div id="updateModalVersionRange" class="update-modal-version">v3.1.1</div>
+        <div id="updateModalMeta" class="field-hint"></div>
+        <div class="update-notes-section">
+          <span class="field-label" data-i18n="settings.update.releaseNotes">更新说明</span>
+          <pre id="updateModalNotes" class="update-notes-box"></pre>
+        </div>
+        <div class="update-package-box">
+          <span class="field-label" data-i18n="settings.update.matchedPackage">匹配当前形态的安装包</span>
+          <div id="updateModalPackageInfo" class="update-package-info"></div>
+        </div>
+        <div class="action-row update-modal-actions">
+          <button id="btnUpdateDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.downloadPackage">下载安装包</button>
+          <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开所在文件夹</button>
+          <button id="btnUpdateOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">GitHub 发布页</button>
+          <button id="btnUpdateSkipVersion" class="ghost-btn" type="button" data-i18n="settings.update.skipVersion">忽略此版本</button>
+        </div>
+        <div id="updateModalStatus" class="summary-strip" role="status" hidden></div>
+      </div>
     </section>
   </div>
 

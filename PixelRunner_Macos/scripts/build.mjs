@@ -33,7 +33,7 @@ const settingsAdapter={name:"hybrid-api-key-validation",setup(builder){builder.o
 });}};
 const options={bundle:true,charset:"utf8",sourcemap:true,logLevel:"info",nodePaths:[path.join(root,"node_modules")],target:"safari15",format:"iife",platform:"browser"};
 await build({...options,entryPoints:[path.join(root,"src/host/main.js")],outfile:path.join(output,"dist/host.bundle.js"),external:["uxp","photoshop","pixelrunner-window.uxpaddon"],plugins:[hostAdapter]});
-for(const [entry,name]of [["webview-core-entry.js","core.bundle.js"],["webview-entry.js","app.bundle.js"]])await build({...options,entryPoints:[path.join(shared,"src",entry)],outfile:path.join(output,"dist",name),define:{PIXELRUNNER_DISPLAY_VERSION:JSON.stringify(displayVersion)},plugins:[settingsAdapter]});
+for(const [entry,name]of [["webview-core-entry.js","core.bundle.js"],["webview-entry.js","app.bundle.js"]])await build({...options,entryPoints:[path.join(shared,"src",entry)],outfile:path.join(output,"dist",name),define:{PIXELRUNNER_DISPLAY_VERSION:JSON.stringify(displayVersion),PIXELRUNNER_BUILD_FLAVOR:JSON.stringify("desktop-macos")},plugins:[settingsAdapter]});
 await build({...options,entryPoints:[path.join(root,"src/renderer/native-bridge.js")],outfile:path.join(output,"dist/native-bridge.js")});
 for(const name of ["manifest.json","index.html"])await fs.copyFile(path.join(root,"plugin",name),path.join(output,name));
 for(const name of ["assets","icons","video","pages"])await fs.cp(path.join(shared,name),path.join(output,name),{recursive:true});

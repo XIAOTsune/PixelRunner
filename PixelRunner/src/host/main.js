@@ -74,6 +74,10 @@ import {
   resolveTutorialPath
 } from "./shell.js";
 import {
+  checkForAppUpdate,
+  downloadAppUpdatePackage
+} from "./updater.js";
+import {
   cacheResultForPhotoshop,
   capturePhotoshopDocumentPreview,
   capturePhotoshopPostFxPreview,
@@ -679,6 +683,12 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "shell.resolveTutorialPath":
         result = await resolveTutorialPath();
+        break;
+      case "updater.check":
+        result = await checkForAppUpdate(message.args);
+        break;
+      case "updater.downloadPackage":
+        result = await downloadAppUpdatePackage(message.args);
         break;
       default:
         throw new Error(`Unknown bridge method: ${message.method}`);

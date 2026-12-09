@@ -117,6 +117,7 @@ function main() {
   if (!opts.skipTests) {
     runStep("运行 ComfyUI 桥接测试", process.execPath, ["./scripts/test-comfyui-bridge.mjs"], PLUGIN_DIR);
     runStep("运行任务卡状态测试", process.execPath, ["./scripts/test-task-card-status.mjs"], PLUGIN_DIR);
+    runStep("运行在线更新测试", process.execPath, ["./scripts/test-updater.mjs"], PLUGIN_DIR);
     runStep("运行 V3.1 回归测试", process.execPath, ["./scripts/test-v31-demo.mjs"], PLUGIN_DIR);
   }
 

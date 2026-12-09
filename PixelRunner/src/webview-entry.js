@@ -14,4 +14,5 @@ import "./webview/result-gallery.js";
 import "./webview/comfyui.js";
 import "./webview/prompt-history.js";
 import "./webview/settings.js";
+import "./webview/updater.js";
 import "./webview/main.js";

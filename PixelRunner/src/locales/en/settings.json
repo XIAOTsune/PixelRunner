@@ -170,5 +170,21 @@
     "modelListHint": "Fetched from current channel; keeps saved models if refresh fails.",
     "save": "Save Third-Party Settings",
     "summary": "The Third-Party API card is always available in the App Picker. Configure your provider before running."
+  },
+  "update": {
+    "title": "Online Updates",
+    "currentLabel": "Current Version & Edition",
+    "autoCheckLabel": "Auto-check GitHub for updates on startup (once every 12h)",
+    "mirrorUrlLabel": "Custom Update Manifest Mirror (Optional)",
+    "mirrorUrlHint": "Leave blank to check via jsDelivr CDN and GitHub automatically; optionally enter your own Cloudflare mirror URL.",
+    "checkNow": "Check for Updates",
+    "openReleases": "GitHub Releases",
+    "defaultSummary": "Click \"Check for Updates\" to fetch the latest release for your edition (with SHA-256 verification).",
+    "modalTitle": "Software Update",
+    "releaseNotes": "Release Notes",
+    "matchedPackage": "Matched Package for Your Edition",
+    "downloadPackage": "Download Package",
+    "openFolder": "Open Folder",
+    "skipVersion": "Skip This Version"
   }
 }

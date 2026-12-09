@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "version": "3.1.1",
+  "tag": "v3.1.1",
+  "publishedAt": "2026-12-09T07:00:00.000Z",
+  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.1",
+  "notes": "PixelRunner v3.1.1\n- 新增 Nano Banana 3 全渠道动态适配（支持 8K 分辨率、自动比例兜底、背景参数）\n- 新增 Gemini 官方渠道与自定义纯 Gemini 原生格式支持\n- 新增 GitHub 在线检查更新与 SHA-256 校验下载",
+  "notesEn": "PixelRunner v3.1.1\n- Dynamic Nano Banana 3 adaptation across third-party channels (8K resolution, auto aspect-ratio fallback, background config)\n- Added Google Gemini Official channel and custom pure Gemini native protocol\n- Added GitHub online update checker with SHA-256 verified downloads",
+  "packages": {}
+}

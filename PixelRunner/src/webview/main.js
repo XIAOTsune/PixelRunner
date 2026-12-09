@@ -35,6 +35,7 @@ function initializePixelRunnerApp() {
   modules.comfyui?.bindActions();
   modules.promptHistory.bindActions();
   modules.settings.bindSettingsActions();
+  modules.updater?.bindActions();
   modules.license.bindActions();
   modules.sound.initialize();
 
@@ -95,6 +96,7 @@ function initializePixelRunnerApp() {
       if (modules.runtime.isPluginRuntime()) {
         modules.workspace.refreshPhotoshopDocumentStatus({ quiet: true });
       }
+      void modules.updater?.initialize({ displayVersion });
 
       modules.runtime.postHostMessage({
         type: "pixelrunner.webview.ready",

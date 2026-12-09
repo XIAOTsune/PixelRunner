@@ -170,5 +170,21 @@
     "modelListHint": "模型列表来自当前渠道；刷新失败时会保留已保存模型。",
     "save": "保存第三方设置",
     "summary": "第三方 API 卡片始终显示在工作台应用切换中；运行前请完成当前供应商配置。"
+  },
+  "update": {
+    "title": "在线更新",
+    "currentLabel": "当前版本与形态",
+    "autoCheckLabel": "启动时自动检查 GitHub 新版本（每 12 小时最多一次）",
+    "mirrorUrlLabel": "自定义更新清单镜像（可选）",
+    "mirrorUrlHint": "留空则依次通过 jsDelivr CDN 与 GitHub 自动检查；如有自建 Cloudflare 加速地址可填在此处。",
+    "checkNow": "检查更新",
+    "openReleases": "GitHub 发布页",
+    "defaultSummary": "点击「检查更新」获取最新版本与对应形态的安装包（含 SHA-256 校验）。",
+    "modalTitle": "版本更新",
+    "releaseNotes": "更新说明",
+    "matchedPackage": "匹配当前形态的安装包",
+    "downloadPackage": "下载安装包",
+    "openFolder": "打开所在文件夹",
+    "skipVersion": "忽略此版本"
   }
 }

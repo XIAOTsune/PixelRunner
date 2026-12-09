@@ -82,7 +82,8 @@ import {
     COMFYUI_LOCAL_WORKFLOWS: "pixelrunner.comfyui.localWorkflows.v1",
     COMFYUI_PRESETS: "pixelrunner.comfyui.presets.v1",
     COMFYUI_REF_FAVORITES: "pixelrunner.comfyui.refFavorites.v1",
-    RUNNINGHUB_INVITE_STATUS: "pixelrunner.runninghub.inviteStatus.v1"
+    RUNNINGHUB_INVITE_STATUS: "pixelrunner.runninghub.inviteStatus.v1",
+    UPDATER_STATE: "pixelrunner.updater.state.v1"
   };
 
   const DEFAULT_AI_OPTIMIZE_APP_ID = "2042544874578251778";

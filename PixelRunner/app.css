@@ -13903,3 +13903,104 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
   border-color: #6ab676;
   color: #1f4528;
 }
+
+/* Online Updater (Plan A) */
+.update-badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.update-badge-btn:hover {
+  filter: brightness(1.08);
+}
+
+.update-badge-btn[hidden] {
+  display: none !important;
+}
+
+.update-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.update-current-version {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.update-modal-card {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.update-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.update-modal-version {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.update-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.update-notes-box {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.16));
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.update-package-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.12));
+}
+
+.update-package-info {
+  font-size: 12px;
+  color: var(--text-strong);
+  word-break: break-all;
+}
+
+.update-modal-actions {
+  flex-wrap: wrap;
+}
