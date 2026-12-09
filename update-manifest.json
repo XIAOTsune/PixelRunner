@@ -1,29 +1,29 @@
 {
   "schemaVersion": 1,
-  "version": "3.1.2",
-  "tag": "v3.1.2",
-  "publishedAt": "2026-12-09T08:20:38.582Z",
-  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.2",
-  "notes": "像素起子 v3.1.2 更新：\n1. 优化在线更新界面与文案，更加简洁易懂，并增加需要开启网络代理（挂梯子）的提示\n2. 修复检测到新版本后更新弹窗未自动弹出的问题，并在设置页增加下载按钮\n3. 优先使用无缓存 GitHub 更新源并自动刷新 CDN，检查更新实时生效\n4. 标准 UXP 版内置 Hybrid 独立联网与三级自动回退",
+  "version": "3.1.3",
+  "tag": "v3.1.3",
+  "publishedAt": "2026-12-09T08:28:03.540Z",
+  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.3",
+  "notes": "像素起子 v3.1.3 测试更新：\n1. 用于验证 v3.1.2 在线检查更新弹窗、一键下载安装包及 SHA-256 完整性校验流程\n2. 包含最新标准 UXP（内置 Hybrid 联网回退）、Windows 桌面版与 macOS 桌面版",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
-      "name": "PixelRunner-Desktop-3.1.2d-macOS.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-Desktop-3.1.2d-macOS.zip",
-      "size": 2715187,
-      "sha256": "7533842f8f2e7e658ed7f7a08d1f564d078c82058f296f06eca732da8a752d0d"
+      "name": "PixelRunner-Desktop-3.1.3d-macOS.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.3/PixelRunner-Desktop-3.1.3d-macOS.zip",
+      "size": 2715191,
+      "sha256": "36e7576e2e2cfda2fe05f2061db01349089e0fb5b54f41dee61432c43cda900e"
     },
     "desktop-win": {
-      "name": "PixelRunner-Desktop-3.1.2d-Windows.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-Desktop-3.1.2d-Windows.zip",
-      "size": 2988475,
-      "sha256": "cdcfcf3edb6814735a77b28f58905afb285651ded20d369eb08a0bbbbf4054b0"
+      "name": "PixelRunner-Desktop-3.1.3d-Windows.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.3/PixelRunner-Desktop-3.1.3d-Windows.zip",
+      "size": 2988470,
+      "sha256": "90b8297716463f7c45689247e8d4e6a07822fa956afa5a8f72dd9878242a5ae8"
     },
     "uxp-standard": {
-      "name": "PixelRunner-UXP-3.1.2.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-UXP-3.1.2.zip",
-      "size": 2843208,
-      "sha256": "c5d34a18853239b10033a1eb455197228aad53e139e6e1c2acad08bb7c25f0cf"
+      "name": "PixelRunner-UXP-3.1.3.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.3/PixelRunner-UXP-3.1.3.zip",
+      "size": 2843206,
+      "sha256": "789dea3a9098bdafc6332c2ac91ce80fa5dd768e070f3d8c5b185392cf00c5f8"
     }
   }
 }
