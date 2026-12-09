@@ -2,28 +2,28 @@
   "schemaVersion": 1,
   "version": "3.1.2",
   "tag": "v3.1.2",
-  "publishedAt": "2026-12-09T07:59:25.086Z",
+  "publishedAt": "2026-12-09T08:13:07.123Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.2",
-  "notes": "像素起子 v3.1.2 更新：\n1. 优化在线更新界面与文案，更加简洁易懂，并增加需要开启网络代理（挂梯子）的提示\n2. 标准 UXP 版内置 Hybrid 独立联网与三级自动回退\n3. 全平台发版 CI 流程已集成到一键发布脚本",
+  "notes": "像素起子 v3.1.2 更新：\n1. 优化在线更新界面与文案，更加简洁易懂，并增加需要开启网络代理（挂梯子）的提示\n2. 优先使用无缓存 GitHub 更新源并自动刷新 CDN，检查更新实时生效\n3. 标准 UXP 版内置 Hybrid 独立联网与三级自动回退\n4. 全平台发版 CI 流程已集成到一键发布脚本",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
       "name": "PixelRunner-Desktop-3.1.2d-macOS.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-Desktop-3.1.2d-macOS.zip",
-      "size": 2714890,
-      "sha256": "525aeec72a56be6ea6900ae84ddc2215e66558df516f78183b46e8575f866b52"
+      "size": 2714891,
+      "sha256": "4bdae4fb27e9cde3753c8f82fac91eff8a2d716ad29326b29c95e1591bda61a7"
     },
     "desktop-win": {
       "name": "PixelRunner-Desktop-3.1.2d-Windows.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-Desktop-3.1.2d-Windows.zip",
       "size": 2988192,
-      "sha256": "5bcc2b203b63675a4770c7cba1760ad3bac60d683c589b9b563815adf17a6d7e"
+      "sha256": "c2f0b10173847aee3f501528e358f02aff88ad3e8dee2fcd013a7eab14c9bd07"
     },
     "uxp-standard": {
       "name": "PixelRunner-UXP-3.1.2.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.2/PixelRunner-UXP-3.1.2.zip",
-      "size": 2843008,
-      "sha256": "82aa4de9934f30834f7ef51363813af9d45adadb6261128ea9780347276a0c9c"
+      "size": 2843004,
+      "sha256": "7ff4d2b417080f66efe9f6a5200011552dac7b647648ccad9557916fc3948106"
     }
   }
 }
