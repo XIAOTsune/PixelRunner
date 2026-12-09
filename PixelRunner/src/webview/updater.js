@@ -22,7 +22,7 @@ import {
     initialized: false,
     checking: false,
     downloading: false,
-    currentVersion: normalizeSemver(typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion) || "3.1.1",
+    currentVersion: normalizeSemver(typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion) || "3.1.2",
     displayVersion: typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion,
     flavor: normalizeBuildFlavor(typeof PIXELRUNNER_BUILD_FLAVOR === "string" ? PIXELRUNNER_BUILD_FLAVOR : "uxp-standard"),
     prefs: { ...DEFAULT_PREFS },
@@ -179,24 +179,23 @@ import {
     if (metaEl) {
       const dateText = formatPublishedDate(result.publishedAt);
       const parts = [getFlavorLabel(result.flavor)];
-      if (dateText) parts.push(pickText(`发布于 ${dateText}`, `Released ${dateText}`));
-      if (result.sourceLabel) parts.push(result.sourceLabel);
+      if (dateText) parts.push(pickText(`发布日期：${dateText}`, `Released ${dateText}`));
       metaEl.textContent = parts.join(" · ");
     }
     if (notesEl) {
       const rawNotes = (isEnglish() && result.notesEn) ? result.notesEn : (result.notes || "");
-      notesEl.textContent = rawNotes || pickText("暂无更新说明，可前往 GitHub 发布页查看完整变更。", "No release notes provided. See the GitHub Release page for full details.");
+      notesEl.textContent = rawNotes || pickText("暂无详细说明，可点击「前往下载页」查看完整更新记录。", "No release notes provided. Click \"Download Page\" for full details.");
     }
     const pkg = result.matchedPackage;
     if (pkgEl) {
       if (pkg) {
         const sizeText = formatBytes(pkg.size);
-        const verifyText = pkg.sha256 ? pickText("含 SHA-256 校验", "SHA-256 verified") : pickText("HTTPS 直链", "HTTPS download");
-        pkgEl.textContent = `${pkg.name}${sizeText ? ` (${sizeText})` : ""} · ${verifyText}`;
+        const verifyText = pkg.sha256 ? pickText("下载后自动校验完整性", "Auto integrity check") : pickText("官方安全直链", "Official HTTPS download");
+        pkgEl.textContent = `${pkg.name}${sizeText ? `（${sizeText}）` : ""} · ${verifyText}`;
       } else {
         pkgEl.textContent = pickText(
-          `当前版本形态（${getFlavorLabel(result.flavor)}）暂无匹配直链，请点击「打开 GitHub 发布页」手动下载。`,
-          `No direct package matched for ${getFlavorLabel(result.flavor)}. Please download from the GitHub Release page.`
+          `暂未找到「${getFlavorLabel(result.flavor)}」的直链，请点击「前往下载页」手动下载。`,
+          `No direct installer matched for ${getFlavorLabel(result.flavor)}. Please click "Download Page" to download manually.`
         );
       }
     }
@@ -256,7 +255,7 @@ import {
     updaterState.checking = true;
     renderSettingsControls();
     if (!silent) {
-      setSettingsSummary(pickText("正在连接 GitHub 检查最新版本...", "Checking GitHub for updates..."), "info");
+      setSettingsSummary(pickText("正在检查最新版本，请稍候...", "Checking for updates..."), "info");
     }
 
     try {
@@ -278,8 +277,8 @@ import {
       if (result.hasUpdate) {
         setSettingsSummary(
           pickText(
-            `发现新版本 v${result.latestVersion}（当前 v${updaterState.displayVersion}），来源：${result.sourceLabel}`,
-            `New version v${result.latestVersion} available (current v${updaterState.displayVersion}) via ${result.sourceLabel}`
+            `发现新版本 v${result.latestVersion}（当前 v${updaterState.displayVersion}），可点击查看更新并下载安装包。`,
+            `New version v${result.latestVersion} available (current v${updaterState.displayVersion}).`
           ),
           "success"
         );
@@ -290,8 +289,8 @@ import {
       } else {
         setSettingsSummary(
           pickText(
-            `当前已是最新版本 v${updaterState.displayVersion}（来源：${result.sourceLabel}）`,
-            `Up to date: v${updaterState.displayVersion} (via ${result.sourceLabel})`
+            `当前已是最新版本 v${updaterState.displayVersion}，无需更新。`,
+            `You are already on the latest version (v${updaterState.displayVersion}).`
           ),
           "success"
         );
@@ -300,7 +299,13 @@ import {
     } catch (error) {
       const message = String(error && error.message || error || "未知错误");
       if (!silent) {
-        setSettingsSummary(pickText(`检查更新失败：${message}`, `Update check failed: ${message}`), "error");
+        setSettingsSummary(
+          pickText(
+            `检查更新失败：请先确认已开启网络代理（挂梯子）后重试。（${message}）`,
+            `Update check failed. Please check your network/proxy and try again. (${message})`
+          ),
+          "error"
+        );
       }
       return null;
     } finally {
@@ -349,8 +354,8 @@ import {
     } catch (error) {
       setModalStatus(
         pickText(
-          `下载失败：${String(error && error.message || error)}。你也可以点击「打开 GitHub 发布页」使用浏览器下载。`,
-          `Download failed: ${String(error && error.message || error)}. You can also open the GitHub Release page in your browser.`
+          `下载失败：请确认已开启网络代理（挂梯子）后重试，或点击「前往下载页」改用浏览器下载。（${String(error && error.message || error)}）`,
+          `Download failed. Please check your network/proxy or click "Download Page" to download in your browser. (${String(error && error.message || error)})`
         ),
         "error"
       );

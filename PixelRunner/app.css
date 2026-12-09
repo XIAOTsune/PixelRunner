@@ -13942,6 +13942,61 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
   color: var(--text-strong);
 }
 
+.update-proxy-tip {
+  padding: 8px 10px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid rgba(245, 193, 94, 0.32);
+  background: rgba(245, 193, 94, 0.08);
+  color: var(--text-strong);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.update-checkbox-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.update-checkbox-field input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.update-checkbox-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-checkbox-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+  line-height: 1.4;
+}
+
+.update-advanced-box {
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+.update-advanced-summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.update-advanced-summary:hover {
+  color: var(--text-strong);
+}
+
+.update-advanced-field {
+  margin-top: 8px;
+}
+
 .update-modal-card {
   width: min(460px, calc(100vw - 24px));
   max-height: calc(100vh - 36px);

@@ -173,18 +173,22 @@
   },
   "update": {
     "title": "在线更新",
-    "currentLabel": "当前版本与形态",
-    "autoCheckLabel": "启动时自动检查 GitHub 新版本（每 12 小时最多一次）",
-    "mirrorUrlLabel": "自定义更新清单镜像（可选）",
-    "mirrorUrlHint": "留空则依次通过 jsDelivr CDN 与 GitHub 自动检查；如有自建 Cloudflare 加速地址可填在此处。",
+    "currentLabel": "当前版本",
+    "proxyHint": "提示：检查更新和下载安装包通过 GitHub 提供，国内网络建议先开启网络代理（挂梯子），连接更稳定。",
+    "autoCheckLabel": "打开插件时自动检查新版本",
+    "autoCheckHint": "每天最多自动检查两次，不影响启动速度。",
+    "advancedToggle": "高级设置：自定义加速地址（一般不用填）",
+    "mirrorUrlLabel": "自定义更新镜像地址（可选）",
+    "mirrorUrlHint": "普通用户保持留空即可；仅在你自建了更新加速镜像时填写。",
     "checkNow": "检查更新",
-    "openReleases": "GitHub 发布页",
-    "defaultSummary": "点击「检查更新」获取最新版本与对应形态的安装包（含 SHA-256 校验）。",
-    "modalTitle": "版本更新",
-    "releaseNotes": "更新说明",
-    "matchedPackage": "匹配当前形态的安装包",
+    "openReleases": "前往下载页",
+    "defaultSummary": "点击「检查更新」查看是否有新版本，可一键下载对应安装包。",
+    "modalTitle": "发现新版本",
+    "modalProxyHint": "下载安装包需要访问 GitHub，国内网络请先开启网络代理（挂梯子）；下载完成后会自动校验文件完整性。",
+    "releaseNotes": "本次更新内容",
+    "matchedPackage": "已为你匹配的安装包",
     "downloadPackage": "下载安装包",
-    "openFolder": "打开所在文件夹",
-    "skipVersion": "忽略此版本"
+    "openFolder": "打开保存位置",
+    "skipVersion": "暂不提示此版本"
   }
 }

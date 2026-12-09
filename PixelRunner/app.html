@@ -898,23 +898,30 @@
             </summary>
             <div class="form-stack collapsible-body">
               <div class="update-version-row">
-                <span class="field-label" data-i18n="settings.update.currentLabel">当前版本与形态</span>
-                <span id="updateCurrentVersionText" class="update-current-version">v3.1.1</span>
+                <span class="field-label" data-i18n="settings.update.currentLabel">当前版本</span>
+                <span id="updateCurrentVersionText" class="update-current-version">v3.1.2</span>
               </div>
-              <label class="checkbox-field">
+              <div class="update-proxy-tip" data-i18n="settings.update.proxyHint">提示：检查更新和下载安装包通过 GitHub 提供，国内网络建议先开启网络代理（挂梯子），连接更稳定。</div>
+              <label class="update-checkbox-field">
                 <input id="settingsAutoCheckUpdateInput" type="checkbox" checked />
-                <span data-i18n="settings.update.autoCheckLabel">启动时自动检查 GitHub 新版本（每 12 小时最多一次）</span>
-              </label>
-              <label class="field">
-                <span class="field-label" data-i18n="settings.update.mirrorUrlLabel">自定义更新清单镜像（可选）</span>
-                <input id="settingsUpdateMirrorUrlInput" class="field-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-mirror.example.com/update-manifest.json" />
-                <span class="field-hint" data-i18n="settings.update.mirrorUrlHint">留空则依次通过 jsDelivr CDN 与 GitHub 自动检查；如有自建 Cloudflare 加速地址可填在此处。</span>
+                <span class="update-checkbox-copy">
+                  <span class="update-checkbox-title" data-i18n="settings.update.autoCheckLabel">打开插件时自动检查新版本</span>
+                  <span class="field-hint" data-i18n="settings.update.autoCheckHint">每天最多自动检查两次，不影响启动速度。</span>
+                </span>
               </label>
               <div class="action-row">
                 <button id="btnCheckUpdate" class="primary-btn" type="button" data-i18n="settings.update.checkNow">检查更新</button>
-                <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">GitHub 发布页</button>
+                <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
               </div>
-              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」获取最新版本与对应形态的安装包（含 SHA-256 校验）。</div>
+              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」查看是否有新版本，可一键下载对应安装包。</div>
+              <details class="update-advanced-box">
+                <summary class="update-advanced-summary" data-i18n="settings.update.advancedToggle">高级设置：自定义加速地址（一般不用填）</summary>
+                <label class="field update-advanced-field">
+                  <span class="field-label" data-i18n="settings.update.mirrorUrlLabel">自定义更新镜像地址（可选）</span>
+                  <input id="settingsUpdateMirrorUrlInput" class="field-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-mirror.example.com/update-manifest.json" />
+                  <span class="field-hint" data-i18n="settings.update.mirrorUrlHint">普通用户保持留空即可；仅在你自建了更新加速镜像时填写。</span>
+                </label>
+              </details>
             </div>
           </details>
         </div>
@@ -2105,21 +2112,22 @@
         <button id="updateModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
       <div class="update-modal-body">
-        <div id="updateModalVersionRange" class="update-modal-version">v3.1.1</div>
+        <div id="updateModalVersionRange" class="update-modal-version">v3.1.2</div>
         <div id="updateModalMeta" class="field-hint"></div>
+        <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载安装包需要访问 GitHub，国内网络请先开启网络代理（挂梯子）；下载完成后会自动校验文件完整性。</div>
         <div class="update-notes-section">
-          <span class="field-label" data-i18n="settings.update.releaseNotes">更新说明</span>
+          <span class="field-label" data-i18n="settings.update.releaseNotes">本次更新内容</span>
           <pre id="updateModalNotes" class="update-notes-box"></pre>
         </div>
         <div class="update-package-box">
-          <span class="field-label" data-i18n="settings.update.matchedPackage">匹配当前形态的安装包</span>
+          <span class="field-label" data-i18n="settings.update.matchedPackage">已为你匹配的安装包</span>
           <div id="updateModalPackageInfo" class="update-package-info"></div>
         </div>
         <div class="action-row update-modal-actions">
           <button id="btnUpdateDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.downloadPackage">下载安装包</button>
-          <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开所在文件夹</button>
-          <button id="btnUpdateOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">GitHub 发布页</button>
-          <button id="btnUpdateSkipVersion" class="ghost-btn" type="button" data-i18n="settings.update.skipVersion">忽略此版本</button>
+          <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开保存位置</button>
+          <button id="btnUpdateOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
+          <button id="btnUpdateSkipVersion" class="ghost-btn" type="button" data-i18n="settings.update.skipVersion">暂不提示此版本</button>
         </div>
         <div id="updateModalStatus" class="summary-strip" role="status" hidden></div>
       </div>

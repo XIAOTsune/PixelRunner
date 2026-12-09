@@ -1,12 +1,24 @@
 #!/usr/bin/env node
 /**
- * PixelRunner 全版本一键打包 & 同步脚本
+ * PixelRunner 全版本一键打包 & GitHub CI 全平台发版脚本
  *
  * 用法示例：
- *   node ./scripts/release-all.mjs
- *   node ./scripts/release-all.mjs --version 3.1.0
- *   node ./scripts/release-all.mjs --version 3.1.0 --push --message "release: rebuild v3.1.0"
- *   node ./scripts/release-all.mjs --skip-tests
+ *   1) 仅本地打包当前版本：
+ *      node ./scripts/release-all.mjs
+ *
+ *   2) 升级版本号并本地打包：
+ *      node ./scripts/release-all.mjs --version 3.1.2
+ *
+ *   3) 升级版本号 + 本地打包 + 提交推送 main + 推送 v3.1.2 标签自动触发 GitHub Actions 全平台发版：
+ *      node ./scripts/release-all.mjs --version 3.1.2 --ci --notes "更新说明..."
+ *
+ * 参数说明：
+ *   --version, -v <X.Y.Z>   目标三段式版本号（留空则沿用 manifest.json 当前版本）
+ *   --skip-tests            跳过测试（不推荐）
+ *   --push                  提交变更并推送到 GitHub origin/main
+ *   --ci, --publish         在 --push 基础上创建/更新带更新说明的 vX.Y.Z 标签并推送，自动触发云端全平台发版 CI
+ *   --notes <text>          本次发版的中文更新说明（会写入 git tag，自动同步到 GitHub Release 与插件在线更新弹窗）
+ *   --message, -m <text>    自定义 git commit 提交信息
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +31,7 @@ const PLUGIN_DIR = path.join(ROOT_DIR, "PixelRunner");
 const DESKTOP_DIR = path.join(ROOT_DIR, "PixelRunner_Desktop");
 const MACOS_DIR = path.join(ROOT_DIR, "PixelRunner_Macos");
 const RELEASE_ACTIONS_URL = "https://github.com/XIAOTsune/PixelRunner/actions/workflows/release.yml";
+const RELEASES_PAGE_URL = "https://github.com/XIAOTsune/PixelRunner/releases";
 const MACOS_ACTIONS_URL = "https://github.com/XIAOTsune/PixelRunner/actions/workflows/build-macos.yml";
 
 function parseArgs(argv) {
@@ -26,6 +39,8 @@ function parseArgs(argv) {
     version: "",
     skipTests: false,
     push: false,
+    ci: false,
+    notes: "",
     message: ""
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -38,6 +53,13 @@ function parseArgs(argv) {
       opts.skipTests = true;
     } else if (arg === "--push") {
       opts.push = true;
+    } else if (arg === "--ci" || arg === "--publish") {
+      opts.ci = true;
+      opts.push = true;
+    } else if (arg === "--notes") {
+      opts.notes = String(argv[++i] || "").trim();
+    } else if (arg.startsWith("--notes=")) {
+      opts.notes = arg.slice("--notes=".length).trim();
     } else if (arg === "--message" || arg === "-m") {
       opts.message = String(argv[++i] || "").trim();
     } else if (arg.startsWith("--message=")) {
@@ -55,7 +77,19 @@ function writeJsonVersion(filePath, nextVersion) {
   if (!fs.existsSync(filePath)) return false;
   const raw = fs.readFileSync(filePath, "utf8");
   const parsed = JSON.parse(raw);
-  if (String(parsed.version || "") === nextVersion) return false;
+  const rootMatches = String(parsed.version || "") === nextVersion;
+  const lockPkg = parsed.packages && parsed.packages[""];
+  const lockMatches = !lockPkg || String(lockPkg.version || "") === nextVersion;
+  if (rootMatches && lockMatches) return false;
+
+  if (lockPkg) {
+    parsed.version = nextVersion;
+    parsed.packages[""].version = nextVersion;
+    const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+    fs.writeFileSync(filePath, JSON.stringify(parsed, null, 2).replace(/\n/g, eol) + eol, "utf8");
+    return true;
+  }
+
   const updated = raw.replace(
     /("version"\s*:\s*")([^"]+)(")/,
     `$1${nextVersion}$3`
@@ -90,22 +124,27 @@ function main() {
   const targetVersion = opts.version || currentVersion;
 
   if (!/^\d+\.\d+\.\d+$/.test(targetVersion)) {
-    throw new Error(`无效版本号：${targetVersion}（请使用类似 3.1.0 的三段式版本号）`);
+    throw new Error(`无效版本号：${targetVersion}（请使用类似 3.1.2 的三段式版本号）`);
   }
 
-  console.log(`PixelRunner 全版本一键打包目标版本：V${targetVersion}`);
+  const releaseTag = `v${targetVersion}`;
+  console.log(`PixelRunner 全版本一键打包目标版本：V${targetVersion}${opts.ci ? `（完成后自动触发云端 CI 发版 ${releaseTag}）` : ""}`);
 
-  if (targetVersion !== currentVersion) {
-    const versionFiles = [
-      path.join(PLUGIN_DIR, "manifest.json"),
-      path.join(PLUGIN_DIR, "package.json"),
-      path.join(DESKTOP_DIR, "package.json"),
-      path.join(MACOS_DIR, "package.json")
-    ];
-    for (const file of versionFiles) {
-      if (writeJsonVersion(file, targetVersion)) {
-        console.log(`  [version] 已更新 ${path.relative(ROOT_DIR, file)} -> ${targetVersion}`);
-      }
+  // 0. Sync version across manifests, package.json, and package-lock.json
+  const versionFiles = [
+    path.join(PLUGIN_DIR, "manifest.json"),
+    path.join(PLUGIN_DIR, "package.json"),
+    path.join(PLUGIN_DIR, "package-lock.json"),
+    path.join(DESKTOP_DIR, "package.json"),
+    path.join(DESKTOP_DIR, "package-lock.json"),
+    path.join(DESKTOP_DIR, "plugin", "manifest.json"),
+    path.join(MACOS_DIR, "package.json"),
+    path.join(MACOS_DIR, "package-lock.json"),
+    path.join(MACOS_DIR, "plugin", "manifest.json")
+  ];
+  for (const file of versionFiles) {
+    if (writeJsonVersion(file, targetVersion)) {
+      console.log(`  [version] 已同步 ${path.relative(ROOT_DIR, file)} -> ${targetVersion}`);
     }
   }
 
@@ -113,15 +152,24 @@ function main() {
   runStep("构建开发包 (build.mjs)", process.execPath, ["./scripts/build.mjs"], PLUGIN_DIR);
   runStep("校验 dist 同步 (check-dist-sync.mjs)", process.execPath, ["./scripts/check-dist-sync.mjs"], PLUGIN_DIR);
   if (!opts.skipTests) {
+    runStep("运行多语言校验 (test-i18n.mjs)", process.execPath, ["./scripts/test-i18n.mjs"], PLUGIN_DIR);
+    runStep("运行第三方 Gemini 配置测试", process.execPath, ["./scripts/test-third-party-gemini-config.mjs"], PLUGIN_DIR);
+    runStep("运行 GRS 配置测试", process.execPath, ["./scripts/test-grs-config.mjs"], PLUGIN_DIR);
     runStep("运行 ComfyUI 桥接测试", process.execPath, ["./scripts/test-comfyui-bridge.mjs"], PLUGIN_DIR);
     runStep("运行任务卡状态测试", process.execPath, ["./scripts/test-task-card-status.mjs"], PLUGIN_DIR);
     runStep("运行在线更新测试", process.execPath, ["./scripts/test-updater.mjs"], PLUGIN_DIR);
     runStep("运行 V3.1 回归测试", process.execPath, ["./scripts/test-v31-demo.mjs"], PLUGIN_DIR);
+    const desktopTests = fs.readdirSync(path.join(DESKTOP_DIR, "tests"))
+      .filter((name) => name.endsWith(".test.mjs"))
+      .map((name) => path.join("tests", name));
+    if (desktopTests.length > 0) {
+      runStep("运行桌面版核心单元测试", process.execPath, ["--test", ...desktopTests], DESKTOP_DIR);
+    }
   }
 
-  // 2. Package Standard UXP Release
+  // 2. Package Standard UXP Release (includes Windows Hybrid network fallback)
   runStep(
-    `打包标准 UXP 版 (像素起子V${targetVersion}.zip)`,
+    `打包标准 UXP 版 (像素起子V${targetVersion}.zip，内置 Hybrid 网络回退)`,
     process.execPath,
     ["./scripts/package-test.mjs", "--release"],
     PLUGIN_DIR
@@ -142,7 +190,7 @@ function main() {
     console.log(`已同步中文别名包：${desktopAliasZip}`);
   }
 
-  // 5. Package macOS Source Handoff
+  // 4. Package macOS Source Handoff
   runStep(
     `打包 macOS 源码交付包 (PixelRunner-macOS-${targetVersion}d-Source.zip)`,
     process.execPath,
@@ -150,18 +198,34 @@ function main() {
     MACOS_DIR
   );
 
-  // 6. Optional git commit & push to origin/main
+  // 5. Optional git commit, push to origin/main, and push tag to trigger full-platform CI release
   if (opts.push) {
     const statusRes = spawnSync("git", ["status", "--porcelain"], { cwd: ROOT_DIR, encoding: "utf8" });
     const hasChanges = Boolean(String(statusRes.stdout || "").trim());
     if (hasChanges) {
-      const commitMsg = opts.message || `release: build and sync v${targetVersion}`;
+      const commitMsg = opts.message || `release: build and publish ${releaseTag}`;
       runStep("暂存变更 (git add)", "git", ["add", "-A"], ROOT_DIR);
       runStep("提交变更 (git commit)", "git", ["commit", "-m", commitMsg], ROOT_DIR);
     } else {
       console.log("\n==> 工作区无新增未提交变更，直接推送到 GitHub");
     }
-    runStep("推送到 GitHub (git push origin main)", "git", ["push", "origin", "main"], ROOT_DIR);
+    runStep("推送代码到 GitHub (git push origin HEAD:main)", "git", ["push", "origin", "HEAD:main"], ROOT_DIR);
+
+    if (opts.ci) {
+      const tagNotes = opts.notes || `PixelRunner ${releaseTag} 正式发布`;
+      runStep(
+        `创建/更新发布标签 ${releaseTag}（附带更新说明）`,
+        "git",
+        ["tag", "-a", "-f", releaseTag, "-m", tagNotes],
+        ROOT_DIR
+      );
+      runStep(
+        `推送标签触发 GitHub Actions 全平台发版 CI (${releaseTag})`,
+        "git",
+        ["push", "origin", `refs/tags/${releaseTag}`, "--force"],
+        ROOT_DIR
+      );
+    }
   }
 
   // 6. Print summary
@@ -183,10 +247,18 @@ function main() {
     }
   }
   console.log("------------------------------------------------------------");
-  console.log(`GitHub Actions 全平台发版与在线更新清单工作流（点击 Run workflow）：`);
-  console.log(`  ${RELEASE_ACTIONS_URL}`);
-  console.log(`GitHub Actions macOS 桌面版单独构建页面：`);
-  console.log(`  ${MACOS_ACTIONS_URL}`);
+  if (opts.ci) {
+    console.log(`✔ 已推送标签 ${releaseTag}，GitHub Actions 全平台发版流水线已自动启动：`);
+    console.log(`  CI 进度页：${RELEASE_ACTIONS_URL}`);
+    console.log(`  发布下载页：${RELEASES_PAGE_URL}`);
+  } else {
+    console.log(`如需自动触发云端全平台发版（Win + macOS + 通用 UXP + 在线更新清单），可运行：`);
+    console.log(`  node ./scripts/release-all.mjs --version ${targetVersion} --ci --notes "更新说明"`);
+    console.log(`或手动访问 GitHub Actions 页面点击 Run workflow：`);
+    console.log(`  ${RELEASE_ACTIONS_URL}`);
+    console.log(`单独构建 macOS 桌面版：`);
+    console.log(`  ${MACOS_ACTIONS_URL}`);
+  }
   console.log("============================================================\n");
 }
 

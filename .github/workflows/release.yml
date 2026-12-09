@@ -179,6 +179,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -220,6 +221,14 @@ jobs:
           EOF
           ls -lh release-assets
 
+      - name: Upload assembled universal Standard UXP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-uxp
+          path: release-assets/PixelRunner-UXP-*.zip
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Generate update-manifest.json
         id: manifest
         env:
@@ -238,8 +247,15 @@ jobs:
             TAG="v${VER}"
           fi
           NOTES="$INPUT_NOTES"
+          if [ -z "$NOTES" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            git fetch --tags --force origin >/dev/null 2>&1 || true
+            TAG_MSG="$(git tag -l --format='%(contents)' "$TAG" | sed -e 's/[[:space:]]*$//')"
+            if [ -n "$TAG_MSG" ]; then
+              NOTES="$TAG_MSG"
+            fi
+          fi
           if [ -z "$NOTES" ]; then
-            NOTES="PixelRunner ${TAG} 正式发布，包含 Windows 与 macOS 全形态安装包。"
+            NOTES="PixelRunner ${TAG} 正式发布，包含标准 UXP 通用版、Windows 桌面版与 macOS 桌面版。"
           fi
           node ./scripts/generate-update-manifest.mjs \
             --version "$VER" \
@@ -252,23 +268,26 @@ jobs:
           cp ./update-manifest.json ./release-assets/update-manifest.json
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<__PIXELRUNNER_NOTES_EOF__"
+            printf '%s\n' "$NOTES"
+            echo "__PIXELRUNNER_NOTES_EOF__"
+          } >> "$GITHUB_OUTPUT"
           cat ./update-manifest.json
 
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.manifest.outputs.tag }}
-          NOTES: ${{ github.event.inputs.release_notes }}
+          NOTES: ${{ steps.manifest.outputs.notes }}
         run: |
           BODY="$NOTES"
           if [ -z "$BODY" ]; then
-            BODY="PixelRunner ${TAG} 全平台安装包（标准 UXP 插件版 / Windows 桌面版 / macOS 桌面版），已附带 update-manifest.json 与 SHA-256 校验。"
+            BODY="PixelRunner ${TAG} 全平台安装包（标准 UXP 通用版 · 内置 Hybrid 联网回退 / Windows 桌面版 / macOS 桌面版），已附带 update-manifest.json 与 SHA-256 校验。"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
-            if [ -n "$NOTES" ]; then
-              gh release edit "$TAG" --notes "$BODY"
-            fi
+            gh release edit "$TAG" --notes "$BODY"
           else
             gh release create "$TAG" release-assets/* --title "PixelRunner ${TAG}" --notes "$BODY"
           fi

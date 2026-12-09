@@ -24,14 +24,19 @@ description: >-
 
 ## 执行步骤
 
-### 1. 运行全版本打包脚本
+### 1. 运行全版本打包与 CI 发版脚本
 在仓库根目录 `g:\PixelRunner重构` 执行：
 ```powershell
+# 仅本地打包
 node ./scripts/release-all.mjs --version <版本号>
+
+# 本地打包 + 自动提交推送 main + 推送 v<版本号> 标签触发 GitHub Actions 全平台发版与在线更新清单同步
+node ./scripts/release-all.mjs --version <版本号> --ci --notes "本次更新说明..."
 ```
 > 注意：
 > - 若省略 `--version`，自动读取 `PixelRunner/manifest.json` 中的当前版本号。
-> - 在 Windows 沙箱环境中，`--network-panel` 调用的 `zig.exe` 如果报错 `unable to find zig self exe path`，使用 `BypassSandbox: true` 重新运行打包命令即可（仅对需要 Zig 或 `git` 的命令放行）。
+> - `--ci` 会自动同步所有 `manifest.json` / `package.json` / `package-lock.json` 版本号、跑完全套单测与本地打包、推送 `HEAD:main` 并推送带更新说明的 `v<版本号>` 标签，自动触发 `.github/workflows/release.yml` 完成 Windows + macOS + 通用标准 UXP（含双平台 Hybrid 联网回退）构建、发布 GitHub Release 并回写 `update-manifest.json`。
+> - 在 Windows 沙箱环境中，原生联网组件编译调用的 `zig.exe` 或 `git` 写入/推送如被沙箱拦截，使用 `BypassSandbox: true` 重新运行对应步骤即可。
 
 ### 2. 提交并推送到 GitHub
 确认 `git status -s` 仅包含预期源码变更后，提交并推送到 `origin/main`：
