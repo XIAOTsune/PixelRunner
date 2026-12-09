@@ -209,9 +209,10 @@ export function getGrsImageModelCapabilities(value) {
   }
 
   if (isGrsNanoBananaModel(model)) {
-    const isBanana2 = BANANA_2_MODELS.has(model) || /^nano-banana-2(?:\.|-|$)/i.test(model);
-    const resolutions = BANANA_RESOLUTIONS[model] || (isBanana2 ? ["1K", "2K", "4K"] : ["1K"]);
-    const aspectRatios = isBanana2
+    const isBanana2Plus = BANANA_2_MODELS.has(model) || /^nano-banana-(?:[2-9]|\d{2,})(?:\.|-|$)/i.test(model);
+    const isLite = /(?:^|-)lite(?:$|-)/i.test(model);
+    const resolutions = BANANA_RESOLUTIONS[model] || (isBanana2Plus && !isLite ? ["1K", "2K", "4K"] : ["1K"]);
+    const aspectRatios = isBanana2Plus
       ? [...GRS_COMMON_BANANA_RATIOS, ...GRS_BANANA_2_EXTRA_RATIOS]
       : [...GRS_COMMON_BANANA_RATIOS];
     return {
@@ -222,7 +223,10 @@ export function getGrsImageModelCapabilities(value) {
       allowCustomAspectRatio: false,
       defaultAspectRatio: "auto",
       defaultResolution: resolutions[0] || "1K",
-      supportsImageSize: Object.prototype.hasOwnProperty.call(BANANA_RESOLUTIONS, model) || model === "nano-banana-2" || /^nano-banana-2\.\d+$/i.test(model),
+      supportsImageSize:
+        Object.prototype.hasOwnProperty.call(BANANA_RESOLUTIONS, model) ||
+        (!isLite && /^nano-banana-(?:[2-9]|\d{2,})(?:\.\d+)?$/i.test(model)) ||
+        (!isLite && /^nano-banana-(?:[3-9]|\d{2,})(?:\.|-|$)/i.test(model)),
       experimental: Boolean(getGrsImageModelDefinition(model)?.experimental)
     };
   }

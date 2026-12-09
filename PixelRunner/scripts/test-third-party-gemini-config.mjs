@@ -19,6 +19,8 @@ import {
   getNewApiEndpoint,
   getOpenAiImageQuality,
   getOpenAiImageSize,
+  getOpenAiImageSizeTier,
+  isMaiguangChannel,
   isLikelyGeminiImageModel,
   isLikelyTextGenerationModel,
   isMaiguangMidjourneyModel,
@@ -1158,5 +1160,170 @@ assert.equal(stateModule.MOMO_DEFAULT_API_URL, MOMO_DEFAULT_API_URL);
 assert.equal(stateModule.MOMO_SERVICE_ENDPOINTS.length, 3);
 assert.equal(stateModule.normalizeMomoEndpoint("https://api1.momoapi.icu"), "https://api1.momoapi.icu");
 assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL);
+
+// Maiguang 4K / 2K / 1K OpenAI-compatible protocol (gpt-request-standard.md)
+{
+  assert.equal(isMaiguangChannel("maiguang", ""), true);
+  assert.equal(isMaiguangChannel("custom", "https://maiguang.top/v1"), true);
+  assert.equal(getOpenAiImageSizeTier("4K", { channelId: "maiguang" }), "4k");
+  assert.equal(getOpenAiImageSizeTier("2K", { channelId: "maiguang" }), "2k");
+  assert.equal(getOpenAiImageSizeTier("1K", { channelId: "maiguang" }), "1k");
+  assert.equal(getOpenAiImageSizeTier("4K", { channelId: "openai" }), "");
+  assert.equal(getOpenAiImageSize("1:1", "gpt-image-2.6", { channelId: "maiguang", resolution: "4K" }), "4096x4096");
+  assert.equal(getOpenAiImageSize("16:9", "gpt-image-2.6", { channelId: "maiguang", resolution: "4K" }), "4096x2304");
+  assert.equal(getOpenAiImageSize("3:4", "原生-gpt-image-2.6", { channelId: "maiguang", resolution: "4K" }), "3072x4096");
+  assert.equal(getOpenAiImageSize("1:1", "gpt-image-2.6", { channelId: "maiguang", resolution: "2K" }), "2048x2048");
+  assert.equal(getOpenAiImageSize("1:1", "gpt-image-1", { channelId: "openai", resolution: "4K" }), "1024x1024");
+
+  const mg4kGen = buildOpenAiImageGenerateRequest({
+    apiUrl: "https://maiguang.top",
+    apiKey: "mg-key",
+    channelId: "maiguang",
+    model: "gpt-image-2.6",
+    prompt: "4k studio portrait",
+    aspectRatio: "16:9",
+    resolution: "4K"
+  });
+  assert.equal(mg4kGen.body.size, "4096x2304");
+  assert.equal(mg4kGen.body.size_tier, "4k");
+  assert.equal(mg4kGen.body.aspect_ratio, "16:9");
+  assert.equal(mg4kGen.body.response_format, "url");
+
+  const mg4kAutoGen = buildOpenAiImageGenerateRequest({
+    apiUrl: "https://maiguang.top",
+    apiKey: "mg-key",
+    channelId: "maiguang",
+    model: "原生-gpt-image-2.6",
+    prompt: "4k auto ratio",
+    aspectRatio: "auto",
+    resolution: "4K"
+  });
+  assert.equal(mg4kAutoGen.body.size, undefined);
+  assert.equal(mg4kAutoGen.body.aspect_ratio, undefined);
+  assert.equal(mg4kAutoGen.body.size_tier, "4k");
+  assert.equal(mg4kAutoGen.body.response_format, "url");
+
+  const openAiOfficialGen = buildOpenAiImageGenerateRequest({
+    apiUrl: "https://api.openai.com",
+    apiKey: "sk-openai",
+    channelId: "openai",
+    model: "gpt-image-1",
+    prompt: "official",
+    aspectRatio: "16:9",
+    resolution: "4K"
+  });
+  assert.equal(openAiOfficialGen.body.size, "1536x1024");
+  assert.equal(openAiOfficialGen.body.quality, "high");
+  assert.equal(openAiOfficialGen.body.size_tier, undefined);
+  assert.equal(openAiOfficialGen.body.aspect_ratio, undefined);
+  assert.equal(openAiOfficialGen.body.response_format, undefined);
+
+  const parsedMultiContainer = parseOpenAiImageResponse({
+    output: {
+      images: [
+        { image_url: "https://cdn.example.com/o1.png" },
+        { base64: "b3V0Mg==" }
+      ]
+    }
+  });
+  assert.equal(parsedMultiContainer.images.length, 2);
+  assert.equal(parsedMultiContainer.images[0].url, "https://cdn.example.com/o1.png");
+  assert.equal(parsedMultiContainer.images[1].data, "b3V0Mg==");
+
+  // Maiguang 4K multi-image edit uses image[], source.png, reference.png, size_tier=4k, aspect_ratio, response_format=url
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, options = {}) => {
+      assert.equal(String(url), "https://maiguang.top/v1/images/edits");
+      assert.ok(options.body instanceof FormData);
+      assert.equal(options.body.get("model"), "原生-gpt-image-2.6");
+      assert.equal(options.body.get("size"), "3072x4096");
+      assert.equal(options.body.get("size_tier"), "4k");
+      assert.equal(options.body.get("aspect_ratio"), "3:4");
+      assert.equal(options.body.get("response_format"), "url");
+      const files = options.body.getAll("image[]");
+      assert.equal(files.length, 2);
+      assert.equal(files[0].name, "source.png");
+      assert.equal(files[1].name, "reference.png");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({ data: [{ b64_json: "b3V0MQ==" }, { b64_json: "b3V0Mg==" }] })
+      };
+    };
+    const mg4kEditSub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang", selectedModel: "原生-gpt-image-2.6" },
+      inputs: {
+        model: "原生-gpt-image-2.6",
+        prompt: "4k retouch",
+        mainImage: { mimeType: "image/png", base64: "aW5wdXQ=" },
+        referenceImage: { mimeType: "image/png", base64: "aW5wdXQy" },
+        aspectRatio: "3:4",
+        resolution: "4K"
+      },
+      timeoutMs: 1000
+    }]);
+    const mg4kEditRes = await pollThirdPartyGeminiTask([{ taskId: mg4kEditSub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(mg4kEditRes.status, "SUCCEEDED");
+    assert.equal(mg4kEditRes.outputs.length, 2);
+
+    // Banana3 multi-image Gemini native response: filters thought=true intermediate images and delivers all final images
+    const parsedBanana3 = parseGeminiImageResponse({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { thought: true, inlineData: { mimeType: "image/png", data: "dGhvdWdodA==" } },
+              { inlineData: { mimeType: "image/png", data: "aW1nMQ==" } },
+              { inlineData: { mimeType: "image/png", data: "aW1nMg==" } },
+              { inlineData: { mimeType: "image/jpeg", data: "aW1nMw==" } }
+            ]
+          }
+        }
+      ]
+    });
+    assert.equal(parsedBanana3.images.length, 3);
+    assert.deepEqual(parsedBanana3.images.map((item) => item.data), ["aW1nMQ==", "aW1nMg==", "aW1nMw=="]);
+
+    globalThis.fetch = async (url, options = {}) => {
+      assert.match(String(url), /\/v1beta\/models\/banana3:generateContent$/);
+      const body = JSON.parse(options.body);
+      assert.equal(body.generationConfig.imageConfig.imageSize, "4K");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "" },
+        text: async () => JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, inlineData: { mimeType: "image/png", data: "dGhvdWdodA==" } },
+                  { inlineData: { mimeType: "image/png", data: "aW1nMQ==" } },
+                  { inlineData: { mimeType: "image/png", data: "aW1nMg==" } },
+                  { inlineData: { mimeType: "image/png", data: "aW1nMw==" } }
+                ]
+              }
+            }
+          ]
+        })
+      };
+    };
+    const banana3Sub = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang", selectedModel: "banana3" },
+      inputs: { model: "banana3", prompt: "generate 3 variations", aspectRatio: "1:1", resolution: "4K" },
+      timeoutMs: 1000
+    }]);
+    const banana3Res = await pollThirdPartyGeminiTask([{ taskId: banana3Sub.taskId, timeoutMs: 2000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(banana3Res.status, "SUCCEEDED");
+    assert.equal(banana3Res.outputs.length, 3);
+    assert.equal(banana3Res.outputs[0].dataUrl, "data:image/png;base64,aW1nMQ==");
+    assert.equal(banana3Res.outputs[1].dataUrl, "data:image/png;base64,aW1nMg==");
+    assert.equal(banana3Res.outputs[2].dataUrl, "data:image/png;base64,aW1nMw==");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+}
 
 console.log("Gemini channel, migration, request, response, failure contract, and Momo endpoint checks passed.");

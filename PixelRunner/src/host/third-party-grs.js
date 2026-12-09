@@ -522,26 +522,34 @@ function getFailureMessage(value, rawText = "") {
   return "";
 }
 
-function findImageUrl(value, depth = 0, trustedUrlField = false) {
-  if (value == null || depth > 7) return "";
+function findImageUrls(value, depth = 0, trustedUrlField = false, results = [], seenUrls = new Set(), seenObjects = new Set()) {
+  if (value == null || depth > 7) return results;
   if (typeof value === "string") {
     const text = value.trim();
-    if (trustedUrlField && /^https?:\/\/.+/i.test(text)) return text;
-    if (/^https?:\/\/.+\.(png|jpe?g|webp|gif)(?:[?#].*)?$/i.test(text)) return text;
-    if (/^https?:\/\/.+\/file\//i.test(text)) return text;
-    if (/^https?:\/\/.+/i.test(text) && /(image|img|media|output|result|cdn|file)/i.test(text)) return text;
+    const matched =
+      (trustedUrlField && /^https?:\/\/.+/i.test(text)) ||
+      /^https?:\/\/.+\.(png|jpe?g|webp|gif)(?:[?#].*)?$/i.test(text) ||
+      /^https?:\/\/.+\/file\//i.test(text) ||
+      (/^https?:\/\/.+/i.test(text) && /(image|img|media|output|result|cdn|file)/i.test(text));
+    if (matched) {
+      if (!seenUrls.has(text)) {
+        seenUrls.add(text);
+        results.push(text);
+      }
+      return results;
+    }
     const parsed = parseJsonSafe(text);
-    if (parsed) return findImageUrl(parsed, depth + 1, trustedUrlField);
-    return "";
+    if (parsed) findImageUrls(parsed, depth + 1, trustedUrlField, results, seenUrls, seenObjects);
+    return results;
   }
+  if (typeof value !== "object" || seenObjects.has(value)) return results;
+  seenObjects.add(value);
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = findImageUrl(item, depth + 1, trustedUrlField);
-      if (found) return found;
+      findImageUrls(item, depth + 1, trustedUrlField, results, seenUrls, seenObjects);
     }
-    return "";
+    return results;
   }
-  if (typeof value !== "object") return "";
 
   for (const key of [
     "url",
@@ -560,18 +568,46 @@ function findImageUrl(value, depth = 0, trustedUrlField = false) {
     "response",
     "taskResult"
   ]) {
-    const found = findImageUrl(value[key], depth + 1, true);
-    if (found) return found;
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      findImageUrls(value[key], depth + 1, true, results, seenUrls, seenObjects);
+    }
   }
   for (const key of ["results", "data", "result", "outputs", "output", "images", "files", "items", "media", "urls"]) {
-    const found = findImageUrl(value[key], depth + 1);
-    if (found) return found;
+    if (Object.prototype.hasOwnProperty.call(value, key)) {
+      findImageUrls(value[key], depth + 1, false, results, seenUrls, seenObjects);
+    }
   }
   for (const key of Object.keys(value)) {
-    const found = findImageUrl(value[key], depth + 1);
-    if (found) return found;
+    findImageUrls(value[key], depth + 1, false, results, seenUrls, seenObjects);
   }
-  return "";
+  return results;
+}
+
+function collectGrsOutputUrls(json, rawText = "", sseRows = []) {
+  const seen = new Set();
+  const urls = [];
+  const addList = (list) => {
+    for (const url of list) {
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        urls.push(url);
+      }
+    }
+  };
+  addList(findImageUrls(json || rawText));
+  if (urls.length === 0 && Array.isArray(sseRows) && sseRows.length > 0) {
+    sseRows.forEach((row) => addList(findImageUrls(row)));
+  }
+  return urls;
+}
+
+function buildGrsOutputs(outputUrls = []) {
+  return outputUrls.map((url, idx) => ({
+    index: idx + 1,
+    outputUrl: url,
+    dataUrl: "",
+    filePath: ""
+  }));
 }
 
 function extractGrsTaskId(value) {
@@ -758,7 +794,9 @@ function normalizeSubmitResult(json, rawText, apiUrl) {
   if (failureMessage) throw new Error(failureMessage);
 
   const sseRows = parseSseJsonLines(rawText);
-  const outputUrl = findImageUrl(json || rawText) || sseRows.map(findImageUrl).find(Boolean) || "";
+  const outputUrls = collectGrsOutputUrls(json, rawText, sseRows);
+  const outputUrl = outputUrls[0] || "";
+  const outputs = buildGrsOutputs(outputUrls);
   const taskId = extractGrsTaskId(json) || sseRows.map(extractGrsTaskId).find(Boolean) || "";
   const status = extractTaskStatus(json);
   if (outputUrl) {
@@ -767,10 +805,12 @@ function normalizeSubmitResult(json, rawText, apiUrl) {
       taskId: localTaskId,
       status: "SUCCEEDED",
       outputUrl,
+      outputUrls,
+      outputs,
       raw: json || rawText,
       apiUrl
     });
-    return { ok: true, taskId: localTaskId, outputUrl, immediate: true, result: json };
+    return { ok: true, taskId: localTaskId, outputUrl, outputUrls, outputs, immediate: true, result: json };
   }
   if (taskId) return { ok: true, taskId, status: status || "RUNNING", result: json };
   const responsePreview = summarizeGrsPayload(json || sseRows[0] || rawText);
@@ -826,7 +866,9 @@ export async function submitThirdPartyGrsTask(args = []) {
 function buildPollResponse(taskId, json, rawText = "") {
   const failureMessage = getFailureMessage(json, rawText);
   const sseRows = parseSseJsonLines(rawText);
-  const outputUrl = findImageUrl(json || rawText) || sseRows.map(findImageUrl).find(Boolean) || "";
+  const outputUrls = collectGrsOutputUrls(json, rawText, sseRows);
+  const outputUrl = outputUrls[0] || "";
+  const outputs = buildGrsOutputs(outputUrls);
   const status = extractTaskStatus(json) || sseRows.map(extractTaskStatus).find(Boolean) || "";
   const succeeded = isSucceededStatus(status);
   return {
@@ -834,6 +876,8 @@ function buildPollResponse(taskId, json, rawText = "") {
     taskId,
     status,
     outputUrl,
+    outputUrls,
+    outputs,
     failed: Boolean(failureMessage || isFailedStatus(status) || (succeeded && !outputUrl)),
     stillRunning: isPendingStatus(status) || (!outputUrl && !failureMessage && !succeeded),
     message: failureMessage || (succeeded && !outputUrl ? `GRS 任务已成功，但插件未识别到结果图字段：${summarizeGrsPayload(json || sseRows[0] || rawText)}` : ""),
@@ -884,7 +928,17 @@ export async function pollThirdPartyGrsTask(args = []) {
   if (!taskId) throw new Error("GRS taskId is missing");
 
   const immediate = grsImmediateResults.get(taskId);
-  if (immediate) return { ok: true, taskId, status: "SUCCEEDED", outputUrl: immediate.outputUrl, result: immediate.raw };
+  if (immediate) {
+    return {
+      ok: true,
+      taskId,
+      status: "SUCCEEDED",
+      outputUrl: immediate.outputUrl,
+      outputUrls: immediate.outputUrls || (immediate.outputUrl ? [immediate.outputUrl] : []),
+      outputs: immediate.outputs || (immediate.outputUrl ? buildGrsOutputs([immediate.outputUrl]) : []),
+      result: immediate.raw
+    };
+  }
 
   const pollIntervalMs = Math.max(1, Number(settings.pollInterval) || 2) * 1000;
   const timeoutMs = Math.max(10, Number(settings.timeout) || 180) * 1000;
@@ -929,7 +983,17 @@ export async function fetchThirdPartyGrsTaskStatus(args = []) {
   if (!taskId) throw new Error("GRS taskId is missing");
 
   const immediate = grsImmediateResults.get(taskId);
-  if (immediate) return { ok: true, taskId, status: "SUCCEEDED", outputUrl: immediate.outputUrl, raw: immediate.raw };
+  if (immediate) {
+    return {
+      ok: true,
+      taskId,
+      status: "SUCCEEDED",
+      outputUrl: immediate.outputUrl,
+      outputUrls: immediate.outputUrls || (immediate.outputUrl ? [immediate.outputUrl] : []),
+      outputs: immediate.outputs || (immediate.outputUrl ? buildGrsOutputs([immediate.outputUrl]) : []),
+      raw: immediate.raw
+    };
+  }
 
   const { json, rawText } = await fetchGrsTaskResult(
     apiUrl,

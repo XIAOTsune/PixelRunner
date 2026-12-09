@@ -206,4 +206,14 @@ const migratedCn = stateModule.normalizeThirdPartySettings({
 assert.equal(migratedCn.grs.region, "cn");
 assert.equal(migratedCn.grs.apiUrl, "https://grsai.dakka.com.cn");
 
+// Future Banana 3 support on GRS
+const banana3Caps = getGrsImageModelCapabilities("nano-banana-3");
+assert.deepEqual(banana3Caps.resolutions, ["1K", "2K", "4K"]);
+assert.equal(banana3Caps.supportsImageSize, true);
+assert.ok(banana3Caps.aspectRatios.includes("1:8"));
+const banana3Req = buildThirdPartyGrsImageRequest({
+  inputs: { model: "nano-banana-3", prompt: "multi shot", aspectRatio: "16:9", resolution: "4K" }
+});
+assert.equal(banana3Req.body.imageSize, "4K");
+
 console.log("GRS region, model catalog, capabilities, and request contract checks passed.");

@@ -421,6 +421,7 @@ function buildGeminiHeaders(apiKey) {
   const token = String(apiKey || "").trim();
   return {
     Authorization: `Bearer ${token}`,
+    Accept: "application/json",
     "Content-Type": "application/json"
   };
 }
@@ -430,6 +431,7 @@ function buildGeminiNativeHeaders(apiKey) {
   return {
     Authorization: `Bearer ${token}`,
     "x-goog-api-key": token,
+    Accept: "application/json",
     "Content-Type": "application/json"
   };
 }
@@ -607,7 +609,7 @@ const MAIGUANG_MIDJOURNEY_MODEL_PATTERN = /(?:midjourney|\bmj[\s_-]*v?\d)/i;
 const MIDJOURNEY_PROXY_MODEL_PATTERN = /^(?:mj[_-]?(?:imagine|fast|relax|turbo)|midjourney(?:[_-]?(?:imagine|fast|relax|turbo|v?\d+(?:\.\d+)?))?)$/i;
 export const MAIGUANG_MJ_QUALITY_OPTIONS = Object.freeze(["0.25", "0.5", "1", "2"]);
 const MAIGUANG_MJ_ASPECT_RATIOS = new Set(["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]);
-const OPENAI_RATIO_TO_SIZE = Object.freeze({
+const OPENAI_RATIO_TO_SIZE_1K = Object.freeze({
   "1:1": "1024x1024",
   "16:9": "1536x1024",
   "9:16": "1024x1536",
@@ -618,6 +620,35 @@ const OPENAI_RATIO_TO_SIZE = Object.freeze({
   "5:4": "1280x1024",
   "4:5": "1024x1280",
   "21:9": "1792x896"
+});
+const OPENAI_RATIO_TO_SIZE_2K = Object.freeze({
+  "1:1": "2048x2048",
+  "16:9": "2560x1440",
+  "9:16": "1440x2560",
+  "3:2": "2496x1664",
+  "2:3": "1664x2496",
+  "4:3": "2304x1728",
+  "3:4": "1728x2304",
+  "5:4": "2240x1792",
+  "4:5": "1792x2240",
+  "21:9": "3136x1344"
+});
+const OPENAI_RATIO_TO_SIZE_4K = Object.freeze({
+  "1:1": "4096x4096",
+  "16:9": "4096x2304",
+  "9:16": "2304x4096",
+  "3:2": "3840x2560",
+  "2:3": "2560x3840",
+  "4:3": "4096x3072",
+  "3:4": "3072x4096",
+  "5:4": "3840x3072",
+  "4:5": "3072x3840",
+  "21:9": "4032x1728"
+});
+const OPENAI_TIER_RATIO_TO_SIZE = Object.freeze({
+  "1k": OPENAI_RATIO_TO_SIZE_1K,
+  "2k": OPENAI_RATIO_TO_SIZE_2K,
+  "4k": OPENAI_RATIO_TO_SIZE_4K
 });
 
 const OPENAI_OFFICIAL_GPT_IMAGE_RATIO_TO_SIZE = Object.freeze({
@@ -651,6 +682,19 @@ export function isOfficialOpenAiChannel(channelId = "", apiUrl = "") {
   return /(^|\.)api\.openai\.com(?::\d+)?(?:\/|$)/i.test(host);
 }
 
+export function isMaiguangChannel(channelId = "", apiUrl = "") {
+  if (String(channelId || "").trim().toLowerCase() === "maiguang") return true;
+  const host = String(apiUrl || "").trim().replace(/^https?:\/\//i, "");
+  return /(^|\.)maiguang\.top(?::\d+)?(?:\/|$)/i.test(host);
+}
+
+export function getOpenAiImageSizeTier(resolution, options = {}) {
+  if (isOfficialOpenAiChannel(options.channelId, options.apiUrl)) return "";
+  const normalized = String(resolution || "").trim().toLowerCase();
+  if (normalized === "1k" || normalized === "2k" || normalized === "4k") return normalized;
+  return "";
+}
+
 export function getOpenAiImageSize(aspectRatio, model = "", options = {}) {
   const ratio = String(aspectRatio || "").trim();
   if (!ratio || ratio === "auto") return "";
@@ -664,7 +708,9 @@ export function getOpenAiImageSize(aspectRatio, model = "", options = {}) {
   if (isOfficialOpenAiChannel(options.channelId, options.apiUrl) || /^gpt-image-1(?:[.\-_]|$)/i.test(normalizedModel)) {
     return OPENAI_OFFICIAL_GPT_IMAGE_RATIO_TO_SIZE[ratio] || "";
   }
-  return OPENAI_RATIO_TO_SIZE[ratio] || "";
+  const tier = getOpenAiImageSizeTier(options.resolution, options) || "1k";
+  const table = OPENAI_TIER_RATIO_TO_SIZE[tier] || OPENAI_RATIO_TO_SIZE_1K;
+  return table[ratio] || OPENAI_RATIO_TO_SIZE_1K[ratio] || "";
 }
 
 export function getOpenAiImageQuality(resolution, model = "", options = {}) {
@@ -694,9 +740,7 @@ export function isLikelyGeminiImageModel(value) {
 export function isMaiguangMidjourneyModel(model, channelId = "", apiUrl = "") {
   const normalizedModel = normalizeGeminiModelId(model);
   if (!normalizedModel || isMomoMidjourneyModel(normalizedModel)) return false;
-  const isMaiguang = String(channelId || "").trim().toLowerCase() === "maiguang" ||
-    /(^|\.)maiguang\.top(?::\d+)?(?:\/|$)/i.test(String(apiUrl || "").trim().replace(/^https?:\/\//i, ""));
-  return isMaiguang && MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel);
+  return isMaiguangChannel(channelId, apiUrl) && MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel);
 }
 
 export function isMidjourneyProxyModel(model, channelId = "", apiUrl = "") {
@@ -761,8 +805,23 @@ export function buildOpenAiImageGenerateRequest(config = {}) {
     const refImage = String(config.referenceImage || "").trim();
     if (refImage) body.image = refImage;
   } else {
-    const mappedSize = getOpenAiImageSize(aspectRatio, model, { channelId: config.channelId, apiUrl: config.apiUrl });
+    const isOfficial = isOfficialOpenAiChannel(config.channelId, config.apiUrl);
+    const isMaiguang = isMaiguangChannel(config.channelId, config.apiUrl);
+    const mappedSize = getOpenAiImageSize(aspectRatio, model, {
+      channelId: config.channelId,
+      apiUrl: config.apiUrl,
+      resolution
+    });
     if (mappedSize) body.size = mappedSize;
+    if (!isOfficial) {
+      const sizeTier = getOpenAiImageSizeTier(resolution, { channelId: config.channelId, apiUrl: config.apiUrl });
+      if (sizeTier) body.size_tier = sizeTier;
+      if (aspectRatio && aspectRatio !== "auto") body.aspect_ratio = aspectRatio;
+      if (isMaiguang) {
+        const responseFormat = String(config.responseFormat || "url").trim().toLowerCase();
+        body.response_format = responseFormat === "b64_json" ? "b64_json" : "url";
+      }
+    }
     const mappedQuality = getOpenAiImageQuality(resolution, model, { channelId: config.channelId, apiUrl: config.apiUrl });
     if (mappedQuality) body.quality = mappedQuality;
   }
@@ -778,26 +837,86 @@ export function buildOpenAiImageGenerateRequest(config = {}) {
   };
 }
 
-export function parseOpenAiImageResponse(value) {
-  const rows = Array.isArray(value && value.data)
-    ? value.data
-    : Array.isArray(value && value.result && value.result.data)
-      ? value.result.data
-      : [];
-  const images = [];
-  rows.forEach((item) => {
-    if (!item || typeof item !== "object") return;
-    const b64 = String(item.b64_json || item.b64Json || "").trim();
-    if (b64) {
+function parseOpenAiImageEntry(item) {
+  if (!item) return null;
+  if (typeof item === "string") {
+    const text = item.trim();
+    if (!text) return null;
+    if (/^https?:\/\//i.test(text)) return { mimeType: "", data: "", dataUrl: "", url: text };
+    const dataUrlMatch = text.match(/^data:([^;,]+)?;base64,(.+)$/i);
+    if (dataUrlMatch) {
+      const mimeType = String(dataUrlMatch[1] || "image/png").trim() || "image/png";
+      const data = String(dataUrlMatch[2] || "").trim();
+      return data ? { mimeType, data, dataUrl: `data:${mimeType};base64,${data}`, url: "" } : null;
+    }
+    return null;
+  }
+  if (typeof item !== "object") return null;
+  const rawUrl = String(item.url || item.image_url || item.imageUrl || "").trim();
+  if (/^https?:\/\//i.test(rawUrl)) {
+    return { mimeType: "", data: "", dataUrl: "", url: rawUrl };
+  }
+  const urlDataMatch = rawUrl.match(/^data:([^;,]+)?;base64,(.+)$/i);
+  if (urlDataMatch) {
+    const mimeType = String(urlDataMatch[1] || "image/png").trim() || "image/png";
+    const data = String(urlDataMatch[2] || "").trim();
+    return data ? { mimeType, data, dataUrl: `data:${mimeType};base64,${data}`, url: "" } : null;
+  }
+  const b64 = String(item.b64_json || item.b64Json || item.base64 || (typeof item.result === "string" ? item.result : "") || "").trim();
+  if (b64) {
+    const dataUrlMatch = b64.match(/^data:([^;,]+)?;base64,(.+)$/i);
+    if (dataUrlMatch) {
+      const mimeType = String(dataUrlMatch[1] || "image/png").trim() || "image/png";
+      const data = String(dataUrlMatch[2] || "").trim();
+      return data ? { mimeType, data, dataUrl: `data:${mimeType};base64,${data}`, url: "" } : null;
+    }
+    if (!/^https?:\/\//i.test(b64)) {
       const mimeType = String(item.mime_type || item.mimeType || "image/png").trim() || "image/png";
-      images.push({ mimeType, data: b64, dataUrl: `data:${mimeType};base64,${b64}`, url: "" });
+      return { mimeType, data: b64, dataUrl: `data:${mimeType};base64,${b64}`, url: "" };
+    }
+    return { mimeType: "", data: "", dataUrl: "", url: b64 };
+  }
+  return null;
+}
+
+const OPENAI_IMAGE_CONTAINER_KEYS = ["data", "output", "images", "image_urls", "results", "result", "artifacts"];
+
+export function parseOpenAiImageResponse(value) {
+  const images = [];
+  const seen = new Set();
+  const pushItem = (raw) => {
+    const parsed = parseOpenAiImageEntry(raw);
+    if (!parsed) return;
+    const dedupeKey = parsed.url ? `url:${parsed.url}` : `b64:${parsed.data.slice(0, 64)}:${parsed.data.length}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    images.push(parsed);
+  };
+  const collectContainer = (container, depth = 0) => {
+    if (!container || depth > 2) return;
+    if (Array.isArray(container)) {
+      container.forEach((item) => pushItem(item));
       return;
     }
-    const url = String(item.url || "").trim();
-    if (/^https?:\/\//i.test(url)) {
-      images.push({ mimeType: "", data: "", dataUrl: "", url });
+    if (typeof container === "string") {
+      pushItem(container);
+      return;
     }
-  });
+    if (typeof container !== "object") return;
+    pushItem(container);
+    for (const key of OPENAI_IMAGE_CONTAINER_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(container, key) && container[key] != null) {
+        collectContainer(container[key], depth + 1);
+      }
+    }
+  };
+  if (value && typeof value === "object") {
+    for (const key of OPENAI_IMAGE_CONTAINER_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && value[key] != null) {
+        collectContainer(value[key], 1);
+      }
+    }
+  }
   return { image: images[0] || null, images };
 }
 
@@ -940,19 +1059,81 @@ export function parseNewApiChatResponse(value) {
     .trim();
 }
 
+function extractMarkdownImagesFromText(text) {
+  const source = String(text || "");
+  if (!source) return [];
+  const found = [];
+  const regex = /!\[[^\]]*\]\(((?:https?:\/\/|data:image\/)[^)\s]+)\)/gi;
+  let match;
+  while ((match = regex.exec(source)) !== null) {
+    const raw = String(match[1] || "").trim();
+    if (!raw) continue;
+    if (/^https?:\/\//i.test(raw)) {
+      found.push({ mimeType: "", data: "", dataUrl: "", url: raw });
+      continue;
+    }
+    const dataMatch = raw.match(/^data:([^;,]+)?;base64,(.+)$/i);
+    if (dataMatch) {
+      const mimeType = String(dataMatch[1] || "image/png").trim() || "image/png";
+      const data = String(dataMatch[2] || "").trim();
+      if (data) found.push({ mimeType, data, dataUrl: `data:${mimeType};base64,${data}`, url: "" });
+    }
+  }
+  return found;
+}
+
 export function parseGeminiImageResponse(value) {
   const candidates = value && Array.isArray(value.candidates) ? value.candidates : [];
-  const images = [];
+  const primaryImages = [];
+  const thoughtImages = [];
+  const markdownImages = [];
+  const seenPrimary = new Set();
+  const seenThought = new Set();
+  const seenMarkdown = new Set();
+
+  const pushUnique = (target, seen, item) => {
+    if (!item) return;
+    const key = item.url ? `url:${item.url}` : `b64:${item.data.slice(0, 64)}:${item.data.length}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    target.push(item);
+  };
+
   candidates.forEach((candidate) => {
     const parts = candidate && candidate.content && Array.isArray(candidate.content.parts) ? candidate.content.parts : [];
     parts.forEach((part) => {
-      const inline = part && (part.inlineData || part.inline_data);
+      if (!part || typeof part !== "object") return;
+      const isThought = part.thought === true;
+      const target = isThought ? thoughtImages : primaryImages;
+      const seen = isThought ? seenThought : seenPrimary;
+
+      const inline = part.inlineData || part.inline_data;
       const data = String(inline && inline.data || "").trim();
-      if (!data) return;
-      const mimeType = String(inline.mimeType || inline.mime_type || "image/png").trim() || "image/png";
-      images.push({ mimeType, data, dataUrl: `data:${mimeType};base64,${data}` });
+      if (data) {
+        const mimeType = String(inline.mimeType || inline.mime_type || "image/png").trim() || "image/png";
+        pushUnique(target, seen, { mimeType, data, dataUrl: `data:${mimeType};base64,${data}`, url: "" });
+        return;
+      }
+
+      const fileData = part.fileData || part.file_data;
+      const fileUri = String(fileData && (fileData.fileUri || fileData.file_uri || fileData.url) || "").trim();
+      const fileMime = String(fileData && (fileData.mimeType || fileData.mime_type) || "").trim().toLowerCase();
+      if (/^https?:\/\//i.test(fileUri) && (!fileMime || fileMime.startsWith("image/"))) {
+        pushUnique(target, seen, { mimeType: fileMime, data: "", dataUrl: "", url: fileUri });
+        return;
+      }
+
+      if (!isThought && typeof part.text === "string" && part.text.includes("![")) {
+        extractMarkdownImagesFromText(part.text).forEach((img) => pushUnique(markdownImages, seenMarkdown, img));
+      }
     });
   });
+
+  const images = primaryImages.length > 0
+    ? primaryImages
+    : markdownImages.length > 0
+      ? markdownImages
+      : thoughtImages;
   return { image: images[0] || null, images };
 }
 

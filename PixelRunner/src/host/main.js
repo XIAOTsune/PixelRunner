@@ -27,6 +27,7 @@ import {
   fetchThirdPartyGeminiTaskStatus,
   listThirdPartyGeminiModels,
   pollThirdPartyGeminiTask,
+  readThirdPartyGeminiTempPreview,
   runThirdPartyGeminiPromptOptimize,
   submitThirdPartyGeminiTask
 } from "./third-party-gemini.js";
@@ -234,6 +235,9 @@ function getPhotoshopPlacementJobKey(message) {
   const payload = message && message.args && message.args[0] && typeof message.args[0] === "object"
     ? message.args[0]
     : {};
+  if (payload.allowDuplicatePlacement === true) return "";
+  const explicitKey = String(payload.placementJobKey || "").trim();
+  if (explicitKey) return explicitKey;
   const taskId = String(payload.taskId || "").trim();
   return taskId ? `task:${taskId}` : "";
 }
@@ -482,6 +486,9 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "thirdParty.gemini.checkEndpoint":
         result = await checkThirdPartyGeminiEndpoint(message.args);
+        break;
+      case "thirdParty.gemini.readTempPreview":
+        result = await readThirdPartyGeminiTempPreview(message.args);
         break;
       case "comfyui.connect":
         result = await connectComfyUi(message.args);

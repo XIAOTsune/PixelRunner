@@ -80,15 +80,18 @@ NEEDS_ADMIN=0
 if [ -d "$PLUGINS_ROOT" ]; then [ -w "$PLUGINS_ROOT" ] || NEEDS_ADMIN=1
 else [ -w "${PLUGINS_ROOT%/*}" ] || NEEDS_ADMIN=1; fi
 if [ -d "$PLUGINS_ROOT/$COMPONENT" ] && [ ! -w "$PLUGINS_ROOT/$COMPONENT" ]; then NEEDS_ADMIN=1; fi
-if [ "$EUID" -ne 0 ] && [ "$NEEDS_ADMIN" -eq 1 ]; then
-  printf '[像素起子] 需要管理员授权，以安装到 %s\n' "$PLUGINS_ROOT"
-  /usr/bin/osascript - "$SCRIPT_DIR/install.sh" "$APP_PATH" "$UNINSTALL" <<'APPLESCRIPT'
+authorize_installer() {
+  /usr/bin/osascript - "$1" "$2" "$3" <<'APPLESCRIPT'
 on run argv
   set command to "/bin/bash " & quoted form of (item 1 of argv) & " --app " & quoted form of (item 2 of argv) & " --elevated"
   if item 3 of argv is "1" then set command to command & " --uninstall"
   do shell script command with administrator privileges
 end run
 APPLESCRIPT
+}
+if [ "$EUID" -ne 0 ] && [ "$NEEDS_ADMIN" -eq 1 ]; then
+  printf '[像素起子] 需要管理员授权，以修改 %s\n' "$PLUGINS_ROOT"
+  run_staged_installer "$SCRIPT_DIR" "$APP_PATH" "$UNINSTALL"
   exit 0
 fi
 if [ "$UNINSTALL" -eq 1 ]; then

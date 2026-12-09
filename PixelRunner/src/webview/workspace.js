@@ -1759,23 +1759,100 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const outputs = Array.isArray(task.outputs) ? task.outputs : [];
     outputs.forEach((out, idx) => {
       if (!out || typeof out !== "object") return;
-      const src = String(out.dataUrl || out.outputUrl || "").trim();
+      const src = String(out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
       if (src) {
-        results.push({ src, label: String(out.filename || `#${idx + 1}`), index: idx });
+        results.push({
+          src,
+          label: String(out.filename || `#${idx + 1}`),
+          index: idx,
+          placed: out.placed === true || (outputs.length <= 1 && task.galleryPlaced === true)
+        });
       }
     });
     if (results.length === 0) {
-      const directSrc = String(task.dataUrl || task.outputUrl || "").trim();
+      const directSrc = String(task.previewDataUrl || task.dataUrl || task.outputUrl || "").trim();
       if (directSrc) {
-        results.push({ src: directSrc, label: String(task.appName || ""), index: 0 });
+        results.push({ src: directSrc, label: String(task.appName || ""), index: 0, placed: task.galleryPlaced === true });
       } else if (modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function") {
         const hit = modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId);
         if (hit && hit.src) {
-          results.push({ src: hit.src, label: String(hit.label || ""), index: 0 });
+          results.push({ src: hit.src, label: String(hit.label || ""), index: 0, placed: Boolean(hit.returned) || task.galleryPlaced === true });
         }
       }
     }
     return results;
+  }
+
+  function decodeTransferChunkToUint8Array(base64Chunk) {
+    const cleaned = String(base64Chunk || "").replace(/\s+/g, "");
+    if (!cleaned || typeof atob !== "function") return new Uint8Array(0);
+    const binary = atob(cleaned);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  async function resolveTempPreviewSrc(filePath, mimeType = "image/png") {
+    if (!filePath || !modules.runtime || typeof modules.runtime.callHost !== "function" || !modules.runtime.isPluginRuntime()) {
+      return "";
+    }
+    const response = await modules.runtime.callHost("thirdParty.gemini.readTempPreview", [{ filePath, mimeType }], { timeoutMs: 30000 });
+    if (!response || !response.ok) return "";
+    if (String(response.dataUrl || "").trim()) return String(response.dataUrl).trim();
+    const transfer = response.transfer;
+    if (!transfer || !transfer.id || !transfer.totalChunks) return "";
+    const byteParts = [];
+    let completed = false;
+    try {
+      for (let index = 0; index < transfer.totalChunks; index += 1) {
+        const part = await modules.runtime.callHost("bridge.readTransferChunk", [{ transferId: transfer.id, index }], { timeoutMs: 60000 });
+        byteParts.push(decodeTransferChunkToUint8Array(part && part.chunk));
+      }
+      completed = true;
+    } finally {
+      if (!completed) {
+        void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: transfer.id }], { timeoutMs: 10000 }).catch(() => {});
+      }
+    }
+    if (typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+      const blob = new Blob(byteParts, { type: String(response.mimeType || mimeType || "image/png") });
+      return URL.createObjectURL(blob);
+    }
+    return "";
+  }
+
+  function hydrateTaskOutputPreviews(taskId, outputs = []) {
+    const normalizedTaskId = String(taskId || "").trim();
+    if (!normalizedTaskId || !Array.isArray(outputs) || outputs.length === 0) return;
+    const missing = outputs
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item && String(item.filePath || "").trim() && !String(item.previewDataUrl || item.dataUrl || item.outputUrl || "").trim());
+    if (missing.length === 0) return;
+
+    void (async () => {
+      for (const { item, index } of missing) {
+        try {
+          const previewSrc = await resolveTempPreviewSrc(String(item.filePath || "").trim(), String(item.mimeType || "image/png"));
+          if (!previewSrc) continue;
+          const current = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
+          if (!current) return;
+          const nextOutputs = Array.isArray(current.outputs) ? current.outputs.map((entry) => (entry && typeof entry === "object" ? { ...entry } : entry)) : [];
+          if (nextOutputs[index] && typeof nextOutputs[index] === "object") {
+            nextOutputs[index].previewDataUrl = previewSrc;
+          }
+          upsertRunningTask({
+            taskId: String(current.taskId || normalizedTaskId),
+            previewDataUrl: index === 0 ? previewSrc : current.previewDataUrl,
+            outputs: nextOutputs
+          });
+          if (modules.resultGallery && typeof modules.resultGallery.updateItemPreview === "function") {
+            modules.resultGallery.updateItemPreview(String(current.remoteTaskId || current.taskId || normalizedTaskId), index, previewSrc);
+          }
+        } catch (_) {}
+      }
+    })();
   }
 
   function syncAllTasksToGallery() {
@@ -1831,29 +1908,39 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const placeHereTitle = modules.runtime.escapeHtml(pickLocaleText("明确将结果改贴到当前 Photoshop 文档", "Place result into active Photoshop document"));
     const retryLabel = modules.runtime.escapeHtml(pickLocaleText("重试", "Retry"));
     const retryTitle = modules.runtime.escapeHtml(pickLocaleText("重新将结果贴回 Photoshop", "Retry placing result into Photoshop"));
-    const taskPlaceLabel = modules.runtime.escapeHtml(isUnplacedSuccess ? pickLocaleText("贴回", "Place") : pickLocaleText("再贴", "Re-place"));
-    const taskPlaceTitle = modules.runtime.escapeHtml(pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop"));
+    const previewItems = extractTaskPreviewItems(task);
+    const isMultiPreview = previewItems.length > 1;
+    const taskPlaceLabel = modules.runtime.escapeHtml(
+      isMultiPreview
+        ? isUnplacedSuccess
+          ? pickLocaleText("全部贴回", "Place All")
+          : pickLocaleText("再贴全部", "Re-place All")
+        : isUnplacedSuccess
+          ? pickLocaleText("贴回", "Place")
+          : pickLocaleText("再贴", "Re-place")
+    );
+    const taskPlaceTitle = modules.runtime.escapeHtml(
+      isMultiPreview
+        ? pickLocaleText("将此任务返回的全部结果依次贴回 Photoshop", "Place all returned outputs into Photoshop")
+        : pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop")
+    );
     const taskCompareTitle = modules.runtime.escapeHtml(pickLocaleText("点击打开大图卷帘对比 / 宫格挑卡 / 设为输入图", "Open full-screen Before/After compare & actions"));
     const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
-    const previewItems = extractTaskPreviewItems(task);
     const livePreviewSrc = previewItems.length === 0 && isActive && isComfyTaskRecord(task)
       ? String(task.livePreviewDataUrl || "").trim()
       : "";
-    const hasSidePreview = previewItems.length > 0 || Boolean(livePreviewSrc);
-    const multiCountBadge = previewItems.length > 1
-      ? `<span class="running-task-thumb-count">${previewItems.length}张</span>`
-      : "";
+    const hasSidePreview = (!isMultiPreview && previewItems.length > 0) || Boolean(livePreviewSrc);
+    const hasMultiPreview = isMultiPreview;
     const placedBadgeHtml = task.galleryPlaced === true
       ? `<span class="running-task-thumb-placed" title="${modules.runtime.escapeHtml(pickLocaleText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>`
       : "";
-    const sidePreviewHtml = previewItems.length > 0
+    const sidePreviewHtml = !isMultiPreview && previewItems.length > 0
       ? `
         <div class="running-task-preview-side">
           <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="0" title="${taskCompareTitle}">
             <img src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" />
             <span class="running-task-thumb-zoom" aria-hidden="true">⤢</span>
-            ${multiCountBadge}
             ${placedBadgeHtml}
           </button>
         </div>
@@ -1868,7 +1955,39 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           </div>
         `
         : "";
-    const stripPreviewHtml = "";
+    const singlePlaceLabel = modules.runtime.escapeHtml(pickLocaleText("贴", "Put"));
+    const stripPreviewHtml = isMultiPreview
+      ? `
+        <div class="running-task-preview-strip" data-count="${previewItems.length}">
+          <div class="running-task-strip-head">
+            <span class="running-task-strip-badge">${modules.runtime.escapeHtml(pickLocaleText(`共 ${previewItems.length} 张结果`, `${previewItems.length} outputs`))}</span>
+            <span class="running-task-strip-hint">${modules.runtime.escapeHtml(pickLocaleText("点图对比 · 点「贴」单张贴回", "Click to compare · Put single"))}</span>
+          </div>
+          <div class="running-task-strip-grid">
+            ${previewItems
+              .map((item, idx) => {
+                const singlePlaceTitle = modules.runtime.escapeHtml(
+                  pickLocaleText(`将第 ${idx + 1} 张结果单独贴回 Photoshop`, `Place output #${idx + 1} into Photoshop`)
+                );
+                const itemPlacedBadge = item.placed
+                  ? `<span class="running-task-thumb-placed" title="${modules.runtime.escapeHtml(pickLocaleText("已贴回 Photoshop", "Placed in Photoshop"))}">✓</span>`
+                  : "";
+                return `
+                  <div class="running-task-strip-item${item.placed ? " is-placed" : ""}">
+                    <button class="running-task-strip-thumb" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${idx}" title="${taskCompareTitle}">
+                      <img src="${modules.runtime.escapeHtml(item.src)}" alt="${appName} #${idx + 1}" loading="lazy" />
+                      <span class="running-task-strip-index">#${idx + 1}</span>
+                      ${itemPlacedBadge}
+                    </button>
+                    <button class="running-task-strip-place-btn" type="button" data-action="place-task-output" data-task-id="${actionTaskId}" data-output-index="${idx}" title="${singlePlaceTitle}">${singlePlaceLabel}</button>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+      `
+      : "";
     const actionsHtml = `
                   ${
                     canReassignPlacement
@@ -1913,6 +2032,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       progress,
       progressMarkup,
       hasSidePreview,
+      hasMultiPreview,
       sidePreviewHtml,
       stripPreviewHtml
     };
@@ -1920,7 +2040,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function renderRunningTaskCardHtml(model) {
     return `
-          <div class="running-task-item${model.isRunningHub ? " is-runninghub" : ""}${model.hasSidePreview ? " has-side-preview" : ""}" data-task-id="${modules.runtime.escapeHtml(model.taskKey)}" data-stage="${modules.runtime.escapeHtml(model.statusStage)}" data-active="${model.isActive ? "true" : "false"}" style="--task-progress: ${model.progressValue}">
+          <div class="running-task-item${model.isRunningHub ? " is-runninghub" : ""}${model.hasSidePreview ? " has-side-preview" : ""}${model.hasMultiPreview ? " has-multi-preview" : ""}" data-task-id="${modules.runtime.escapeHtml(model.taskKey)}" data-stage="${modules.runtime.escapeHtml(model.statusStage)}" data-active="${model.isActive ? "true" : "false"}" style="--task-progress: ${model.progressValue}">
             <div class="running-task-main">
               <div class="running-task-topline">
                 <div class="running-task-title">${model.appName}</div>
@@ -1928,6 +2048,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
               </div>
               <div class="running-task-meta">${model.meta}</div>
               <div class="running-task-detail">${model.detailHtml}</div>
+              ${model.stripPreviewHtml}
               ${model.progressMarkup}
             </div>
             ${model.sidePreviewHtml}
@@ -1938,6 +2059,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
   function patchRunningTaskCardElement(cardEl, model) {
     cardEl.classList.toggle("is-runninghub", model.isRunningHub);
     cardEl.classList.toggle("has-side-preview", Boolean(model.hasSidePreview));
+    cardEl.classList.toggle("has-multi-preview", Boolean(model.hasMultiPreview));
     if (cardEl.getAttribute("data-stage") !== model.statusStage) {
       cardEl.setAttribute("data-stage", model.statusStage);
     }
@@ -2359,13 +2481,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const batchIndex = Number(payload && payload._batchIndex) || 0;
     const batchTotal = Number(payload && payload._batchTotal) || 1;
     const multiOutputs = Array.isArray(result && result.outputs)
-      ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.previewDataUrl || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
       : [];
 
     if (multiOutputs.length > 0) {
       return modules.resultGallery.addTaskResults(
         multiOutputs.map((item, idx) => ({
           taskId: String((result && result.taskId) || ""),
+          outputIndex: idx,
           batchGroupId: batchGroupId || (multiOutputs.length > 1 ? String((result && result.taskId) || "") : ""),
           batchIndex: batchTotal > 1 ? batchIndex : idx + 1,
           batchTotal: batchTotal > 1 ? batchTotal : multiOutputs.length,
@@ -2375,11 +2498,12 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           label: item.filename || (multiOutputs.length > 1 ? `#${idx + 1}` : ""),
           outputUrl: String(item.outputUrl || "").trim(),
           dataUrl: String(item.dataUrl || "").trim(),
+          previewDataUrl: String(item.previewDataUrl || "").trim(),
           filePath: String(item.filePath || "").trim(),
           resultImage: item.resultImage || null,
           originalPreviewSrc,
           sourceDocument: result.sourceDocument || null,
-          returned
+          returned: returned || item.placed === true
         }))
       );
     }
@@ -2387,6 +2511,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return modules.resultGallery.addTaskResults([
       {
         taskId: String((result && result.taskId) || ""),
+        outputIndex: 0,
         batchGroupId,
         batchIndex,
         batchTotal,
@@ -2395,6 +2520,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         promptSummary,
         outputUrl: String((result && result.outputUrl) || "").trim(),
         dataUrl: String((result && result.dataUrl) || "").trim(),
+        previewDataUrl: String((result && result.previewDataUrl) || "").trim(),
         filePath: String((result && result.filePath) || "").trim(),
         resultImage: (result && result.resultImage) || null,
         originalPreviewSrc,
@@ -2456,7 +2582,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         dataUrl: item.dataUrl || "",
         filePath: item.filePath || "",
         resultImage: item.resultImage || null,
-        taskId: item.taskId || ""
+        taskId: item.taskId || "",
+        layerNameSuffix: Number(item.batchTotal) > 1 && Number.isFinite(Number(item.outputIndex)) ? `#${Number(item.outputIndex) + 1}` : "",
+        allowDuplicatePlacement: true
       }, { skipTaskStatusUpdate: true });
 
       if (response && response.queued) {
@@ -2474,10 +2602,18 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (taskIdToSync) {
         const fusionSuffix = response && response.blendMatch && response.blendMatch.ok ? "，对齐与校色完成" : "";
         const detailSuffix = response && response.detailTransfer && response.detailTransfer.ok !== false ? "，细节迁移完成" : "";
+        const currentOutputs = Array.isArray(matchedTask && matchedTask.outputs)
+          ? matchedTask.outputs.map((entry) => (entry && typeof entry === "object" ? { ...entry } : entry))
+          : [];
+        const outputIdx = Number.isFinite(Number(item.outputIndex)) ? Number(item.outputIndex) : 0;
+        if (currentOutputs[outputIdx] && typeof currentOutputs[outputIdx] === "object") {
+          currentOutputs[outputIdx].placed = true;
+        }
         upsertRunningTask({
           taskId: taskIdToSync,
           status: "succeeded",
           galleryPlaced: true,
+          outputs: currentOutputs.length > 0 ? currentOutputs : undefined,
           detail: response && response.documentId
             ? `已从画廊贴回 Photoshop 文档 #${response.documentId}${fusionSuffix}${detailSuffix}。`
             : `已从画廊贴回 Photoshop${fusionSuffix}${detailSuffix}。`,
@@ -2510,13 +2646,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         ? "thirdParty"
         : "runninghub";
     const outputs = Array.isArray(task.outputs)
-      ? task.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      ? task.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.previewDataUrl || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
       : [];
 
     const added = outputs.length > 0
       ? modules.resultGallery.addTaskResults(
           outputs.map((out, idx) => ({
             taskId: taskId || String(task.taskId || ""),
+            outputIndex: idx,
             batchGroupId: outputs.length > 1 ? taskId : "",
             batchIndex: idx + 1,
             batchTotal: outputs.length,
@@ -2526,21 +2663,24 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
             label: out.filename || (outputs.length > 1 ? `#${idx + 1}` : ""),
             outputUrl: String(out.outputUrl || "").trim(),
             dataUrl: String(out.dataUrl || "").trim(),
+            previewDataUrl: String(out.previewDataUrl || "").trim(),
             filePath: String(out.filePath || "").trim(),
             resultImage: out.resultImage || null,
             originalPreviewSrc: String(task.originalPreviewSrc || ""),
             sourceDocument: task.sourceDocument || null,
-            returned: task.galleryPlaced === true
+            returned: out.placed === true || task.galleryPlaced === true
           }))
         )
       : modules.resultGallery.addTaskResults([
           {
             taskId: taskId || String(task.taskId || ""),
+            outputIndex: 0,
             engine,
             appName: String(task.appName || "AI 任务"),
             promptSummary: String(task.promptSummary || ""),
             outputUrl: String(task.outputUrl || "").trim(),
             dataUrl: String(task.dataUrl || "").trim(),
+            previewDataUrl: String(task.previewDataUrl || "").trim(),
             filePath: String(task.filePath || "").trim(),
             resultImage: task.resultImage || null,
             originalPreviewSrc: String(task.originalPreviewSrc || ""),
@@ -2551,10 +2691,113 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     return Array.isArray(added) && added.length > 0 ? added[0] : null;
   }
 
+  function getValidTaskOutputs(task) {
+    if (!task || !Array.isArray(task.outputs)) return [];
+    return task.outputs.filter((item) => item && (
+      String(item.filePath || "").trim() ||
+      String(item.dataUrl || "").trim() ||
+      String(item.outputUrl || "").trim()
+    ));
+  }
+
+  async function placeSucceededTaskOutputById(taskId, outputIndex = 0) {
+    const normalizedTaskId = String(taskId || "").trim();
+    const task = getRunningTasks().find((item) => String(item.taskId || "") === normalizedTaskId);
+    if (!task) throw new Error("未找到对应任务记录");
+    const validOutputs = getValidTaskOutputs(task);
+    const idx = Math.max(0, Math.min(Math.max(0, validOutputs.length - 1), Number(outputIndex) || 0));
+    const chosen = validOutputs[idx];
+    if (!chosen) return placeSucceededTaskById(normalizedTaskId);
+
+    restoreTaskIntoGallery(task);
+    const galleryItem = modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function"
+      ? modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId, idx) ||
+        modules.resultGallery.findItemByTaskId(task.taskId, idx)
+      : null;
+    const targetItem = galleryItem || {
+      taskId: String(task.remoteTaskId || task.taskId || ""),
+      outputIndex: idx,
+      batchTotal: validOutputs.length,
+      appName: String(task.appName || ""),
+      label: String(chosen.filename || `#${idx + 1}`),
+      outputUrl: String(chosen.outputUrl || ""),
+      dataUrl: String(chosen.dataUrl || ""),
+      filePath: String(chosen.filePath || ""),
+      resultImage: chosen.resultImage || null,
+      sourceDocument: task.sourceDocument || null
+    };
+    const res = await placeGalleryItem(targetItem, { targetMode: "source" });
+    if (res && res.placed !== false && galleryItem && modules.resultGallery && typeof modules.resultGallery.markItemReturned === "function") {
+      modules.resultGallery.markItemReturned(galleryItem.id, true);
+    }
+    return res;
+  }
+
   async function placeSucceededTaskById(taskId) {
     const normalizedTaskId = String(taskId || "").trim();
     const task = getRunningTasks().find((item) => String(item.taskId || "") === normalizedTaskId);
     if (!task) throw new Error("未找到对应任务记录");
+    const validOutputs = getValidTaskOutputs(task);
+    if (validOutputs.length > 1) {
+      const remoteTaskId = String(task.remoteTaskId || task.taskId || "").trim();
+      upsertRunningTask({
+        taskId: normalizedTaskId,
+        status: "placing",
+        detail: `正在将全部 ${validOutputs.length} 张结果贴回 Photoshop...`,
+        placementRetryable: false,
+        placementErrorType: ""
+      });
+      try {
+        const res = await autoPlaceTaskOutputs({
+          appName: String(task.appName || ""),
+          sourceDocument: task.sourceDocument || null,
+          outputUrl: String(task.outputUrl || ""),
+          dataUrl: String(task.dataUrl || ""),
+          filePath: String(task.filePath || ""),
+          outputs: validOutputs,
+          resultImage: task.resultImage || null,
+          taskId: remoteTaskId
+        }, {
+          provider: task.provider || "",
+          appName: task.appName || "",
+          inputs: { model: task.model || "" }
+        }, { allowDuplicatePlacement: true });
+        if (res && res.queued) {
+          upsertRunningTask({
+            taskId: normalizedTaskId,
+            status: res.phase === "download" ? "downloading" : "placing",
+            detail: res.message || "返图暂未成功，稍后会自动继续。",
+            placementErrorType: res.phase === "download" ? "result-download" : "photoshop-busy"
+          });
+          return res;
+        }
+        const placedIndices = new Set(Array.isArray(res && res.placedIndices) ? res.placedIndices : []);
+        const nextOutputs = (Array.isArray(task.outputs) ? task.outputs : []).map((entry, idx) =>
+          entry && typeof entry === "object"
+            ? { ...entry, placed: entry.placed === true || placedIndices.has(idx) || Boolean(res && res.placed) }
+            : entry
+        );
+        if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
+          modules.resultGallery.markTaskReturned(remoteTaskId, true);
+        }
+        upsertRunningTask({
+          taskId: normalizedTaskId,
+          status: "succeeded",
+          galleryPlaced: true,
+          outputs: nextOutputs,
+          detail: `已将全部 ${Number(res && res.placedCount) || validOutputs.length} 张结果贴回 Photoshop。`,
+          placementRetryable: false,
+          placementErrorType: "",
+          placementRetryAt: 0,
+          placementRetryCount: 0
+        });
+        return res;
+      } catch (error) {
+        markAutoPlacementFailed(normalizedTaskId, error, { appName: String(task.appName || "") });
+        throw error;
+      }
+    }
+
     const restored = restoreTaskIntoGallery(task);
     if (restored) {
       const res = await placeGalleryItem(restored, { targetMode: "source" });
@@ -2565,6 +2808,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     }
     return placeGalleryItem({
       taskId: String(task.remoteTaskId || task.taskId || ""),
+      outputIndex: 0,
       appName: String(task.appName || ""),
       outputUrl: String(task.outputUrl || ""),
       dataUrl: String(task.dataUrl || ""),
@@ -3331,6 +3575,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       cachedResult: hasOwn("cachedResult") ? patch.cachedResult === true : undefined,
       outputUrl: hasOwn("outputUrl") ? String(patch.outputUrl || "").trim() : undefined,
       dataUrl: hasOwn("dataUrl") ? String(patch.dataUrl || "").trim() : undefined,
+      previewDataUrl: hasOwn("previewDataUrl") ? String(patch.previewDataUrl || "").trim() : undefined,
       filePath: hasOwn("filePath") ? String(patch.filePath || "").trim() : undefined,
       outputs: hasOwn("outputs") ? (Array.isArray(patch.outputs) ? patch.outputs.slice() : []) : undefined,
       originalPreviewSrc: hasOwn("originalPreviewSrc") ? String(patch.originalPreviewSrc || "").trim() : undefined,
@@ -3393,6 +3638,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         accountSnapshot: nextTask.accountSnapshot !== undefined ? nextTask.accountSnapshot : current.accountSnapshot,
         outputUrl: nextTask.outputUrl !== undefined ? nextTask.outputUrl : current.outputUrl || "",
         dataUrl: nextTask.dataUrl !== undefined ? nextTask.dataUrl : current.dataUrl || "",
+        previewDataUrl: nextTask.previewDataUrl !== undefined ? nextTask.previewDataUrl : current.previewDataUrl || "",
         filePath: nextTask.filePath !== undefined ? nextTask.filePath : current.filePath || "",
         outputs: nextTask.outputs !== undefined ? nextTask.outputs : (Array.isArray(current.outputs) ? current.outputs : []),
         originalPreviewSrc: nextTask.originalPreviewSrc !== undefined ? nextTask.originalPreviewSrc : current.originalPreviewSrc || "",
@@ -3544,8 +3790,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const remoteTaskId = String(taskId || "").trim();
     const outputUrl = String((statusResult && statusResult.outputUrl) || "").trim();
     const dataUrl = String((statusResult && statusResult.dataUrl) || "").trim();
+    const previewDataUrl = String((statusResult && statusResult.previewDataUrl) || "").trim();
     const filePath = String((statusResult && statusResult.filePath) || "").trim();
-    if (!remoteTaskId || (!outputUrl && !dataUrl && !filePath)) return;
+    const trackedOutputs = Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [];
+    if (!remoteTaskId || (!outputUrl && !dataUrl && !filePath && trackedOutputs.length === 0)) return;
     const completedAt = Date.now();
 
     stopTaskStatusTracking(remoteTaskId);
@@ -3564,11 +3812,14 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       chargeDisplay: statusResult && statusResult.chargeDisplay,
       outputUrl,
       dataUrl,
+      previewDataUrl,
       filePath,
+      outputs: trackedOutputs,
       resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
       sourceDocument,
       finishedAt: completedAt
     });
+    hydrateTaskOutputPreviews(remoteTaskId, trackedOutputs);
     if (isThirdPartyRunPayload(payload)) {
       await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
     } else {
@@ -3594,8 +3845,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       sourceDocument,
       outputUrl,
       dataUrl,
+      previewDataUrl,
       filePath,
-      outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+      outputs: trackedOutputs,
       resultImage: statusResult.resultImage,
       taskId: remoteTaskId
     }, payload, { returned: false });
@@ -3607,10 +3859,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         appName: payload.appName,
         status: "succeeded",
         galleryPlaced: false,
-        outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+        outputs: trackedOutputs,
         originalPreviewSrc: String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || ""),
         promptSummary: extractPromptSummaryFromPayload(payload),
-        detail: "后台追踪确认完成，点击缩略图可大图对比，或直接点「贴回」。"
+        detail: `后台追踪确认完成（共 ${trackedOutputs.length || 1} 张），点击缩略图可大图对比，或直接点「${trackedOutputs.length > 1 ? "全部贴回" : "贴回"}」。`
       });
       return;
     }
@@ -3622,7 +3874,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           outputUrl,
           dataUrl,
           filePath,
-          outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+          outputs: trackedOutputs,
           resultImage: statusResult.resultImage,
           taskId: remoteTaskId
         }, payload);
@@ -3640,23 +3892,31 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
           modules.resultGallery.markTaskReturned(remoteTaskId, true);
         }
+        const placedIndices = new Set(Array.isArray(placementResponse && placementResponse.placedIndices) ? placementResponse.placedIndices : []);
+        const nextOutputs = trackedOutputs.map((entry, idx) =>
+          entry && typeof entry === "object"
+            ? { ...entry, placed: entry.placed === true || placedIndices.has(idx) || Boolean(placementResponse && placementResponse.placed) }
+            : entry
+        );
         upsertRunningTask({
           taskId: remoteTaskId,
           remoteTaskId,
           appName: payload.appName,
           status: "succeeded",
           galleryPlaced: true,
-          outputs: Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [],
+          outputs: nextOutputs,
           originalPreviewSrc: String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || ""),
           promptSummary: extractPromptSummaryFromPayload(payload),
           detail:
-            placementResponse && placementResponse.documentId
-              ? `后台追踪确认完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}。`
-              : placementResponse && placementResponse.placed
-                ? "后台追踪确认完成，并已自动贴回 Photoshop。"
-                : modules.runtime.isPluginRuntime()
-                  ? "后台追踪确认完成，但 Photoshop 未返回有效的贴回确认。"
-                  : "后台追踪确认完成，浏览器预览模式不会自动贴回 Photoshop。"
+            Number(placementResponse && placementResponse.placedCount) > 1
+              ? `后台追踪确认完成，并已自动贴回 ${placementResponse.placedCount} 张结果到 Photoshop。`
+              : placementResponse && placementResponse.documentId
+                ? `后台追踪确认完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}。`
+                : placementResponse && placementResponse.placed
+                  ? "后台追踪确认完成，并已自动贴回 Photoshop。"
+                  : modules.runtime.isPluginRuntime()
+                    ? "后台追踪确认完成，但 Photoshop 未返回有效的贴回确认。"
+                    : "后台追踪确认完成，浏览器预览模式不会自动贴回 Photoshop。"
       });
     } catch (placementError) {
       const placementMessage =
@@ -4253,6 +4513,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       filePath: result && result.filePath ? result.filePath : "",
       resultImage: result && result.resultImage && typeof result.resultImage === "object" ? result.resultImage : null,
       taskId: result && result.taskId ? result.taskId : "",
+      placementJobKey: result && result.placementJobKey ? String(result.placementJobKey).trim() : "",
+      allowDuplicatePlacement: result && result.allowDuplicatePlacement === true,
       downloadTimeoutMs: 120000,
       cleanupLocalSource: Boolean(result && result.cachedResult === true),
       targetDocumentId: sourceDocument && sourceDocument.hasActiveDocument ? sourceDocument.documentId : null,
@@ -4321,13 +4583,24 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     });
   }
 
-  async function autoPlaceTaskOutputs(result, payload) {
+  function resolveMultiOutputSourceName(payload) {
+    if (isComfyRunPayload(payload)) return "ComfyUI";
+    const model = String((payload && payload.inputs && payload.inputs.model) || (payload && payload.model) || "").trim();
+    if (/midjourney|\bmj[_-]/i.test(model)) return "Midjourney";
+    if (isThirdPartyRunPayload(payload)) return model || String((payload && payload.appName) || "AI 模型");
+    return String((payload && payload.appName) || "RunningHub");
+  }
+
+  async function autoPlaceTaskOutputs(result, payload, options = {}) {
     const multiOutputs = Array.isArray(result && result.outputs)
       ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
       : [];
+    const allowDuplicatePlacement = options.allowDuplicatePlacement === true || (result && result.allowDuplicatePlacement === true);
     if (multiOutputs.length > 1) {
       let lastResponse = null;
       let placedCount = 0;
+      const placedIndices = [];
+      const baseTaskId = String((result && result.taskId) || "").trim();
       for (let index = 0; index < multiOutputs.length; index += 1) {
         const item = multiOutputs[index];
         const response = await autoPlaceResult({
@@ -4336,17 +4609,22 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           dataUrl: String(item.dataUrl || "").trim(),
           filePath: String(item.filePath || "").trim(),
           resultImage: item.resultImage || null,
+          placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
+          allowDuplicatePlacement,
           layerNameSuffix: `#${index + 1}`
         });
         if (response && response.queued) return response;
-        if (response && response.placed) placedCount += 1;
+        if (response && response.placed) {
+          placedCount += 1;
+          placedIndices.push(index);
+        }
         lastResponse = response;
       }
       if (placedCount > 1) {
-        const sourceName = isComfyRunPayload(payload) ? "ComfyUI" : "Midjourney";
-        modules.ui.logToWorkspace(`${sourceName} 返回了 ${multiOutputs.length} 张单图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
+        const sourceName = resolveMultiOutputSourceName(payload);
+        modules.ui.logToWorkspace(`${sourceName} 返回了 ${multiOutputs.length} 张结果图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
       }
-      return lastResponse ? { ...lastResponse, placedCount } : lastResponse;
+      return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
     }
 
     const shouldSplitGrid = String(payload && payload.inputs && payload.inputs.splitGrid || "").trim().toLowerCase() === "split";
@@ -4355,13 +4633,17 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (slices.length === 4) {
         let lastResponse = null;
         let placedCount = 0;
-        for (const slice of slices) {
+        const baseTaskId = String((result && result.taskId) || "").trim();
+        for (let idx = 0; idx < slices.length; idx += 1) {
+          const slice = slices[idx];
           const response = await autoPlaceResult({
             ...result,
             outputUrl: "",
             filePath: "",
             dataUrl: slice.dataUrl,
             resultImage: null,
+            placementJobKey: baseTaskId ? `task:${baseTaskId}::slice-${idx + 1}` : "",
+            allowDuplicatePlacement,
             layerNameSuffix: slice.layerNameSuffix
           });
           if (response && response.queued) return response;
@@ -4375,7 +4657,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       }
     }
 
-    return autoPlaceResult(result);
+    return autoPlaceResult(allowDuplicatePlacement ? { ...result, allowDuplicatePlacement: true } : result);
   }
 
   function buildAutoPlacementHostRequest(result) {
@@ -5130,6 +5412,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       outputUrl: String(task.outputUrl || "").trim(),
       dataUrl: String(task.dataUrl || "").trim(),
       filePath: String(task.filePath || "").trim(),
+      outputs: Array.isArray(task.outputs) ? task.outputs : [],
       resultImage: task.resultImage && typeof task.resultImage === "object" ? task.resultImage : null,
       taskId: String(task.remoteTaskId || task.taskId || "").trim(),
       cachedResult: task.cachedResult === true,
@@ -5154,7 +5437,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     });
 
     try {
-      const response = await autoPlaceResult(result);
+      const response = result.outputs.length > 1
+        ? await autoPlaceTaskOutputs(result, { provider: task.provider || "", appName: task.appName || "", inputs: { model: task.model || "" } })
+        : await autoPlaceResult(result);
       if (response && response.queued) {
         upsertRunningTask({
           taskId: normalizedTaskId,
@@ -5562,6 +5847,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         chargeDisplay: pollResult && pollResult.chargeDisplay,
         outputUrl: String(pollResult.outputUrl || "").trim(),
         dataUrl: String(pollResult.dataUrl || "").trim(),
+        previewDataUrl: String(pollResult.previewDataUrl || "").trim(),
         filePath: String(pollResult.filePath || "").trim(),
         outputs: taskOutputs,
         livePreviewDataUrl: "",
@@ -5572,6 +5858,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         sourceDocument,
         finishedAt: completedAt
       });
+      hydrateTaskOutputPreviews(remoteTaskId, taskOutputs);
       if (isThirdPartyTask) {
         await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
       } else if (!isComfyTask) {
@@ -5606,6 +5893,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         sourceDocument,
         outputUrl: pollResult.outputUrl,
         dataUrl: pollResult.dataUrl,
+        previewDataUrl: pollResult.previewDataUrl,
         filePath: pollResult.filePath,
         outputs: taskOutputs,
         resultImage: pollResult.resultImage,
@@ -5677,20 +5965,29 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
         modules.resultGallery.markTaskReturned(remoteTaskId, true);
       }
+      const placedIndices = new Set(Array.isArray(placementResponse && placementResponse.placedIndices) ? placementResponse.placedIndices : []);
+      const placedOutputs = taskOutputs.map((entry, idx) =>
+        entry && typeof entry === "object"
+          ? { ...entry, placed: entry.placed === true || placedIndices.has(idx) || Boolean(placementResponse && placementResponse.placed) }
+          : entry
+      );
       upsertRunningTask({
         taskId: remoteTaskId,
         remoteTaskId,
         appName: payload.appName,
         status: "succeeded",
         galleryPlaced: Boolean(placementResponse && placementResponse.placed),
+        outputs: placedOutputs.length > 0 ? placedOutputs : undefined,
         detail:
-          placementResponse && placementResponse.documentId
-            ? `任务已完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}${placementResponse.blendMatch && placementResponse.blendMatch.ok ? "，对齐与校色完成" : ""}${placementResponse.detailTransfer && placementResponse.detailTransfer.ok !== false ? "，细节迁移完成" : ""}。`
-            : placementResponse && placementResponse.placed
-              ? "任务已完成，并已自动贴回 Photoshop。"
-              : modules.runtime.isPluginRuntime()
-                ? "任务已完成，但 Photoshop 未返回有效的贴回确认。"
-                : "任务已完成，浏览器预览模式不会自动贴回 Photoshop。",
+          Number(placementResponse && placementResponse.placedCount) > 1
+            ? `任务已完成，并已自动贴回 ${placementResponse.placedCount} 张结果到 Photoshop${placementResponse.documentId ? ` 文档 #${placementResponse.documentId}` : ""}。`
+            : placementResponse && placementResponse.documentId
+              ? `任务已完成，并已自动贴回 Photoshop 文档 #${placementResponse.documentId}${placementResponse.blendMatch && placementResponse.blendMatch.ok ? "，对齐与校色完成" : ""}${placementResponse.detailTransfer && placementResponse.detailTransfer.ok !== false ? "，细节迁移完成" : ""}。`
+              : placementResponse && placementResponse.placed
+                ? "任务已完成，并已自动贴回 Photoshop。"
+                : modules.runtime.isPluginRuntime()
+                  ? "任务已完成，但 Photoshop 未返回有效的贴回确认。"
+                  : "任务已完成，浏览器预览模式不会自动贴回 Photoshop。",
         placementRetryable: false,
         placementErrorType: "",
         placementRetryAt: 0,
@@ -6515,6 +6812,21 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           await placeSucceededTaskById(taskId);
         } catch (error) {
           modules.ui.logToWorkspace(`从任务卡片贴回失败：${error && error.message ? error.message : error}`, "warn");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "place-task-output") {
+        const taskId = String(target.getAttribute("data-task-id") || "").trim();
+        const outputIndex = Math.max(0, Number(target.getAttribute("data-output-index")) || 0);
+        if (!taskId) return;
+        target.disabled = true;
+        try {
+          await placeSucceededTaskOutputById(taskId, outputIndex);
+        } catch (error) {
+          modules.ui.logToWorkspace(`单独贴回第 ${outputIndex + 1} 张结果失败：${error && error.message ? error.message : error}`, "warn");
         } finally {
           target.disabled = false;
         }

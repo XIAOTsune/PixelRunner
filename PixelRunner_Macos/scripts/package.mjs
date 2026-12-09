@@ -58,31 +58,30 @@ export async function packageMacos(){
   async function collect(directory,prefix=""){
     for(const entry of await fs.readdir(directory,{withFileTypes:true})){
       const name=prefix+entry.name,filename=path.join(directory,entry.name);
-      if(/[.](pdb|lib|map|dSYM)$/i.test(filename))continue;
+      if(entry.name===".DS_Store"||/[.](pdb|lib|map|dSYM)$/i.test(filename))continue;
       if(entry.isSymbolicLink())throw new Error("安装包不允许包含符号链接");
       if(entry.isDirectory())await collect(filename,name+"/");else payloadFiles.push({name,filename});
     }
   }
   await collect(source);
-  for(const file of payloadFiles){const target=path.join(payload,file.name);await fs.mkdir(path.dirname(target),{recursive:true});await fs.copyFile(file.filename,target);}
   const modes=new Map();
+  const checksums=[];
+  payloadFiles.sort((a,b)=>a.name.localeCompare(b.name));
+  for(const {name,filename} of payloadFiles){
+    if(/[\r\n\\]/.test(name))throw new Error("安装包文件名无效");
+    const target=path.join(payload,name);
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    await fs.copyFile(filename,target);
+    checksums.push(`${createHash("sha256").update(await fs.readFile(target)).digest("hex")}  ${name}`);
+    const native=name.endsWith(".uxpaddon")||path.basename(name)===networkHelperName;
+    modes.set(`files/plugin/${name}`,native?0o100755:0o100644);
+  }
   for(const [sourceName,target]of [["install.command","mac_点我安装.command"],["uninstall.command","mac_卸载（保留资料）.command"]]){
     await fs.writeFile(path.join(destination,target),(await fs.readFile(path.join(root,"installer",sourceName),"utf8")).replace(/\r\n/g,"\n"));modes.set(target,0o100755);
   }
   for(const name of ["install.sh","operations.sh"]){await fs.writeFile(path.join(files,name),(await fs.readFile(path.join(root,"installer",name),"utf8")).replace(/\r\n/g,"\n"));modes.set(`files/${name}`,0o100755);}
-  const checksums=[];
-  async function walk(directory,prefix=""){
-    for(const entry of (await fs.readdir(directory,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
-      const name=prefix+entry.name,filename=path.join(directory,entry.name);
-      if(entry.isSymbolicLink())throw new Error("安装包不允许包含符号链接");
-      if(entry.isDirectory())await walk(filename,name+"/");else{
-        if(/[\r\n\\]/.test(name))throw new Error("安装包文件名无效");
-        checksums.push(`${createHash("sha256").update(await fs.readFile(filename)).digest("hex")}  ${name}`);
-        if(name.endsWith(".uxpaddon")||path.basename(name)===networkHelperName)modes.set(`files/plugin/${name}`,0o100755);
-      }
-    }
-  }
-  await walk(path.join(files,"plugin"));await fs.writeFile(path.join(files,"checksums.sha256"),checksums.join("\n")+"\n");
+  await fs.writeFile(path.join(files,"checksums.sha256"),checksums.join("\n")+"\n");
+  modes.set("files/checksums.sha256",0o100644);
   const instructions=`像素起子 macOS 桌面版 ${displayVersion}
 
 1. 完整解压此 ZIP，不要单独移动安装文件。
@@ -104,12 +103,10 @@ export async function packageMacos(){
 如果限制了 Photoshop 出站，按需在防火墙中允许插件目录下对应架构的 PixelRunnerNetworkHelper 访问所用 API、上传和下载服务。
 `;
   await fs.writeFile(path.join(destination,"先看这里－安装说明.txt"),instructions);
+  modes.set("先看这里－安装说明.txt",0o100644);
   const {default:yazl}=await import("yazl");const zip=new yazl.ZipFile(),archive=destination+".zip",temporary=archive+`.new-${process.pid}`;
   const {createWriteStream}=await import("node:fs");
-  async function zipFiles(directory,prefix=""){
-    for(const entry of await fs.readdir(directory,{withFileTypes:true})){const name=prefix+entry.name,filename=path.join(directory,entry.name);if(entry.isDirectory())await zipFiles(filename,name+"/");else zip.addFile(filename,`${path.basename(destination)}/${name}`,{mode:modes.get(name)||0o100644});}
-  }
-  await zipFiles(destination);
+  for(const [name,mode] of modes)zip.addFile(path.join(destination,name),`${path.basename(destination)}/${name}`,{mode});
   await new Promise((resolve,reject)=>{const output=createWriteStream(temporary);zip.outputStream.pipe(output);zip.outputStream.on("error",reject);output.on("error",reject);output.on("close",resolve);zip.end();});
   await fs.rename(temporary,archive);
   for(const [name,mode]of modes)await fs.chmod(path.join(destination,name),mode&0o777).catch(()=>{});

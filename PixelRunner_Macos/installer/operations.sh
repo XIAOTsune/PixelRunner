@@ -8,6 +8,20 @@ assert_plain_path() {
   case "$1" in *$'\n'*|*$'\r'*) fail '路径中不能包含换行符。'; return 1;; esac
 }
 canonical_directory() { (cd "$1" && /bin/pwd -P); }
+run_staged_installer() (
+  local source="$1" app="$2" uninstall="$3" stage
+  # Read Downloads as the invoking user. The authorized process only needs the private copy.
+  stage="$(/usr/bin/mktemp -d /private/tmp/pixelrunner-stage.XXXXXX)" || exit 1
+  trap '/bin/rm -rf -- "$stage"' EXIT
+  trap 'exit 1' HUP INT TERM
+  /bin/cp "$source/install.sh" "$source/operations.sh" "$stage/" || exit 1
+  if [ "$uninstall" -eq 0 ]; then
+    /bin/cp "$source/checksums.sha256" "$stage/" || exit 1
+    /usr/bin/ditto "$source/plugin" "$stage/plugin" || exit 1
+  fi
+  cd "$stage" || exit 1
+  authorize_installer "$stage/install.sh" "$app" "$uninstall"
+)
 assert_child() {
   local directory="$1" parent="$2" leaf
   assert_plain_path "$directory" || return 1
@@ -48,7 +62,7 @@ verify_payload() {
     [ "$actual" = "$expected" ] || { fail "安装文件校验失败：$relative"; return 1; }
     count=$((count + 1))
   done < "$checksums"
-  actual_count="$(/usr/bin/find "$payload" -type f | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
+  actual_count="$(/usr/bin/find "$payload" -type f ! -name .DS_Store | /usr/bin/wc -l | /usr/bin/tr -d ' ')"
   [ "$count" -gt 0 ] && [ "$count" = "$actual_count" ] || { fail '安装文件数量不匹配。'; return 1; }
 }
 install_payload() (
@@ -71,6 +85,7 @@ install_payload() (
   /bin/mkdir "$staging" || exit 1
   # ditto preserves executable modes, resource forks and existing signed binaries.
   /usr/bin/ditto "$payload" "$staging" || exit 1
+  /usr/bin/find "$staging" -type f -name .DS_Store -delete || exit 1
   verify_payload "$staging" "$checksums" || exit 1
   if [ -e "$target" ]; then /bin/mv "$target" "$backup" || exit 1; moved=1; fi
   /bin/mv "$staging" "$target" || exit 1; committed=1

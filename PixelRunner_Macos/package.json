@@ -1,7 +1,7 @@
 {
   "name": "pixelrunner-macos",
   "productName": "像素起子 macOS 桌面版",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "private": true,
   "description": "Photoshop UXP hybrid plugin with a native Cocoa/WKWebView workspace.",
   "license": "GPL-3.0-only",

@@ -34,19 +34,49 @@ console.log("Installer shell syntax, explicit administrator elevation and deleti
 if(process.platform!=="darwin"){
   console.log("Installer lifecycle checks require macOS plutil and ditto; not executed on this host.");
 }else{
-  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"pixelrunner-installer-test-")),payload=path.join(temp,"payload"),plugins=path.join(temp,"Photoshop/Plug-ins"),data=path.join(temp,"Application Support/PixelRunnerDesktop/data.v1.dat");
+  const temp=await fs.mkdtemp(path.join(os.tmpdir(),"pixelrunner-installer-test-"));
+  const files=path.join(temp,"Downloads","像素起子 Mac's 安装包","files"),payload=path.join(files,"plugin");
+  const plugins=path.join(temp,"Photoshop/Plug-ins"),data=path.join(temp,"Application Support/PixelRunnerDesktop/data.v1.dat");
   const content={"manifest.json":JSON.stringify({id:"com.tsune.pixelrunner.desktop.hybrid.macos",version}),"app.html":"first-version","dist/host.bundle.js":"test-host","mac/arm64/pixelrunner-window.uxpaddon":"test-arm64","mac/x64/pixelrunner-window.uxpaddon":"test-x64","mac/arm64/PixelRunnerNetworkHelper":"helper-arm64","mac/x64/PixelRunnerNetworkHelper":"helper-x64"};
   for(const [name,text]of Object.entries(content)){const file=path.join(payload,name);await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,text,{mode:name.endsWith("PixelRunnerNetworkHelper")?0o755:0o644});}
   await fs.mkdir(path.dirname(data),{recursive:true});await fs.writeFile(data,"private-fixture-data");await fs.mkdir(path.join(plugins,"AnotherPlugin"),{recursive:true});await fs.writeFile(path.join(plugins,"AnotherPlugin/keep.txt"),"keep");
-  const checksums=path.join(temp,"checksums.sha256");
+  for(const name of ["install.sh","operations.sh"])await fs.copyFile(path.join(root,"installer",name),path.join(files,name));
+  for(const name of [".DS_Store","dist/.DS_Store"])await fs.writeFile(path.join(payload,name),"Finder");
+  const checksums=path.join(files,"checksums.sha256");
   await fs.writeFile(checksums,Object.entries(content).map(([name,text])=>`${createHash("sha256").update(text).digest("hex")}  ${name}`).join("\n")+"\n");
   const quote=(value)=>"'"+value.replaceAll("'","'\\''")+"'";
   const script=path.join(temp,"check.sh"),installed=path.join(plugins,"PixelRunner_Macos/app.html");
   await fs.writeFile(script,`#!/bin/bash
 set -euo pipefail
 . ${quote(path.join(root,"installer/operations.sh"))}
+files=${quote(files)}
+marker=${quote(path.join(temp,"admin-stage.txt"))}
+app="/Applications/Adobe Photoshop CC's 测试/Adobe Photoshop.app"
+authorize_installer() {
+  local copy
+  copy="$(dirname "$1")"
+  [[ "$copy" = /private/tmp/pixelrunner-stage.* ]] && [ "$PWD" = "$copy" ] || return 1
+  [ "$(stat -f %Lp "$copy")" = 700 ] && [ "$2" = "$app" ] || return 1
+  cmp "$1" "$files/install.sh" && cmp "$copy/operations.sh" "$files/operations.sh" || return 1
+  printf '%s' "$copy" > "$marker"
+  if [ "$3" = 1 ]; then [ ! -e "$copy/plugin" ] && [ ! -e "$copy/checksums.sha256" ]; return; fi
+  verify_payload "$copy/plugin" "$copy/checksums.sha256" || return 1
+  return "$authorization_status"
+}
+authorization_status=0
+run_staged_installer "$files" "$app" 0
+test ! -e "$(cat "$marker")"
+authorization_status=17
+if run_staged_installer "$files" "$app" 0; then exit 1; else test "$?" = 17; fi
+test ! -e "$(cat "$marker")"
+run_staged_installer "$files" "$app" 1
+test ! -e "$(cat "$marker")"
 install_payload ${quote(payload)} ${quote(checksums)} ${quote(plugins)}
 test "$(cat ${quote(installed)})" = first-version
+test -z "$(find ${quote(path.dirname(installed))} -name .DS_Store -print)"
+touch "$files/plugin/dist/.DS_Store.extra"
+if install_payload ${quote(payload)} ${quote(checksums)} ${quote(plugins)}; then echo 'Unlisted file was accepted'; exit 1; fi
+rm "$files/plugin/dist/.DS_Store.extra"
 install_payload ${quote(payload)} ${quote(checksums)} ${quote(plugins)}
 printf corrupt > ${quote(path.join(payload,"app.html"))}
 if install_payload ${quote(payload)} ${quote(checksums)} ${quote(plugins)}; then echo 'Corrupt update was accepted'; exit 1; fi
@@ -60,5 +90,6 @@ install_payload ${quote(payload)} ${quote(checksums)} ${quote(plugins)}
 test "$(cat ${quote(data)})" = private-fixture-data
 `);
   await run([script]);
-  console.log(`Installer install, upgrade, corrupt-update rejection, uninstall and reinstall passed in ${temp}`);
+  console.log("Installer staging, cleanup after authorization failure, Finder metadata, install, upgrade, integrity, uninstall and reinstall passed.");
+  await fs.rm(temp,{recursive:true,force:true});
 }

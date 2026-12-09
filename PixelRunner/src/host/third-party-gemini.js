@@ -12,6 +12,8 @@ import {
   getNewApiEndpoint,
   getOpenAiImageQuality,
   getOpenAiImageSize,
+  getOpenAiImageSizeTier,
+  isMaiguangChannel,
   isMaiguangMidjourneyModel,
   isMidjourneyProxyModel,
   isOfficialOpenAiChannel,
@@ -29,11 +31,13 @@ import {
   parseOpenAiImageResponse
 } from "../shared/gemini-config.js";
 import { ensureDeps } from "./photoshop/deps.js";
+import { BRIDGE_TRANSFER_INLINE_LIMIT_CHARS, stageDownloadTransfer } from "./bridge-transfer.js";
 
 const geminiTaskControllers = new Map();
 const geminiTaskResults = new Map();
 const GEMINI_RESULT_TTL_MS = 30 * 60 * 1000;
-const MAX_DATA_URL_FALLBACK_LENGTH = 8 * 1024 * 1024;
+const MAX_DATA_URL_FALLBACK_LENGTH = 28 * 1024 * 1024;
+const MAX_INLINE_PREVIEW_DATA_URL_LENGTH = BRIDGE_TRANSFER_INLINE_LIMIT_CHARS;
 
 function parseJsonSafe(text) {
   try {
@@ -147,7 +151,9 @@ async function fetchGeminiJson(request, options = {}) {
     return {
       json,
       rawText,
-      requestId: String(response.headers && response.headers.get("x-oneapi-request-id") || "").trim()
+      requestId: String(
+        (response.headers && (response.headers.get("x-oneapi-request-id") || response.headers.get("x-request-id"))) || ""
+      ).trim()
     };
   } catch (error) {
     if (error && error.code) throw error;
@@ -191,14 +197,59 @@ async function writeGeminiImageToTemporaryFile(image, taskId) {
 }
 
 async function createGeminiDelivery(image, taskId) {
+  const inlinePreviewDataUrl = image && typeof image.dataUrl === "string" && image.dataUrl.length <= MAX_INLINE_PREVIEW_DATA_URL_LENGTH
+    ? image.dataUrl
+    : "";
   try {
     const stored = await writeGeminiImageToTemporaryFile(image, taskId);
-    if (stored.filePath) return { ...stored, dataUrl: "", delivery: "temp-file" };
+    if (stored.filePath) {
+      return {
+        ...stored,
+        dataUrl: "",
+        previewDataUrl: inlinePreviewDataUrl,
+        delivery: "temp-file"
+      };
+    }
   } catch (_) {}
   if (image.dataUrl.length > MAX_DATA_URL_FALLBACK_LENGTH) {
     throw new Error("Gemini 已返回大图，但宿主临时文件写入失败；为避免消息通道超限，已停止传递结果");
   }
-  return { filePath: "", dataUrl: image.dataUrl, mimeType: image.mimeType, byteLength: Math.floor(image.data.length * 0.75), delivery: "data-url" };
+  return {
+    filePath: "",
+    dataUrl: image.dataUrl,
+    previewDataUrl: image.dataUrl,
+    mimeType: image.mimeType,
+    byteLength: Math.floor(image.data.length * 0.75),
+    delivery: "data-url"
+  };
+}
+
+export async function readThirdPartyGeminiTempPreview(args = []) {
+  const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
+  const requestedPath = String(payload.filePath || "").trim();
+  if (!requestedPath) throw new Error("缺少临时图片路径");
+  const { storage } = await ensureDeps();
+  if (!storage || !storage.localFileSystem) throw new Error("UXP 临时文件系统不可用");
+  const tempFolder = await storage.localFileSystem.getTemporaryFolder();
+  const baseName = requestedPath.split(/[\\/]/).pop() || "";
+  if (!/^pixelrunner-gemini-[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(baseName)) {
+    throw new Error("不支持读取非 PixelRunner 临时图片文件");
+  }
+  const entry = await tempFolder.getEntry(baseName);
+  const buffer = await entry.read({ format: storage.formats.binary });
+  const ext = baseName.split(".").pop().toLowerCase();
+  const mimeType = String(payload.mimeType || (ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png")).trim() || "image/png";
+  const base64 = arrayBufferToBase64(buffer);
+  const dataUrl = `data:${mimeType};base64,${base64}`;
+  if (dataUrl.length <= BRIDGE_TRANSFER_INLINE_LIMIT_CHARS) {
+    return { ok: true, mimeType, dataUrl, transfer: null };
+  }
+  return {
+    ok: true,
+    mimeType,
+    dataUrl: "",
+    transfer: stageDownloadTransfer({ base64, mimeType })
+  };
 }
 
 function getConfig(payload) {
@@ -707,28 +758,47 @@ async function decorateGeminiResultWithCharge(result, payload) {
 
 function buildOpenAiImageEditFormRequest({ apiUrl, apiKey, channelId = "", model, prompt, images = [], aspectRatio = "", resolution = "" }) {
   const normalizedModel = normalizeGeminiModelId(model);
+  const isOfficial = isOfficialOpenAiChannel(channelId, apiUrl);
+  const isMaiguang = isMaiguangChannel(channelId, apiUrl);
+  const normalizedAspectRatio = String(aspectRatio || "").trim();
   const formData = new FormData();
   formData.append("model", normalizedModel);
   formData.append("prompt", String(prompt || "").trim());
   formData.append("n", "1");
-  const mappedSize = getOpenAiImageSize(aspectRatio, normalizedModel, { channelId, apiUrl });
+  const mappedSize = getOpenAiImageSize(normalizedAspectRatio, normalizedModel, { channelId, apiUrl, resolution });
   if (mappedSize) formData.append("size", mappedSize);
+  if (!isOfficial) {
+    const sizeTier = getOpenAiImageSizeTier(resolution, { channelId, apiUrl });
+    if (sizeTier) formData.append("size_tier", sizeTier);
+    if (normalizedAspectRatio && normalizedAspectRatio !== "auto") {
+      formData.append("aspect_ratio", normalizedAspectRatio);
+    }
+    if (isMaiguang) {
+      formData.append("response_format", "url");
+    }
+  }
   const mappedQuality = getOpenAiImageQuality(resolution, normalizedModel, { channelId, apiUrl });
   if (mappedQuality) formData.append("quality", mappedQuality);
-  const useArrayImageField = images.length > 1 && (isOfficialOpenAiChannel(channelId, apiUrl) || /^gpt-image-/i.test(normalizedModel));
+  const useArrayImageField = images.length > 1;
   const imageFieldName = useArrayImageField ? "image[]" : "image";
   images.forEach((image, index) => {
     const mimeType = String(image && image.mimeType || "image/png").trim() || "image/png";
     const extension = getImageFileExtension(mimeType);
     const blob = new Blob([base64ToArrayBuffer(image.data)], { type: mimeType });
-    formData.append(imageFieldName, blob, `reference-${index + 1}.${extension}`);
+    const fileName = index === 0
+      ? `source.${extension}`
+      : images.length === 2
+        ? `reference.${extension}`
+        : `reference-${index}.${extension}`;
+    formData.append(imageFieldName, blob, fileName);
   });
   return {
     url: getNewApiEndpoint(apiUrl, "/v1/images/edits"),
     options: {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${String(apiKey || "").trim()}`
+        Authorization: `Bearer ${String(apiKey || "").trim()}`,
+        Accept: "application/json"
       },
       body: formData
     }
@@ -896,6 +966,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
           outputUrls: delivery.outputUrls || [],
           outputs: delivery.outputs || [],
           dataUrl: delivery.dataUrl,
+          previewDataUrl: delivery.previewDataUrl || "",
           filePath: delivery.filePath,
           mimeType: delivery.mimeType,
           byteLength: delivery.byteLength,
@@ -926,14 +997,17 @@ export async function submitThirdPartyGeminiTask(args = []) {
         const returnedText = parseGeminiTextResponse(json);
         throw new Error(`Gemini 未返回图片${returnedText ? `：${returnedText.slice(0, 240)}` : ""}`);
       }
-      const delivery = await createGeminiDelivery(parsed.image, taskId);
+      const delivery = await deliverOpenAiImageResult(parsed, taskId, { controller, timeoutMs });
       geminiTaskResults.set(taskId, {
         ok: true,
         taskId,
         status: "SUCCEEDED",
         stillRunning: false,
-        outputUrl: "",
+        outputUrl: delivery.outputUrl || "",
+        outputUrls: delivery.outputUrls || [],
+        outputs: delivery.outputs || [],
         dataUrl: delivery.dataUrl,
+        previewDataUrl: delivery.previewDataUrl || "",
         filePath: delivery.filePath,
         mimeType: delivery.mimeType,
         byteLength: delivery.byteLength,

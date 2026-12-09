@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { mergeCachedPngInfo } from "../src/host/photoshop/service.js";
+import { extractOutputItems, extractReadyOutputItems, extractReadyOutputUrl } from "../src/host/runninghub.js";
 
 globalThis.window = {
   PixelRunnerModules: {
@@ -231,5 +232,86 @@ assert.equal(
   512,
   "metadata from a different cached image must not affect placement"
 );
+
+// RunningHub multi-output extraction & ComfyUI intermediate image filtering
+{
+  const rhComfyMixed = {
+    taskId: "rh-multi-1",
+    status: "SUCCESS",
+    results: [
+      { url: "https://rh-images.example.com/job/ComfyUI_temp_abc_00001_.png", outputType: "png", nodeId: "12" },
+      { url: "https://rh-images.example.com/job/mask_preview.png", type: "temp", nodeType: "PreviewImage", nodeId: "15" },
+      { url: "https://rh-images.example.com/job/compare.png", nodeTitle: "Image Comparer", nodeId: "18" },
+      { url: "https://rh-images.example.com/job/notes.txt", outputType: "txt", nodeId: "20" },
+      { url: "https://rh-images.example.com/job/ComfyUI_00001_.png", downloadUrl: "https://rh-images.example.com/job/ComfyUI_00001_.png?dl=1", outputType: "png", nodeId: "9" },
+      { url: "https://rh-images.example.com/job/ComfyUI_00002_.png", outputType: "png", nodeId: "9" },
+      { url: "https://rh-images.example.com/job/ComfyUI_00003_.png", outputType: "png", nodeId: "10" }
+    ]
+  };
+  const readyItems = extractReadyOutputItems(rhComfyMixed);
+  assert.deepEqual(readyItems.map((item) => item.outputUrl), [
+    "https://rh-images.example.com/job/ComfyUI_00001_.png?dl=1",
+    "https://rh-images.example.com/job/ComfyUI_00002_.png",
+    "https://rh-images.example.com/job/ComfyUI_00003_.png"
+  ]);
+  assert.equal(extractReadyOutputUrl(rhComfyMixed), "https://rh-images.example.com/job/ComfyUI_00001_.png?dl=1");
+
+  // Pending task returns no ready outputs
+  assert.deepEqual(extractReadyOutputItems({ ...rhComfyMixed, status: "RUNNING" }), []);
+
+  // Fallback when a legacy workflow only has PreviewImage outputs (no SaveImage)
+  const previewOnly = {
+    status: "SUCCESS",
+    results: [
+      { url: "https://rh-images.example.com/job/ComfyUI_temp_1.png", type: "temp" },
+      { url: "https://rh-images.example.com/job/ComfyUI_temp_2.png", type: "temp" }
+    ]
+  };
+  assert.deepEqual(extractOutputItems(previewOnly).map((i) => i.outputUrl), [
+    "https://rh-images.example.com/job/ComfyUI_temp_2.png"
+  ]);
+}
+
+// Multi-image task card UI rendering & host placement job key support
+{
+  const multiTaskMarkup = workspace.renderRunningTaskList([{
+    taskId: "banana3-multi-task",
+    provider: "gemini",
+    appName: "第三方 API",
+    status: "succeeded",
+    outputs: [
+      { index: 1, dataUrl: "data:image/png;base64,MQ==", placed: true },
+      { index: 2, dataUrl: "data:image/png;base64,Mg==", placed: false },
+      { index: 3, dataUrl: "data:image/png;base64,Mw==", placed: false }
+    ],
+    submittedAt: Date.now() - 4000,
+    finishedAt: Date.now()
+  }]);
+  assert.match(multiTaskMarkup, /has-multi-preview/);
+  assert.match(multiTaskMarkup, /running-task-preview-strip/);
+  assert.match(multiTaskMarkup, /共 3 张结果/);
+  assert.match(multiTaskMarkup, /全部贴回/);
+  assert.match(multiTaskMarkup, /data-action="place-task-output" data-task-id="banana3-multi-task" data-output-index="0"/);
+  assert.match(multiTaskMarkup, /data-action="place-task-output" data-task-id="banana3-multi-task" data-output-index="2"/);
+  assert.match(multiTaskMarkup, /data-action="open-task-in-gallery" data-task-id="banana3-multi-task" data-output-index="1"/);
+
+  // Single-image task keeps compact side-preview card
+  const singleTaskMarkup = workspace.renderRunningTaskList([{
+    taskId: "single-task",
+    provider: "runninghub",
+    appName: "测试应用",
+    status: "succeeded",
+    outputUrl: "https://rh-images.example.com/single.png",
+    submittedAt: Date.now() - 2000,
+    finishedAt: Date.now()
+  }]);
+  assert.match(singleTaskMarkup, /has-side-preview/);
+  assert.doesNotMatch(singleTaskMarkup, /has-multi-preview/);
+
+  // Host placement deduplication respects placementJobKey and allowDuplicatePlacement
+  assert.match(hostMainSource, /payload\.allowDuplicatePlacement === true/);
+  assert.match(hostMainSource, /payload\.placementJobKey/);
+  assert.match(hostMainSource, /case "thirdParty\.gemini\.readTempPreview"/);
+}
 
 console.log("task card status and cost tests passed");

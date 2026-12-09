@@ -110,13 +110,14 @@ import { pickLocaleText } from "../shared/i18n.js";
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const raw = list[i];
       if (!raw || typeof raw !== "object") continue;
-      const src = String(raw.src || raw.dataUrl || raw.outputUrl || "").trim();
+      const src = String(raw.src || raw.previewDataUrl || raw.dataUrl || raw.outputUrl || "").trim();
       const filePath = String(raw.filePath || "").trim();
       if (!src && !filePath) continue;
 
       const item = {
         id: String(raw.id || createItemId()),
         taskId: String(raw.taskId || "").trim(),
+        outputIndex: Number.isFinite(Number(raw.outputIndex)) ? Math.max(0, Number(raw.outputIndex)) : 0,
         batchGroupId: String(raw.batchGroupId || "").trim(),
         batchIndex: Number(raw.batchIndex) || 0,
         batchTotal: Number(raw.batchTotal) || 1,
@@ -127,6 +128,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         src,
         outputUrl: String(raw.outputUrl || "").trim(),
         dataUrl: String(raw.dataUrl || "").trim(),
+        previewDataUrl: String(raw.previewDataUrl || "").trim(),
         filePath,
         resultImage: raw.resultImage && typeof raw.resultImage === "object" ? raw.resultImage : null,
         originalPreviewSrc: String(raw.originalPreviewSrc || "").trim(),
@@ -211,6 +213,19 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (!matches.length) return null;
     const idx = Math.max(0, Math.min(matches.length - 1, Number(outputIndex) || 0));
     return matches[idx] || matches[0];
+  }
+
+  function updateItemPreview(taskId, outputIndex = 0, previewSrc = "") {
+    const key = String(taskId || "").trim();
+    const src = String(previewSrc || "").trim();
+    if (!key || !src) return false;
+    const target = findItemByTaskId(key, outputIndex);
+    if (!target) return false;
+    target.src = src;
+    target.previewDataUrl = src;
+    renderStrip();
+    if (galleryState.modalOpen) renderModal();
+    return true;
   }
 
   function removeItemsByTaskId(taskId) {
@@ -931,6 +946,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     getItems,
     getSelectedItem,
     findItemByTaskId,
+    updateItemPreview,
     removeItemsByTaskId,
     generateDemoBatch
   };

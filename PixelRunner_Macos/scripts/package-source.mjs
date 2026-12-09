@@ -3,14 +3,15 @@ import path from "node:path";
 import {createWriteStream} from "node:fs";
 import {fileURLToPath} from "node:url";
 import yazl from "yazl";
-import {displayVersion} from "./version.mjs";
+import {displayVersion,syncVersionMetadata} from "./version.mjs";
 const project=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."),workspace=path.dirname(project);
 const basename=`PixelRunner-macOS-${displayVersion}-Source`,archive=path.join(project,"out",`${basename}.zip`),temporary=archive+`.new-${process.pid}`;
+await syncVersionMetadata();
 await fs.mkdir(path.dirname(archive),{recursive:true});
 const zip=new yazl.ZipFile();
 async function collect(directory,prefix){
   for(const entry of await fs.readdir(directory,{withFileTypes:true})){
-    if(["node_modules",".git",".build",".tools","out","dist","release"].includes(entry.name)||/\.(?:log|local|zip|pdb|exe|pem|key|ccx)$/i.test(entry.name))continue;
+    if(["node_modules",".git",".build",".tools",".DS_Store","out","dist","release"].includes(entry.name)||/\.(?:log|local|zip|pdb|exe|pem|key|ccx)$/i.test(entry.name))continue;
     if(entry.isSymbolicLink())throw new Error("源码包不包含符号链接");
     const file=path.join(directory,entry.name),name=`${prefix}/${entry.name}`;
     if(entry.isDirectory())await collect(file,name);

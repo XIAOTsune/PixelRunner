@@ -947,12 +947,118 @@ function scoreOutputUrlCandidate(url, source = {}, key = "") {
   return score;
 }
 
+const RH_NON_IMAGE_EXT_RE = /\.(?:mp4|mov|webm|mkv|avi|flv|wmv|mp3|wav|flac|ogg|m4a|aac|txt|json|csv|zip|rar|7z|tar|pdf|glb|obj|fbx|svg)(?:[?#]|$)/i;
+const RH_NON_IMAGE_META_RE = /(?:^|[\s/,_-])(?:video|audio|text|txt|json|zip|archive|mesh|model3d|mp4|mov|webm|mkv|avi|mp3|wav|csv|pdf)(?:$|[\s/,_-])/i;
+const RH_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)(?:[?#]|$)/i;
+const RH_IMAGE_META_RE = /(?:image|\b(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)\b)/i;
+const RH_INTERMEDIATE_TYPE_RE = /(?:^|[\s/_-])(?:temp|tmp|preview|previews|intermediate|cache|debug|input|thumbnail|thumb)(?:$|[\s/_-])/i;
+const RH_INTERMEDIATE_NODE_RE = /(?:preview\s*image|preview\s*bridge|preview\s*mask|mask\s*preview|image\s*preview|preview\s*any|show\s*image|image\s*comparer|rgthree.*comparer|compare\s*image|easy\s*show|vhs_?preview|load\s*image|中间|预览|调试|过程图|临时)/i;
+const RH_FINAL_NODE_RE = /(?:save\s*image|image\s*save|save\s*animated|rh_?save|output\s*image|结果|输出|成图|保存)/i;
+const RH_INTERMEDIATE_FILENAME_RE = /(?:^(?:comfyui_temp_|temp_|tmp_|preview_|debug_|intermediate_)|(?:_|-)(?:temp|tmp|preview|debug|intermediate)(?:_|-|\.)|\bcomfyui_temp\b)/i;
+const RH_INTERMEDIATE_URL_RE = /(?:\/(?:temp|tmp|preview|previews|intermediate|cache|debug|input)\/|[?&]type=(?:temp|input)\b|(?:^|\/)(?:comfyui_temp_|temp_|tmp_|preview_|debug_|intermediate_)[^/?#]*|(?:_|-)(?:temp|tmp|preview|debug|intermediate)(?:_|-|\.)[^/?#]*)/i;
+
+function extractFilenameFromOutput(url, source = {}) {
+  const metaName = String(source.fileName || source.file_name || source.filename || source.name || "").trim();
+  if (metaName) return metaName;
+  try {
+    const pathname = new URL(String(url || "")).pathname || "";
+    const segment = pathname.split("/").filter(Boolean).pop() || "";
+    return decodeURIComponent(segment);
+  } catch (_) {
+    return "";
+  }
+}
+
+function classifyOutputCandidate(url, source = {}, key = "") {
+  const fileTypeMarker = [
+    source.fileType,
+    source.file_type,
+    source.mimeType,
+    source.mime_type,
+    source.contentType,
+    source.content_type,
+    source.mediaType,
+    source.outputType,
+    source.output_type,
+    source.format
+  ].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean).join(" ");
+  const filename = extractFilenameFromOutput(url, source);
+  const normalizedUrl = String(url || "").toLowerCase();
+  const normalizedFilename = filename.toLowerCase();
+
+  const looksLikeImage = RH_IMAGE_META_RE.test(fileTypeMarker) || RH_IMAGE_EXT_RE.test(normalizedUrl) || RH_IMAGE_EXT_RE.test(normalizedFilename);
+  const looksLikeNonImage =
+    RH_NON_IMAGE_EXT_RE.test(normalizedUrl) ||
+    RH_NON_IMAGE_EXT_RE.test(normalizedFilename) ||
+    (!looksLikeImage && RH_NON_IMAGE_META_RE.test(fileTypeMarker));
+
+  const nodeMarker = [
+    source.nodeType,
+    source.node_type,
+    source.classType,
+    source.class_type,
+    source.nodeName,
+    source.node_name,
+    source.nodeTitle,
+    source.node_title,
+    source.title,
+    source.label
+  ].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean).join(" ");
+
+  const typeMarker = [
+    source.type,
+    source.imageType,
+    source.image_type,
+    source.category,
+    source.kind,
+    source.fileCategory,
+    source.stage,
+    source.purpose,
+    source.subfolder,
+    source.folder,
+    source.dir
+  ].map((value) => String(value || "").trim().toLowerCase()).filter(Boolean).join(" ");
+
+  const explicitFinalNode = Boolean(nodeMarker) && RH_FINAL_NODE_RE.test(nodeMarker) && !RH_INTERMEDIATE_NODE_RE.test(nodeMarker);
+  const explicitTempFlag = Boolean(
+    source.isTemp === true ||
+    source.is_temp === true ||
+    source.isPreview === true ||
+    source.is_preview === true ||
+    source.isIntermediate === true ||
+    source.is_intermediate === true ||
+    source.temp === true ||
+    source.preview === true ||
+    source.intermediate === true
+  );
+  const intermediateByType = Boolean(typeMarker) && RH_INTERMEDIATE_TYPE_RE.test(typeMarker);
+  const intermediateByNode = Boolean(nodeMarker) && RH_INTERMEDIATE_NODE_RE.test(nodeMarker) && !explicitFinalNode;
+  const intermediateByFilename = Boolean(normalizedFilename) && RH_INTERMEDIATE_FILENAME_RE.test(normalizedFilename);
+  const intermediateByUrl = RH_INTERMEDIATE_URL_RE.test(normalizedUrl);
+  const isIntermediate = explicitTempFlag || intermediateByType || intermediateByNode || intermediateByFilename || intermediateByUrl;
+
+  let score = scoreOutputUrlCandidate(url, source, key);
+  if (explicitFinalNode) score += 40;
+  if (isIntermediate) score -= 90;
+
+  return {
+    url,
+    score,
+    isNonImage: looksLikeNonImage,
+    isIntermediate,
+    explicitFinalNode,
+    filename,
+    nodeId: String(source.nodeId || source.node_id || source.nodeID || "").trim(),
+    fileType: String(source.fileType || source.file_type || source.outputType || source.output_type || "").trim().toLowerCase()
+  };
+}
+
 function collectOutputUrlCandidates(payload, depth = 0, seen = new Set(), candidates = [], key = "", metadata = {}) {
   if (!payload || depth > 8) return candidates;
   if (typeof payload === "string") {
     const url = readHttpResultUrl(payload, { publicHost: true });
     if (url) {
-      candidates.push({ url, score: scoreOutputUrlCandidate(url, metadata, key), order: candidates.length });
+      candidates.push({ ...classifyOutputCandidate(url, metadata, key), order: candidates.length });
       return candidates;
     }
     const parsed = parseNestedOutputJson(payload);
@@ -967,18 +1073,71 @@ function collectOutputUrlCandidates(payload, depth = 0, seen = new Set(), candid
     return candidates;
   }
 
+  // Pick at most one direct URL per leaf output record so alias keys (e.g. url + downloadUrl)
+  // on the same output object do not duplicate the same image.
+  const directCandidates = [];
   for (const [field, value] of Object.entries(payload)) {
     const fieldKey = field.toLowerCase().replace(/[-_]/g, "");
     if (OUTPUT_LINK_KEYS.has(fieldKey) || (fieldKey.endsWith("s") && OUTPUT_LINK_KEYS.has(fieldKey.slice(0, -1)))) {
-      collectOutputUrlCandidates(value, depth + 1, seen, candidates, fieldKey, payload);
+      if (typeof value === "string") {
+        const directUrl = readHttpResultUrl(value, { publicHost: true });
+        if (directUrl) {
+          directCandidates.push({ ...classifyOutputCandidate(directUrl, payload, fieldKey), order: directCandidates.length });
+        } else {
+          const parsed = parseNestedOutputJson(value);
+          if (parsed) collectOutputUrlCandidates(parsed, depth + 1, seen, candidates, fieldKey, payload);
+        }
+      } else {
+        collectOutputUrlCandidates(value, depth + 1, seen, candidates, fieldKey, payload);
+      }
     } else if (OUTPUT_CONTAINERS.has(fieldKey)) {
       collectOutputUrlCandidates(value, depth + 1, seen, candidates, fieldKey, payload);
     }
   }
+  if (directCandidates.length > 0) {
+    directCandidates.sort((left, right) => right.score - left.score || left.order - right.order);
+    candidates.push({ ...directCandidates[0], order: candidates.length });
+  }
   return candidates;
 }
 
+export function extractOutputItems(payload) {
+  const candidates = collectOutputUrlCandidates(payload);
+  if (candidates.length === 0) return [];
+  const seenUrls = new Set();
+  const imageCandidates = [];
+  for (const candidate of candidates) {
+    if (!candidate || !candidate.url || candidate.isNonImage) continue;
+    if (seenUrls.has(candidate.url)) continue;
+    seenUrls.add(candidate.url);
+    imageCandidates.push(candidate);
+  }
+  if (imageCandidates.length === 0) return [];
+
+  // Filter out ComfyUI intermediate/preview/temp/debug images whenever final result images exist.
+  const finalImages = imageCandidates.filter((item) => !item.isIntermediate);
+  const selected = finalImages.length > 0
+    ? finalImages
+    : [imageCandidates[imageCandidates.length - 1]];
+
+  return selected.map((item, idx) => ({
+    index: idx + 1,
+    outputUrl: item.url,
+    filename: item.filename || "",
+    nodeId: item.nodeId || "",
+    fileType: item.fileType || ""
+  }));
+}
+
+export function extractReadyOutputItems(payload) {
+  const status = extractTaskStatus(payload?.data || payload?.result) || extractTaskStatus(payload);
+  if (isPendingStatus(status) || isFailedStatus(status)) return [];
+  return extractOutputItems(payload);
+}
+
 export function extractOutputUrl(payload) {
+  const items = extractOutputItems(payload);
+  if (items.length > 0) return items[0].outputUrl;
   const candidates = collectOutputUrlCandidates(payload);
   if (candidates.length === 0) return "";
   candidates.sort((left, right) => right.score - left.score || left.order - right.order);
@@ -1678,7 +1837,9 @@ function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options
   const status = extractTaskStatus(payloadData) || extractTaskStatus(result);
   const restSucceeded = isSucceededStatus(status) ||
     (Array.isArray(payloadData) && [0, 200].includes(getApiCode(result)));
-  const outputUrl = restSucceeded ? extractReadyOutputUrl(result) : "";
+  const readyOutputs = restSucceeded ? extractReadyOutputItems(result) : [];
+  const outputUrls = readyOutputs.map((item) => item.outputUrl);
+  const outputUrl = outputUrls[0] || (restSucceeded ? extractReadyOutputUrl(result) : "");
   const settlement = extractTaskSettlement(result, snapshot?.settlement);
   const { pointsCharge, balanceCharge, coinsCharge } = settlement;
   const chargePending = Boolean(restSucceeded && outputUrl && !hasTaskSettlement(settlement));
@@ -1732,6 +1893,8 @@ function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options
     taskId,
     status: resolvedStatus,
     outputUrl: resolvedFailed || pendingErrorCode ? "" : outputUrl,
+    outputUrls: resolvedFailed || pendingErrorCode ? [] : outputUrls,
+    outputs: resolvedFailed || pendingErrorCode ? [] : readyOutputs,
     charge: balanceCharge,
     balanceCharge,
     coinsCharge,
