@@ -123,6 +123,14 @@ import {
         btn.title = pickText(`发现新版本 v${result.latestVersion}，点击查看更新详情`, `New version v${result.latestVersion} available`);
       }
     });
+    const inlineBtn = modules.runtime.getById("btnOpenUpdateModalInline");
+    if (inlineBtn) {
+      const hasAnyNewer = Boolean(result && result.hasUpdate && isNewerVersion(result.latestVersion, updaterState.currentVersion));
+      inlineBtn.hidden = !hasAnyNewer;
+      if (hasAnyNewer) {
+        inlineBtn.textContent = pickText(`下载 v${result.latestVersion} 更新`, `Download v${result.latestVersion}`);
+      }
+    }
   }
 
   function setSettingsSummary(message, level = "info") {
@@ -218,9 +226,15 @@ import {
   function setModalOpen(open) {
     const modal = modules.runtime.getById("updateModal");
     if (!modal) return;
-    modal.classList.toggle("open", Boolean(open));
-    modal.setAttribute("aria-hidden", open ? "false" : "true");
     if (open) renderUpdateModal();
+    if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
+      modules.workspace.setModalOpen("updateModal", Boolean(open));
+    } else {
+      modal.classList.remove("is-closing");
+      modal.classList.toggle("is-open", Boolean(open));
+      document.body.classList.toggle("modal-open", Boolean(open) || Boolean(document.querySelector(".overlay-modal.is-open")));
+    }
+    modal.setAttribute("aria-hidden", open ? "false" : "true");
   }
 
   async function openExternalUrl(url) {
@@ -380,7 +394,7 @@ import {
         void openExternalUrl(url);
       });
     }
-    ["btnHeaderUpdateBadge", "btnSettingsUpdateBadge"].forEach((id) => {
+    ["btnHeaderUpdateBadge", "btnSettingsUpdateBadge", "btnOpenUpdateModalInline"].forEach((id) => {
       const btn = runtime.getById(id);
       if (!btn) return;
       btn.addEventListener("click", () => {
@@ -391,6 +405,13 @@ import {
           void checkForUpdates({ silent: false, force: true });
         }
       });
+    });
+
+    document.addEventListener("keydown", (event) => {
+      const modal = runtime.getById("updateModal");
+      if (event.key === "Escape" && modal && modal.classList.contains("is-open") && !updaterState.downloading) {
+        setModalOpen(false);
+      }
     });
 
     const autoCheckEl = runtime.getById("settingsAutoCheckUpdateInput");

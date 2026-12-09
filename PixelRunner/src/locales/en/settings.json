@@ -181,6 +181,7 @@
     "mirrorUrlLabel": "Custom Update Mirror URL (Optional)",
     "mirrorUrlHint": "Leave blank for most users; only fill this in if you host your own update mirror.",
     "checkNow": "Check for Updates",
+    "viewAndDownload": "View & Download Update",
     "openReleases": "Download Page",
     "defaultSummary": "Click \"Check for Updates\" to see if a newer version is available and download the matching installer.",
     "modalTitle": "New Version Available",

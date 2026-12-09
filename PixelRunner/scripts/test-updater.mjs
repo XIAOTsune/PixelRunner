@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import fs from "node:fs";
 
 import {
   BUILD_FLAVORS,
@@ -203,5 +204,10 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
+
+// 8. Webview updater modal uses overlay-modal .is-open contract
+const webviewUpdaterSrc = fs.readFileSync(new URL("../src/webview/updater.js", import.meta.url), "utf8");
+assert.match(webviewUpdaterSrc, /is-open/, "updater modal must toggle .is-open to match .overlay-modal CSS");
+assert.doesNotMatch(webviewUpdaterSrc, /classList\.toggle\(["']open["']/, "updater modal must never toggle nonexistent .open class");
 
 console.log("Online updater config, multi-source fallback, SHA-256, and download verification checks passed.");

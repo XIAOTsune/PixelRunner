@@ -181,6 +181,7 @@
     "mirrorUrlLabel": "自定义更新镜像地址（可选）",
     "mirrorUrlHint": "普通用户保持留空即可；仅在你自建了更新加速镜像时填写。",
     "checkNow": "检查更新",
+    "viewAndDownload": "查看并下载新版本",
     "openReleases": "前往下载页",
     "defaultSummary": "点击「检查更新」查看是否有新版本，可一键下载对应安装包。",
     "modalTitle": "发现新版本",
