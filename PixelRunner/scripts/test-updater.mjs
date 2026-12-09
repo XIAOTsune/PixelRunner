@@ -93,7 +93,7 @@ assert.equal(parseGitHubReleaseResponse({ draft: true, tag_name: "v9.9.9" }), nu
 // 5. Sources include custom HTTPS mirror first
 const customSources = buildUpdateCheckSources("https://mirror.example.com/update-manifest.json");
 assert.equal(customSources[0].id, "custom");
-assert.equal(buildUpdateCheckSources("http://evil.example.com/m.json")[0].id, "jsdelivr-cdn");
+assert.equal(buildUpdateCheckSources("http://evil.example.com/m.json")[0].id, "github-release-manifest");
 
 // 6. checkForAppUpdate multi-source fallback
 const originalFetch = globalThis.fetch;
@@ -102,10 +102,10 @@ try {
   globalThis.fetch = async (url) => {
     const reqUrl = String(url);
     attemptedUrls.push(reqUrl);
-    if (reqUrl.includes("jsdelivr")) {
+    if (reqUrl.includes("github.com") || reqUrl.includes("raw.githubusercontent.com")) {
       return { ok: false, status: 502, text: async () => "bad gateway" };
     }
-    if (reqUrl.includes("releases/latest/download/update-manifest.json")) {
+    if (reqUrl.includes("cdn.jsdelivr.net")) {
       return {
         ok: true,
         status: 200,
@@ -128,11 +128,11 @@ try {
   };
   const checkRes = await checkForAppUpdate([{ currentVersion: "3.1.1d", flavor: "desktop-win" }]);
   assert.equal(checkRes.ok, true);
-  assert.equal(checkRes.source, "github-release-manifest");
+  assert.equal(checkRes.source, "jsdelivr-cdn");
   assert.equal(checkRes.hasUpdate, true);
   assert.equal(checkRes.latestVersion, "3.2.0");
   assert.equal(checkRes.matchedPackage.name, "PixelRunner-Desktop-3.2.0d-Windows.zip");
-  assert.equal(attemptedUrls.length, 3, "fell back across 2 jsDelivr CDNs to GitHub Release manifest");
+  assert.equal(attemptedUrls.length, 3, "fell back across GitHub direct sources to jsDelivr CDN");
 
   // 7. downloadAppUpdatePackage: valid ZIP + SHA-256 verification + rejection of HTML/corrupt downloads
   const validZipBytes = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63]);

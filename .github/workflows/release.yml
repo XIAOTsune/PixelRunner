@@ -303,3 +303,4 @@ jobs:
             git pull --rebase origin main
             git push origin main
           fi
+          curl -fsSL "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/update-manifest.json" || true

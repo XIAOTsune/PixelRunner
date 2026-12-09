@@ -46,18 +46,6 @@ export const BUILD_FLAVOR_META = Object.freeze({
 
 export const DEFAULT_UPDATE_MANIFEST_SOURCES = Object.freeze([
   Object.freeze({
-    id: "jsdelivr-cdn",
-    kind: "manifest",
-    label: "jsDelivr CDN",
-    url: `https://cdn.jsdelivr.net/gh/${UPDATER_REPO_SLUG}@main/update-manifest.json`
-  }),
-  Object.freeze({
-    id: "jsdelivr-fastly",
-    kind: "manifest",
-    label: "Fastly CDN",
-    url: `https://fastly.jsdelivr.net/gh/${UPDATER_REPO_SLUG}@main/update-manifest.json`
-  }),
-  Object.freeze({
     id: "github-release-manifest",
     kind: "manifest",
     label: "GitHub Release Manifest",
@@ -68,6 +56,18 @@ export const DEFAULT_UPDATE_MANIFEST_SOURCES = Object.freeze([
     kind: "manifest",
     label: "GitHub Raw",
     url: `https://raw.githubusercontent.com/${UPDATER_REPO_SLUG}/main/update-manifest.json`
+  }),
+  Object.freeze({
+    id: "jsdelivr-cdn",
+    kind: "manifest",
+    label: "jsDelivr CDN",
+    url: `https://cdn.jsdelivr.net/gh/${UPDATER_REPO_SLUG}@main/update-manifest.json`
+  }),
+  Object.freeze({
+    id: "jsdelivr-fastly",
+    kind: "manifest",
+    label: "Fastly CDN",
+    url: `https://fastly.jsdelivr.net/gh/${UPDATER_REPO_SLUG}@main/update-manifest.json`
   }),
   Object.freeze({
     id: "github-releases-api",
