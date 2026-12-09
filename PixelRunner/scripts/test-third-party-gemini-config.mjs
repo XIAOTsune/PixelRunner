@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 
+const resultPng = Uint8Array.from(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/nCUAAAAASUVORK5CYII=",
+  "base64"
+));
+
 import {
   GEMINI_BACKGROUND_OPTIONS,
   GEMINI_BANANA3_RESOLUTIONS,
@@ -585,7 +590,7 @@ try {
         ok: true,
         status: 200,
         headers: { get: (name) => name === "content-type" ? "image/png" : "" },
-        arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer
+        arrayBuffer: async () => resultPng.buffer
       };
     }
     assert.equal(options.headers.Authorization, "Bearer mj-key");
@@ -646,7 +651,7 @@ try {
       ok: true,
       status: 200,
       headers: { get: (name) => name === "content-type" ? "image/png" : "" },
-      arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer
+      arrayBuffer: async () => resultPng.buffer
     };
   };
   const directImageResult = await pollThirdPartyGeminiTask([{
@@ -739,6 +744,26 @@ try {
     () => listThirdPartyGeminiModels([{ config: { apiUrl: "https://ai.ajiai.top", apiKey: "key" }, timeoutMs: 100 }]),
     /请求超时/
   );
+
+  globalThis.fetch = async (_url, { signal }) => ({
+    ok: true,
+    status: 200,
+    text: () => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("aborted while reading body", "AbortError")), { once: true });
+    })
+  });
+  const timedOutTask = await submitThirdPartyGeminiTask([{
+    config: { apiUrl: "https://ai.ajiai.top", apiKey: "key", selectedModel: "gemini-image" },
+    inputs: { model: "gemini-image", prompt: "wait for response body" },
+    timeoutMs: 100
+  }]);
+  const timedOutResult = await pollThirdPartyGeminiTask([{
+    taskId: timedOutTask.taskId,
+    timeoutMs: 1000,
+    settings: { pollInterval: 0.01 }
+  }]);
+  assert.equal(timedOutResult.status, "FAILED");
+  assert.match(timedOutResult.message, /请求超时/);
 } finally {
   globalThis.fetch = originalFetch;
 }
@@ -775,7 +800,7 @@ try {
           ok: true,
           status: 200,
           headers: { get: (name) => (String(name).toLowerCase() === "content-type" ? "image/png" : "") },
-          arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer
+          arrayBuffer: async () => resultPng.buffer
         };
       }
       throw new Error(`Unexpected URL: ${requestUrl}`);
@@ -886,7 +911,7 @@ try {
           ok: true,
           status: 200,
           headers: { get: (name) => (String(name).toLowerCase() === "content-type" ? "image/png" : "") },
-          arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer
+          arrayBuffer: async () => resultPng.buffer
         };
       }
       throw new Error(`Unexpected URL: ${requestUrl}`);

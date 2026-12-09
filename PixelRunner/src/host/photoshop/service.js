@@ -4,7 +4,9 @@ import {
   ensureDeps,
   fetchBinaryWithMetadata,
   parseDataUrl,
-  validateImageCompleteness
+  validateImageCompleteness,
+  deleteFileQuietly,
+  writeBinaryFileVerified
 } from "./deps.js";
 import {
   activateDocument,
@@ -1069,13 +1071,6 @@ function jpegDescriptor(quality) {
   };
 }
 
-async function deleteFileQuietly(file) {
-  if (!file || typeof file.delete !== "function") return;
-  try {
-    await file.delete();
-  } catch (_) {}
-}
-
 async function getTemporaryFileByNativePath(fs, nativePath, missingMessage) {
   const sourcePath = String(nativePath || "").trim();
   const filename = sourcePath.split(/[\\/]/).pop() || "";
@@ -1964,33 +1959,6 @@ export async function runToolAction(payload = {}) {
   return runToolActionByName(payload, context);
 }
 
-async function writeBinaryFileVerified(tempFolder, fileName, buffer, formats) {
-  const expectedLength = Number(buffer && buffer.byteLength) || 0;
-  if (!(expectedLength > 0)) {
-    throw new Error("图片数据为空，无法写入临时文件");
-  }
-  let lastError = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    const attemptName = attempt === 1 ? fileName : fileName.replace(/(\.[^.]+)$/, `-r${attempt}$1`);
-    const file = await tempFolder.createFile(attemptName, { overwrite: true });
-    try {
-      await file.write(buffer, { format: formats.binary });
-      if (typeof file.getMetadata === "function") {
-        const meta = await file.getMetadata();
-        const diskSize = Number(meta && meta.size);
-        if (Number.isFinite(diskSize) && diskSize > 0 && diskSize !== expectedLength) {
-          throw new Error(`临时图片写入不完整（预期 ${expectedLength} 字节，实际 ${diskSize} 字节）`);
-        }
-      }
-      return file;
-    } catch (error) {
-      lastError = error;
-      await deleteFileQuietly(file);
-    }
-  }
-  throw lastError || new Error("临时图片文件写入失败");
-}
-
 function isUnexpectedEofError(error) {
   const msg = String(error && error.message || error || "").toLowerCase();
   return (
@@ -2034,6 +2002,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   let responseUrl = url;
   let localSourceFile = null;
   let localResultFileType = null;
+  let localExtensionMismatch = false;
   if (hasBinaryBuffer) {
     buffer = binaryBuffer instanceof ArrayBuffer
       ? binaryBuffer
@@ -2076,6 +2045,12 @@ export async function placeImageFromUrl(payload, runtime = {}) {
         if (!buffer.byteLength) {
           localInvalidReason = "宿主临时结果文件为空";
         } else {
+          const detectedType = detectImageFileType(buffer);
+          if (detectedType) {
+            localExtensionMismatch = detectedType.extension !== localResultFileType.extension;
+            localResultFileType = detectedType;
+            sourceMimeType = detectedType.mimeType;
+          }
           const check = validateImageCompleteness(buffer, localResultFileType);
           if (!check.valid) {
             localInvalidReason = check.reason;
@@ -2083,7 +2058,6 @@ export async function placeImageFromUrl(payload, runtime = {}) {
         }
       }
     } catch (localErr) {
-      if (!url) throw localErr;
       localInvalidReason = String(localErr && localErr.message || "本地缓存文件不可用");
     }
     if (localInvalidReason) {
@@ -2092,6 +2066,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
         await deleteFileQuietly(localSourceFile);
         localSourceFile = null;
         localResultFileType = null;
+        localExtensionMismatch = false;
         buffer = null;
         const downloaded = await fetchBinaryWithMetadata(url, {
           timeoutMs: Math.max(30000, Number(options.downloadTimeoutMs) || 120000)
@@ -2179,16 +2154,15 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     detectedBy: resultFileType.detectedBy
   });
   let tempFile = localSourceFile;
-  const shouldDeleteTempFile = !localSourceFile || options.cleanupLocalSource === true;
-  if (!tempFile) {
-    tempFile = await writeBinaryFileVerified(tempFolder, tempFileName, placementBuffer, formats);
-  } else if (placementBuffer && placementBuffer !== buffer) {
+  if (!tempFile || localExtensionMismatch || (placementBuffer && placementBuffer !== buffer)) {
     tempFile = await writeBinaryFileVerified(tempFolder, tempFileName, placementBuffer, formats);
   }
+  const placementFileIsCopy = tempFile !== localSourceFile;
+  const shouldDeleteTempFile = placementFileIsCopy || options.cleanupLocalSource === true;
   if (options.cacheOnly === true) {
     const cachedFilePath = String(tempFile && tempFile.nativePath || "").trim();
     if (!cachedFilePath) {
-      if (!localSourceFile) await deleteFileQuietly(tempFile);
+      if (placementFileIsCopy) await deleteFileQuietly(tempFile);
       throw new Error("Photoshop 未返回结果缓存文件路径");
     }
     return {
@@ -2470,7 +2444,8 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     throw error;
   } finally {
     await Promise.all([
-      shouldDeleteTempFile && (!localSourceFile || placementCompleted) ? deleteFileQuietly(tempFile) : Promise.resolve(),
+      shouldDeleteTempFile && (placementFileIsCopy || placementCompleted) ? deleteFileQuietly(tempFile) : Promise.resolve(),
+      placementFileIsCopy && placementCompleted && options.cleanupLocalSource === true ? deleteFileQuietly(localSourceFile) : Promise.resolve(),
       deleteFileQuietly(placementMaskFile)
     ]);
   }

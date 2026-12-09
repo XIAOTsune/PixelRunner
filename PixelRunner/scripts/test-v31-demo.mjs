@@ -196,4 +196,75 @@ try {
   globalThis.fetch = origFetch;
 }
 
+for (const changedObject of [false, true]) {
+  const received = 20;
+  const requests = [];
+  globalThis.fetch = async (_url, { headers } = {}) => {
+    requests.push(headers);
+    const responseHeaders = new Headers({
+      "content-type": "image/png",
+      "content-length": validPng.byteLength,
+      etag: '"original"'
+    });
+    if (requests.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: responseHeaders,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(validPng.slice(0, received)));
+          },
+          pull(controller) {
+            controller.error(new TypeError("Connection interrupted"));
+          }
+        })
+      };
+    }
+    if (requests.length === 2) {
+      responseHeaders.set("content-range", `bytes ${received}-${validPng.byteLength - 1}/${validPng.byteLength}`);
+      if (changedObject) responseHeaders.set("etag", '"changed"');
+      return { ok: true, status: 206, headers: responseHeaders, arrayBuffer: async () => validPng.slice(received) };
+    }
+    return { ok: true, status: 200, headers: responseHeaders, arrayBuffer: async () => validPng };
+  };
+  try {
+    const downloaded = await fetchBinaryWithMetadata("https://example.com/result.png");
+    assert.deepEqual(downloaded.buffer, validPng);
+    assert.deepEqual(requests[1], { Range: `bytes=${received}-${validPng.byteLength - 1}`, "If-Range": '"original"' });
+    assert.equal(requests.length, changedObject ? 3 : 2);
+    if (changedObject) assert.equal(requests[2], undefined, "different ETag triggers a full redownload");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+{
+  const { placeImageFromUrl } = await import("../src/host/photoshop/service.js");
+  const previousRequire = globalThis.require;
+  const legacyPath = "C:/temp/pixelrunner-gemini-old.png";
+  globalThis.require = (name) => name === "photoshop"
+    ? { app: { activeDocument: { id: 7 } } }
+    : { storage: { formats: { binary: "binary" }, localFileSystem: {
+        async getTemporaryFolder() {
+          return {
+            async getEntry() {
+              return { nativePath: legacyPath, async read() { return validJpg; } };
+            },
+            async createFile(filename) {
+              assert.match(filename, /\.jpg$/);
+              return { nativePath: filename, async write(bytes) { assert.deepEqual(bytes, validJpg); } };
+            }
+          };
+        }
+      } } };
+  try {
+    const recovered = await placeImageFromUrl({ filePath: legacyPath, cacheOnly: true });
+    assert.equal(recovered.resultFormat, "jpg");
+  } finally {
+    if (previousRequire === undefined) delete globalThis.require;
+    else globalThis.require = previousRequire;
+  }
+}
+
 console.log("V3.1 demo tests passed (focused single-effect cross-engine, fused task-card gallery, quick switches, EOF guard).");

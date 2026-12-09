@@ -656,11 +656,6 @@ async function handleBridgeRequest(message, responseTarget) {
         result = await cacheResultForPhotoshop(message.args);
         break;
       case "photoshop.placeResultFromUrl":
-        result = await runDeduplicatedPhotoshopPlacement(
-          message,
-          () => placeResultIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
-        );
-        break;
       case "photoshop.placeLicensedGlowResult":
       case "photoshop.placeLicensedSpaceFxResult":
       case "photoshop.placeLicensedPostFxResult":
@@ -672,7 +667,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "photoshop.placeResultWithBlendMatch":
         result = await runDeduplicatedPhotoshopPlacement(
           message,
-          () => placeResultAndBlendIntoPhotoshop(message.args, createPhotoshopPlacementRuntime(message))
+          () => placeResultAndBlendIntoPhotoshop(hydratePlacementTransferArgs(message.args), createPhotoshopPlacementRuntime(message))
         );
         break;
       case "shell.openExternal":

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getThirdPartyGenerationTimeoutMs } from "../src/shared/third-party-timeout.js";
 
 import {
   GRS_CHAT_MODEL_IDS,
@@ -24,6 +25,12 @@ assert.ok(GRS_IMAGE_MODEL_IDS.includes("nano-banana-2-2k-cl"));
 assert.ok(GRS_IMAGE_MODEL_IDS.includes("nano-banana-2-lite"));
 assert.ok(GRS_CHAT_MODEL_IDS.includes("gemini-3.5-flash"));
 assert.ok(!GRS_CHAT_MODEL_IDS.includes("gpt-5-mini"));
+
+for (const [resolution, seconds] of [["1K", 180], ["2K", 240], ["4K", 360], ["8K", 600]]) {
+  assert.equal(getThirdPartyGenerationTimeoutMs({ inputs: { resolution }, settings: { timeout: 10 } }), seconds * 1000);
+}
+assert.equal(getThirdPartyGenerationTimeoutMs({ inputs: { model: "nano-banana-2-4k-cl" } }), 360000);
+assert.equal(getThirdPartyGenerationTimeoutMs({ inputs: { resolution: "2K" }, settings: { timeout: 500 } }), 500000);
 
 const modelCases = [
   ["nano-banana-2", ["1K", "2K", "4K"]],

@@ -18,6 +18,38 @@ export async function ensureDeps() {
   };
 }
 
+export async function deleteFileQuietly(file) {
+  try {
+    await file?.delete?.();
+  } catch (_) {}
+}
+
+export async function writeBinaryFileVerified(tempFolder, fileName, buffer, formats) {
+  const expectedLength = buffer?.byteLength || 0;
+  if (!expectedLength) throw new Error("图片数据为空，无法写入临时文件");
+  let lastError;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const attemptName = attempt === 1 ? fileName : fileName.replace(/(\.[^.]+)$/, `-r${attempt}$1`);
+    let file;
+    try {
+      file = await tempFolder.createFile(attemptName, { overwrite: true });
+      await file.write(buffer, { format: formats.binary });
+      if (typeof file.getMetadata === "function") {
+        const metadata = await file.getMetadata();
+        const diskSize = metadata?.size == null ? NaN : Number(metadata.size);
+        if (Number.isFinite(diskSize) && diskSize !== expectedLength) {
+          throw new Error(`临时图片写入不完整（预期 ${expectedLength} 字节，实际 ${diskSize} 字节）`);
+        }
+      }
+      return file;
+    } catch (error) {
+      lastError = error;
+      await deleteFileQuietly(file);
+    }
+  }
+  throw lastError;
+}
+
 function getResponseMimeType(response) {
   try {
     return String(response && response.headers && response.headers.get("content-type") || "")
@@ -29,18 +61,11 @@ function getResponseMimeType(response) {
   }
 }
 
-function getExpectedContentLength(response) {
+function getDownloadHeader(response, name) {
   try {
-    const encoding = String(response && response.headers && response.headers.get("content-encoding") || "")
-      .trim()
-      .toLowerCase();
-    if (encoding && encoding !== "identity") return 0;
-    const raw = String(response && response.headers && response.headers.get("content-length") || "").trim();
-    if (!raw || !/^\d+$/.test(raw)) return 0;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    return String(response?.headers?.get(name) || "").trim();
   } catch (_) {
-    return 0;
+    return "";
   }
 }
 
@@ -143,88 +168,191 @@ export function validateImageCompleteness(buffer, fileTypeOrExt) {
   return { valid: true, reason: "" };
 }
 
-async function fetchBinaryAttempt(sourceUrl, timeoutMs) {
+const RESULT_DOWNLOAD_RANGE_BYTES = 8 * 1024 * 1024;
+
+function readContentLength(response) {
+  const value = getDownloadHeader(response, "content-length");
+  const length = /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(length) ? length : 0;
+}
+
+function readContentRange(response) {
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(getDownloadHeader(response, "content-range"));
+  if (!match) return null;
+  const [start, end, total] = match.slice(1).map(Number);
+  if (![start, end, total].every(Number.isSafeInteger) || start > end || end >= total) return null;
+  return { start, end, total };
+}
+
+function appendDownloadBytes(partial, bytes, end) {
+  if (partial.received + bytes.byteLength > end) {
+    const error = new Error("Failed to download result (invalid response length)");
+    error.retryWithoutRange = true;
+    throw error;
+  }
+  partial.chunks.push(bytes);
+  partial.received += bytes.byteLength;
+}
+
+async function readDownloadBody(response, partial, expectedEnd) {
+  if (partial && typeof response.body?.getReader === "function") {
+    const reader = response.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        appendDownloadBytes(partial, value, expectedEnd);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    const buffer = await response.arrayBuffer();
+    if (!partial) return buffer;
+    appendDownloadBytes(partial, new Uint8Array(buffer), expectedEnd);
+  }
+
+  if (partial.received < expectedEnd) throw new Error("Failed to download result (truncated response body)");
+  if (partial.received < partial.total) return null;
+  if (partial.chunks.length === 1) {
+    const bytes = partial.chunks[0];
+    if (bytes.byteLength === bytes.buffer.byteLength) return bytes.buffer;
+  }
+  const bytes = new Uint8Array(partial.total);
+  let offset = 0;
+  for (const chunk of partial.chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
+}
+
+async function fetchBinaryAttempt(sourceUrl, timeoutMs, options, download) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const abort = () => controller?.abort();
+  if (options.signal?.aborted) throw new Error("Request cancelled");
+  options.signal?.addEventListener("abort", abort, { once: true });
   let timedOut = false;
-  const timer = controller
-    ? setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, timeoutMs)
-    : 0;
+  const timer = controller ? setTimeout(() => {
+    timedOut = true;
+    abort();
+  }, timeoutMs) : 0;
 
   try {
+    const previous = download.partial;
+    const start = previous?.received || 0;
+    const end = previous ? Math.min(previous.total - 1, start + RESULT_DOWNLOAD_RANGE_BYTES - 1) : RESULT_DOWNLOAD_RANGE_BYTES - 1;
+    let headers = options.headers;
+    if (download.useRanges) {
+      headers = { ...headers, Range: "bytes=" + start + "-" + end };
+      if (previous) headers["If-Range"] = previous.etag;
+    }
+
     let response;
     try {
-      response = await fetch(sourceUrl, { signal: controller?.signal, cache: "no-store" });
+      response = await fetch(sourceUrl, {
+        ...(headers && { headers }),
+        signal: controller?.signal || options.signal,
+        cache: "no-store",
+        timeoutMs
+      });
     } catch (error) {
       const hint = getNativeCloudErrorHint(error?.message);
       throw new Error(hint || "Failed to download result (network connection or access denied)");
     }
     if (!response.ok) {
-      throw new Error(`Failed to download result (HTTP ${response.status})`);
+      const error = new Error("Failed to download result (HTTP " + response.status + ")");
+      error.status = response.status;
+      error.retryWithoutRange = download.useRanges && [400, 405, 416, 501].includes(response.status);
+      throw error;
     }
-    const buffer = await response.arrayBuffer();
-    const expectedLength = getExpectedContentLength(response);
-    if (expectedLength > 0 && buffer.byteLength < expectedLength) {
-      throw new Error(
-        `Failed to download result (truncated download: expected ${expectedLength} bytes, received ${buffer.byteLength} bytes)`
-      );
-    }
-    const mimeType = getResponseMimeType(response);
+
     const responseUrl = readHttpResultUrl(response.url) || sourceUrl;
+    const contentEncoding = getDownloadHeader(response, "content-encoding").toLowerCase();
+    const identity = !contentEncoding || contentEncoding === "identity";
+    const etag = getDownloadHeader(response, "etag");
+    const strongEtag = /^"[^"]*"$/.test(etag);
+    const mimeType = getResponseMimeType(response) || (response.status === 206 ? previous?.mimeType : "") || "";
+    const range = response.status === 206 ? readContentRange(response) : null;
+    if (response.status === 206 && (!download.useRanges || !identity || !range ||
+      range.start !== start || range.end > end ||
+      (previous && (range.total !== previous.total || etag !== previous.etag || responseUrl !== previous.responseUrl)) ||
+      (!strongEtag && range.end < range.total - 1))) {
+      const error = new Error("Failed to download result (invalid partial response)");
+      error.retryWithoutRange = download.useRanges;
+      throw error;
+    }
+
+    const total = range?.total || (identity ? readContentLength(response) : 0);
+    const expectedEnd = range ? range.end + 1 : total;
+    // A full response supersedes any stored prefix, including when If-Range falls back to 200.
+    const partial = (range && previous) || (strongEtag && total > 0 && {
+      etag, total, responseUrl, mimeType, received: 0, chunks: []
+    }) || null;
+    download.partial = partial;
+    const buffer = await readDownloadBody(response, partial, expectedEnd);
+    if (!buffer) return null;
+    download.partial = null;
+    if (expectedEnd > 0 && (buffer.byteLength < expectedEnd || (range && buffer.byteLength !== total))) {
+      throw new Error("Failed to download result (truncated response body)");
+    }
     const detectedType = detectImageFileType(buffer, { mimeType, responseUrl, sourceUrl });
     if (detectedType) {
       const check = validateImageCompleteness(buffer, detectedType);
-      if (!check.valid) {
-        throw new Error(`Failed to download result (truncated image: ${check.reason})`);
-      }
+      if (!check.valid) throw new Error("Failed to download result (truncated image: " + check.reason + ")");
+    } else if (options.requireImage) {
+      throw new Error("Failed to download result (response is not a recognizable image)");
     }
-    return {
-      buffer,
-      mimeType,
-      responseUrl
-    };
+    return { buffer, mimeType: detectedType?.mimeType || mimeType, responseUrl };
   } catch (error) {
-    if (timedOut) {
-      throw new Error(`Failed to download result (timeout after ${Math.round(timeoutMs / 1000)}s)`);
-    }
+    if (options.signal?.aborted) throw new Error("Request cancelled");
+    if (timedOut) throw new Error("Failed to download result (timeout after " + Math.round(timeoutMs / 1000) + "s)");
     throw error;
   } finally {
     if (timer) clearTimeout(timer);
+    options.signal?.removeEventListener("abort", abort);
+    abort();
   }
 }
 
 export async function fetchBinaryWithMetadata(url, options = {}) {
   const sourceUrl = readHttpResultUrl(url);
   if (!sourceUrl) throw new Error("Failed to download result (invalid HTTP(S) URL)");
-  const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 120000);
+  const timeoutMs = Math.max(100, Number(options.timeoutMs) || 120000);
+  const deadline = Date.now() + timeoutMs;
   const maxAttempts = Math.min(4, Math.max(1, Number(options.maxAttempts) || 3));
-  let lastError = null;
+  const download = { partial: null, useRanges: false };
+  let rangesRejected = false;
+  let failures = 0;
+  let lastError;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  while (Date.now() < deadline) {
     try {
-      return await fetchBinaryAttempt(sourceUrl, timeoutMs);
+      const result = await fetchBinaryAttempt(sourceUrl, deadline - Date.now(), options, download);
+      if (result) return result;
+      failures = 0;
     } catch (error) {
       lastError = error;
-      const msg = String(error && error.message || "").toLowerCase();
-      const isTruncatedOrTransient =
-        msg.includes("truncated") ||
-        msg.includes("end-of-file") ||
-        msg.includes("文件尾") ||
-        msg.includes("截断") ||
-        msg.includes("network connection") ||
-        msg.includes("http 5") ||
-        msg.includes("http 429") ||
-        msg.includes("http 408");
-      if (!isTruncatedOrTransient || attempt >= maxAttempts) {
-        throw error;
+      if (options.signal?.aborted) throw error;
+      if (error.retryWithoutRange && download.useRanges) {
+        download.partial = null;
+        download.useRanges = false;
+        rangesRejected = true;
+        continue;
       }
-      console.warn(`[PixelRunner/Download] attempt ${attempt}/${maxAttempts} failed (${error.message}), retrying...`);
-      await waitMs(attempt === 1 ? 600 : 1500);
+      const message = String(error?.message || "");
+      const retryable = /truncated|invalid (?:partial response|response length)|end.of.file|文件尾|截断|timeout|timed out|network|fetch failed|terminated|http (?:408|429|5\d\d)/i
+        .test(message) || Boolean(getNativeCloudErrorHint(message)) || (error instanceof TypeError && !error.status);
+      failures += 1;
+      const delay = failures === 1 ? 600 : 1500;
+      if (!retryable || failures >= maxAttempts || Date.now() + delay >= deadline) throw error;
+      if (rangesRejected || !download.partial?.received) download.partial = null;
+      download.useRanges = !rangesRejected;
+      console.warn("[PixelRunner/Download] attempt " + failures + "/" + maxAttempts + " failed (" + message + "), retrying...");
+      await waitMs(delay);
     }
   }
-  throw lastError || new Error("Failed to download result");
+  throw lastError || new Error("Failed to download result (timeout)");
 }
 
 export async function fetchBinary(url) {

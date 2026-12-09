@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { mergeCachedPngInfo } from "../src/host/photoshop/service.js";
 import { extractOutputItems, extractReadyOutputItems, extractReadyOutputUrl } from "../src/host/runninghub.js";
+import { appendUploadTransferChunk, consumeUploadTransfer, createUploadTransfer } from "../src/host/bridge-transfer.js";
 
 globalThis.window = {
   PixelRunnerModules: {
@@ -192,7 +193,7 @@ assert.ok(
 assert.match(photoshopServiceSource, /options\.cacheOnly === true/);
 assert.match(photoshopServiceSource, /localSourceFile\.read\(\{ format: storage\.formats\.binary \}\)/);
 assert.match(photoshopServiceSource, /resultImage: sanitizePngInfo\(pngInfo\)/);
-assert.match(photoshopServiceSource, /!localSourceFile \|\| placementCompleted/);
+assert.match(photoshopServiceSource, /placementFileIsCopy \|\| placementCompleted/);
 assert.match(hostMainSource, /case "photoshop\.cacheResultFromUrl"/);
 assert.match(workspaceSource, /const resultImage = response\.resultImage/);
 assert.match(workspaceSource, /resultImage: result && result\.resultImage/);
@@ -314,4 +315,71 @@ assert.equal(
   assert.match(hostMainSource, /case "thirdParty\.gemini\.readTempPreview"/);
 }
 
-console.log("task card status and cost tests passed");
+{
+  const modules = window.PixelRunnerModules;
+  const imageBytes = new Uint8Array(2 * 1024 * 1024);
+  imageBytes.set([0xff, 0xd8, 0xff, 0xe0]);
+  imageBytes.set([0xff, 0xd9], imageBytes.length - 2);
+  const previewDataUrl = URL.createObjectURL(new Blob([imageBytes], { type: "image/jpeg" }));
+  const taskId = "gemini-job-preview-recovery";
+  const filePath = "C:/Temp/pixelrunner-gemini-preview-recovery.png";
+  const parentTask = {
+    taskId,
+    provider: "gemini",
+    status: "placement-failed",
+    placementRetryable: true,
+    placementErrorType: "result-download",
+    appName: "第三方 API",
+    filePath,
+    outputs: [{ filePath, previewDataUrl }],
+    sourceDocument: { hasActiveDocument: true, documentId: 7, width: 20, height: 30 }
+  };
+  const calls = [];
+  const clickHandlers = [];
+  globalThis.document = {
+    addEventListener(type, handler) { if (type === "click") clickHandlers.push(handler); },
+    querySelectorAll() { return []; }
+  };
+  window.setTimeout = () => 1;
+  window.setInterval = () => 1;
+  window.clearInterval = () => {};
+  modules.state.state = { runningTasks: [parentTask], settings: { maxConcurrentTasks: 3 }, lastResult: {} };
+  const messages = [];
+  modules.ui = { logToWorkspace(message) { messages.push(message); } };
+  modules.runtime.getById = () => null;
+  modules.runtime.isPluginRuntime = () => true;
+  modules.runtime.callHost = async (method, [payload] = []) => {
+    calls.push(method);
+    if (method === "photoshop.getActiveDocumentInfo") return { ok: true, hasActiveDocument: true, documentId: 7 };
+    if (method === "bridge.createUploadTransfer") return createUploadTransfer(payload);
+    if (method === "bridge.appendUploadTransferChunk") return appendUploadTransferChunk(payload);
+    assert.equal(method, "photoshop.placeResultFromUrl");
+    assert.equal(payload.targetDocumentId, 7);
+    if (payload.filePath) {
+      assert.equal(payload.filePath, filePath);
+      throw new Error("临时结果文件已损坏或截断：PNG 文件头不完整");
+    }
+    assert.ok(payload.transferId);
+    assert.equal(payload.url, "");
+    const transferred = consumeUploadTransfer(payload.transferId);
+    assert.equal(transferred.mimeType, "image/jpeg");
+    assert.deepEqual(new Uint8Array(transferred.buffer), imageBytes);
+    return { placed: true, documentId: 7 };
+  };
+  try {
+    workspace.bindWorkspaceActions();
+    const button = {
+      closest(selector) { return selector === "[data-action][data-task-id]" ? this : null; },
+      getAttribute(key) { return key === "data-task-id" ? taskId : "retry-auto-placement"; }
+    };
+    for (const onClick of clickHandlers) await onClick({ target: button });
+    assert.equal(modules.state.state.runningTasks[0].status, "succeeded", JSON.stringify({ calls, messages }));
+    assert.equal(modules.state.state.runningTasks[0].outputs[0].placed, true);
+    assert.equal(calls.filter((method) => method === "bridge.appendUploadTransferChunk").length, 2);
+    assert.equal(calls.filter((method) => method === "photoshop.placeResultFromUrl").length, 2);
+  } finally {
+    URL.revokeObjectURL(previewDataUrl);
+  }
+}
+
+console.log("task card status, costs and cached preview recovery tests passed");

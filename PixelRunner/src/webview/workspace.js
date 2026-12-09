@@ -4,6 +4,8 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runninghub-progress.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
+import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
+import { stageBlobForPlacement } from "./placement-transfer.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -858,7 +860,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       String(task.status || "").trim().toLowerCase() === "placement-failed" &&
       task.placementRetryable !== false &&
       !isTaskTargetDocumentUnavailable(task) &&
-      hasResultReference(task)
+      (hasResultReference(task) || getValidTaskOutputs(task).length > 0)
     );
   }
 
@@ -875,10 +877,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     );
   }
 
+  function getLocalResultPreview(value) {
+    const src = String(value?.previewDataUrl || value?.src || "").trim();
+    return /^(?:blob:|data:image\/[^;,]+;base64,)/i.test(src) ? src : "";
+  }
+
   function hasResultReference(value) {
     return Boolean(
       value &&
-      (String(value.outputUrl || value.url || "").trim() || String(value.dataUrl || "").trim() || String(value.filePath || "").trim())
+      (String(value.outputUrl || value.url || "").trim() || String(value.dataUrl || "").trim() ||
+        String(value.filePath || "").trim() || getLocalResultPreview(value))
     );
   }
 
@@ -1468,6 +1476,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       text.includes("aborted") ||
       text.includes("timeout") ||
       text.includes("timed out") ||
+      text.includes("超时") ||
+      /\bhttp (?:408|429|5\d\d)\b/i.test(text) ||
       text.includes("network") ||
       text.includes("fetch failed") ||
       text.includes("failed to fetch") ||
@@ -2581,6 +2591,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         outputUrl: item.outputUrl || "",
         dataUrl: item.dataUrl || "",
         filePath: item.filePath || "",
+        previewDataUrl: getLocalResultPreview(item),
+        outputIndex: item.outputIndex,
         resultImage: item.resultImage || null,
         taskId: item.taskId || "",
         layerNameSuffix: Number(item.batchTotal) > 1 && Number.isFinite(Number(item.outputIndex)) ? `#${Number(item.outputIndex) + 1}` : "",
@@ -2693,11 +2705,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   function getValidTaskOutputs(task) {
     if (!task || !Array.isArray(task.outputs)) return [];
-    return task.outputs.filter((item) => item && (
-      String(item.filePath || "").trim() ||
-      String(item.dataUrl || "").trim() ||
-      String(item.outputUrl || "").trim()
-    ));
+    return task.outputs.filter(hasResultReference);
   }
 
   async function placeSucceededTaskOutputById(taskId, outputIndex = 0) {
@@ -2723,6 +2731,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       outputUrl: String(chosen.outputUrl || ""),
       dataUrl: String(chosen.dataUrl || ""),
       filePath: String(chosen.filePath || ""),
+      previewDataUrl: getLocalResultPreview(chosen),
       resultImage: chosen.resultImage || null,
       sourceDocument: task.sourceDocument || null
     };
@@ -2813,6 +2822,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       outputUrl: String(task.outputUrl || ""),
       dataUrl: String(task.dataUrl || ""),
       filePath: String(task.filePath || ""),
+      previewDataUrl: getLocalResultPreview(task),
       resultImage: task.resultImage || null,
       sourceDocument: task.sourceDocument || null
     }, { targetMode: "source" });
@@ -3949,10 +3959,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const providerLabel = getTaskProviderLabel(payload);
     taskTrackingFailureCounts.set(remoteTaskId, 0);
 
+    let trackingInFlight = false;
     const trackOnce = async () => {
+      if (trackingInFlight) return;
+      trackingInFlight = true;
       try {
         const statusRequest = buildTaskStatusRequest(remoteTaskId, payload);
-        const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, { timeoutMs: 35000 });
+        const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
+          timeoutMs: payload.provider === "gemini" ? 65000 : 35000
+        });
+        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
         const remoteStatus = String((statusResult && statusResult.status) || "").trim().toUpperCase();
 
         if (statusResult && !statusResult.failed && hasResultReference(statusResult)) {
@@ -4058,6 +4074,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           sourceDocument
         });
       } catch (error) {
+        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
         const message = String(error && error.message ? error.message : error || "后台追踪失败").trim();
         const nextFailureCount = Number(taskTrackingFailureCounts.get(remoteTaskId) || 0) + 1;
         taskTrackingFailureCounts.set(remoteTaskId, nextFailureCount);
@@ -4095,6 +4112,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           detail: `后台追踪暂时失败：${message}，稍后会继续重试（${nextFailureCount}/${TASK_TRACKING_MAX_TEMP_FAILURES}）。`,
           sourceDocument
         });
+      } finally {
+        trackingInFlight = false;
       }
     };
 
@@ -4606,7 +4625,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
   async function autoPlaceTaskOutputs(result, payload, options = {}) {
     const multiOutputs = Array.isArray(result && result.outputs)
-      ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
+      ? result.outputs.filter(hasResultReference)
       : [];
     const allowDuplicatePlacement = options.allowDuplicatePlacement === true || (result && result.allowDuplicatePlacement === true);
     if (multiOutputs.length > 1) {
@@ -4621,6 +4640,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           outputUrl: String(item.outputUrl || "").trim(),
           dataUrl: String(item.dataUrl || "").trim(),
           filePath: String(item.filePath || "").trim(),
+          previewDataUrl: getLocalResultPreview(item),
+          outputIndex: index,
           resultImage: item.resultImage || null,
           placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
           allowDuplicatePlacement,
@@ -4707,6 +4728,43 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       },
       timeoutMs: 300000
     };
+  }
+
+  async function callAutoPlacementHost(result) {
+    const request = buildAutoPlacementHostRequest(result);
+    const preview = getLocalResultPreview(result);
+    if (!request.payload.filePath && !request.payload.dataUrl && !request.payload.url && preview) {
+      const localResponse = await fetch(preview).catch(() => null);
+      if (!localResponse?.ok) throw new Error("已加载的结果图无法读取");
+      const blob = await localResponse.blob();
+      const mimeType = blob.type || "image/png";
+      const staged = await stageBlobForPlacement(modules.runtime.callHost, blob, mimeType);
+      request.payload.dataUrl = staged.dataUrl;
+      request.payload.transferId = staged.transferId;
+      request.payload.mimeType = mimeType;
+    }
+    try {
+      return await modules.runtime.callHost(request.method, [request.payload], { timeoutMs: request.timeoutMs });
+    } catch (error) {
+      if (request.payload.transferId) {
+        void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: request.payload.transferId }], { timeoutMs: 10000 }).catch(() => {});
+      }
+      throw error;
+    }
+  }
+
+  function getPlacementRecoveryPreview(result, task) {
+    const outputIndex = Number(result.outputIndex) || 0;
+    const output = getValidTaskOutputs(task)[outputIndex];
+    const galleryItem = modules.resultGallery?.findItemByTaskId?.(result.taskId, outputIndex);
+    const matchesResult = (candidate) => Boolean(
+      (result.filePath && candidate?.filePath === result.filePath) ||
+      (result.outputUrl && candidate?.outputUrl === result.outputUrl)
+    );
+    return getLocalResultPreview(result) ||
+      (matchesResult(output) ? getLocalResultPreview(output) : "") ||
+      (matchesResult(galleryItem) ? getLocalResultPreview(galleryItem) : "") ||
+      (outputIndex === 0 && matchesResult(task) ? getLocalResultPreview(task) : "");
   }
 
   function getAutoPlacementFusionSuffix(result, fusionResponse) {
@@ -4877,7 +4935,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     if (!task || !remoteTaskId || isLocalTaskId(remoteTaskId)) return result;
 
     const statusRequest = buildTaskStatusRequest(remoteTaskId, task);
-    const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, { timeoutMs: 35000 });
+    const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
+      timeoutMs: task.provider === "gemini" ? 65000 : 35000
+    });
     if (statusResult && statusResult.failed) {
       throw new Error(String(statusResult.message || "云端任务未返回可用结果"));
     }
@@ -5137,8 +5197,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         if (captureInProgress) break;
         if (Number(queued.nextRetryAt || 0) > Date.now()) continue;
         try {
-          const placementRequest = buildAutoPlacementHostRequest(queued);
-          const response = await modules.runtime.callHost(placementRequest.method, [placementRequest.payload], { timeoutMs: placementRequest.timeoutMs });
+          const response = await callAutoPlacementHost(queued);
           if (!response || response.placed !== true) {
             throw new Error("Photoshop 未返回有效的贴回确认");
           }
@@ -5238,7 +5297,8 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       if (result && result.refreshResultReference === true && !String(result.filePath || "").trim() && !String(result.dataUrl || "").trim()) {
         preparedResult = await refreshAutoPlacementResultReference(result);
       }
-      if (!String(preparedResult.filePath || "").trim() && !String(preparedResult.dataUrl || "").trim()) {
+      if (!String(preparedResult.filePath || "").trim() && !String(preparedResult.dataUrl || "").trim() &&
+          (preparedResult.outputUrl || !getLocalResultPreview(preparedResult))) {
         const task = !skipTaskStatusUpdate ? findAutoPlacementTask(preparedResult) : null;
         if (task) {
           upsertRunningTask({
@@ -5292,10 +5352,9 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 
     const placingTask = !skipTaskStatusUpdate ? findAutoPlacementTask(preparedResult) : null;
     if (placingTask) upsertRunningTask({ taskId: placingTask.taskId, status: "placing", detail: "结果已下载，正在贴回 Photoshop。" });
-    const placementRequest = buildAutoPlacementHostRequest(preparedResult);
     let response = null;
     try {
-      response = await modules.runtime.callHost(placementRequest.method, [placementRequest.payload], { timeoutMs: placementRequest.timeoutMs });
+      response = await callAutoPlacementHost(preparedResult);
     } catch (error) {
       const errMsg = getAutoPlacementErrorMessage(error).toLowerCase();
       const isTruncatedEof =
@@ -5306,22 +5365,51 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         errMsg.includes("truncated") ||
         errMsg.includes("截断") ||
         errMsg.includes("图片数据不完整");
-      const canRedownloadCleanly =
-        isTruncatedEof &&
-        options._eofRecovered !== true &&
-        Boolean(String(preparedResult && preparedResult.outputUrl || "").trim());
-      if (canRedownloadCleanly) {
-        modules.ui.logToWorkspace("检测到回贴图片文件不完整（意外遇到文件尾），正在清除残缺缓存并重新下载...", "warn");
-        return autoPlaceResult(
-          {
-            ...preparedResult,
-            filePath: "",
-            dataUrl: "",
-            cachedResult: false,
-            refreshResultReference: false
-          },
-          { ...options, _eofRecovered: true }
-        );
+      const canRecoverResult = isTruncatedEof || isResultDownloadInvalidError(error);
+      if (canRecoverResult && !options._eofRecovered) {
+        const task = placingTask || findAutoPlacementTask(preparedResult);
+        const previewDataUrl = getPlacementRecoveryPreview(preparedResult, task);
+        const retryOptions = { ...options, _eofRecovered: true };
+        const recoveryBase = {
+          ...preparedResult,
+          filePath: "",
+          dataUrl: "",
+          resultImage: null,
+          cachedResult: false,
+          refreshResultReference: false
+        };
+        if (previewDataUrl) {
+          modules.ui.logToWorkspace("临时文件读取失败，正在使用已加载的结果图贴回。", "warn");
+          try {
+            return await autoPlaceResult({
+              ...recoveryBase,
+              outputUrl: "",
+              previewDataUrl
+            }, retryOptions);
+          } catch (previewError) {
+            const previewMessage = getAutoPlacementErrorMessage(previewError);
+            const imageUnavailable = isResultDownloadInvalidError(previewError) ||
+              /已加载的结果图无法读取|返图图像数据为空|图片数据不完整/.test(previewMessage);
+            if (!preparedResult.outputUrl || !imageUnavailable) throw previewError;
+          }
+        }
+        let fresh = null;
+        if (!preparedResult.outputUrl && preparedResult.filePath && task?.provider === "gemini") {
+          const statusRequest = buildTaskStatusRequest(preparedResult.taskId, task);
+          fresh = await modules.runtime.callHost(statusRequest.method, [{
+            ...statusRequest.args[0],
+            recoverFilePath: preparedResult.filePath
+          }], { timeoutMs: 65000 }).catch(() => null);
+        }
+        if (preparedResult.outputUrl || (fresh?.ok && hasResultReference(fresh))) {
+          modules.ui.logToWorkspace("回贴图片读取失败，正在重新获取结果图。", "warn");
+          return autoPlaceResult({
+            ...recoveryBase,
+            previewDataUrl: fresh?.dataUrl || "",
+            filePath: fresh?.filePath || "",
+            outputUrl: fresh?.outputUrl || preparedResult.outputUrl
+          }, retryOptions);
+        }
       }
       if (isAutoPlacementBlockedError(error)) {
         const queued = queueAutoPlacement(preparedResult);
@@ -5417,25 +5505,30 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
     const allowTargetReassignment = options.allowTargetReassignment === true && isTaskTargetDocumentUnavailable(task);
     if (!isTaskPlacementRetryable(task) && !allowTargetReassignment) throw new Error("当前任务没有可重试的返图结果");
 
+    const validOutputs = getValidTaskOutputs(task);
+    const onlyOutput = validOutputs.length === 1 ? validOutputs[0] : null;
     const result = {
       appName: String(task.appName || ""),
       sourceDocument: options.sourceDocument && typeof options.sourceDocument === "object"
         ? options.sourceDocument
         : task.sourceDocument && typeof task.sourceDocument === "object" ? task.sourceDocument : null,
-      outputUrl: String(task.outputUrl || "").trim(),
-      dataUrl: String(task.dataUrl || "").trim(),
-      filePath: String(task.filePath || "").trim(),
-      outputs: Array.isArray(task.outputs) ? task.outputs : [],
+      outputUrl: String(onlyOutput?.outputUrl || task.outputUrl || "").trim(),
+      dataUrl: String(onlyOutput?.dataUrl || task.dataUrl || "").trim(),
+      filePath: String(onlyOutput?.filePath || task.filePath || "").trim(),
+      previewDataUrl: getLocalResultPreview(onlyOutput) || getLocalResultPreview(task),
+      outputs: validOutputs,
       resultImage: task.resultImage && typeof task.resultImage === "object" ? task.resultImage : null,
       taskId: String(task.remoteTaskId || task.taskId || "").trim(),
       cachedResult: task.cachedResult === true,
-      refreshResultReference: task.cachedResult !== true && !String(task.filePath || "").trim() && !String(task.dataUrl || "").trim()
+      refreshResultReference: Boolean(onlyOutput?.outputUrl || task.outputUrl) && task.cachedResult !== true &&
+        !String(onlyOutput?.filePath || task.filePath || "").trim() &&
+        !String(onlyOutput?.dataUrl || task.dataUrl || "").trim()
     };
     pendingAutoPlacements.delete(normalizedTaskId);
     pendingAutoPlacements.delete(result.taskId);
     pendingResultDownloads.delete(normalizedTaskId);
     pendingResultDownloads.delete(result.taskId);
-    const startsWithCachedResult = Boolean(result.filePath || result.dataUrl);
+    const startsWithCachedResult = Boolean(result.filePath || result.dataUrl || result.previewDataUrl);
     upsertRunningTask({
       taskId: normalizedTaskId,
       remoteTaskId: result.taskId,
@@ -5466,11 +5559,21 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
         return response;
       }
 
+      modules.resultGallery?.markTaskReturned?.(result.taskId, true);
+      const placedIndices = new Set(response?.placedIndices || []);
+      const latestTask = findAutoPlacementTask(result) || task;
+      const nextOutputs = (Array.isArray(latestTask.outputs) ? latestTask.outputs : []).map((output, outputIndex) => {
+        const index = validOutputs.indexOf(task.outputs?.[outputIndex]);
+        const placed = index >= 0 && (validOutputs.length === 1 || placedIndices.has(index));
+        return placed ? { ...output, placed: true } : output;
+      });
       upsertRunningTask({
         taskId: normalizedTaskId,
         remoteTaskId: result.taskId,
         appName: result.appName,
         status: "succeeded",
+        galleryPlaced: true,
+        outputs: nextOutputs,
         detail: response && response.documentId
           ? `任务已完成，并已重新贴回 Photoshop 文档 #${response.documentId}${getAutoPlacementFusionSuffix(result, response.blendMatch)}。`
           : "任务已完成，并已重新贴回 Photoshop。",
@@ -5721,8 +5824,16 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
           ? getThirdPartyHostMethod(payload, "pollTask")
           : "runninghub.pollTask";
       const submitPayload = isThirdPartyTask ? { ...payload, requestId: tempTaskId } : payload;
+      const taskTimeoutMs = isThirdPartyTask
+        ? getThirdPartyGenerationTimeoutMs(payload)
+        : Number(payload.settings.timeout || 180) * 1000;
+      const grsUploadBudgetMs = payload.provider === "grs"
+        ? [payload.inputs?.mainImage, payload.inputs?.referenceImage].filter((image) =>
+            image && !String(image.url || "").trim() && (image.dataUrl || image.base64)
+          ).length * 2 * GRS_UPLOAD_REQUEST_TIMEOUT_MS
+        : 0;
       const submitResult = await modules.runtime.callHost(submitMethod, [submitPayload], {
-        timeoutMs: Math.max(10000, Number(payload.settings.timeout || 180) * 1000 + 5000)
+        timeoutMs: Math.max(10000, taskTimeoutMs + grsUploadBudgetMs + 5000)
       });
 
       if (isComfyTask && submitResult && modules.comfyui) {
@@ -5767,7 +5878,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
       const pollResult = await modules.runtime.callHost(
         pollMethod,
         pollArgs,
-        { timeoutMs: Math.max(15000, Number(payload.settings.timeout || 180) * 1000 + 15000) }
+        { timeoutMs: taskTimeoutMs + (payload.provider === "gemini" ? 65000 : 15000) }
       );
 
       if (pollResult && pollResult.failed) {

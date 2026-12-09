@@ -5,15 +5,13 @@ import {
   normalizePostFxParams,
   renderPostFxImageData
 } from "./post-fx/renderer.js";
+import { stageBlobForPlacement } from "./placement-transfer.js";
 
 (function initPostFxModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const PREVIEW_CAPTURE_MAX_DIMENSION = 4000;
   const PREVIEW_MAX_SCALE = 24;
   const PREVIEW_DEBOUNCE_MS = 90;
-  // Keep every Host <-> WebView IPC message <= ~2MB base64 (1.5MB binary) to prevent
-  // WebView2 / UXP / WKWebView large-image IPC crashes (especially on high-entropy Shatter PNGs).
-  const UPLOAD_CHUNK_BYTES = 1536 * 1024;
   const state = {
     bound: false,
     open: false,
@@ -81,16 +79,6 @@ import {
       bytes[i] = binary.charCodeAt(i);
     }
     return bytes;
-  }
-
-  function encodeUint8ArrayToBase64(bytes) {
-    const chunkSize = 0x8000;
-    const parts = [];
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
-      parts.push(String.fromCharCode.apply(null, slice));
-    }
-    return btoa(parts.join(""));
   }
 
   function dataUrlToUint8Array(dataUrl) {
@@ -191,42 +179,6 @@ import {
       objectUrl: "",
       revoke() {}
     };
-  }
-
-  async function stageBlobForPlacement(blob, mimeType = "image/png", onProgress) {
-    const arrayBuffer = await blob.arrayBuffer();
-    const bytes = new Uint8Array(arrayBuffer);
-    if (bytes.byteLength <= UPLOAD_CHUNK_BYTES) {
-      return {
-        dataUrl: `data:${mimeType};base64,${encodeUint8ArrayToBase64(bytes)}`,
-        transferId: ""
-      };
-    }
-    const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / UPLOAD_CHUNK_BYTES));
-    const created = await modules.runtime.callHost("bridge.createUploadTransfer", [{
-      mimeType,
-      totalChunks,
-      totalBytes: bytes.byteLength
-    }], { timeoutMs: 30000 });
-    const transferId = String(created && created.transferId || "").trim();
-    if (!transferId) throw new Error("无法初始化大图分片传输会话");
-    try {
-      for (let index = 0; index < totalChunks; index += 1) {
-        if (typeof onProgress === "function") onProgress(index + 1, totalChunks);
-        const start = index * UPLOAD_CHUNK_BYTES;
-        const slice = bytes.subarray(start, Math.min(bytes.byteLength, start + UPLOAD_CHUNK_BYTES));
-        const chunk = encodeUint8ArrayToBase64(slice);
-        await modules.runtime.callHost("bridge.appendUploadTransferChunk", [{
-          transferId,
-          index,
-          chunk
-        }], { timeoutMs: 60000 });
-      }
-      return { dataUrl: "", transferId };
-    } catch (error) {
-      void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId }], { timeoutMs: 10000 }).catch(() => {});
-      throw error;
-    }
   }
 
   function setStatus(message, type = "info") {
@@ -824,7 +776,7 @@ import {
         throw new Error(`后期结果尺寸不一致：结果 ${result.width}×${result.height}，来源 ${fullCapture.width}×${fullCapture.height}`);
       }
       setStatus("正在将处理结果传输回 Photoshop...", "info");
-      const staged = await stageBlobForPlacement(resultBlob, "image/png", (current, total) => {
+      const staged = await stageBlobForPlacement(modules.runtime.callHost, resultBlob, "image/png", (current, total) => {
         if (total > 1) setStatus(`正在分片传回处理结果（${current}/${total}）...`, "info");
       });
       stagedTransferId = staged.transferId || "";

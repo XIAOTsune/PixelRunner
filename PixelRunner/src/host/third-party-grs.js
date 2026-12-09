@@ -8,6 +8,7 @@ import {
   isGrsNanoBananaModel as isSharedGrsNanoBananaModel,
   normalizeGrsModelId as normalizeSharedGrsModelId
 } from "../shared/grs-config.js";
+import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
 
 const grsTaskControllers = new Map();
 const grsImmediateResults = new Map();
@@ -162,16 +163,11 @@ async function uploadImageToGrs(apiUrl, apiKey, imageValue) {
   }
 
   const host = getGrsHost(apiUrl);
-  const tokenResponse = await fetch(`${host}/client/resource/newUploadTokenZH`, {
+  const { json: tokenJson } = await fetchJson(`${host}/client/resource/newUploadTokenZH`, {
     method: "POST",
     headers: authHeaders(apiKey),
     body: JSON.stringify({ sux: "png" })
-  });
-  const tokenText = await tokenResponse.text().catch(() => "");
-  const tokenJson = parseJsonSafe(tokenText);
-  if (!tokenResponse.ok) {
-    throw new Error(`获取 GRS 上传 Token 失败：HTTP ${tokenResponse.status} ${extractApiError(tokenJson, tokenText)}`);
-  }
+  }, GRS_UPLOAD_REQUEST_TIMEOUT_MS);
 
   const data = tokenJson && tokenJson.data ? tokenJson.data : {};
   const token = data.token;
@@ -185,11 +181,7 @@ async function uploadImageToGrs(apiUrl, apiKey, imageValue) {
   formData.append("key", key);
   formData.append("file", imageValueToBlob(imageValue), "pixelrunner.png");
 
-  const uploadResponse = await fetch(uploadUrl, { method: "POST", body: formData });
-  if (!uploadResponse.ok) {
-    const text = await uploadResponse.text().catch(() => "");
-    throw new Error(`上传图片到 GRS 失败：HTTP ${uploadResponse.status} ${text.slice(0, 200)}`);
-  }
+  await fetchJson(uploadUrl, { method: "POST", body: formData }, GRS_UPLOAD_REQUEST_TIMEOUT_MS);
   return `${domain}/${key}`;
 }
 
@@ -645,13 +637,16 @@ function isFailedStatus(status) {
 }
 
 async function fetchJson(url, options = {}, timeoutMs = 30000, controller = null) {
-  const effectiveTimeoutMs = Math.max(5000, Number(timeoutMs) || 30000);
-  const localController = controller || (typeof AbortController !== "undefined" ? new AbortController() : null);
+  const effectiveTimeoutMs = Math.max(100, Number(timeoutMs) || 30000);
+  const localController = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const abort = () => localController?.abort();
+  if (controller?.signal.aborted) throw new Error("GRS request cancelled");
+  controller?.signal.addEventListener("abort", abort, { once: true });
+  let timedOut = false;
   const timer = localController
     ? setTimeout(() => {
-        try {
-          localController.abort();
-        } catch (_) {}
+        timedOut = true;
+        abort();
       }, effectiveTimeoutMs)
     : null;
   try {
@@ -660,12 +655,17 @@ async function fetchJson(url, options = {}, timeoutMs = 30000, controller = null
       timeoutMs: effectiveTimeoutMs,
       signal: localController ? localController.signal : options.signal
     });
-    const rawText = await response.text().catch(() => "");
+    const rawText = await response.text();
     const json = parseJsonSafe(rawText);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${extractApiError(json, rawText)}`.trim());
     return { json, rawText };
+  } catch (error) {
+    if (controller?.signal.aborted) throw new Error("GRS request cancelled");
+    if (timedOut) throw new Error("GRS HTTP request timed out");
+    throw error;
   } finally {
     if (timer) clearTimeout(timer);
+    controller?.signal.removeEventListener("abort", abort);
   }
 }
 
@@ -831,12 +831,7 @@ export async function submitThirdPartyGrsTask(args = []) {
   const inputs = payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
   const apiUrl = resolveGrsApiUrl(payload);
   const apiKey = String(config.apiKey || "").trim();
-  const baseTimeoutMs = Math.max(10000, Number(payload.settings && payload.settings.timeout || 180) * 1000);
-  const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
-  const highResMinTimeoutMs = !payload.timeoutMs
-    ? (requestedResolution === "8K" ? 600000 : requestedResolution === "4K" ? 240000 : 0)
-    : 0;
-  const timeoutMs = Math.max(baseTimeoutMs, highResMinTimeoutMs);
+  const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
 
   if (!apiKey) throw new Error("请先在第三方支持中配置 GRS API Key");
   if (!String(inputs.prompt || "").trim()) throw new Error("请先填写提示词");
@@ -954,7 +949,7 @@ export async function pollThirdPartyGrsTask(args = []) {
   }
 
   const pollIntervalMs = Math.max(1, Number(settings.pollInterval) || 2) * 1000;
-  const timeoutMs = Math.max(10, Number(settings.timeout) || 180) * 1000;
+  const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
   const startedAt = Date.now();
   const controller = grsTaskControllers.get(taskId) || (typeof AbortController !== "undefined" ? new AbortController() : null);
   if (controller) grsTaskControllers.set(taskId, controller);
@@ -964,7 +959,8 @@ export async function pollThirdPartyGrsTask(args = []) {
   try {
     while (Date.now() - startedAt < timeoutMs) {
       if (controller && controller.signal.aborted) throw new Error("GRS task polling cancelled");
-      const { json, rawText } = await fetchGrsTaskResult(apiUrl, apiKey, taskId, taskMeta, controller, 30000);
+      const requestTimeoutMs = Math.min(30000, timeoutMs - (Date.now() - startedAt));
+      const { json, rawText } = await fetchGrsTaskResult(apiUrl, apiKey, taskId, taskMeta, controller, Math.max(100, requestTimeoutMs));
       lastResult = buildPollResponse(taskId, json, rawText);
       if (lastResult.outputUrl) return { ...lastResult, ok: true, result: json };
       if (lastResult.failed) return { ...lastResult, ok: false, result: json };

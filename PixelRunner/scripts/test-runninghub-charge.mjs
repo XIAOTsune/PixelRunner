@@ -395,7 +395,7 @@ try {
         async getTemporaryFolder() {
           return {
             async createFile(filename) {
-              assert.equal(filename, "pixelrunner-result-new-cdn.png");
+              assert.match(filename, /^pixelrunner-result-new-cdn-[a-z0-9]+-[a-z0-9]+\.png$/);
               return { nativePath: filename, async write(bytes) { cachedBytes = Buffer.from(bytes); } };
             }
           };

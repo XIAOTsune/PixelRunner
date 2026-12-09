@@ -35,7 +35,8 @@ import {
   parseNewApiPricingResponse,
   parseOpenAiImageResponse
 } from "../shared/gemini-config.js";
-import { ensureDeps } from "./photoshop/deps.js";
+import { getThirdPartyGenerationTimeoutMs } from "../shared/third-party-timeout.js";
+import { detectImageFileType, ensureDeps, fetchBinaryWithMetadata, validateImageCompleteness, writeBinaryFileVerified } from "./photoshop/deps.js";
 import { BRIDGE_TRANSFER_INLINE_LIMIT_CHARS, stageDownloadTransfer } from "./bridge-transfer.js";
 
 const geminiTaskControllers = new Map();
@@ -237,7 +238,7 @@ async function fetchGeminiJson(request, options = {}) {
       timeoutMs: effectiveTimeoutMs,
       signal: controller ? controller.signal : undefined
     });
-    const rawText = await response.text().catch(() => "");
+    const rawText = await response.text();
     const json = parseJsonSafe(rawText);
     if (!response.ok) {
       const headers = request.options && request.options.headers || {};
@@ -263,8 +264,8 @@ async function fetchGeminiJson(request, options = {}) {
       ).trim()
     };
   } catch (error) {
-    if (error && error.code) throw error;
     const cancelled = Boolean(controller && controller.signal.aborted && !timedOut);
+    if (!timedOut && !cancelled && typeof error?.code === "string") throw error;
     const failure = normalizeGeminiFailure({ error, timedOut, cancelled });
     const normalized = new Error(failure.message);
     normalized.code = failure.code;
@@ -296,11 +297,16 @@ async function writeGeminiImageToTemporaryFile(image, taskId) {
   const { storage } = await ensureDeps();
   if (!storage || !storage.localFileSystem) throw new Error("UXP 临时文件系统不可用");
   const tempFolder = await storage.localFileSystem.getTemporaryFolder();
-  const extension = getImageFileExtension(image.mimeType);
+  const buffer = base64ToArrayBuffer(image.data);
+  const fileType = detectImageFileType(buffer);
+  if (!fileType || !["png", "jpg", "webp"].includes(fileType.extension)) {
+    throw new Error("第三方返回的内容无法识别为 PNG、JPEG 或 WebP");
+  }
+  const completeness = validateImageCompleteness(buffer, fileType);
+  if (!completeness.valid) throw new Error(`第三方图片数据不完整：${completeness.reason}`);
   const safeTaskId = String(taskId || Date.now()).replace(/[^a-z0-9_-]+/gi, "-").slice(-64);
-  const file = await tempFolder.createFile(`pixelrunner-gemini-${safeTaskId}.${extension}`, { overwrite: true });
-  await file.write(base64ToArrayBuffer(image.data), { format: storage.formats.binary });
-  return { filePath: String(file.nativePath || ""), mimeType: image.mimeType, byteLength: Math.floor(image.data.length * 0.75) };
+  const file = await writeBinaryFileVerified(tempFolder, `pixelrunner-gemini-${safeTaskId}.${fileType.extension}`, buffer, storage.formats);
+  return { filePath: String(file.nativePath || ""), mimeType: fileType.mimeType, byteLength: buffer.byteLength };
 }
 
 async function createGeminiDelivery(image, taskId) {
@@ -364,50 +370,19 @@ function getConfig(payload) {
 }
 
 async function fetchGeminiBinary(request, options = {}) {
-  const controller = options.controller || (typeof AbortController !== "undefined" ? new AbortController() : null);
-  const effectiveTimeoutMs = Math.max(100, Number(options.timeoutMs) || 180000);
-  let timedOut = false;
-  const timer = controller
-    ? setTimeout(() => {
-        timedOut = true;
-        try {
-          controller.abort();
-        } catch (_) {}
-      }, effectiveTimeoutMs)
-    : null;
   try {
-    const response = await fetch(request.url, {
-      ...request.options,
-      timeoutMs: effectiveTimeoutMs,
-      signal: controller ? controller.signal : undefined
+    return await fetchBinaryWithMetadata(request.url, {
+      headers: request.options?.headers,
+      signal: options.controller?.signal,
+      timeoutMs: options.timeoutMs,
+      requireImage: true
     });
-    if (!response.ok) {
-      const rawText = await response.text().catch(() => "");
-      const json = parseJsonSafe(rawText);
-      const headers = request.options && request.options.headers || {};
-      const apiKey = String(headers.Authorization || headers["x-goog-api-key"] || "").replace(/^Bearer\s+/i, "");
-      const failure = normalizeGeminiFailure({ status: response.status, json, rawText, apiKey });
-      const error = new Error(failure.message);
-      error.code = failure.code;
-      error.status = failure.status;
-      throw error;
-    }
-    const buffer = await response.arrayBuffer();
-    const mimeType = String(response.headers && response.headers.get("content-type") || "image/png")
-      .split(";")[0]
-      .trim()
-      .toLowerCase();
-    if (!mimeType.startsWith("image/")) throw new Error("Midjourney 图片接口未返回图片数据");
-    return { buffer, mimeType };
   } catch (error) {
-    if (error && error.code) throw error;
-    const cancelled = Boolean(controller && controller.signal.aborted && !timedOut);
-    const failure = normalizeGeminiFailure({ error, timedOut, cancelled });
+    const failure = normalizeGeminiFailure({ error, status: error.status, cancelled: options.controller?.signal.aborted });
     const normalized = new Error(failure.message);
     normalized.code = failure.code;
+    normalized.status = failure.status;
     throw normalized;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
@@ -526,7 +501,7 @@ async function submitMomoMidjourneyTask(payload, config, inputs, apiKey) {
     base64Array,
     state: inputs.state || payload.requestId
   });
-  const { json } = await fetchGeminiJson(request, { timeoutMs: getTimeoutMs(payload) });
+  const { json } = await fetchGeminiJson(request, { timeoutMs: getThirdPartyGenerationTimeoutMs(payload) });
   const taskId = getMidjourneyTaskId(json);
   const businessCode = json && json.code !== undefined && json.code !== null && json.code !== "" ? Number(json.code) : null;
   if (businessCode !== null && Number.isFinite(businessCode) && ![0, 1, 21, 22, 200].includes(businessCode) && !taskId) {
@@ -593,6 +568,7 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
   const channelId = String(config.channelId || payload.channelId || "momo").trim().toLowerCase() || "momo";
   const request = buildMomoMidjourneyImageRequest({ apiUrl: getApiBaseUrl(payload), apiKey, channelId, taskId });
   const timeoutMs = getTimeoutMs(payload, 30000);
+  const deadline = Date.now() + timeoutMs;
   const safeUrls = (Array.isArray(allFallbackUrls) ? allFallbackUrls : [])
     .map((item) => String(item || "").trim())
     .filter((item) => item && item !== request.url && isSafeExternalHttpsUrl(item));
@@ -603,10 +579,11 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
     for (let index = 0; index < safeUrls.length; index += 1) {
       const url = safeUrls[index];
       try {
+        if (Date.now() >= deadline) throw new Error("Midjourney 取图超时");
         const image = await fetchGeminiBinary({
           url,
           options: { method: "GET", headers: { Accept: "image/*" } }
-        }, { timeoutMs });
+        }, { timeoutMs: deadline - Date.now() });
         const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`);
         outputs.push({ index: index + 1, ...delivered, outputUrl: url });
       } catch (_) {
@@ -626,21 +603,22 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
     };
   }
 
+  const directUrl = String(fallbackUrl || safeUrls[0] || "").trim();
+  const canFetchDirectly = directUrl && directUrl !== request.url && isSafeExternalHttpsUrl(directUrl);
   let proxyError = null;
   try {
-    const image = await fetchGeminiBinary(request, { timeoutMs });
+    const image = await fetchGeminiBinary(request, { timeoutMs: canFetchDirectly ? timeoutMs / 2 : timeoutMs });
     return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, "", { keepInlineDataUrl });
   } catch (error) {
     proxyError = error;
   }
 
-  const directUrl = String(fallbackUrl || safeUrls[0] || "").trim();
-  if (directUrl && directUrl !== request.url && isSafeExternalHttpsUrl(directUrl)) {
+  if (canFetchDirectly && Date.now() < deadline) {
     try {
       const image = await fetchGeminiBinary({
         url: directUrl,
         options: { method: "GET", headers: { Accept: "image/*" } }
-      }, { timeoutMs });
+      }, { timeoutMs: deadline - Date.now() });
       return await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, "", { keepInlineDataUrl });
     } catch (directError) {
       const proxyMessage = getMomoMidjourneyImageFailure(proxyError);
@@ -676,6 +654,7 @@ async function fetchMomoMidjourneyTaskStatus(payload, taskId) {
       outputUrls: delivered.outputUrls || result.outputUrls
     };
   } catch (error) {
+    if (result.outputUrl) return { ...result, ok: true, failed: false, stillRunning: false };
     return {
       ...result,
       ok: false,
@@ -688,12 +667,12 @@ async function fetchMomoMidjourneyTaskStatus(payload, taskId) {
 
 async function pollMomoMidjourneyTask(payload) {
   const taskId = String(payload.taskId || "").trim();
-  const timeoutMs = getTimeoutMs(payload);
+  const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
   const pollIntervalMs = Math.max(250, Number(payload.settings && payload.settings.pollInterval || 3) * 1000);
   const startedAt = Date.now();
   let lastResult = null;
   while (Date.now() - startedAt < timeoutMs) {
-    lastResult = await fetchMomoMidjourneyTaskStatus(payload, taskId);
+    lastResult = await fetchMomoMidjourneyTaskStatus({ ...payload, timeoutMs: Math.min(30000, Number(payload.timeoutMs) || 30000) }, taskId);
     if (!lastResult.stillRunning) return lastResult;
     await sleep(pollIntervalMs);
   }
@@ -867,7 +846,11 @@ async function decorateGeminiResultWithCharge(result, payload) {
   if (!result || result.chargeDisplay || !result.providerRequestId) return result;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const charge = await fetchThirdPartyGeminiTaskCharge([{ ...payload, providerRequestId: result.providerRequestId }]);
+      const charge = await fetchThirdPartyGeminiTaskCharge([{
+        ...payload,
+        providerRequestId: result.providerRequestId,
+        timeoutMs: Math.min(4000, Number(payload.timeoutMs) || 4000)
+      }]);
       if (charge && charge.ok) return { ...result, ...charge };
     } catch (_) {}
     if (attempt < 2) await sleep(350 * (attempt + 1));
@@ -1033,12 +1016,8 @@ export async function submitThirdPartyGeminiTask(args = []) {
         const image = await imageValueToInlineData(value);
         if (image) images.push(image);
       }
-      const baseTimeoutMs = getTimeoutMs(payload);
       const requestedResolution = String(inputs.resolution || "").trim().toUpperCase();
-      const banana3MinTimeoutMs = !payload.timeoutMs && isBanana3Model(model)
-        ? (requestedResolution === "8K" ? 600000 : requestedResolution === "4K" ? 240000 : 0)
-        : 0;
-      const timeoutMs = Math.max(baseTimeoutMs, banana3MinTimeoutMs);
+      const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
       const isMaiguangMj = isMaiguangMidjourneyModel(model, channelId, apiUrl);
       const useOpenAiImage = forceOpenAiFallback || isOpenAiImageProtocolModel(model, channelId, apiUrl, apiFormat);
 
@@ -1191,7 +1170,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
         finishedAt: Date.now()
       });
     } catch (error) {
-      const cancelled = Boolean(controller && controller.signal.aborted) || String(error && error.code || "") === "cancelled";
+      const cancelled = error?.code === "cancelled" || (error?.code !== "timeout" && controller?.signal.aborted);
       geminiTaskResults.set(taskId, {
         ok: false,
         taskId,
@@ -1222,7 +1201,7 @@ export async function pollThirdPartyGeminiTask(args = []) {
   const taskId = String(payload.taskId || "").trim();
   if (!taskId) throw new Error("Gemini taskId is missing");
   if (isMidjourneyTaskPayload(payload) && !taskId.startsWith("gemini-job-")) return pollMomoMidjourneyTask(payload);
-  const timeoutMs = getTimeoutMs(payload);
+  const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
   const pollIntervalMs = Math.max(250, Number(payload.settings && payload.settings.pollInterval || 2) * 1000);
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
@@ -1243,6 +1222,13 @@ export async function fetchThirdPartyGeminiTaskStatus(args = []) {
   if (isMidjourneyTaskPayload(payload) && !taskId.startsWith("gemini-job-")) return fetchMomoMidjourneyTaskStatus(payload, taskId);
   const result = getGeminiTaskResult(taskId);
   if (!result) return { ok: false, taskId, status: "NOT_FOUND", failed: true, stillRunning: false, message: "Gemini 本地任务已过期或不存在" };
+  if (payload.recoverFilePath && result.status === "SUCCEEDED") {
+    // Only use the original inline image kept by the host for this result.
+    const image = result.outputs?.find((output) => output.filePath === payload.recoverFilePath);
+    const outputUrl = image?.outputUrl || "";
+    const dataUrl = image?.previewDataUrl || "";
+    return { ok: Boolean(outputUrl || dataUrl), taskId, status: result.status, outputUrl, dataUrl };
+  }
   return result.stillRunning ? result : decorateGeminiResultWithCharge(result, payload);
 }
 
