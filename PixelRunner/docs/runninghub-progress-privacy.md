@@ -1,6 +1,6 @@
 # RunningHub 隐私进度与 UXP 验证
 
-核对日期：2026-11-11。适用版本：2.9.4 标准 release。
+官方资料核对日期：2026-11-11；网络架构说明更新：2026-12-10，适用于当前 3.1.4 源码及后续通用 UXP 正式构建。历史实机记录保留原日期与验证边界。
 
 ## 官方文档核对
 
@@ -35,13 +35,15 @@
 
 ## UXP 兼容性依据与实机边界
 
-Adobe 的 WebSocket 文档明确要求 network.domains 中声明 wss 域名：
+Adobe 的 WebSocket 文档要求 Photoshop UXP WebSocket 具有对应的 `network.domains` 权限。该要求同时适用于 Manifest 5 通用开发版和正式版：
 https://github.com/AdobeDocs/uxp/blob/main/src/pages/uxp-api/reference-js/Global%20Members/Data%20Transfers/WebSocket.md
 
 Manifest v5 的权限声明结构：
 https://developer.adobe.com/photoshop/uxp/2022/guides/uxp_guide/uxp-misc/manifest-v5/
 
-manifest 的 network.domains 新增国内/国际 RunningHub 的精确主机、根域和子域 WSS 权限；保留原 HTTPS 权限。WSS 不进入 WebView 权限。对网络与 WebView 的原有同步测试调整为 HTTP 权限一致，同时单独断言宿主 WSS 白名单。
+当前源 Manifest 5 使用 `network.domains: "all"`，覆盖国内/国际 RunningHub、ComfyUI 的 HTTP 与 WebSocket，以及动态返图 CDN；WebView 权限仍保持页面资源白名单，不加入 WSS。通用 UXP 正式包固定使用 `src/host-entry.js`，HTTP、图片下载和 WebSocket 均由 Photoshop UXP 宿主提供，不包含原生联网 addon 或 helper。
+
+Windows / macOS 桌面版使用各自的 `PixelRunnerNetworkHelper` 发出 HTTP 与 WebSocket 请求，宿主入口保持 `preferHelper`，不回退到 Photoshop 网络。显式构建的 UXP Hybrid 验证包与通用正式包名称隔离；其 HTTP 使用原有 helper 优先及可选回退机制，WebSocket 仍使用 UXP，不代表通用正式版架构。
 
 2026-11-11 文档核对时可检测到 Photoshop 进程，但没有可用的 UXP Developer Tools 调试会话，也没有受控的插件窗口连接，因此当时未验证真实 UXP WSS 握手、实时数值事件及 Photoshop 实际下载/贴回。
 
@@ -49,13 +51,13 @@ manifest 的 network.domains 新增国内/国际 RunningHub 的精确主机、�
 
 ## 手动验收
 
-1. 在 UXP Developer Tools 加载本次 `release/像素起子V2.9.4/manifest.json`，确认版本 2.9.4 后 Reload；不要卸载插件、清空存储或导入覆盖已有资料包。
+1. 在 UXP Developer Tools 加载按当前源码构建的通用 UXP 包，核对目标版本、Manifest 5 和 `network.domains: "all"` 后 Reload；不要卸载插件、清空存储或导入覆盖已有资料包。
 2. 打开该插件的 WebView 调试控制台，执行 `diagnostics/runninghub-uxp-check.js` 的内容。脚本不创建任务，不读 Key，不打印 WSS 地址。`hostWebSocketSupported` 仅表示宿主 API 存在。
 3. 用自己的区域配置提交一次正常任务。排队应显示不定进度；执行但暂无百分比时会说明模型准备只是可能原因，不显示估算值。如有合法事件，应显示“当前步骤进度 …（非任务总进度）”。诊断脚本的 `channel: connected` 才代表实际 WSS 握手通过。
 4. 如果连接失败或超时，检查卡片上的安全状态分类；任务仍由 REST 继续查询，宿主会按退避间隔尝试重连。不要记录或分享含鉴权参数的网络 URL。
 5. 检查步骤达到 100% 或接收 WSS success 时仍未提前显示任务完成；仅 REST 确认后进入下载，再进入 Photoshop 贴回。复核积分扣费；任务卡片不应展示运行耗时。
 6. 对已知安全失败样例检查卡片“安全错误详情”，只应有安全错误码与中文诊断。检查插件日志及新导出的工作区备份，不应出现监控地址、promptTips、节点名/ID、节点数组、输入输出原文或 traceback。
-7. 对国内、国际区域各验证一次。真实部署若返回文档范围外的 WSS 地址，应继续保持 REST 降级，不能扩大为任意网络权限或记录完整地址来排查。
+7. 对国内、国际区域各验证一次。真实部署若返回应用层校验范围外的 WSS 地址，应继续保持 REST 降级，不放宽官方地址与区域校验，也不记录完整地址来排查。
 
 ## 自动化验证
 

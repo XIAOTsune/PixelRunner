@@ -45,8 +45,8 @@ V2 任务成功结果中的 `usage.settleMode: "POINT"` 与 `usage.chargedPoint`
 - API 档案和应用记录都保存区域；相同 Key 或应用 ID 可以分别存在于两个区域。
 - 本地应用存储与资料包均使用 `appsByRegion.cn/global` 分区；旧资料包中无区域信息的应用默认归入 `cn`。
 - 提交时把区域复制到任务载荷，后续轮询和取消始终使用任务原区域。
-- `.ai` 域名必须同时加入 UXP 的 `webview.domains` 和 `network.domains`。
-- 返图会使用 `xiaoyaoyou.com` 下的 RunningHub CDN，也可能按存储区域返回 `myqcloud.com` 或 `volces.com` 下的对象存储域名；这些域名的通配权限都必须同时加入 UXP WebView 和网络权限，避免任务在 CDN 切换或重定向后无法返图。
+- UXP 通用开发版与正式版均使用源 Manifest 5，`network.domains: "all"` 允许宿主访问国内/国际 API、动态 CDN 和 WebSocket。`.ai` 页面资源仍需加入范围受限的 `webview.domains`；WebView 导航权限与宿主网络权限分别管理。
+- 返图会使用 `xiaoyaoyou.com` 下的 RunningHub CDN，也可能按存储区域返回 `myqcloud.com` 或 `volces.com` 下的对象存储域名。WebView 缩略图权限应覆盖这些域名；通用 UXP 正式版通过 Photoshop UXP 下载图片，Windows / macOS 桌面版通过各自的 `PixelRunnerNetworkHelper` 下载。下载器统一使用 `response.arrayBuffer()` 读取图片，并保留截断检测及断点续传。
 - V2 轮询只能在 `status` 进入成功终态后接受 `results[]` 中的图片 URL；`RUNNING` 阶段即使提前出现预览或中间产物 URL，也必须继续等待最终结果。
 - V2 结果可能是 PNG、JPG 或 WebP；下载时必须按字节签名和响应 MIME 确定临时文件扩展名，不能一律写成 `.png`。
 - 国际版 AI 优化默认应用 ID 为 `2077336528350871553`，创成式填充默认应用 ID 为 `2077331388482748417`；用户保存的非空自定义 ID 优先。

@@ -195,22 +195,10 @@ function appendDownloadBytes(partial, bytes, end) {
 }
 
 async function readDownloadBody(response, partial, expectedEnd) {
-  if (partial && typeof response.body?.getReader === "function") {
-    const reader = response.body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        appendDownloadBytes(partial, value, expectedEnd);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  } else {
-    const buffer = await response.arrayBuffer();
-    if (!partial) return buffer;
-    appendDownloadBytes(partial, new Uint8Array(buffer), expectedEnd);
-  }
+  // Keep UXP and desktop network adapters on the same complete-body path.
+  const buffer = await response.arrayBuffer();
+  if (!partial) return buffer;
+  appendDownloadBytes(partial, new Uint8Array(buffer), expectedEnd);
 
   if (partial.received < expectedEnd) throw new Error("Failed to download result (truncated response body)");
   if (partial.received < partial.total) return null;

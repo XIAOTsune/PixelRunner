@@ -29,7 +29,7 @@
 
 ---
 
-像素起子已演进为覆盖 **RunningHub 工作流（含内置应用发现广场）**、**本地/局域网 ComfyUI 桥接**、**第三方 API 与跨引擎 124 项图形化效果预设库**、**运行栏高频开关前置与融合式任务返图对比**、**不规则选区与自动对齐校色/细节迁移**、**本地后期工具箱**、**个性化主题与自定义提示音** 的 Photoshop AI 修图工作台，提供 **原版 UXP 停靠面板**、**UXP 混合网络面板** 及 **Windows / macOS 原生桌面浮窗版（`3.1.0d`）** 多种形态。
+像素起子已演进为覆盖 **RunningHub 工作流（含内置应用发现广场）**、**本地/局域网 ComfyUI 桥接**、**第三方 API 与跨引擎 124 项图形化效果预设库**、**运行栏高频开关前置与融合式任务返图对比**、**不规则选区与自动对齐校色/细节迁移**、**本地后期工具箱**、**个性化主题与自定义提示音** 的 Photoshop AI 修图工作台，提供使用 Photoshop 宿主网络的 **UXP 通用停靠面板** 及自带独立联网助手的 **Windows / macOS 原生桌面浮窗版（`3.1.0d`）**。
 
 ## 功能一览
 
@@ -94,12 +94,14 @@
 
 | 形态 | 目录 / 产物 | 说明 |
 | --- | --- | --- |
-| 原版 UXP 停靠面板 | `PixelRunner/release/像素起子V3.1.0.zip` | 标准 UXP Manifest 5 面板，通过 UXP Developer Tool 加载 |
-| UXP 混合网络面板 | `PixelRunner/release/像素起子V3.1.0-Hybrid-Network-Windows.zip` | 沿用原版停靠面板形态，内置原生独立联网助手 |
+| UXP 通用版停靠面板 | `PixelRunner/release/像素起子V<版本>.zip`（云端名 `PixelRunner-UXP-<版本>.zip`） | Manifest 5，通过 Photoshop UXP 的 HTTP、图片下载和 WebSocket 环境联网，通过 UXP Developer Tool 加载 |
+| UXP Hybrid 验证面板 | `PixelRunner/release/像素起子V<版本>-Hybrid-Network.zip` | 单独选择构建的 Manifest 6 验证包，HTTP 优先使用 helper、助手无法启动时可回退，WebSocket 使用 UXP；不作为通用正式版或在线更新产物 |
 | Windows 桌面浮窗版 | [PixelRunner_Desktop](PixelRunner_Desktop/README.md) (`3.1.0d`) | UXP Hybrid + C++ + WebView2 独立浮窗，一键脚本安装，无需 UXP Developer Tool |
 | macOS 桌面浮窗版 | [PixelRunner_Macos](PixelRunner_Macos/README.md) (`3.1.0d`) | UXP Hybrid + Objective-C++ + Cocoa/WKWebView（提供 Mac 构建源码包） |
 
-**独立联网助手（不走 Photoshop 进程）：** Windows 桌面版、macOS 桌面版以及 UXP 混合网络面板的所有云端 HTTP/HTTPS 请求与桌面版 RunningHub 实时进度 WebSocket 均**默认直接通过独立子进程 `PixelRunnerNetworkHelper` 发出，完全不经过 Photoshop 进程**。即使本机防火墙禁止 `Photoshop.exe` / `Adobe Photoshop` 出站联网，插件仍可正常使用；若系统开启了严格白名单，仅需单独放行安装目录内的 `PixelRunnerNetworkHelper` 即可。
+**UXP 通用正式版：** HTTP/HTTPS、结果图片下载和 RunningHub / ComfyUI WebSocket 使用 Photoshop UXP 宿主提供的网络环境。正式包保留源 Manifest 5 的 `network.domains: "all"` 权限，不包含原生联网 addon 或 `PixelRunnerNetworkHelper`，需要允许 Photoshop 联网。
+
+**Windows / macOS 桌面版：** 任务 API、结果图片下载和实时进度 WebSocket 通过各自的独立子进程 `PixelRunnerNetworkHelper` 发出。桌面入口使用 `preferHelper`，助手不可用时报告错误，不回退到 Photoshop 网络。严格出站白名单环境需放行安装目录中的 helper；桌面版的独立联网机制不适用于通用 UXP 正式版。
 
 ## 安装
 
@@ -108,7 +110,7 @@
 已发布压缩包版本以 [GitHub Releases](https://github.com/XIAOTsune/PixelRunner/releases) 页面为准：
 
 - **Windows 桌面浮窗版（推荐）**：下载 `PixelRunner-Desktop-3.1.0d-Windows.zip` 解压后，右键以管理员身份运行安装脚本即可，详见 [Windows 桌面版说明](PixelRunner_Desktop/README.md)。
-- **原版 UXP 面板 / 混合网络面板**：
+- **UXP 停靠面板**：
   1. 下载并解压插件压缩包。
   2. 打开 Adobe UXP Developer Tool，选择 **Add Plugin** 载入根目录的 `manifest.json`，点击 **Load**。
   3. 在 Photoshop 的 **增效工具 / Plugins → 像素起子** 中打开面板。
@@ -144,13 +146,13 @@ npm run build
 npm install
 npm run build                 # 构建 UXP 插件 bundle
 npm run build:watch           # 监听源码并持续构建
-npm test                      # 运行完整 37 项自动化测试
+npm test                      # 运行完整 38 项自动化测试
 npm run package:test          # 构建测试包
-npm run package:release       # 运行测试并构建 V3.1.0 正式发布包
-npm run package:network-panel # 构建带独立联网助手的 Hybrid 面板验证包
+npm run package:release       # 运行测试并构建 Manifest 5 通用正式包
+npm run package:network-panel # 显式构建独立命名的 Hybrid 验证包
 ```
 
-源码入口为 `src/host-entry.js`、`src/host-network-panel-entry.js` 和 `src/webview-entry.js`；Photoshop 与服务桥接位于 `src/host/`，界面和工作区功能位于 `src/webview/`，中英双语词条位于 `src/locales/`。`dist/` 为构建产物，不直接编辑。
+通用开发版和正式版均使用 `src/host-entry.js` 与源 Manifest 5；`package:release`、`release-all` 和 release workflow 显式选择 `--flavor standard`，不会随构建平台切换。`src/host-network-panel-entry.js` 仅用于显式选择 `--flavor hybrid`（兼容旧参数 `--network-panel`）的验证包；`--native-dir` 也仅允许用于该验证包，不能切换通用正式包。两种 flavor 的目录与 ZIP 名称隔离，Hybrid 不替代 `PixelRunner-UXP-*.zip`。界面入口为 `src/webview-entry.js`，Photoshop 与服务桥接位于 `src/host/`，界面和工作区功能位于 `src/webview/`，中英双语词条位于 `src/locales/`。`dist/` 为构建产物，不直接编辑。
 
 ## RunningHub 合作
 
@@ -205,7 +207,7 @@ Seedance 满血版 API 接入，在线工具 **Seedance 2.5（720p）低至 ¥0.
 
 ### Photoshop 被防火墙禁网了还能用插件吗？
 
-可以。使用 **桌面浮窗版（`3.1.0d`）** 或 **混合网络面板** 时，所有云端网络请求均直接通过独立联网助手 `PixelRunnerNetworkHelper` 发出，不走 Photoshop 进程。
+Windows / macOS **桌面浮窗版**可以：任务请求、结果下载与实时进度连接由独立联网助手 `PixelRunnerNetworkHelper` 发出，需要允许该助手联网。**UXP 通用正式版**使用 Photoshop UXP 网络，需要允许 Photoshop 出站联网；禁止 Photoshop 联网会影响其云端功能。
 
 ### API Key 会上传到项目服务器吗？
 

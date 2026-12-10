@@ -152,6 +152,9 @@ function main() {
   runStep("构建开发包 (build.mjs)", process.execPath, ["./scripts/build.mjs"], PLUGIN_DIR);
   runStep("校验 dist 同步 (check-dist-sync.mjs)", process.execPath, ["./scripts/check-dist-sync.mjs"], PLUGIN_DIR);
   if (!opts.skipTests) {
+    runStep("运行 UXP 发布架构与权限测试", process.execPath, ["./scripts/test-release-package.mjs"], PLUGIN_DIR);
+    runStep("运行 UXP 发布兼容构建测试", process.execPath, ["./scripts/test-release-compat.mjs"], PLUGIN_DIR);
+    runStep("运行 UXP 宿主网络测试", process.execPath, ["./scripts/test-uxp-network.mjs"], PLUGIN_DIR);
     runStep("运行多语言校验 (test-i18n.mjs)", process.execPath, ["./scripts/test-i18n.mjs"], PLUGIN_DIR);
     runStep("运行第三方 Gemini 配置测试", process.execPath, ["./scripts/test-third-party-gemini-config.mjs"], PLUGIN_DIR);
     runStep("运行 GRS 配置测试", process.execPath, ["./scripts/test-grs-config.mjs"], PLUGIN_DIR);
@@ -167,11 +170,11 @@ function main() {
     }
   }
 
-  // 2. Package Standard UXP Release (includes Windows Hybrid network fallback)
+  // 2. Package Standard UXP Release (Manifest 5 + Photoshop UXP networking)
   runStep(
-    `打包标准 UXP 版 (像素起子V${targetVersion}.zip，内置 Hybrid 网络回退)`,
+    `打包标准 UXP 版 (像素起子V${targetVersion}.zip，Photoshop UXP 网络)`,
     process.execPath,
-    ["./scripts/package-test.mjs", "--release"],
+    ["./scripts/package-test.mjs", "--release", "--flavor", "standard"],
     PLUGIN_DIR
   );
 

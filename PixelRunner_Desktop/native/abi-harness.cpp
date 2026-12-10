@@ -44,7 +44,7 @@ int main(){
     if(initialize(nullptr,exports,std::move(api))!=exports||!properties.count("startHelperHttp"))throw std::runtime_error("Addon registration mismatch");
     if(!panelUrl.empty()){
       using Json=nlohmann::json;
-      if(properties.size()!=4||!properties.count("takeHttpMessages"))throw std::runtime_error("Panel addon registration mismatch");
+      if(properties.size()!=5||!properties.count("takeHttpMessages")||!properties.count("launchPluginSelfUpdate"))throw std::runtime_error("Panel addon registration mismatch");
       if(cast(invoke("takeHttpMessages")).text!="[]")throw std::runtime_error("Panel HTTP queue was not empty");
       const Json request{{"id","panel-helper-test"},{"url",panelUrl},{"method","POST"},
         {"headers",Json::array({{"Authorization","Bearer native-test"}})},
@@ -64,7 +64,7 @@ int main(){
       terminate(nullptr);
       throw std::runtime_error("Panel addon HTTP timed out");
     }
-    if(properties.size()!=14)throw std::runtime_error("Desktop addon registration mismatch");
+    if(properties.size()!=15||!properties.count("launchUpdateInstaller"))throw std::runtime_error("Desktop addon registration mismatch");
     std::fprintf(stderr,"ABI test: inspect initial state\n");
     if(cast(invoke("takeWindowMessages")).text!="[]")throw std::runtime_error("Message queue was not empty");
     if(cast(invoke("getWindowStatus")).text.find("\"open\":false")==std::string::npos)throw std::runtime_error("Initial window state mismatch");

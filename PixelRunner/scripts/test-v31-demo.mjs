@@ -211,14 +211,7 @@ for (const changedObject of [false, true]) {
         ok: true,
         status: 200,
         headers: responseHeaders,
-        body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array(validPng.slice(0, received)));
-          },
-          pull(controller) {
-            controller.error(new TypeError("Connection interrupted"));
-          }
-        })
+        async arrayBuffer() { return validPng.slice(0, received); }
       };
     }
     if (requests.length === 2) {
@@ -236,6 +229,37 @@ for (const changedObject of [false, true]) {
     if (changedObject) assert.equal(requests[2], undefined, "different ETag triggers a full redownload");
   } finally {
     globalThis.fetch = origFetch;
+  }
+}
+
+{
+  const previousFetch = globalThis.fetch;
+  let streamReads = 0;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    url: "https://example.com/result.png",
+    headers: new Headers({
+      "content-type": "image/png",
+      "content-length": validPng.byteLength,
+      etag: '"stable"'
+    }),
+    body: {
+      getReader() {
+        streamReads += 1;
+        throw new Error("UXP response stream is unavailable");
+      }
+    },
+    async arrayBuffer() {
+      return validPng.slice(0);
+    }
+  });
+  try {
+    const downloaded = await fetchBinaryWithMetadata("https://example.com/result.png");
+    assert.deepEqual(downloaded.buffer, validPng);
+    assert.equal(streamReads, 0, "image downloads use the complete response buffer");
+  } finally {
+    globalThis.fetch = previousFetch;
   }
 }
 

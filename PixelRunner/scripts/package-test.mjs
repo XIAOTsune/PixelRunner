@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
+import { createReleaseManifest, resolveReleaseFlavor } from "./release-flavor.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,13 +29,14 @@ function isHardenedRelease() {
   return process.argv.includes("--hardened");
 }
 
-export function getReleasePackageNames(version, { hardened = false } = {}) {
+export function getReleasePackageNames(version, { hardened = false, networkPanel = false } = {}) {
+  if (hardened && networkPanel) throw new Error("Hybrid 验证包不能覆盖加固正式包。");
   const packageVersion = RELEASE_PACKAGE_VERSION_ALIASES[String(version)] || String(version);
-  const packageDirName = `${RELEASE_PRODUCT_NAME}V${packageVersion}${hardened ? HARDENED_RELEASE_SUFFIX : ""}`;
+  const packageDirName = `${RELEASE_PRODUCT_NAME}V${packageVersion}${networkPanel ? "-Hybrid-Network" : hardened ? HARDENED_RELEASE_SUFFIX : ""}`;
   return { packageDirName, packageZipName: `${packageDirName}.zip` };
 }
 
-function getIncludedEntries(version, channel, hardened) {
+function getIncludedEntries(version, channel, hardened, networkPanel) {
   const entries = [
     "manifest.json",
     "LICENSE",
@@ -55,7 +57,7 @@ function getIncludedEntries(version, channel, hardened) {
   }
 
   return {
-    ...getReleasePackageNames(version, { hardened }),
+    ...getReleasePackageNames(version, { hardened, networkPanel }),
     entries
   };
 }
@@ -165,11 +167,11 @@ function createZipArchive(files) {
   return Buffer.concat([...localParts, centralDirectory, endRecord]);
 }
 
-async function createReleaseArchive(packageDir, archivePath) {
+async function createReleaseArchive(packageDir, archivePath, buildFlavor) {
   const temporaryArchivePath = `${archivePath}.tmp`;
   await rm(temporaryArchivePath, { force: true });
   const archiveFiles = await collectZipFiles(packageDir);
-  assertReleaseArchiveSafety(archiveFiles);
+  assertReleaseArchiveSafety(archiveFiles, buildFlavor);
   await writeFile(temporaryArchivePath, createZipArchive(archiveFiles));
   await rm(archivePath, { force: true });
   await rename(temporaryArchivePath, archivePath);
@@ -195,16 +197,20 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-async function buildReleaseDist(packageDir, hardened, networkPanel) {
+export function getReleaseBuildArgs(packageDir, { hardened = false, flavor = "standard" } = {}) {
   const args = [
     path.join(rootDir, "scripts", "build.mjs"),
     "--release",
+    "--flavor", flavor,
     "--outdir",
     path.join(packageDir, "dist")
   ];
   if (hardened) args.push("--obfuscate");
-  if (networkPanel) args.push("--network-panel");
-  await runCommand(process.execPath, args);
+  return args;
+}
+
+async function buildReleaseDist(packageDir, options) {
+  await runCommand(process.execPath, getReleaseBuildArgs(packageDir, options));
 }
 
 async function hardenReleasePackage(packageDir) {
@@ -244,10 +250,38 @@ const REQUIRED_RELEASE_FILES = [
   "dist/host.bundle.js"
 ];
 
-function assertReleaseArchiveSafety(files) {
+export function assertReleaseArchiveSafety(files, { networkPanel = false } = {}) {
   const archiveNames = new Set(files.map((file) => file.name));
   for (const requiredName of REQUIRED_RELEASE_FILES) {
     if (!archiveNames.has(requiredName)) throw new Error(`发布 ZIP 缺少运行时文件：${requiredName}`);
+  }
+
+  const manifestFile = files.find((file) => file.name === "manifest.json");
+  const manifest = JSON.parse(manifestFile.bytes.toString("utf8"));
+  if (networkPanel) {
+    if (manifest.manifestVersion !== 6 || manifest.requiredPermissions?.enableAddon !== true ||
+        manifest.requiredPermissions?.network?.domains !== "all" || !manifest.addon?.name) {
+      throw new Error("Hybrid 验证包必须声明 addon 并保留 Photoshop 网络回退权限。");
+    }
+    const addons = files.filter((file) => /^(?:win\/x64|mac\/(?:arm64|x64))\//.test(file.name) &&
+      path.posix.basename(file.name) === manifest.addon.name);
+    if (addons.length === 0) throw new Error("Hybrid 验证包缺少原生联网插件。");
+    for (const addon of addons) {
+      const helperName = addon.name.startsWith("win/") ? "PixelRunnerNetworkHelper.exe" : "PixelRunnerNetworkHelper";
+      const helperPath = path.posix.join(path.posix.dirname(addon.name), helperName);
+      if (!archiveNames.has(helperPath)) throw new Error(`Hybrid 验证包缺少原生联网助手：${helperPath}`);
+    }
+  } else {
+    createReleaseManifest(manifest);
+    for (const file of files) {
+      if (/\.uxpaddon$/i.test(file.name) || /(?:^|[\\/])PixelRunnerNetworkHelper(?:\.exe)?$/i.test(file.name)) {
+        throw new Error(`通用 UXP 正式包不能包含原生联网组件：${file.name}`);
+      }
+    }
+    const hostBundle = files.find((file) => file.name === "dist/host.bundle.js").bytes.toString("utf8");
+    if (/pixelrunner-network\.uxpaddon|PixelRunnerNetworkHelper/.test(hostBundle)) {
+      throw new Error("通用 UXP 正式包不能使用 Hybrid 网络入口。");
+    }
   }
 
   for (const file of files) {
@@ -298,15 +332,15 @@ async function main() {
   const version = await readManifestVersion();
   const channel = getBuildChannel();
   const hardened = isHardenedRelease();
-  const noHybridNetwork = process.argv.includes("--no-hybrid-network");
-  const explicitNetworkPanel = process.argv.includes("--network-panel");
+  const buildFlavor = resolveReleaseFlavor(process.argv.slice(2));
+  const { networkPanel, flavor } = buildFlavor;
   const nativeDir = readArgValue("--native-dir");
-  const hybridNetwork = channel === "release" && !hardened && !noHybridNetwork && (
-    explicitNetworkPanel || Boolean(nativeDir) || process.platform === "win32" || process.platform === "darwin"
-  );
-  if (explicitNetworkPanel && (channel !== "release" || hardened)) throw new Error("Hybrid 联网打包需要普通 release 构建。");
+  if (networkPanel && channel !== "release") throw new Error("Hybrid 验证包需要 --release。");
+  if (process.argv.includes("--native-dir") && (!nativeDir || nativeDir.startsWith("--"))) throw new Error("--native-dir 缺少目录。");
   if (hardened && channel !== "release") throw new Error("--hardened 仅能与 --release 一起使用");
-  const { packageDirName, packageZipName, entries } = getIncludedEntries(version, channel, hardened);
+  const sourceManifest = JSON.parse(await readFile(path.join(rootDir, "manifest.json"), "utf8"));
+  const releaseManifest = createReleaseManifest(sourceManifest, buildFlavor);
+  const { packageDirName, packageZipName, entries } = getIncludedEntries(version, channel, hardened, networkPanel);
   const packageDir = path.join(releaseRoot, packageDirName);
   const packageZip = path.join(releaseRoot, packageZipName);
   const packageDocs = [
@@ -327,22 +361,17 @@ async function main() {
   }
 
   if (channel === "release") {
-    if (hybridNetwork) {
-      const { buildPanelNative, addonName } = await import("./build-network-panel.mjs");
+    if (networkPanel) {
+      const { buildPanelNative } = await import("./build-network-panel.mjs");
       if (nativeDir) {
         await copyPrebuiltNativeDir(nativeDir, packageDir);
       } else {
         await buildPanelNative(packageDir);
       }
-      const manifestPath = path.join(packageDir, "manifest.json");
-      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-      manifest.manifestVersion = 6;
-      manifest.host.data = { apiVersion: 2, loadEvent: "startup" };
-      manifest.requiredPermissions.enableAddon = true;
-      manifest.addon = { name: addonName };
-      await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
     }
-    await buildReleaseDist(packageDir, hardened, hybridNetwork);
+    const manifestPath = path.join(packageDir, "manifest.json");
+    await writeFile(manifestPath, JSON.stringify(releaseManifest, null, 2) + "\n");
+    await buildReleaseDist(packageDir, { hardened, flavor });
     await hardenReleasePackage(packageDir);
   }
 
@@ -351,8 +380,8 @@ async function main() {
     await rm(path.join(packageDir, "assets", "space-fx", docName), { force: true });
   }
   if (channel === "release") {
-    await createReleaseArchive(packageDir, packageZip);
-    const releaseLabel = `${RELEASE_PRODUCT_NAME}${hardened ? " hardened" : ""} release`;
+    await createReleaseArchive(packageDir, packageZip, buildFlavor);
+    const releaseLabel = `${RELEASE_PRODUCT_NAME}${networkPanel ? " Hybrid validation" : hardened ? " hardened" : ""} release`;
     console.log(`${releaseLabel} package created at: ${packageDir}`);
     console.log(`${releaseLabel} archive created at: ${packageZip}`);
     return;

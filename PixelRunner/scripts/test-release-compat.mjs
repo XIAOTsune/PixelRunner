@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { getReleaseBuildArgs } from "./package-test.mjs";
 
 const execFileAsync = promisify(execFile);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -12,6 +13,9 @@ const manifest = JSON.parse(await readFile(path.join(rootDir, "manifest.json"), 
 const networkDomains = manifest.requiredPermissions.network.domains;
 const webviewDomains = manifest.requiredPermissions.webview.domains;
 
+assert.equal(manifest.manifestVersion, 5);
+assert.equal(manifest.addon, undefined);
+assert.equal(manifest.requiredPermissions.enableAddon, undefined);
 assert.equal(networkDomains, "all", "UXP host downloads must allow previously unknown CDN domains");
 assert.ok(Array.isArray(webviewDomains) && !webviewDomains.includes("all"), "WebView navigation remains scoped");
 assert.ok(webviewDomains.includes("https://*.volces.com"), "existing Volcengine WebView assets remain allowed");
@@ -21,12 +25,8 @@ const tempDir = await mkdtemp(path.join(os.tmpdir(), "pixelrunner-release-compat
 const outputDir = path.join(tempDir, "dist");
 
 try {
-  await execFileAsync(process.execPath, [
-    path.join(rootDir, "scripts", "build.mjs"),
-    "--release",
-    "--outdir",
-    outputDir
-  ], { cwd: rootDir });
+  // Exercise the exact build arguments used by the standard release packager.
+  await execFileAsync(process.execPath, getReleaseBuildArgs(tempDir), { cwd: rootDir });
 
   for (const bundleName of ["core.bundle.js", "host.bundle.js", "app.bundle.js"]) {
     const bundlePath = path.join(outputDir, bundleName);
@@ -34,6 +34,10 @@ try {
     assert.ok(bundle.length > 0, `${bundleName} is generated`);
     assert.doesNotMatch(bundle, /\b_0x[\da-f]+\b/i, `${bundleName} is not obfuscated in the compatibility release`);
     assert.doesNotMatch(bundle, /sourceMappingURL\s*=/i, `${bundleName} does not expose a source map`);
+    if (bundleName === "host.bundle.js") {
+      assert.doesNotMatch(bundle, /pixelrunner-network\.uxpaddon|PixelRunnerNetworkHelper|startHelperHttp|takeHttpMessages/,
+        "standard host bundle must not depend on a native network addon or helper");
+    }
     await execFileAsync(process.execPath, ["--check", bundlePath]);
   }
   assert.equal((await readdir(outputDir)).filter((name) => name.endsWith(".map")).length, 0, "release output has no source maps");

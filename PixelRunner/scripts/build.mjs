@@ -2,6 +2,7 @@ import { build, context } from "esbuild";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveReleaseFlavor } from "./release-flavor.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -9,7 +10,7 @@ const rootDir = path.resolve(__dirname, "..");
 const watchMode = process.argv.includes("--watch");
 const releaseMode = process.argv.includes("--release");
 const obfuscateRelease = process.argv.includes("--obfuscate");
-const networkPanel = process.argv.includes("--network-panel");
+const { networkPanel, hostEntry } = resolveReleaseFlavor(process.argv.slice(2));
 
 function readArgValue(name) {
   const index = process.argv.indexOf(name);
@@ -47,7 +48,7 @@ const webviewConfig = {
 
 const hostConfig = {
   ...sharedOptions,
-  entryPoints: [path.join(rootDir, "src", networkPanel ? "host-network-panel-entry.js" : "host-entry.js")],
+  entryPoints: [path.join(rootDir, "src", hostEntry)],
   outfile: path.join(distDir, "host.bundle.js"),
   format: "iife",
   globalName: "PixelRunnerHostBundle",

@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows Packages (UXP + Desktop)
+    name: Build Windows Desktop & Test UXP
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -91,15 +91,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/test-i18n.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./PixelRunner/scripts/test-release-package.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./PixelRunner/scripts/test-release-compat.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./PixelRunner/scripts/test-uxp-network.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node ./PixelRunner/scripts/test-v31-demo.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix PixelRunner_Desktop test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build UXP Hybrid network binaries (Windows) & package Windows Desktop
+      - name: Build & package Windows Desktop
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          node ./PixelRunner/scripts/build-network-panel.mjs --outdir ./uxp-native-win
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner_Desktop/scripts/build.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner_Desktop/scripts/package.mjs
@@ -126,16 +132,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Upload UXP Hybrid network binaries (Windows)
-        uses: actions/upload-artifact@v4
-        with:
-          name: uxp-native-win
-          path: uxp-native-win
-          if-no-files-found: error
-          retention-days: 7
-
   build-macos:
-    name: Build macOS Package (Desktop + UXP Native)
+    name: Build macOS Desktop
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -164,14 +162,13 @@ jobs:
         working-directory: PixelRunner_Macos
         run: npm run setup:native
 
-      - name: Build & package macOS Desktop + UXP Hybrid network binaries
+      - name: Build & package macOS Desktop
         run: |
           VER="$(node -p "require('./PixelRunner/manifest.json').version")"
           npm --prefix PixelRunner_Macos run build
           npm --prefix PixelRunner_Macos test
           npm --prefix PixelRunner_Macos run test:installer
           node PixelRunner_Macos/scripts/package.mjs
-          node PixelRunner/scripts/build-network-panel.mjs --outdir ./uxp-native-macos
 
           mkdir -p release-assets-macos
           cp "PixelRunner_Macos/out/PixelRunner-Desktop-${VER}d-macOS.zip" "release-assets-macos/PixelRunner-Desktop-${VER}d-macOS.zip"
@@ -182,14 +179,6 @@ jobs:
         with:
           name: release-assets-macos
           path: release-assets-macos/*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload UXP Hybrid network binaries (macOS)
-        uses: actions/upload-artifact@v4
-        with:
-          name: uxp-native-macos
-          path: uxp-native-macos
           if-no-files-found: error
           retention-days: 7
 
@@ -224,25 +213,10 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Download UXP Hybrid network binaries (Windows)
-        uses: actions/download-artifact@v4
-        with:
-          name: uxp-native-win
-          path: uxp-native-win
-
-      - name: Download UXP Hybrid network binaries (macOS)
-        uses: actions/download-artifact@v4
-        with:
-          name: uxp-native-macos
-          path: uxp-native-macos
-
-      - name: Assemble universal Standard UXP package (Win + macOS Hybrid fallback)
+      - name: Assemble universal Standard UXP package (Manifest 5 + Photoshop networking)
         run: |
           npm --prefix PixelRunner ci
-          mkdir -p uxp-native-all
-          cp -R uxp-native-win/* uxp-native-all/
-          cp -R uxp-native-macos/* uxp-native-all/
-          node ./PixelRunner/scripts/package-test.mjs --release --native-dir ./uxp-native-all
+          node ./PixelRunner/scripts/package-test.mjs --release --flavor standard
           node <<'EOF'
           const fs = require("node:fs");
           const path = require("node:path");
@@ -314,7 +288,7 @@ jobs:
         run: |
           BODY="$NOTES"
           if [ -z "$BODY" ]; then
-            BODY="PixelRunner ${TAG} 全平台安装包（标准 UXP 通用版 · 内置 Hybrid 联网回退 / Windows 桌面版 / macOS 桌面版），已附带 update-manifest.json 与 SHA-256 校验。"
+            BODY="PixelRunner ${TAG} 全平台安装包（标准 UXP 通用版 · Photoshop UXP 网络 / Windows 桌面版与 macOS 桌面版 · 独立联网助手），已附带 update-manifest.json 与 SHA-256 校验。"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
