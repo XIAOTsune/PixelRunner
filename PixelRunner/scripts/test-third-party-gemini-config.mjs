@@ -116,12 +116,13 @@ assert.ok(getGeminiChannelModelDefaults("aji").imageModels.includes("WJbanana2-1
 assert.ok(getGeminiChannelModelDefaults("aji").chatModels.includes("gpt-5.6-sol"));
 assert.ok(getGeminiChannelModelDefaults("momo").imageModels.includes("[yu]gemini-3.1-flash-lite-image"));
 assert.ok(getGeminiChannelModelDefaults("momo").imageModels.includes(MOMO_MIDJOURNEY_MODEL_ID));
+assert.ok(getGeminiChannelModelDefaults("momo").imageModels.includes("midjourney"));
 assert.ok(getGeminiChannelModelDefaults("momo").chatModels.includes("[文本]gemini-3.5-flash"));
 assert.ok(getGeminiChannelModelDefaults("momo").chatModels.includes("[YZ-k]claude-opus-4-8"));
 assert.ok(getGeminiChannelModelDefaults("momo").chatModels.includes("tsc1-gpt-5.6-terra"));
 assert.equal(getGeminiChannelModelDefaults("aji").imageModels.length, 40);
 assert.equal(getGeminiChannelModelDefaults("aji").chatModels.length, 5);
-assert.equal(getGeminiChannelModelDefaults("momo").imageModels.length, 7);
+assert.equal(getGeminiChannelModelDefaults("momo").imageModels.length, 8);
 assert.equal(getGeminiChannelModelDefaults("momo").chatModels.length, 19);
 assert.deepEqual(getGeminiChannelModelDefaults("custom"), { imageModels: [], chatModels: [] });
 assert.equal(normalizeCustomNewApiUrl(" https://newapi.example.com/proxy/ "), "https://newapi.example.com/proxy");
@@ -225,6 +226,8 @@ assert.deepEqual(parseNewApiModelsResponse({ data: [{ id: "image-model" }, { id:
 assert.deepEqual(parseNewApiPricingResponse({ data: [{ model_name: "image-model", supported_endpoint_types: ["gemini", "openai"] }] })[0].supportedEndpointTypes, ["gemini", "openai"]);
 assert.equal(parseNewApiChatResponse({ choices: [{ message: { content: "optimized" } }] }), "optimized");
 assert.equal(isLikelyGeminiImageModel("AJbanana2-4k"), true);
+assert.equal(isLikelyGeminiImageModel("MJ Fast"), true);
+assert.equal(isLikelyGeminiImageModel("proxy-mj_v7"), true);
 assert.equal(isLikelyTextGenerationModel("[文本]gemini-3.5-flash"), true);
 assert.equal(isLikelyTextGenerationModel("gemini-3.1-flash-image-preview"), false);
 
@@ -238,6 +241,13 @@ const classifiedModels = classifyNewApiModels({
 });
 assert.deepEqual(classifiedModels.imageModels, ["AJbanana2-4k"]);
 assert.deepEqual(classifiedModels.chatModels, ["gpt-5.6-sol"]);
+
+const midjourneyVariants = classifyNewApiModels({
+  openAiModels: [{ id: "midjourney" }, { id: "mj_imagine" }, { id: "MJ Fast" }, { id: "proxy-mj_v7" }]
+});
+assert.deepEqual(midjourneyVariants.imageModels, ["midjourney", "mj_imagine", "MJ Fast", "proxy-mj_v7"]);
+assert.equal(getMidjourneyProtocol("MJ Fast", "custom", "https://relay.example.com"), "mj-proxy");
+assert.equal(getMidjourneyProtocol("proxy-mj_v7", "custom", "https://relay.example.com"), "mj-proxy");
 
 // Cross-channel model classification: keep gpt-image, seedream, Maiguang MJ, non-gemini image endpoints, and exclude video models
 const maiguangClassified = classifyNewApiModels({
@@ -365,6 +375,7 @@ const upgradedMomoCatalog = normalizeGeminiSettings({
   channels: { momo: { modelCatalogVersion: 2, imageModels: ["[c]gemini-3-pro-image-preview"], selectedModel: "[c]gemini-3-pro-image-preview" } }
 });
 assert.ok(upgradedMomoCatalog.channels.momo.imageModels.includes(MOMO_MIDJOURNEY_MODEL_ID));
+assert.ok(upgradedMomoCatalog.channels.momo.imageModels.includes("midjourney"));
 
 // Aji channel ignores custom apiUrl
 const ajiCustomSettings = normalizeGeminiSettings({
@@ -468,6 +479,27 @@ try {
   assert.deepEqual(listed.imageModels, ["AJbanana2-4k"]);
   assert.deepEqual(listed.chatModels, ["gpt-5.6-sol"]);
   assert.deepEqual(listed.endpoints, { openai: true, gemini: true, pricing: true });
+
+  globalThis.fetch = async (url) => {
+    const requestUrl = String(url);
+    if (requestUrl.endsWith("/v1/models")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ data: [
+          { id: "midjourney" },
+          { id: "mj_imagine" },
+          { id: "mj_fast" },
+          { id: "midjourney-v8.2" }
+        ] })
+      };
+    }
+    return { ok: false, status: 404, text: async () => "not found" };
+  };
+  const momoMjListed = await listThirdPartyGeminiModels([{
+    config: { apiUrl: "https://api.momoapi.icu", apiKey: "model-key", channelId: "momo" }
+  }]);
+  assert.deepEqual(momoMjListed.imageModels, ["midjourney", "mj_imagine", "mj_fast", "midjourney-v8.2"]);
 
   globalThis.fetch = async (url, options = {}) => {
     const requestUrl = String(url);

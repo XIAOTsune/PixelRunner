@@ -23,6 +23,12 @@ import { pickLocaleText } from "../shared/i18n.js";
 
 (function initComfyUiModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
+  const EMPTY_IMAGE_PLACEHOLDER = {
+    dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACISURBVHhe7dChAQAwDITAjP6bt54VQJxBctue2THYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabD4jT8konzddhAAAAAElFTkSuQmCC",
+    mimeType: "image/png",
+    width: 64,
+    height: 64
+  };
   const MAX_LOCAL_WORKFLOWS = 12;
   const MAX_WORKFLOW_PREFS = 40;
   const MAX_LOCAL_WORKFLOW_STORAGE_BYTES = 1800000;
@@ -1611,6 +1617,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       const recentBtn = recentCount > 0
         ? `<button class="mini-btn comfy-recent-prompt-btn" type="button" data-action="comfy-toggle-recent-prompts" data-comfy-key="${escapedKey}" title="${esc(pickText("填入最近使用过的提示词", "Insert from recent prompts"))}">${esc(pickText("最近", "Recent"))}</button>`
         : "";
+      const presetBtn = `<button class="mini-btn template-trigger-btn" type="button" data-action="comfy-open-prompt-presets" data-comfy-key="${escapedKey}" title="${esc(pickText("从提示词预设库插入内容", "Insert from prompt presets"))}">${esc(pickText("预设", "Presets"))}</button>`;
       const showRecentPanel = comfy._openRecentPromptKey === paramKey && recentCount > 0;
       const recentListHtml = showRecentPanel
         ? `<div class="comfy-recent-prompt-list">${modules.promptHistory
@@ -1624,7 +1631,7 @@ import { pickLocaleText } from "../shared/i18n.js";
 
       return `
         <div class="comfy-prompt-wrap">
-          ${fxBtn || recentBtn ? `<div class="comfy-prompt-toolbar">${fxBtn}${recentBtn}</div>` : ""}
+          ${fxBtn || recentBtn || presetBtn ? `<div class="comfy-prompt-toolbar">${fxBtn}${presetBtn}${recentBtn}</div>` : ""}
           ${recentListHtml}
           ${fxDeck.html}
           <textarea class="field-input field-textarea comfy-field-textarea" rows="3" data-comfy-param="${escapedKey}" placeholder="${esc(cfg.placeholder || "")}" ${fxDeck.hideTextarea ? "hidden" : ""}>${esc(String(currentValue ?? ""))}</textarea>
@@ -2142,6 +2149,17 @@ import { pickLocaleText } from "../shared/i18n.js";
       }
     }
 
+    for (const slot of imageNodes) {
+      if (boundImages[slot.key]) continue;
+      if (slot.isMain && fallbackImage) continue;
+      if (slot.isMask && fallbackMask) continue;
+      boundImages[slot.key] = {
+        dataUrl: EMPTY_IMAGE_PLACEHOLDER.dataUrl,
+        mimeType: EMPTY_IMAGE_PLACEHOLDER.mimeType,
+        filename: "pixelrunner_empty_slot.png"
+      };
+    }
+
     if (!sourceDocument) {
       try {
         const docInfo = await modules.runtime.callHost("photoshop.getActiveDocumentInfo", [], { timeoutMs: 8000 });
@@ -2594,6 +2612,31 @@ import { pickLocaleText } from "../shared/i18n.js";
         const key = String(target.getAttribute("data-comfy-key") || "");
         comfy._openRecentPromptKey = comfy._openRecentPromptKey === key ? "" : key;
         refreshUI();
+        return;
+      }
+
+      if (action === "comfy-open-prompt-presets") {
+        const key = String(target.getAttribute("data-comfy-key") || "");
+        if (key && modules.templates && typeof modules.templates.openTemplatePicker === "function") {
+          modules.templates.openTemplatePicker({
+            mode: "multiple",
+            maxSelection: 5,
+            targetKey: key,
+            onApply: (content) => {
+              setParamValue(key, content);
+              refreshUI();
+            }
+          });
+        }
+        return;
+      }
+
+      if (action === "tp-effect-toggle-view") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (modules.thirdPartyEffects && typeof modules.thirdPartyEffects.toggleViewMode === "function") {
+          modules.thirdPartyEffects.toggleViewMode();
+        }
         return;
       }
 

@@ -1,5 +1,5 @@
 const DEFAULT_CHANNEL_ID = "aji";
-export const GEMINI_MODEL_CATALOG_VERSION = 6;
+export const GEMINI_MODEL_CATALOG_VERSION = 7;
 
 export const MOMO_MIDJOURNEY_MODEL_ID = "mj_imagine";
 
@@ -76,7 +76,8 @@ const MOMO_IMAGE_MODEL_IDS = Object.freeze([
   "[yu]gemini-3-pro-image-preview",
   "[yu]gemini-3.1-flash-image-preview",
   "[yu]gemini-3.1-flash-lite-image",
-  MOMO_MIDJOURNEY_MODEL_ID
+  MOMO_MIDJOURNEY_MODEL_ID,
+  "midjourney"
 ]);
 
 const MOMO_CHAT_MODEL_IDS = Object.freeze([
@@ -793,11 +794,11 @@ export function parseNewApiPricingResponse(value) {
 }
 
 const NON_IMAGE_OR_VIDEO_MODEL_PATTERN = /(?:video|veo|sora|seedance|kling|hailuo|runway|luma|vidu|whisper|audio|speech|tts|asr|embedding|embed|rerank|moderation|realtime)/i;
-const IMAGE_MODEL_HINT_PATTERN = /(?:image|banana|midjourney|\bmj[\s_-]*(?:v?\d|imagine)|flux|seedream|imagen|dall-?e|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|gpt-image|qwen-image|z-image|grok-imagine|生图|绘图|画图|出图|即梦|香蕉)/i;
+const IMAGE_MODEL_HINT_PATTERN = /(?:image|banana|midjourney|(?:^|[^a-z0-9])mj(?=$|[^a-z0-9]|\d)|flux|seedream|imagen|dall-?e|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|gpt-image|qwen-image|z-image|grok-imagine|生图|绘图|画图|出图|即梦|香蕉)/i;
 const OPENAI_IMAGE_PROTOCOL_PATTERN = /(?:gpt-image|dall-?e|seedream|flux|imagen|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|qwen-image|z-image|grok-imagine)/i;
 const GEMINI_NATIVE_IMAGE_PATTERN = /(?:gemini|banana|香蕉)/i;
 const MAIGUANG_MIDJOURNEY_MODEL_PATTERN = /(?:midjourney|\bmj[\s_-]*v?\d)/i;
-const MIDJOURNEY_PROXY_MODEL_PATTERN = /^(?:mj[_-]?(?:imagine|fast|relax|turbo)|midjourney(?:[_-]?(?:imagine|fast|relax|turbo|v?\d+(?:\.\d+)?))?)$/i;
+const MIDJOURNEY_PROXY_MODEL_PATTERN = /(?:midjourney|(?:^|[^a-z0-9])mj(?=$|[^a-z0-9]|\d))/i;
 export const MAIGUANG_MJ_QUALITY_OPTIONS = Object.freeze(["0.25", "0.5", "1", "2"]);
 const MAIGUANG_MJ_ASPECT_RATIOS = new Set(["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]);
 const OPENAI_RATIO_TO_SIZE_1K = Object.freeze({

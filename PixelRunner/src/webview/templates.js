@@ -12,6 +12,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   let suppressActiveBundleSnapshot = 0;
   let switchingPromptBundleId = "";
   let activeBundleHydrated = false;
+  let templatePickerApplyHandler = null;
 
   function getBuiltinBundleDisplayName() {
     if (modules.i18n && typeof modules.i18n.t === "function") {
@@ -1813,6 +1814,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   function openTemplatePicker(config = {}) {
     const picker = modules.state.state.templatePicker;
     const next = normalizePickerConfig(config);
+    templatePickerApplyHandler = typeof config.onApply === "function" ? config.onApply : null;
     picker.open = true;
     picker.targetKey = next.targetKey;
     picker.mode = next.mode;
@@ -1837,6 +1839,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     picker.mode = "multiple";
     picker.maxSelection = 5;
     picker.applyMode = "replace";
+    templatePickerApplyHandler = null;
     modules.workspace.setModalOpen("templatePickerModal", false);
   }
 
@@ -1945,8 +1948,12 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       throw new Error(`组合后的提示词长度 ${length} 超出建议上限 ${PROMPT_WARN_CHARS}`);
     }
 
-    modules.state.state.formValues[key] = content;
-    modules.workspace.renderWorkspace();
+    if (templatePickerApplyHandler) {
+      templatePickerApplyHandler(content);
+    } else {
+      modules.state.state.formValues[key] = content;
+      modules.workspace.renderWorkspace();
+    }
     modules.runtime.setSummaryStatus(
       modules.runtime.getById("templatePickerSelectionInfo"),
       `${applyMode === "append" ? "已追加" : "已写入"} ${selected.length} 条模板到字段 ${key}`,
