@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="820" viewBox="0 0 1640 820" fill="none">
+  <defs>
+    <linearGradient id="paper" x1="84" y1="26" x2="1540" y2="790" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F3F7F1"/><stop offset=".52" stop-color="#F7F6F1"/><stop offset="1" stop-color="#EFF3F4"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0" cy="0" r="1" gradientTransform="translate(1320 310) rotate(137) scale(495 370)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#DAE9DA"/><stop offset="1" stop-color="#DAE9DA" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="window" x1="737" y1="99" x2="1497" y2="678" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#263138"/><stop offset="1" stop-color="#171F26"/>
+    </linearGradient>
+    <linearGradient id="portraitBg" x1="845" y1="236" x2="1168" y2="521" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#CADBD5"/><stop offset=".48" stop-color="#A9B9AC"/><stop offset="1" stop-color="#7B8E83"/>
+    </linearGradient>
+    <linearGradient id="face" x1="985" y1="306" x2="1075" y2="446" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E8C4A9"/><stop offset="1" stop-color="#C89478"/>
+    </linearGradient>
+    <linearGradient id="cardLight" x1="1263" y1="478" x2="1514" y2="623" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#F4F7F4"/>
+    </linearGradient>
+    <pattern id="grain" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".7" fill="#435A4E" fill-opacity=".07"/>
+    </pattern>
+    <filter id="shadow" x="663" y="55" width="957" height="745" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="19"/><feGaussianBlur stdDeviation="20"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.14 0 0 0 0 0.18 0 0 0 0 0.16 0 0 0 .15 0"/>
+      <feBlend in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+    <clipPath id="canvasClip"><rect x="832" y="230" width="394" height="265" rx="14"/></clipPath>
+    <clipPath id="roundedCard"><rect x="1257" y="475" width="279" height="153" rx="17"/></clipPath>
+  </defs>
+
+  <rect width="1640" height="820" rx="30" fill="url(#paper)"/>
+  <rect width="1640" height="820" rx="30" fill="url(#halo)"/>
+  <rect width="1640" height="820" rx="30" fill="url(#grain)"/>
+
+  <g font-family="Inter, 'Noto Sans SC', 'Microsoft YaHei', sans-serif">
+    <!-- Brand and version -->
+    <g transform="translate(76 61)">
+      <rect width="42" height="42" rx="13" fill="#203038"/>
+      <path d="M11 12h20v5H16v5h13v5H16v8h-5V12Z" fill="#D4F176"/>
+      <text x="57" y="20" fill="#233137" font-size="21" font-weight="750" letter-spacing=".2">PIXELRUNNER</text>
+      <text x="57" y="40" fill="#84908A" font-size="12" font-weight="550" letter-spacing="2.1">AI RETOUCH WORKSPACE</text>
+    </g>
+    <g transform="translate(1302 66)">
+      <rect width="258" height="36" rx="18" fill="#FFFFFF" fill-opacity=".76" stroke="#DDE5DC"/>
+      <circle cx="19" cy="18" r="4" fill="#718F5D"/>
+      <text x="33" y="22" fill="#5D6C60" font-size="12" font-weight="650" letter-spacing="1.2">PHOTOSHOP  ·  RELEASE 3.1.5</text>
+    </g>
+
+    <!-- Editorial product statement -->
+    <text x="80" y="177" fill="#72836D" font-size="13" font-weight="680" letter-spacing="2.3">FROM SELECTION TO FINISH</text>
+    <text x="76" y="277" fill="#243238" font-size="62" font-weight="760" letter-spacing="-2.3">把 AI 修图，</text>
+    <text x="76" y="353" fill="#243238" font-size="62" font-weight="760" letter-spacing="-2.3">带进 Photoshop。</text>
+    <rect x="80" y="379" width="45" height="4" rx="2" fill="#A9C86E"/>
+    <text x="80" y="425" fill="#576760" font-size="19" font-weight="480">选区、云端生成、任务追踪与结果回贴，</text>
+    <text x="80" y="458" fill="#576760" font-size="19" font-weight="480">和本地修图工具一起留在工作台。</text>
+
+    <!-- Workflow chips -->
+    <g transform="translate(80 513)">
+      <rect width="150" height="37" rx="18.5" fill="#FFFFFF" fill-opacity=".82" stroke="#DDE5DC"/>
+      <circle cx="20" cy="18.5" r="5" fill="#89A96E"/>
+      <text x="35" y="23" fill="#43564A" font-size="13" font-weight="650">图像与选区</text>
+      <rect x="161" width="160" height="37" rx="18.5" fill="#FFFFFF" fill-opacity=".82" stroke="#DDE5DC"/>
+      <circle cx="181" cy="18.5" r="5" fill="#8494B3"/>
+      <text x="196" y="23" fill="#43564A" font-size="13" font-weight="650">AI 工作流</text>
+      <rect x="332" width="135" height="37" rx="18.5" fill="#FFFFFF" fill-opacity=".82" stroke="#DDE5DC"/>
+      <circle cx="352" cy="18.5" r="5" fill="#C18D75"/>
+      <text x="367" y="23" fill="#43564A" font-size="13" font-weight="650">本地精修</text>
+    </g>
+
+    <!-- Workflow ribbon -->
+    <g transform="translate(82 601)">
+      <path d="M0 20h480" stroke="#CDD6CC" stroke-width="1.5"/>
+      <g transform="translate(0 0)"><circle cx="8" cy="20" r="8" fill="#8CA77A"/><text x="22" y="24" fill="#66756B" font-size="12" font-weight="600">选区</text></g>
+      <g transform="translate(115 0)"><circle cx="8" cy="20" r="8" fill="#8C9FBC"/><text x="22" y="24" fill="#66756B" font-size="12" font-weight="600">生成</text></g>
+      <g transform="translate(230 0)"><circle cx="8" cy="20" r="8" fill="#C79B7D"/><text x="22" y="24" fill="#66756B" font-size="12" font-weight="600">对比</text></g>
+      <g transform="translate(345 0)"><circle cx="8" cy="20" r="8" fill="#9BAE81"/><text x="22" y="24" fill="#66756B" font-size="12" font-weight="600">回贴</text></g>
+    </g>
+
+    <text x="81" y="713" fill="#859087" font-size="12" font-weight="500">UXP 面板与 Windows / macOS 桌面浮窗</text>
+    <text x="81" y="737" fill="#9BA39B" font-size="11" font-weight="450">界面示意 · Photoshop 实际布局依版本与窗口尺寸而定</text>
+
+    <!-- Photoshop-inspired desktop workspace illustration -->
+    <g filter="url(#shadow)">
+      <rect x="692" y="117" width="837" height="561" rx="23" fill="url(#window)"/>
+      <path d="M715 118h791a22 22 0 0 1 22 22v42H692v-42a22 22 0 0 1 23-22Z" fill="#303A40"/>
+      <circle cx="720" cy="143" r="5" fill="#7C898C"/>
+      <circle cx="739" cy="143" r="5" fill="#7C898C"/>
+      <circle cx="758" cy="143" r="5" fill="#7C898C"/>
+      <text x="791" y="148" fill="#EFF3EC" font-size="14" font-weight="650">像素起子</text>
+      <text x="876" y="148" fill="#A8B3AF" font-size="12" font-weight="500">工作台</text>
+      <rect x="1453" y="132" width="54" height="23" rx="11.5" fill="#424E4E"/>
+      <text x="1467" y="148" fill="#D9E6C5" font-size="10" font-weight="650">READY</text>
+
+      <!-- navigation strip -->
+      <rect x="710" y="193" width="52" height="455" rx="13" fill="#1D272D"/>
+      <rect x="719" y="210" width="34" height="34" rx="10" fill="#43534B"/>
+      <path d="M729 218h14v3h-14v-3Zm0 6h14v3h-14v-3Zm0 6h8v3h-8v-3Z" fill="#D4EBBA"/>
+      <rect x="719" y="256" width="34" height="34" rx="10" fill="#27333A"/>
+      <path d="m730 267 6-5 6 5v9h-12v-9Z" stroke="#A7B4B2" stroke-width="1.4"/>
+      <rect x="719" y="302" width="34" height="34" rx="10" fill="#27333A"/>
+      <circle cx="736" cy="319" r="7" stroke="#A7B4B2" stroke-width="1.4"/>
+      <path d="m741 324 5 5" stroke="#A7B4B2" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M719 610h34" stroke="#3D494D"/>
+      <circle cx="736" cy="627" r="11" fill="#40524B"/>
+      <circle cx="736" cy="623" r="3" fill="#D8E5D5"/>
+      <path d="M729 633c1-4 4-6 7-6s6 2 7 6" stroke="#D8E5D5" stroke-width="1.5" stroke-linecap="round"/>
+
+      <!-- canvas frame -->
+      <text x="786" y="211" fill="#DFE6E0" font-size="13" font-weight="650">当前画布</text>
+      <text x="1226" y="211" fill="#9FACAA" font-size="10" text-anchor="end" font-weight="500">图像捕获 · 选区保留</text>
+      <g clip-path="url(#canvasClip)">
+        <rect x="832" y="230" width="394" height="265" fill="url(#portraitBg)"/>
+        <circle cx="1169" cy="253" r="90" fill="#E9CFAD" fill-opacity=".29"/>
+        <circle cx="886" cy="464" r="82" fill="#E7DED0" fill-opacity=".25"/>
+        <path d="M832 414c60-33 126-39 196-16 59 20 135 15 198-11v108H832V414Z" fill="#506858" fill-opacity=".42"/>
+        <path d="M949 486c10-40 36-64 69-64s61 23 73 64l16 29H931l18-29Z" fill="#263A39"/>
+        <path d="M972 328c0-43 25-72 61-72 40 0 61 31 61 76v44c0 46-25 78-63 78-37 0-59-32-59-78v-48Z" fill="#302B2B"/>
+        <path d="M989 329c0-25 17-44 43-44 28 0 44 18 44 47v40c0 37-16 63-44 63s-43-26-43-63v-43Z" fill="url(#face)"/>
+        <path d="M987 335c3-37 22-58 52-58 19 0 34 8 44 26l-2 31c-10-12-17-26-20-40-17 18-42 31-74 34Z" fill="#332D2B"/>
+        <path d="M989 362c9-2 16-1 22 3m45-1c7-4 14-5 21-3" stroke="#57463F" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M1026 396c5 4 11 4 16 0" stroke="#A5685C" stroke-width="2" stroke-linecap="round"/>
+        <path d="M989 375c6 2 11 2 17 0m46 0c6 2 11 2 17 0" stroke="#A76058" stroke-width="5" stroke-opacity=".23" stroke-linecap="round"/>
+        <path d="M978 426c21 21 60 28 88 1" stroke="#E9D7C0" stroke-opacity=".7" stroke-width="2" fill="none"/>
+        <rect x="849" y="247" width="358" height="230" rx="7" stroke="#F4F5E9" stroke-opacity=".74" stroke-dasharray="5 5" stroke-width="1.4"/>
+        <rect x="847" y="247" width="100" height="23" rx="11.5" fill="#1E2D2C" fill-opacity=".82"/>
+        <text x="861" y="263" fill="#E4ECD9" font-size="10" font-weight="550">不规则选区</text>
+      </g>
+
+      <!-- controls -->
+      <rect x="1244" y="193" width="260" height="261" rx="15" fill="#202A30" stroke="#39454A"/>
+      <text x="1263" y="222" fill="#EFF3EC" font-size="14" font-weight="650">生成设置</text>
+      <text x="1263" y="251" fill="#AAB6B2" font-size="10" font-weight="550" letter-spacing=".35">AI WORKFLOW</text>
+      <rect x="1263" y="260" width="221" height="35" rx="9" fill="#2B363C"/>
+      <circle cx="1280" cy="277" r="5" fill="#B2D475"/>
+      <text x="1293" y="281" fill="#E1E9E0" font-size="11" font-weight="540">主体精修 · 当前应用</text>
+      <text x="1263" y="321" fill="#AAB6B2" font-size="10" font-weight="550" letter-spacing=".35">PROMPT</text>
+      <rect x="1263" y="331" width="221" height="66" rx="9" fill="#2B363C"/>
+      <text x="1275" y="353" fill="#D2DAD6" font-size="10" font-weight="450">保留人物神态与构图，柔和</text>
+      <text x="1275" y="369" fill="#D2DAD6" font-size="10" font-weight="450">自然光线，匹配原片色调。</text>
+      <rect x="1263" y="409" width="221" height="29" rx="8" fill="#BBDD8F"/>
+      <text x="1337" y="428" fill="#27332D" font-size="11" font-weight="700">运行工作流</text>
+
+      <!-- status and result cards -->
+      <rect x="786" y="516" width="451" height="111" rx="15" fill="#202A30" stroke="#39454A"/>
+      <circle cx="812" cy="543" r="7" fill="#B9DB88"/>
+      <circle cx="812" cy="543" r="3" fill="#405B46"/>
+      <text x="830" y="547" fill="#EBF1E8" font-size="13" font-weight="650">任务已完成</text>
+      <text x="1180" y="546" fill="#B7C4B4" font-size="10" text-anchor="end" font-weight="500">自动回贴已就绪</text>
+      <text x="802" y="570" fill="#98A7A3" font-size="10" font-weight="450">选区捕获　/　工作流运行　/　结果已返回</text>
+      <path d="M802 586h419" stroke="#39464B"/>
+      <rect x="803" y="597" width="74" height="17" rx="8.5" fill="#3E5247"/>
+      <text x="816" y="609" fill="#D7E7CE" font-size="9" font-weight="600">打开画廊</text>
+      <text x="891" y="609" fill="#AAB6B2" font-size="9" font-weight="500">结果可对比后再放回原位</text>
+
+      <rect x="1257" y="475" width="279" height="153" rx="17" fill="url(#cardLight)" stroke="#E0E6DF"/>
+      <g clip-path="url(#roundedCard)">
+        <rect x="1272" y="489" width="66" height="79" rx="9" fill="#D4DFD2"/>
+        <rect x="1345" y="489" width="66" height="79" rx="9" fill="#D8C7B5"/>
+        <rect x="1418" y="489" width="66" height="79" rx="9" fill="#CCD6D8"/>
+        <path d="M1277 552c12-21 34-34 56-28v44h-56v-16Z" fill="#718778"/>
+        <circle cx="1304" cy="519" r="15" fill="#DBB49B"/>
+        <path d="M1289 520c1-12 7-20 17-20 11 0 17 9 18 20-11-7-24-7-35 0Z" fill="#403B38"/>
+        <path d="M1350 550c9-17 20-26 29-26 10 0 22 9 28 26v18h-57v-18Z" fill="#52685E"/>
+        <circle cx="1378" cy="516" r="14" fill="#D9B397"/>
+        <path d="M1365 519c0-11 5-18 14-18 10 0 16 7 16 18-9-5-21-6-30 0Z" fill="#463D39"/>
+        <circle cx="1451" cy="519" r="15" fill="#E4C9B0"/>
+        <path d="M1421 552c7-19 19-29 30-29 12 0 24 10 30 29v16h-60v-16Z" fill="#708087"/>
+        <path d="M1436 521c1-14 6-22 16-22 11 0 17 9 17 22-10-8-22-8-33 0Z" fill="#413B38"/>
+      </g>
+      <text x="1274" y="596" fill="#3C4A45" font-size="10" font-weight="650">结果已加入画廊</text>
+      <circle cx="1499" cy="596" r="12" fill="#DFE9DA"/>
+      <path d="m1494 596 4 4 7-8" stroke="#587258" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <text x="1458" y="720" fill="#869089" font-size="11" font-weight="500" text-anchor="end">01　CAPTURE　·　02　CREATE　·　03　REFINE</text>
+  </g>
+</svg>
