@@ -216,7 +216,7 @@
             </div>
             <button id="btnOpenBlendMatchPanel" class="primary-btn blend-match-open-btn" type="button" data-license-feature="blendMatch" data-i18n="tools.cards.blendMatch.open">打开对齐与校色</button>
           </div>
-          <div id="blendMatchQuickHint" class="summary-strip" data-i18n="tools.cards.blendMatch.hint">强度 100% / 自动对齐与校色</div>
+          <div id="blendMatchQuickHint" class="summary-strip" data-i18n="tools.cards.blendMatch.hint">像素 + 人脸 / 校色 100% / 羽化 72px</div>
           <label class="freq-sep-check-field blend-match-auto-field">
             <input id="blendMatchAutoToggle" type="checkbox" />
             <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
@@ -1970,50 +1970,59 @@
             </div>
             <div id="blendMatchPreviewEmpty" class="blend-match-preview-empty" role="status" aria-live="polite" data-i18n="tools.blendMatch.emptyPreview">打开面板后刷新当前图层边界预览</div>
           </div>
-          <div id="blendMatchPreviewMeta" class="blend-match-preview-meta" data-i18n="tools.blendMatch.previewMeta">左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围</div>
+          <div id="blendMatchPreviewMeta" class="blend-match-preview-meta" data-i18n="tools.blendMatch.previewMeta">拖动底部滑杆对比融合前后 · 羽化为近似预览</div>
         </div>
 
         <div class="blend-match-controls-panel">
-          <div class="blend-match-controls">
+          <section class="blend-match-group" aria-labelledby="blendMatchGeometryTitle">
+            <h4 id="blendMatchGeometryTitle" data-i18n="tools.blendMatch.geometry">图像对齐</h4>
+            <label class="freq-sep-check-field">
+              <input id="blendMatchAlignmentToggle" type="checkbox" checked />
+              <span data-i18n="tools.blendMatch.pixelAlign">像素对齐</span>
+            </label>
+            <label class="freq-sep-check-field blend-match-face-option">
+              <input id="blendMatchFaceToggle" type="checkbox" aria-describedby="blendMatchFaceStatus" checked />
+              <span data-i18n="tools.blendMatch.faceAlign">人脸对齐</span>
+              <span id="blendMatchFaceStatus" aria-live="polite">自动检测</span>
+            </label>
+          </section>
+
+          <section class="blend-match-group" aria-labelledby="blendMatchColorTitle">
+            <h4 id="blendMatchColorTitle" data-i18n="tools.blendMatch.modeLabel">颜色校正</h4>
             <div class="field blend-match-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.modeLabel">模式</span></span>
-              <div class="studio-segmented blend-match-mode-pills" role="group" aria-label="对齐与校色模式">
+              <div class="studio-segmented blend-match-mode-pills" role="group" aria-labelledby="blendMatchColorTitle">
                 <button class="studio-segmented-btn" type="button" data-blend-match-mode="natural" aria-pressed="false" data-i18n="tools.blendMatch.modeNatural">自然</button>
                 <button class="studio-segmented-btn is-active" type="button" data-blend-match-mode="balanced" aria-pressed="true" data-i18n="tools.blendMatch.modeBalanced">均衡</button>
-                <button class="studio-segmented-btn" type="button" data-blend-match-mode="strong" aria-pressed="false" data-i18n="tools.blendMatch.modeStrong">强融合</button>
+                <button class="studio-segmented-btn" type="button" data-blend-match-mode="strong" aria-pressed="false" data-i18n="tools.blendMatch.modeStrong">强效</button>
               </div>
-              <select id="blendMatchModeInput" class="studio-sr-select" aria-label="模式" tabindex="-1">
+              <select id="blendMatchModeInput" class="studio-sr-select" aria-labelledby="blendMatchColorTitle" tabindex="-1">
                 <option value="natural" data-i18n="tools.blendMatch.modeNatural">自然</option>
                 <option value="balanced" selected data-i18n="tools.blendMatch.modeBalanced">均衡</option>
-                <option value="strong" data-i18n="tools.blendMatch.modeStrong">强融合</option>
+                <option value="strong" data-i18n="tools.blendMatch.modeStrong">强效</option>
               </select>
             </div>
             <label class="field blend-match-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.totalStrength">总强度</span><span class="studio-param-value"><span id="blendMatchTotalValue">100</span>%</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.totalStrength">校色强度</span><span class="studio-param-value"><span id="blendMatchTotalValue">100</span>%</span></span>
               <input id="blendMatchTotalInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="100" data-default="100" />
             </label>
+            <p class="subtle-note" data-i18n="tools.blendMatch.hint">0% 保留返图原色，对齐不受影响。</p>
+          </section>
+
+          <section class="blend-match-group" aria-labelledby="blendMatchOutputTitle">
+            <h4 id="blendMatchOutputTitle" data-i18n="tools.blendMatch.output">边缘与输出</h4>
             <label class="field blend-match-field">
-              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.featherRadius">羽化半径</span><span class="studio-param-value"><span id="blendMatchFeatherValue">72</span> px</span></span>
+              <span class="glow-param-line"><span class="field-label" data-i18n="tools.blendMatch.featherRadius">边缘羽化</span><span class="studio-param-value"><span id="blendMatchFeatherValue">72</span> px</span></span>
               <input id="blendMatchFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="128" step="1" value="72" data-default="72" />
             </label>
-          </div>
-
-          <div class="blend-match-options">
             <label class="freq-sep-check-field">
               <input id="blendMatchBackupToggle" type="checkbox" checked />
               <span data-i18n="tools.blendMatch.keepBackup">保留原返图图层作为隐藏备份</span>
             </label>
             <label class="freq-sep-check-field">
-              <input id="blendMatchAlignmentToggle" type="checkbox" checked />
-              <span data-i18n="tools.blendMatch.pixelAlign">像素级精确对齐（处理较慢）</span>
-            </label>
-            <label class="freq-sep-check-field">
               <input id="blendMatchModalAutoToggle" type="checkbox" />
               <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
             </label>
-          </div>
-
-          <div class="summary-strip" data-i18n="tools.blendMatch.hint">新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。</div>
+          </section>
 
           <div class="studio-action-footer blend-match-actions">
             <div class="studio-action-secondary-row">

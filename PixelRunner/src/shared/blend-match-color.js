@@ -61,6 +61,7 @@ export function applyBlendMatchColorToRgb(r, g, b, options = {}) {
   let nextR = Number(r) || 0;
   let nextG = Number(g) || 0;
   let nextB = Number(b) || 0;
+  if (config.totalStrength === 0) return [nextR, nextG, nextB];
   if (profile) {
     const y0 = 0.299 * nextR + 0.587 * nextG + 0.114 * nextB;
     const u0 = nextB - y0;

@@ -1,3 +1,6 @@
+import { applyGlobalAndLocalWarp, buildDenseMeshGrid, interpolateMeshOffset, sampleRgbaBilinear } from "../../shared/blend-match-warp.js";
+import { buildFaceAlignment } from "../../shared/blend-match-face.js";
+export { applyGlobalAndLocalWarp };
 import {
   activateDocument,
   getDocumentInfo,
@@ -25,6 +28,7 @@ const DEFAULT_BLEND_MATCH_CONFIG = {
   createBackupLayer: true,
   pixelPipelineEnabled: true,
   alignmentEnabled: true,
+  faceAlignmentEnabled: true,
   alignmentMaxOffset: 120,
   alignmentScaleEnabled: true,
   alignmentMaxScale: 2.5,
@@ -139,6 +143,7 @@ export function getBlendMatchConfig(payload = {}) {
     createBackupLayer: payload.createBackupLayer !== false,
     pixelPipelineEnabled: payload.pixelPipelineEnabled !== false && payload.pixelCorrectionEnabled !== false,
     alignmentEnabled: payload.alignmentEnabled !== false,
+    faceAlignmentEnabled: payload.alignmentEnabled !== false && payload.faceAlignmentEnabled !== false,
     alignmentMaxOffset,
     alignmentScaleEnabled: payload.alignmentScaleEnabled !== false,
     alignmentMaxScale: clampNumber(payload.alignmentMaxScale, 0, 4, DEFAULT_BLEND_MATCH_CONFIG.alignmentMaxScale),
@@ -163,7 +168,13 @@ function getBlendMatchAnalysisConfigKey(config) {
     Math.round(Number(source.colorStrength) || 0),
     Math.round(Number(source.saturationStrength) || 0),
     Math.round(Number(source.contrastStrength) || 0),
-    Math.round(Number(source.featherRadius) || 0),
+    source.faceAlignmentEnabled !== false ? 1 : 0,
+    getGeometryKey(source)
+  ].join("|");
+}
+
+function getGeometryKey(source) {
+  return [
     source.alignmentEnabled !== false ? 1 : 0,
     Math.round(Number(source.alignmentMaxOffset) || 0),
     source.alignmentScaleEnabled !== false ? 1 : 0,
@@ -191,7 +202,7 @@ function buildBlendMatchPreviewCacheKey(documentId, layerId, bounds, config, doc
     Number(documentId) || 0,
     Number(layerId) || 0,
     buildBoundsCacheKey(bounds),
-    getBlendMatchAnalysisConfigKey(config),
+    config.previewMaxEdge,
     String(docInfo && docInfo.mode || ""),
     String(docInfo && docInfo.bitsPerChannel || ""),
     String(docInfo && docInfo.colorProfileType || ""),
@@ -254,6 +265,7 @@ function getBlendMatchPreviewCache(key) {
   if (!entry) return null;
   entry.lastUsedAt = getNowMs();
   return {
+    key,
     ...entry,
     sourceSample: cloneSampleForPreviewCache(entry.sourceSample),
     referenceSample: cloneSampleForPreviewCache(entry.referenceSample),
@@ -341,19 +353,22 @@ function resolveBlendMatchCachedPlan({ planId, previewCacheKey, expectedPreviewC
       lookup
     };
   }
-  if (!entry.plan) {
-    return {
-      entry,
-      plan: null,
-      validation: { ok: false, reason: entry.sourceSample && entry.referenceSample ? "plan-missing-sample-cache-hit" : "plan-missing" },
-      lookup
-    };
-  }
   if (expectedPreviewCacheKey && entry.key && String(entry.key) !== String(expectedPreviewCacheKey)) {
     return {
       entry,
       plan: entry.plan,
       validation: { ok: false, reason: "preview-cache-key-mismatch" },
+      lookup
+    };
+  }
+  if (sampleHash && sampleHash !== buildBlendMatchSampleHash(entry.sourceSample, entry.referenceSample)) {
+    return { entry: null, plan: null, validation: { ok: false, reason: "sample-mismatch" }, lookup };
+  }
+  if (!entry.plan) {
+    return {
+      entry,
+      plan: null,
+      validation: { ok: false, reason: entry.sourceSample && entry.referenceSample ? "plan-missing-sample-cache-hit" : "plan-missing" },
       lookup
     };
   }
@@ -400,6 +415,27 @@ function getSamplingTargetSize(bounds, maxEdge = 768) {
 
 function buildDataUrl(mimeType, base64) {
   return base64 ? `data:${mimeType};base64,${base64}` : "";
+}
+
+// Binary URL reads are unavailable on some plugin:/ WebViews. Only serve the
+// two bundled detector files and release each buffer after the last chunk.
+const faceAssetBuffers = new Map();
+export async function readFaceAssetChunk({ name, offset }) {
+  if (!["vision_wasm_internal.wasm", "face_landmarker.task"].includes(name) ||
+      !Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid-face-asset");
+  let buffer = faceAssetBuffers.get(name);
+  if (!buffer) {
+    const { storage } = await ensureDeps();
+    const folder = await storage.localFileSystem.getPluginFolder();
+    const file = await folder.getEntry("assets/face-landmarker/" + name);
+    buffer = await file.read({ format: storage.formats.binary });
+  }
+  const size = buffer.byteLength;
+  if (offset >= size) throw new Error("invalid-face-offset");
+  const end = Math.min(size, offset + 1024 * 1024);
+  if (end === size) faceAssetBuffers.delete(name);
+  else faceAssetBuffers.set(name, buffer);
+  return { base64: arrayBufferToBase64(buffer.slice(offset, end)), size };
 }
 
 function arrayBufferToBase64(buffer) {
@@ -912,6 +948,13 @@ async function captureCompositeSample(imaging, doc, bounds, maxEdge = 512, encod
 }
 
 function normalizeSampleHashPart(sample) {
+  // Identical aggregate statistics can describe different arrangements of faces.
+  // Include the ordered RGBA bytes before accepting landmarks from a preview.
+  const data = sample?.data;
+  let hash = 2166136261;
+  for (let i = 0, n = data?.length || 0; i < n; i++) {
+    hash = Math.imul(hash ^ data[i], 16777619);
+  }
   return [
     Math.max(1, Math.round(Number(sample && sample.width) || 1)),
     Math.max(1, Math.round(Number(sample && sample.height) || 1)),
@@ -920,7 +963,8 @@ function normalizeSampleHashPart(sample) {
     Math.round(Number(sample && sample.stats && sample.stats.count) || 0),
     Number(sample && sample.stats && sample.stats.weightedMeanLuma || sample && sample.stats && sample.stats.meanLuma || 0).toFixed(3),
     Number(sample && sample.stats && sample.stats.weightedMeanSat || sample && sample.stats && sample.stats.meanSat || 0).toFixed(5),
-    Number(sample && sample.stats && sample.stats.detailEnergy || 0).toFixed(5)
+    Number(sample && sample.stats && sample.stats.detailEnergy || 0).toFixed(5),
+    (hash >>> 0).toString(16)
   ].join(":");
 }
 
@@ -1003,6 +1047,7 @@ function buildBlendMatchAlignmentHash(alignment) {
           dy: Number(tile && tile.dy) || 0
         }))
       : [],
+    faces: alignment?.faces || [],
     sharedMaskHash: String(sharedMask && sharedMask.maskHash || ""),
     sharedRatio: Number(sharedMask && sharedMask.sharedRatio) || 0
   });
@@ -1390,6 +1435,26 @@ function buildBlendMatchPlan({
   };
 }
 
+// A face toggle can reuse global alignment and the original (unmodified)
+// mesh. Feather, backup and auto-placement do not affect the analysis.
+function reusableGeometry(plan, config, sampleHash) {
+  return plan?.config && plan.sampleHash === sampleHash &&
+    getGeometryKey(plan.config) === getGeometryKey(config) ? plan.alignment : null;
+}
+
+function attachFaceAlignment(alignment, { config, faceAnalysis, sourceSample, logs }) {
+  if (alignment.faces?.length) alignment.sharedMask = null;
+  delete alignment.faces;
+  delete alignment.faceStatus;
+  if (!config.alignmentEnabled || config.faceAlignmentEnabled === false || !faceAnalysis) return;
+  alignment.faces = buildFaceAlignment(faceAnalysis, alignment, sourceSample.width, sourceSample.height);
+  const matched = alignment.faces.filter(f => !f.protect).length;
+  alignment.faceStatus = matched ? "aligned" : alignment.faces.length ? "protected"
+    : faceAnalysis.reference?.length ? "unchanged" : "none";
+  if (alignment.faces.length) alignment.sharedMask = null;
+  if (logs) logs.push(`[对齐与校色] 人脸对齐 ${matched}，仅保护 ${alignment.faces.length - matched}。`);
+}
+
 export function buildCpuBlendMatchPlanFromSamples(options) {
   const {
     config,
@@ -1415,18 +1480,21 @@ export function buildCpuBlendMatchPlanFromSamples(options) {
     effectiveAlignmentConfig.alignmentSeedCandidates = Array.isArray(alignmentSeedCandidates) ? alignmentSeedCandidates.slice(0, 12) : [];
     effectiveAlignmentConfig.seedTrust = "hint-only";
   }
-  let alignment = existingAlignment
+  let alignment = existingAlignment && config.alignmentEnabled
     ? cloneAlignmentResult(existingAlignment)
     : config.alignmentEnabled
     ? fastFallback
       ? buildConservativeCpuFallbackAlignment(sourceSample, referenceSample, effectiveAlignmentConfig || config, fallbackAlignmentSeed || gpuAlignmentSeed)
       : estimateGradientAlignment(sourceSample, referenceSample, effectiveAlignmentConfig || config)
     : { applied: false, dx: 0, dy: 0, confidence: 0, reason: "disabled" };
+  if (!existingAlignment || !config.alignmentEnabled || config.faceAlignmentEnabled === false || !existingAlignment.faceStatus) {
+    attachFaceAlignment(alignment, options);
+  }
   if (!alignment.sharedMask) {
     const maskStartedAt = getNowMs();
     alignment = {
       ...alignment,
-      backend: "cpu",
+      backend: alignment.backend || "cpu",
       trusted: true,
       sharedMask: buildCpuSharedContentMask(sourceSample, referenceSample, alignment)
     };
@@ -2065,6 +2133,7 @@ export function buildTrustedGpuBlendMatchPlanFromSamples(options) {
     timing = null,
     logs = null
   } = options || {};
+  if (config.alignmentEnabled === false) return { plan: null, reason: "alignment-disabled" };
   const normalized = normalizeTrustedGpuAlignment(gpuPlan, sourceSample);
   if (!normalized.ok) return { plan: null, reason: normalized.reason };
   const corrections = buildCorrections(sourceSample.stats, referenceSample.stats, config);
@@ -2083,14 +2152,15 @@ export function buildTrustedGpuBlendMatchPlanFromSamples(options) {
       transform, config, { confidence: alignment.confidence, globalScoreGap: alignment.scoreGap, alreadyAligned: !alignment.applied }
     );
     alignment.localDeformation = Boolean(alignment.local.applied);
-    if (alignment.localDeformation) {
-      alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment);
-      if (!alignment.applied) alignment.reason = "local-gradient-mesh";
-      if (alignment.sharedMask.sharedRatio < 0.12 || alignment.sharedMask.excludedRatio > 0.86) {
-        return { plan: null, reason: "gpu-local-warp-insufficient-shared-samples" };
-      }
-    }
+    if (alignment.localDeformation && !alignment.applied) alignment.reason = "local-gradient-mesh";
     if (timing) timing.mark("局部残差网格", { applied: alignment.localDeformation, validTiles: alignment.local.validTiles || 0 });
+  }
+  attachFaceAlignment(alignment, options);
+  if (alignment.localDeformation || alignment.faces?.length) {
+    alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment);
+    if (alignment.sharedMask.sharedRatio < 0.12 || alignment.sharedMask.excludedRatio > 0.86) {
+      return { plan: null, reason: "gpu-local-warp-insufficient-shared-samples" };
+    }
   }
   const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, alignment);
   if (timing) {
@@ -2500,63 +2570,6 @@ function buildEdgeBlendMask(sourceChannels, width, height, radius, amount) {
     }
   }
   return mask;
-}
-
-export function applyGlobalAndLocalWarp(sample, alignment, alignmentSample) {
-  if (!sample || !sample.data) return null;
-  const width = Math.max(1, Number(sample.width) || 1);
-  const height = Math.max(1, Number(sample.height) || 1);
-  const hasGlobal = Boolean(alignment && alignment.applied);
-  const local = alignment && alignment.local && alignment.local.applied ? alignment.local : null;
-  if (!hasGlobal && !local) return null;
-  const out = new Uint8Array(width * height * 4);
-  const sourceWidth = Math.max(1, Number(alignmentSample && alignmentSample.width) || width);
-  const sourceHeight = Math.max(1, Number(alignmentSample && alignmentSample.height) || height);
-  const dxScale = width / sourceWidth;
-  const dyScale = height / sourceHeight;
-  const cx = width / 2;
-  const cy = height / 2;
-  const scaleX = Math.max(0.92, Math.min(1.08, Number(alignment && alignment.sampleScaleX) || 1));
-  const scaleY = Math.max(0.92, Math.min(1.08, Number(alignment && alignment.sampleScaleY) || 1));
-  const rotation = ((Number(alignment && alignment.sampleRotation) || 0) * Math.PI) / 180;
-  const cos = Math.cos(-rotation);
-  const sin = Math.sin(-rotation);
-  const globalDx = (Number(alignment && alignment.sampleDx) || 0) * dxScale;
-  const globalDy = (Number(alignment && alignment.sampleDy) || 0) * dyScale;
-  const mesh = local ? buildDenseMeshGrid(local, width, height, dxScale, dyScale) : null;
-  const localStrength = local ? Math.max(0, Math.min(1, Number(local.strength) || DEFAULT_BLEND_MATCH_CONFIG.localMeshStrength)) : 0;
-
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const offset = (y * width + x) * 4;
-      let sampleX = x;
-      let sampleY = y;
-      if (hasGlobal) {
-        const localX = x - cx;
-        const localY = y - cy;
-        sampleX = cx + ((localX * cos - localY * sin) / scaleX) + globalDx;
-        sampleY = cy + ((localX * sin + localY * cos) / scaleY) + globalDy;
-      }
-      if (mesh) {
-        const flow = interpolateMeshOffset(mesh, x, y);
-        sampleX += flow.dx * localStrength;
-        sampleY += flow.dy * localStrength;
-      }
-      sampleRgbaBilinear(sample.data, width, height, sampleX, sampleY, out, offset);
-    }
-  }
-
-  return {
-    width,
-    height,
-    data: out,
-    globalApplied: hasGlobal,
-    localApplied: Boolean(local),
-    localStrength,
-    validTiles: Number(local && local.validTiles) || 0,
-    totalTiles: Number(local && local.totalTiles) || 0,
-    maxDistance: Number(local && local.maxDistance) || 0
-  };
 }
 
 function processBlendMatchPixels(sourceSample, referenceSample, config, alignment, alignmentSample, options = {}) {
@@ -3010,7 +3023,7 @@ async function createInternalBlendMatchResult({
     totalTiles: 0,
     maxDistance: 0
   };
-  if (timing) timing.mark(warped.globalApplied || warped.localApplied ? "原尺寸变形" : "跳过变形");
+  if (timing) timing.mark(warped.globalApplied || warped.localApplied || alignment?.faces?.length ? "原尺寸变形" : "跳过变形");
   const corrected = applyInternalColorCorrectionsToRgba(warped, config, effectiveCorrections, { forceOpaque, colorProfile });
   if (timing) timing.mark("原尺寸校色");
   const pngBuffer = await encodeRgbaPng(corrected.width, corrected.height, corrected.data);
@@ -5565,89 +5578,6 @@ function validateLocalMeshImprovement(sourceField, refField, width, height, affi
   };
 }
 
-function buildDenseMeshGrid(local, width, height, scaleX = 1, scaleY = 1) {
-  const rows = Math.max(1, Number(local && local.rows) || 1);
-  const cols = Math.max(1, Number(local && local.cols) || 1);
-  const tiles = Array.isArray(local && local.tiles) ? local.tiles : [];
-  const grid = Array.from({ length: rows }, () => Array.from({ length: cols }, () => null));
-  tiles.forEach((tile) => {
-    const row = Number(tile.row);
-    const col = Number(tile.col);
-    if (row >= 0 && row < rows && col >= 0 && col < cols) {
-      grid[row][col] = {
-        dx: (Number(tile.dx) || 0) * scaleX,
-        dy: (Number(tile.dy) || 0) * scaleY,
-        weight: Math.max(0.1, Number(tile.score) || 0.1)
-      };
-    }
-  });
-
-  for (let row = 0; row < rows; row += 1) {
-    for (let col = 0; col < cols; col += 1) {
-      if (grid[row][col]) continue;
-      let dx = 0;
-      let dy = 0;
-      let weight = 0;
-      tiles.forEach((tile) => {
-        const distance = Math.hypot(Number(tile.row) - row, Number(tile.col) - col);
-        if (distance >= 2.5) return;
-        const tileWeight = (Math.max(0.1, Number(tile.score) || 0.1)) * (1 - distance / 2.5) / Math.max(0.75, distance * distance);
-        dx += (Number(tile.dx) || 0) * scaleX * tileWeight;
-        dy += (Number(tile.dy) || 0) * scaleY * tileWeight;
-        weight += tileWeight;
-      });
-      grid[row][col] = { dx: dx / Math.max(1, weight), dy: dy / Math.max(1, weight), weight };
-    }
-  }
-  return { rows, cols, grid, width, height };
-}
-
-function interpolateMeshOffset(mesh, x, y) {
-  const cols = mesh.cols;
-  const rows = mesh.rows;
-  if (cols <= 1 || rows <= 1) return mesh.grid[0][0] || { dx: 0, dy: 0 };
-  const gx = Math.max(0, Math.min(cols - 1, ((x + 0.5) / mesh.width) * cols - 0.5));
-  const gy = Math.max(0, Math.min(rows - 1, ((y + 0.5) / mesh.height) * rows - 0.5));
-  const x0 = Math.max(0, Math.min(cols - 1, Math.floor(gx)));
-  const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
-  const x1 = Math.max(0, Math.min(cols - 1, x0 + 1));
-  const y1 = Math.max(0, Math.min(rows - 1, y0 + 1));
-  const tx = gx - x0;
-  const ty = gy - y0;
-  const a = mesh.grid[y0][x0];
-  const b = mesh.grid[y0][x1];
-  const c = mesh.grid[y1][x0];
-  const d = mesh.grid[y1][x1];
-  const topDx = a.dx * (1 - tx) + b.dx * tx;
-  const topDy = a.dy * (1 - tx) + b.dy * tx;
-  const bottomDx = c.dx * (1 - tx) + d.dx * tx;
-  const bottomDy = c.dy * (1 - tx) + d.dy * tx;
-  return {
-    dx: topDx * (1 - ty) + bottomDx * ty,
-    dy: topDy * (1 - ty) + bottomDy * ty
-  };
-}
-
-function sampleRgbaBilinear(data, width, height, x, y, out, offset) {
-  const sx = Math.max(0, Math.min(width - 1, x));
-  const sy = Math.max(0, Math.min(height - 1, y));
-  const x0 = Math.floor(sx);
-  const y0 = Math.floor(sy);
-  const x1 = Math.min(width - 1, x0 + 1);
-  const y1 = Math.min(height - 1, y0 + 1);
-  const tx = sx - x0;
-  const ty = sy - y0;
-  const i00 = (y0 * width + x0) * 4;
-  const i10 = (y0 * width + x1) * 4;
-  const i01 = (y1 * width + x0) * 4;
-  const i11 = (y1 * width + x1) * 4;
-  for (let channel = 0; channel < 4; channel += 1) {
-    const top = data[i00 + channel] * (1 - tx) + data[i10 + channel] * tx;
-    const bottom = data[i01 + channel] * (1 - tx) + data[i11 + channel] * tx;
-    out[offset + channel] = Math.max(0, Math.min(255, Math.round(top * (1 - ty) + bottom * ty)));
-  }
-}
-
 function warpSampleWithLocalMesh(sample, local, alignmentSample) {
   if (!sample || !sample.data || !local || !local.applied) return null;
   const width = Math.max(1, Number(sample.width) || 1);
@@ -6315,6 +6245,9 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     if (isUnsupportedBitsPerChannel(docInfo)) {
       throw buildUnsupportedBitsError(docInfo);
     }
+    if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
+      throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
+    }
     const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
     if (requestedLayerId > 0) {
       await selectLayerById(action, requestedLayerId);
@@ -6322,6 +6255,9 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     const sourceLayer = getActiveLayer(app);
     const sourceLayerId = getLayerId(sourceLayer);
     if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
+    if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
+      throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
+    }
 
     const sourceLayerName = getLayerName(sourceLayer);
     const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
@@ -6428,6 +6364,9 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     const referenceStats = referenceSample.stats;
     if (!activePlan) {
       activePlan = buildCpuBlendMatchPlanFromSamples({
+        existingAlignment: reusableGeometry(previewSampleCache?.plan, config, payload.sampleHash),
+        faceAnalysis: payload.sampleHash === buildBlendMatchSampleHash(sourceSample, referenceSample) ? payload.faceAnalysis : null,
+        logs,
         documentId: document.id,
         layerId: sourceLayerId,
         layerName: sourceLayerName,
@@ -6636,6 +6575,9 @@ export async function previewBlendMatchActiveLayer(payload = {}, context) {
     if (isUnsupportedBitsPerChannel(docInfo)) {
       throw buildUnsupportedBitsError(docInfo);
     }
+    if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
+      throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
+    }
     const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
     if (requestedLayerId > 0) {
       await selectLayerById(action, requestedLayerId);
@@ -6643,6 +6585,9 @@ export async function previewBlendMatchActiveLayer(payload = {}, context) {
     const sourceLayer = getActiveLayer(app);
     const sourceLayerId = getLayerId(sourceLayer);
     if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
+    if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
+      throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
+    }
     const sourceLayerName = getLayerName(sourceLayer);
     const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
     const previewMaxEdge = config.previewMaxEdge;
@@ -6743,6 +6688,9 @@ export async function previewBlendMatchSamplesActiveLayer(payload = {}, context)
     if (isUnsupportedBitsPerChannel(docInfo)) {
       throw buildUnsupportedBitsError(docInfo);
     }
+    if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
+      throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
+    }
     const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
     if (requestedLayerId > 0) {
       await selectLayerById(action, requestedLayerId);
@@ -6750,6 +6698,9 @@ export async function previewBlendMatchSamplesActiveLayer(payload = {}, context)
     const sourceLayer = getActiveLayer(app);
     const sourceLayerId = getLayerId(sourceLayer);
     if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
+    if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
+      throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
+    }
     const sourceLayerName = getLayerName(sourceLayer);
     const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
     const previewMaxEdge = config.previewMaxEdge;
@@ -6834,7 +6785,8 @@ export async function previewBlendMatchSamplesActiveLayer(payload = {}, context)
       corrections: cloneJsonValue(corrections),
       plan: null,
       planId: "",
-      pendingPlan: true
+      pendingPlan: true,
+      sampleConfig: config
     });
 
     const sourceRaw = serializeSampleForWebview(sourceSample);
@@ -6988,6 +6940,9 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
     if (isUnsupportedBitsPerChannel(docInfo)) {
       throw buildUnsupportedBitsError(docInfo);
     }
+    if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
+      throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
+    }
     const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
     if (requestedLayerId > 0) {
       await selectLayerById(action, requestedLayerId);
@@ -6995,6 +6950,9 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
     const sourceLayer = getActiveLayer(app);
     const sourceLayerId = getLayerId(sourceLayer);
     if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
+    if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
+      throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
+    }
     const sourceLayerName = getLayerName(sourceLayer);
     const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
      const previewCacheKey = buildBlendMatchPreviewCacheKey(document.id, sourceLayerId, sourceBounds, config, docInfo);
@@ -7033,6 +6991,9 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
     throw new Error("preview-sample-cache-miss");
   }
 
+  const sampleHash = buildBlendMatchSampleHash(cache.sourceSample, cache.referenceSample);
+  if (payload.sampleHash && payload.sampleHash !== sampleHash) throw new Error("preview-sample-mismatch");
+  const faceAnalysis = payload.sampleHash === sampleHash ? payload.faceAnalysis : null;
   let plan = cache.plan || null;
   let freshGpuFallbackAlignment = null;
   let validation = plan
@@ -7047,18 +7008,24 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
       })
     : { ok: false, reason: "missing-plan" };
 
-  if (!validation.ok && payloadGpuPlan) {
-    const expectedSampleHash = buildBlendMatchSampleHash(cache.sourceSample, cache.referenceSample);
-    const expectedConfigHash = getBlendMatchAnalysisConfigKey(config);
+  const reusable = validation.reason === "config-mismatch" ? reusableGeometry(plan, config, sampleHash) : null;
+  if (!validation.ok && !reusable && payloadGpuPlan) {
+    // Color settings may change while the WebView computes the first GPU
+    // result. Its geometry is still valid for the same samples and search.
+    const submittedHash = String(payloadGpuPlan.configHash || "");
+    const geometryMatches = cache.sampleConfig &&
+      submittedHash === getBlendMatchAnalysisConfigKey(cache.sampleConfig) &&
+      getGeometryKey(config) === getGeometryKey(cache.sampleConfig);
     const gpuFresh =
       String(payloadGpuPlan.previewCacheKey || "") === modalResult.previewCacheKey &&
-      String(payloadGpuPlan.sampleHash || "") === expectedSampleHash &&
-      String(payloadGpuPlan.configHash || "") === expectedConfigHash;
+      String(payloadGpuPlan.sampleHash || "") === sampleHash &&
+      (submittedHash === getBlendMatchAnalysisConfigKey(config) || geometryMatches);
     if (!gpuFresh) {
       logs.push("[对齐与校色] GPU plan 拒绝：previewCacheKey/sampleHash/configHash 不新鲜；将使用 CPU fallback。");
     } else {
       freshGpuFallbackAlignment = cloneJsonValue(payloadGpuPlan.alignment || payloadGpuPlan);
       const gpuBuild = buildTrustedGpuBlendMatchPlanFromSamples({
+        faceAnalysis,
         documentId: modalResult.documentId,
         layerId: modalResult.layerId,
         layerName: modalResult.layerName,
@@ -7094,6 +7061,8 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
     if (!sourceSample.stats) sourceSample.stats = buildStatsFromRgbaSafe(sourceSample.data);
     if (!referenceSample.stats) referenceSample.stats = buildStatsFromRgbaSafe(referenceSample.data);
     plan = buildCpuBlendMatchPlanFromSamples({
+      faceAnalysis,
+      existingAlignment: reusable,
       documentId: modalResult.documentId,
       layerId: modalResult.layerId,
       layerName: modalResult.layerName,
@@ -7145,6 +7114,8 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
     colorPlan,
     colorSummary,
     planId: plan.planId,
+    sampleHash,
+    configHash: plan.configHash,
     previewCacheKey: modalResult.previewCacheKey,
     planPending: false,
     planHydrated: true,

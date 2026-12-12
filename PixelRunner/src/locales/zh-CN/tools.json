@@ -28,7 +28,7 @@
       "defaultBadge": "自动",
       "desc": "采样原图参考，自动匹配 AI 返图的像素对齐、明度色彩与边缘过渡。",
       "open": "打开对齐与校色",
-      "hint": "强度 100% / 自动对齐与校色",
+      "hint": "像素 + 人脸 / 校色 100% / 羽化 72px",
       "autoAfterAi": "AI 返图后立即对齐与校色"
     },
     "imageSplitter": {
@@ -280,17 +280,20 @@
     "overlayTitle": "准备预览",
     "overlayDetail": "等待采样当前图层",
     "emptyPreview": "打开面板后刷新当前图层边界预览",
-    "previewMeta": "左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围",
-    "modeLabel": "模式",
+    "previewMeta": "拖动底部滑杆对比融合前后 · 羽化为近似预览",
+    "modeLabel": "颜色校正",
     "modeNatural": "自然",
     "modeBalanced": "均衡",
-    "modeStrong": "强融合",
-    "totalStrength": "总强度",
-    "featherRadius": "羽化半径",
+    "modeStrong": "强效",
+    "totalStrength": "校色强度",
+    "featherRadius": "边缘羽化",
     "keepBackup": "保留原返图图层作为隐藏备份",
-    "pixelAlign": "像素级精确对齐（处理较慢）",
-    "hint": "新增或替换内容不参与颜色推断；像素级对齐与校色会根据有效重合区域自动保护。",
-    "apply": "分析并融合"
+    "pixelAlign": "像素对齐",
+    "hint": "0% 保留返图原色，对齐不受影响。",
+    "apply": "分析并融合",
+    "geometry": "图像对齐",
+    "faceAlign": "人脸对齐",
+    "output": "边缘与输出"
   },
   "imageSplitter": {
     "title": "社交平台切图",

@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { analyzeFaces } from "../src/webview/blend-match/face-landmarker.js";
+import { buildFaceAlignment } from "../src/shared/blend-match-face.js";
+import { faceOffsetAt } from "../src/shared/blend-match-warp.js";
+import { readFaceAssetChunk } from "../src/host/photoshop/blend-match.js";
 import { computeSharedContentReference, estimateTranslationReference } from "../src/shared/blend-match-reference.js";
 import { applyBlendMatchColorToRgb, applyBlendMatchColorToRgba } from "../src/shared/blend-match-color.js";
 import { applyGlobalAndLocalWarp, buildConservativeCpuFallbackAlignment, buildCpuBlendMatchPlanFromSamples, buildTrustedGpuBlendMatchPlanFromSamples, getBlendMatchConfig } from "../src/host/photoshop/blend-match.js";
@@ -67,6 +73,138 @@ function buildStats(sample) {
     detailEnergy: 3
   };
 }
+
+// Deterministic landmark fixtures. Check the actual inverse map (including
+// enlargement to output resolution), not only the detector's status flag.
+function faceFixture(dx = 0, dy = 0, degrees = 0) {
+  const features = {
+    33: [-20,-12], 133: [-7,-12], 362: [7,-12], 263: [20,-12],
+    10: [0,-36], 152: [0,36], 234: [-30,0], 454: [30,0],
+    1: [0,4], 168: [0,-11], 6: [0,-7], 197: [0,-2], 4: [0,3],
+    98: [-7,3], 327: [7,3], 61: [-12,14], 291: [12,14], 0: [0,13],
+    13: [0,15], 14: [0,17], 148: [-6,35], 377: [6,35]
+  };
+  const theta = degrees * Math.PI / 180;
+  return Array.from({ length: 478 }, (_, i) => {
+    const [x, y] = features[i] || [0,0];
+    return [64 + dx + x * Math.cos(theta) - y * Math.sin(theta), 64 + dy + x * Math.sin(theta) + y * Math.cos(theta)];
+  }).flat();
+}
+const refFace = faceFixture();
+const moved = faceFixture(4, 6, 6);
+const pair = { source: [moved], reference: [refFace] };
+const mapFaces = (analysis, alignment = {}) => buildFaceAlignment(analysis, alignment, 256, 128);
+const faces = mapFaces(pair);
+assert.equal(faces.length, 1);
+for (const i of [33, 263, 61, 291, 152]) {
+  const [x, y] = refFace.slice(2 * i, 2 * i + 2);
+  const d = faceOffsetAt(faces, x, y);
+  assert.ok(Math.hypot(x + d.dx - moved[2*i], y + d.dy - moved[2*i+1]) < 0.01);
+}
+assert.equal(faceOffsetAt(faces, 0, 0), null);
+assert.deepEqual(mapFaces({ ...pair, source: [faceFixture(0.45)] }), []);
+assert.deepEqual(mapFaces({ ...pair, source: [faceFixture(0,0,26)] }), []);
+assert.deepEqual(mapFaces({ ...pair, source: [faceFixture(60)] }), []);
+assert.deepEqual(mapFaces({ ...pair, source: [moved, moved] }), []);
+assert.deepEqual(mapFaces({ ...pair, source: [[NaN]] }), []);
+assert.deepEqual(mapFaces({ ...pair, reference: [] }), []);
+assert.equal(mapFaces({source:[faceFixture(119), moved],reference:[refFace,faceFixture(125)]}).length, 2);
+const grid = { local: { applied: true, strength: 1, rows: 2, cols: 2,
+  tiles: [0,1,2,3].map(i => ({ row: i >> 1, col: i % 2, dx: 0, dy: (i >> 1) ? 6 : -6 })) } };
+assert.ok(mapFaces({ ...pair, source: [] }, grid)[0].protect);
+assert.equal(mapFaces({ ...pair, source: [refFace] }, grid)[0].protect, undefined);
+const smile = faceFixture(4,6);
+smile[28 + 1] += 5;
+smile[61*2 + 1] -= 3;
+assert.deepEqual(mapFaces({ ...pair, source: [smile] })[0].groups, []);
+const jaw = faceFixture(4,6);
+for (const i of [148,152,377]) jaw[i*2] += 3;
+const chinField = mapFaces({ ...pair, source: [jaw] });
+assert.ok(faceOffsetAt(chinField,64,100).dx > 4 && faceOffsetAt(chinField,64,100).dx <= 5.4);
+const pixelMap = makeSample(256, 256);
+for (let i = 0; i < 256 * 256; i++) pixelMap.data[i*4] = i % 256;
+const shift = mapFaces({ ...pair, source: [faceFixture(6)] }, { applied:true, sampleDx:2 });
+const warped = applyGlobalAndLocalWarp(pixelMap, {applied:true,sampleDx:2,faces:shift},{width:128,height:128});
+assert.equal(warped.data[(128*256+128)*4],140, "face replaces and does not double global motion");
+assert.equal(warped.data[0],4, "preserve background alignment");
+assert.equal(getBlendMatchConfig().faceAlignmentEnabled, true);
+assert.equal(getBlendMatchConfig({alignmentEnabled:false}).faceAlignmentEnabled, false);
+assert.deepEqual(applyBlendMatchColorToRgb(110,80,150,{config:{totalStrength:0},profile:{midDelta:25}}),[110,80,150]);
+await assert.rejects(readFaceAssetChunk({name:"unknown",offset:0}), /invalid-face-asset/);
+
+// Pin the resources used by both WebView loading paths, including the byte
+// counts checked before creating the offline detector.
+const resources = {
+  "face_landmarker.task": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+  "vision_wasm_internal.wasm": "f576c8eb51efd419e700b13c5802cfb9df1d150e1ada442a73eb1194bb2683e3"
+};
+const savedFetch = globalThis.fetch;
+let detectorLoads = 0, detections = 0;
+try {
+  globalThis.fetch = async url => {
+    assert.ok(url.startsWith("assets/face-landmarker/"));
+    const data = await readFile(new URL("../" + url, import.meta.url));
+    assert.equal(createHash("sha256").update(data).digest("hex"), resources[url.split("/").pop()]);
+    return { ok: true, arrayBuffer: async () => data };
+  };
+  globalThis.ImageData = class {
+    constructor(data) { this.data = data; }
+  };
+  globalThis.window = {
+    createPixelRunnerFaceDetector(wasm, model) {
+      detectorLoads++;
+      assert.ok(wasm.length > model.length);
+      return { detect(image) {
+        detections++;
+        const face = Array.from({ length: 478 }, () => ({ x: 0.25, y: 0.75 }));
+        return { faceLandmarks: image.data[0] ? [face] : [] };
+      }};
+    }
+  };
+  const blank = makeSample(8, 4, [0, 0, 0, 255]);
+  const portrait = makeSample(8, 4);
+  assert.deepEqual((await analyzeFaces(portrait, blank)).source, []);
+  assert.equal(detections, 1, "a blank reference skips detection on the returned image");
+  const detected = await analyzeFaces(portrait, portrait);
+  assert.equal(detectorLoads, 1);
+  assert.equal(detections, 3);
+  assert.equal(detected.source[0].length, 956);
+  assert.deepEqual(detected.source[0].slice(0, 2), [2, 3]);
+} finally {
+  globalThis.fetch = savedFetch;
+  delete globalThis.window;
+  delete globalThis.ImageData;
+}
+const faceOnly = applyGlobalAndLocalWarp(pixelMap, { faces: shift }, { width: 128, height: 128 });
+assert.equal(faceOnly.data[(128 * 256 + 128) * 4], 140);
+assert.deepEqual(faceOnly.data.slice(0, 16), pixelMap.data.slice(0, 16), "outside the face remains untouched");
+
+const faceSample = { ...makeSample(128,128), scaleX:1, scaleY:1 };
+faceSample.stats = buildStats(faceSample);
+const faceOptions = {
+  sourceSample: faceSample, referenceSample: faceSample, faceAnalysis: pair,
+  config: getBlendMatchConfig({alignmentMaxOffset:3,mode:"natural",alignmentScaleEnabled:false,localAlignmentEnabled:false})
+};
+const facePlan = buildCpuBlendMatchPlanFromSamples(faceOptions);
+assert.equal(facePlan.alignment.faceStatus, "aligned");
+const rearranged = { ...faceSample, data: faceSample.data.slice() };
+[rearranged.data[0], rearranged.data[4]] = [rearranged.data[4], rearranged.data[0]];
+const changedPlan = buildCpuBlendMatchPlanFromSamples({ ...faceOptions, sourceSample: rearranged });
+assert.notEqual(changedPlan.sampleHash, facePlan.sampleHash, "same stats do not imply identical pixels");
+assert.ok(!JSON.stringify(facePlan).includes(JSON.stringify(moved)), "raw landmarks remain transient");
+const disabledPlan = buildCpuBlendMatchPlanFromSamples({
+  ...faceOptions, config:{...faceOptions.config,faceAlignmentEnabled:false}, existingAlignment:facePlan.alignment
+});
+assert.equal(disabledPlan.alignment.faces, undefined);
+assert.notEqual(disabledPlan.configHash,facePlan.configHash);
+const gpuFace = buildTrustedGpuBlendMatchPlanFromSamples({
+  ...faceOptions, gpuPlan:{
+    alignment:{backend:"webgl2",applied:false,confidence:0.82,score:0.74,secondScore:0.63,scoreGap:0.11,sampleCount:1100},
+    sharedMask:{width:128,height:128,base64:Buffer.alloc(128*128,255).toString("base64"),sharedRatio:1,excludedRatio:0,effectiveWeight:128*128}
+  }
+});
+assert.equal(gpuFace.plan?.alignment.faceStatus, "aligned", gpuFace.reason);
+assert.deepEqual(gpuFace.plan.alignment.faces, facePlan.alignment.faces);
 
 const defaultBlendMatchConfig = getBlendMatchConfig();
 assert.equal(defaultBlendMatchConfig.mode, "balanced");

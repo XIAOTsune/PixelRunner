@@ -1,5 +1,5 @@
 import { activateDocument, ensureSelectionExists, getDocumentInfo } from "./document.js";
-import { blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer, previewBlendMatchSamplesActiveLayer } from "./blend-match.js";
+import { readFaceAssetChunk, blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer, previewBlendMatchSamplesActiveLayer } from "./blend-match.js";
 import {
   assertBatchPlaySucceeded,
   runDialogCommandWithFallback,
@@ -3466,6 +3466,8 @@ export async function runToolActionByName(payload, context) {
   const actionName = String(payload.action || "").trim();
 
   if (!actionName) throw new Error("Tool action is missing");
+
+  if (actionName === "blendMatchFaceAsset") return readFaceAssetChunk(payload);
 
   if (actionName === "blendMatch") {
     return blendMatchActiveLayer(payload, context);

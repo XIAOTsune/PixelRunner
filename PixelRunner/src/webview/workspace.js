@@ -4710,7 +4710,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       typeof modules.blendMatch.getSettings === "function"
       ? modules.blendMatch.getSettings()
       : null;
-    if (!blendMatchSettings || !blendMatchSettings.autoEnabled) {
+    // Face landmarks run inside the WebView between placement and fusion.
+    if (!blendMatchSettings || !blendMatchSettings.autoEnabled ||
+        (blendMatchSettings.alignmentEnabled && blendMatchSettings.faceAlignmentEnabled === true)) {
       return {
         method: "photoshop.placeResultFromUrl",
         payload,

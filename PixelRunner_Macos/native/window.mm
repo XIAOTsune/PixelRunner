@@ -180,7 +180,7 @@ static PRWorkspace* workspace=nil;
     const auto root=std::filesystem::canonical(utf8(self.root)),filename=std::filesystem::weakly_canonical(root/utf8(relative));
     const auto within=filename.lexically_relative(root);if(within.empty()||within.is_absolute()||*within.begin()==".."||!std::filesystem::is_regular_file(filename))throw std::runtime_error("Workspace resource not found");
     if(std::filesystem::file_size(filename)>queueLimit)throw std::runtime_error("Workspace resource too large");
-    NSString* ext=url.pathExtension.lowercaseString;NSDictionary* types=@{@"html":@"text/html",@"js":@"application/javascript",@"json":@"application/json",@"css":@"text/css",@"svg":@"image/svg+xml",@"png":@"image/png",@"jpg":@"image/jpeg",@"jpeg":@"image/jpeg",@"webp":@"image/webp",@"mp3":@"audio/mpeg",@"mp4":@"video/mp4",@"woff2":@"font/woff2"};
+    NSString* ext=url.pathExtension.lowercaseString;NSDictionary* types=@{@"wasm":@"application/wasm",@"html":@"text/html",@"js":@"application/javascript",@"json":@"application/json",@"css":@"text/css",@"svg":@"image/svg+xml",@"png":@"image/png",@"jpg":@"image/jpeg",@"jpeg":@"image/jpeg",@"webp":@"image/webp",@"mp3":@"audio/mpeg",@"mp4":@"video/mp4",@"woff2":@"font/woff2"};
     NSData* data=[NSData dataWithContentsOfFile:ns(filename.string()) options:NSDataReadingMappedIfSafe error:nullptr];if(!data)throw std::runtime_error("Unable to read packaged resource");
     NSURLResponse* response=[[NSURLResponse alloc] initWithURL:url MIMEType:types[ext]?:@"application/octet-stream" expectedContentLength:data.length textEncodingName:([@[@"html",@"js",@"json",@"css",@"svg"] containsObject:ext]?@"utf-8":nil)];
     [task didReceiveResponse:response];[task didReceiveData:data];[task didFinish];

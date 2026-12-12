@@ -414,6 +414,15 @@ assert.equal(reqIrregularAuto.payload.blendMatch.totalStrength, 64, "other toolb
 assert.equal(reqIrregularAuto.payload.blendMatch.alignmentEnabled, true, "alignmentEnabled preserved");
 assert.equal(reqIrregularAuto.payload.blendMatch.mode, "natural", "mode preserved");
 
+// Face analysis happens in the WebView after placement. Disabling either
+// alignment switch restores the single bundled host operation.
+blendMatchSettings.faceAlignmentEnabled = true;
+assert.equal(workspace.buildAutoPlacementHostRequest(regularResult).method, "photoshop.placeResultFromUrl");
+blendMatchSettings.alignmentEnabled = false;
+assert.equal(workspace.buildAutoPlacementHostRequest(regularResult).method, "photoshop.placeResultWithBlendMatch");
+blendMatchSettings.alignmentEnabled = true;
+delete blendMatchSettings.faceAlignmentEnabled;
+
 // Matrix: autoEnabled ON + unlicensed -> falls back to placeResultFromUrl
 blendMatchUnlocked = false;
 assert.equal(workspace.buildAutoPlacementHostRequest(irregularResult).method, "photoshop.placeResultFromUrl");
@@ -434,14 +443,16 @@ await new Promise((r) => setTimeout(r, 10));
 
 hostCalls.length = 0;
 await bmModule.applyAutoPlacementFusion({ layerId: 101 }, { taskId: "t-irreg", sourceDocument: resolvedFirst });
-const fallbackIrregCall = hostCalls.find((c) => c.method === "photoshop.runToolAction");
+assert.equal(bmModule.getSettings().faceAlignmentEnabled, true);
+assert.equal(hostCalls[0].args[0].action, "blendMatchPreviewSamples");
+const fallbackIrregCall = hostCalls.find((c) => c.method === "photoshop.runToolAction" && c.args[0].action === "blendMatch");
 assert.ok(fallbackIrregCall, "fallback path invokes photoshop.runToolAction");
 assert.equal(fallbackIrregCall.args[0].featherRadius, 0, "fallback path forces featherRadius = 0 for irregular placement");
 assert.equal(fallbackIrregCall.args[0].totalStrength, 64);
 
 hostCalls.length = 0;
 await bmModule.applyAutoPlacementFusion({ layerId: 102 }, { taskId: "t-reg", sourceDocument: resolvedRegular });
-const fallbackRegCall = hostCalls.find((c) => c.method === "photoshop.runToolAction");
+const fallbackRegCall = hostCalls.find((c) => c.method === "photoshop.runToolAction" && c.args[0].action === "blendMatch");
 assert.ok(fallbackRegCall);
 assert.equal(fallbackRegCall.args[0].featherRadius, 72, "fallback path keeps toolbox featherRadius for rectangular placement");
 
