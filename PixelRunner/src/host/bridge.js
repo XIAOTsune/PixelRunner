@@ -30,8 +30,9 @@ export function setHostStatus(message, level = "info") {
 
 export function createBridgeResponse(message, result, error) {
   if (error && String(message?.method || "").startsWith("runninghub.")) {
-    const safe = getRunningHubSafeError(error.message, error.errorCode);
-    error = { message: safe.message, errorCode: safe.errorCode, errorMessage: safe.message };
+    const httpStatus = Number(error.httpStatus);
+    const safe = getRunningHubSafeError(error.message, error.errorCode, httpStatus);
+    error = { message: safe.message, errorCode: safe.errorCode, errorMessage: safe.message, httpStatus };
   }
   return {
     id: message && message.id,
@@ -40,6 +41,8 @@ export function createBridgeResponse(message, result, error) {
       ? {
           message: String(error && error.message ? error.message : error || "Unknown bridge error"),
           errorCode: error && error.errorCode != null ? error.errorCode : null,
+          ...(Number.isInteger(error.httpStatus) && error.httpStatus >= 400 && error.httpStatus < 600
+            ? { httpStatus: error.httpStatus } : {}),
           errorMessage: error && error.errorMessage != null ? String(error.errorMessage) : "",
           raw: error && error.raw != null ? error.raw : null
         }

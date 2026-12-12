@@ -7925,6 +7925,7 @@ html[lang="en"] #btnOpenImageSplitter {
 
 .log-card-head {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -8006,17 +8007,108 @@ html[lang="en"] #btnOpenImageSplitter {
   animation: pr3LogPulse 220ms var(--pr3-ease-spring);
 }
 
-.log-card.is-collapsed .log-window {
+.log-card.is-collapsed #logBody {
   display: none;
 }
 
 .log-window {
-  min-height: 84px;
-  max-height: 150px;
-  font-size: 11px;
-  line-height: 1.48;
-  border-radius: 9px;
+  min-height: 64px;
+  max-height: clamp(190px, 39vh, 380px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  font: 12px/1.5 var(--font-ui);
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
 }
+
+.log-window:empty::before {
+  content: attr(data-empty);
+  display: block;
+  padding: 20px 8px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.log-toolbar, .log-actions, .log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.log-toolbar { margin: 0 0 6px; }
+#logCopy { margin-left: auto; }
+#logIssueBadge, #btnClearLog { flex: 0 0 auto; white-space: nowrap; }
+.log-card:not(.is-collapsed) #logIssueBadge { display: none; }
+
+.log-action {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 3px 6px;
+  font: 600 11px/16px var(--font-ui);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.log-action:hover, .log-action[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.log-action[aria-pressed="true"] { border-color: var(--border-strong); }
+.log-action:disabled { cursor: default; opacity: .55; }
+#logIssueBadge { color: var(--warm); background: rgba(255, 153, 110, .12); }
+.log-action:focus-visible, .running-task-item[tabindex="-1"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.log-entry {
+  display: flow-root;
+  padding: 6px 9px;
+  border-left: 3px solid transparent;
+  --log-color: var(--muted);
+}
+
+.log-entry + .log-entry { border-top: 1px solid var(--border); }
+.log-entry[data-level="success"] { --log-color: var(--accent); }
+.log-entry[data-level="error"] { --log-color: var(--warm); background: rgba(245, 117, 96, .075); }
+.log-entry[data-level="warn"] { --log-color: var(--sun); background: rgba(255, 192, 64, .05); }
+.log-entry:is([data-level="warn"], [data-level="error"]) { border-left-color: var(--log-color); }
+.log-meta { gap: 2px 8px; font-size: 11px; color: var(--muted); }
+.log-time, .log-code { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.log-level, .log-code { color: var(--log-color); font-weight: 600; }
+.log-stage { font-weight: 600; color: var(--text); }
+.log-message { margin-top: 2px; }
+.log-hint { margin-top: 4px; color: var(--text-strong); }
+.log-source, .log-field { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.log-actions { float: right; margin-top: 5px; }
+.log-trace { margin-top: 5px; }
+.log-trace summary { width: fit-content; color: var(--text); }
+.log-field {
+  clear: both;
+  display: grid;
+  grid-template-columns: minmax(56px, 24%) minmax(0, 1fr);
+  gap: 6px;
+  white-space: pre-line;
+}
+.log-field span:last-child { color: var(--text); font-family: var(--font-mono); }
+#logFeedback:not(:empty) { margin-top: 6px; color: var(--text); font-size: 11px; }
+
+body[data-theme-style="cream"] .log-card {
+  --warm: #a33c2f;
+  --sun: #865009;
+  --muted: #705e4c;
+  --text: #443224;
+  --text-strong: #302218;
+}
+body[data-theme-style="cream"] .log-entry[data-level="success"] { --log-color: #246446; }
 
 /* ---------- 6. Task Card Elevation & Active Shimmer ---------- */
 .running-task-item {

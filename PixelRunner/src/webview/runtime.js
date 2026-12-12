@@ -80,6 +80,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       if (payload.error) {
         const error = new Error(String(payload.error.message || "宿主通信请求失败"));
         error.errorCode = payload.error.errorCode == null ? null : payload.error.errorCode;
+        error.httpStatus = Number(payload.error.httpStatus) || 0;
         error.errorMessage = String(payload.error.errorMessage || "");
         error.raw = payload.error.raw == null ? null : payload.error.raw;
         pending.reject(error);

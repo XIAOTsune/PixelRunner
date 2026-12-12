@@ -783,12 +783,16 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
       state.taskUpdatedAt = Date.now();
       state.taskDetail = "任务已取消。";
       setStatus("AI优化任务已取消。", "warn");
-      modules.ui.logToWorkspace(`AI优化任务已取消：${taskId}`, "warn");
+      modules.ui.logToWorkspace(`AI优化任务已取消：${taskId}`, "warn", {
+        stage: "optimize", provider: "RunningHub", region, taskId
+      });
     } catch (error) {
       state.canceling = false;
       const message = getErrorMessage(error, "取消 AI优化任务失败");
       setStatus(message, "error");
-      modules.ui.logToWorkspace(message, "error");
+      modules.ui.logToWorkspace(message, "error", {
+        stage: "optimize", provider: "RunningHub", region, taskId, errorCode: error?.errorCode, httpStatus: error?.httpStatus
+      });
     } finally {
       renderModal();
     }
@@ -939,10 +943,13 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
           runningHubRegion: modules.state.state.settings.runningHubRegion
         };
 
+        const logContext = useThirdPartyOptimize ? {} : { provider: "RunningHub", region: runningHubRegion, appId: aiOptimizeAppId };
         try {
           if (useThirdPartyOptimize) {
             const descriptor = modules.state.getThirdPartyProviderDescriptor();
             const config = descriptor.config;
+            logContext.provider = descriptor.label;
+            logContext.model = config.chatModel;
             if (!String(config.apiKey || "").trim()) throw new Error(`请先在第三方支持中配置 ${descriptor.label} API Key。`);
             state.taskDetail = `正在使用 ${descriptor.label} 文本模型优化提示词...`;
             renderModal();
@@ -1019,6 +1026,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
             throw new Error("RunningHub 未返回有效任务 ID，请稍后重试。");
           }
           state.taskId = taskId;
+          logContext.taskId = taskId;
           state.taskUpdatedAt = Date.now();
           state.taskDetail = "任务已提交，正在等待 RunningHub 返回结果。";
           renderModal();
@@ -1033,6 +1041,8 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
           });
 
           if (state.taskId === taskId) setTaskCharge(pollResult);
+          logContext.errorCode = pollResult?.errorCode;
+          logContext.httpStatus = pollResult?.httpStatus;
           if (!pollResult || pollResult.failed) {
             throw new Error(String((pollResult && pollResult.message) || "AI优化任务执行失败"));
           }
@@ -1066,7 +1076,11 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
           state.taskUpdatedAt = Date.now();
           state.taskDetail = cancelled ? "任务已取消。" : message;
           setStatus(cancelled ? "AI优化任务已取消。" : message, cancelled ? "warn" : "error");
-          modules.ui.logToWorkspace(cancelled ? "AI优化任务已取消。" : message, cancelled ? "warn" : "error");
+          modules.ui.logToWorkspace(cancelled ? "AI优化任务已取消。" : message, cancelled ? "warn" : "error", {
+            ...logContext, stage: "optimize",
+            errorCode: error?.errorCode ?? logContext.errorCode,
+            httpStatus: error?.httpStatus || logContext.httpStatus
+          });
         } finally {
           state.running = false;
           state.canceling = false;

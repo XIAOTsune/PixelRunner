@@ -5,6 +5,7 @@ const displayVersion = typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRU
 window.PixelRunnerModules = window.PixelRunnerModules || {};
 
 window.PixelRunnerModules.main = {
+  displayVersion,
   VIEW_MAP: {
     tabWorkspace: "viewWorkspace",
     tabTools: "viewTools",
@@ -109,7 +110,7 @@ function initializePixelRunnerApp() {
         runtime: modules.state.state.hostRuntime,
         hasApiKey: false
       });
-      modules.ui.logToWorkspace(`初始化失败：${error.message}`, "error");
+      modules.ui.logToWorkspace(`初始化失败：${error.message}`, "error", { stage: "startup", provider: "PixelRunner" });
     });
 }
 

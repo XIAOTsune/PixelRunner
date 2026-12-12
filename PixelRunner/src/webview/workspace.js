@@ -6,6 +6,7 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
 import { stageBlobForPlacement } from "./placement-transfer.js";
+import { cleanLogText } from "./workspace-log.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -960,7 +961,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function getTaskMessageHttpStatus(message) {
-    const match = String(message || "").match(/\b(?:http\s*)?([1-5]\d\d)\b/i);
+    const match = String(message || "").match(/(?:\bHTTP\s*[:：]?\s*|^)([45]\d\d)\b/i);
     if (!match) return 0;
     const code = Number(match[1]);
     return Number.isFinite(code) ? code : 0;
@@ -990,7 +991,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       return rawComfy;
     }
     const providerLabel = taskProvider === "gemini" ? "Gemini" : isThirdPartyTaskRecord(task) ? "GRS" : "RunningHub";
-    if (!isThirdPartyTaskRecord(task)) return getRunningHubSafeError(message, task?.errorCode).message;
+    if (!isThirdPartyTaskRecord(task)) return getRunningHubSafeError(message, task?.errorCode, task?.httpStatus).message;
     const raw = compactTaskMessage(message, 500);
     const errorCode = task && task.errorCode != null ? task.errorCode : null;
     const errorHint = !isThirdPartyTaskRecord(task) && modules.runningHubErrors
@@ -1001,7 +1002,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const platformMessage = compactTaskMessage(task.platformErrorMessage || task.errorMessage || raw, 260);
       return `${errorHint}${codeText ? `（错误码 ${codeText}）` : ""}${buildTaskRawSuffix(platformMessage, errorHint)}`;
     }
-    const httpStatus = getTaskMessageHttpStatus(raw);
+    const httpStatus = task?.httpStatus || getTaskMessageHttpStatus(raw);
     const taskStatusErrorCode = getTaskStatusErrorCode(raw);
     if (taskStatusErrorCode) {
       return `${providerLabel} 返回任务状态异常，请点击“详情”进入任务页面，在“任务响应信息”中查看具体失败原因。（状态：${taskStatusErrorCode}）`;
@@ -1518,6 +1519,36 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return isThirdPartyRunPayload(payload) ? "GRS" : "RunningHub";
   }
 
+  // Use the submitted app and channel even if the user has since switched workspaces.
+  function logTask(taskId, stage, message, level, error = null, hint = "") {
+    const task = getRunningTasks().find(item => item.taskId === taskId);
+    const local = isLocalTaskId(taskId);
+    const context = task?.logContext || {
+      provider: task ? getTaskProviderLabel(task) : "",
+      appName: task?.appName,
+      model: task?.model,
+      runId: local ? taskId : ""
+    };
+    modules.ui.logToWorkspace(message, level, {
+      ...context, stage, hint,
+      taskId: local ? "" : taskId,
+      errorCode: context.provider === "RunningHub" ? normalizeRunningHubErrorCode(error?.errorCode) : error?.errorCode,
+      httpStatus: error?.httpStatus || getTaskMessageHttpStatus(error?.message)
+    });
+  }
+
+  function logPreflightError(error) {
+    const state = modules.state.state;
+    const comfy = state.workspaceMode === "comfyui";
+    const thirdParty = !comfy && modules.state.isThirdPartyApp(state.currentApp);
+    modules.ui.logToWorkspace(error.message, "warn", {
+      stage: "prepare",
+      provider: comfy ? "ComfyUI" : thirdParty ? modules.state.getThirdPartyProviderDescriptor().label : "RunningHub",
+      appName: comfy ? state.comfyui?.currentWorkflowName : state.currentApp?.name,
+      model: thirdParty ? state.formValues.model : ""
+    });
+  }
+
   function getThirdPartyHostMethod(payload, action) {
     const provider = String(payload && payload.provider || "").trim() === "gemini" ? "gemini" : "grs";
     return `thirdParty.${provider}.${action}`;
@@ -1743,7 +1774,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     }
     if (!isThirdPartyTaskRecord(task)) {
       if (task.errorCode == null && !task.platformErrorMessage && !task.platformErrorRaw) return "";
-      const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode);
+      const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode, task.httpStatus);
       return `<details class="running-task-platform-error"><summary>安全错误详情${safe.errorCode == null ? "" : ` · ${modules.runtime.escapeHtml(safe.errorCode)}`}</summary><div>${modules.runtime.escapeHtml(safe.message)}</div></details>`;
     }
     const errorCode = task.errorCode == null ? "" : String(task.errorCode).trim();
@@ -2638,7 +2669,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       return response;
     } catch (error) {
       if (taskIdToSync) {
-        markAutoPlacementFailed(taskIdToSync, error, { appName: item.appName || (matchedTask && matchedTask.appName) || "" });
+        markAutoPlacementFailed(taskIdToSync, error, { appName: item.appName || (matchedTask && matchedTask.appName) || "", log: false });
       }
       throw error;
     }
@@ -2802,7 +2833,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         });
         return res;
       } catch (error) {
-        markAutoPlacementFailed(normalizedTaskId, error, { appName: String(task.appName || "") });
+        markAutoPlacementFailed(normalizedTaskId, error, { appName: String(task.appName || ""), log: false });
         throw error;
       }
     }
@@ -3543,9 +3574,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const hasOwn = (key) => Object.prototype.hasOwnProperty.call(patch, key);
 
     const existing = getRunningTasks().find(item => item.taskId === normalizedTaskId);
-    const isRunningHub = !isThirdPartyTaskRecord({ ...existing, ...patch, provider: patch.provider || existing?.provider || "" });
-    if (isRunningHub) {
-      const safe = getRunningHubSafeError(patch.platformErrorMessage || patch.errorMessage || patch.detail, patch.errorCode);
+    const taskSource = { ...existing, ...patch, provider: patch.provider || existing?.provider || "" };
+    const isRunningHub = !isComfyTaskRecord(taskSource) && !isThirdPartyTaskRecord(taskSource);
+    if (isComfyTaskRecord(taskSource)) {
+      if (patch.platformErrorMessage) patch.platformErrorMessage = cleanLogText(patch.platformErrorMessage);
+      if (patch.errorMessage) patch.errorMessage = cleanLogText(patch.errorMessage);
+      if (["failed", "error"].includes(patch.status)) patch.detail = cleanLogText(patch.detail);
+      patch.platformErrorRaw = null;
+    } else if (isRunningHub) {
+      const safe = getRunningHubSafeError(patch.platformErrorMessage || patch.errorMessage || patch.detail, patch.errorCode, patch.httpStatus);
       if (patch.platformErrorMessage) patch.platformErrorMessage = safe.message;
       if (patch.errorMessage) patch.errorMessage = safe.message;
       if (["failed", "error"].includes(patch.status)) patch.detail = safe.message;
@@ -3555,6 +3592,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const now = Date.now();
     const nextTask = {
       taskId: normalizedTaskId,
+      logContext: existing?.logContext || patch.logContext,
+      httpStatus: patch.httpStatus || existing?.httpStatus || 0,
       remoteTaskId: String(patch.remoteTaskId || patch.taskId || "").trim(),
       provider: String(patch.provider || "").trim(),
       channelId: String(patch.channelId || "").trim(),
@@ -3856,7 +3895,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
       taskId: remoteTaskId
     });
-    modules.ui.logToWorkspace(`后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
+    logTask(remoteTaskId, "tracking", `后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
     if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
@@ -3941,12 +3980,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                     : "后台追踪确认完成，浏览器预览模式不会自动贴回 Photoshop。"
       });
     } catch (placementError) {
-      const placementMessage =
-        placementError && placementError.message
-          ? placementError.message
-          : String(placementError || "自动贴回 Photoshop 失败");
-      modules.ui.logToWorkspace(`后台追踪确认任务完成，但自动贴回失败：${placementMessage}`, "warn");
-      markAutoPlacementFailed(remoteTaskId, placementMessage, {
+      markAutoPlacementFailed(remoteTaskId, placementError, {
         appName: payload.appName,
         background: true
       });
@@ -3986,6 +4020,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             provider: payload.provider || "",
             appName: payload.appName,
             errorCode: statusResult && statusResult.errorCode,
+            httpStatus: statusResult?.httpStatus,
             platformErrorMessage: statusResult && statusResult.errorMessage
           });
           upsertRunningTask({
@@ -3996,6 +4031,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `后台追踪已停止：${failMessage}`,
             errorMessage: failMessage,
             errorCode: statusResult && statusResult.errorCode,
+            httpStatus: statusResult?.httpStatus,
             platformErrorMessage: statusResult && statusResult.errorMessage,
             platformErrorRaw: statusResult && statusResult.raw,
             failureLabel: getTaskFailureLabel({
@@ -4006,7 +4042,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt
           });
-          modules.ui.logToWorkspace(`后台追踪已停止：${failMessage}`, "error");
+          logTask(remoteTaskId, "tracking", failMessage, "error", statusResult, "stopped");
           return;
         }
 
@@ -4020,6 +4056,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             provider: payload.provider || "",
             appName: payload.appName,
             errorCode: statusResult.errorCode,
+            httpStatus: statusResult.httpStatus,
             platformErrorMessage: statusResult.errorMessage
           });
           upsertRunningTask({
@@ -4030,6 +4067,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `后台追踪确认云端任务失败：${failMessage}`,
             errorMessage: failMessage,
             errorCode: statusResult.errorCode,
+            httpStatus: statusResult.httpStatus,
             platformErrorMessage: statusResult.errorMessage,
             platformErrorRaw: statusResult.raw,
             charge: statusResult && statusResult.charge,
@@ -4046,12 +4084,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt
           });
+          logTask(remoteTaskId, "tracking", failMessage, "error", statusResult);
           if (isThirdPartyRunPayload(payload)) {
             await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
           } else {
             scheduleAccountSummaryRefresh();
           }
-          modules.ui.logToWorkspace(`后台追踪确认任务失败：${failMessage}`, "error");
           return;
         }
 
@@ -4084,7 +4122,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           const rawFinalMessage = isPermanentTrackingErrorMessage(message)
             ? message
             : `${message}（已连续失败 ${nextFailureCount} 次，停止自动重试）`;
-          const finalMessage = normalizeTaskFailureMessage(rawFinalMessage, { provider: payload.provider || "", appName: payload.appName });
+          const finalMessage = normalizeTaskFailureMessage(rawFinalMessage, {
+            provider: payload.provider || "", appName: payload.appName,
+            errorCode: error?.errorCode, httpStatus: error?.httpStatus
+          });
           upsertRunningTask({
             taskId: remoteTaskId,
             remoteTaskId,
@@ -4092,6 +4133,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             status: "failed",
             detail: `后台追踪已停止：${finalMessage}`,
             errorMessage: finalMessage,
+            httpStatus: error?.httpStatus,
+            errorCode: error?.errorCode,
             failureLabel: getTaskFailureLabel({
               status: "failed",
               errorMessage: finalMessage,
@@ -4100,7 +4143,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`后台追踪已停止：${finalMessage}`, "error");
+          logTask(remoteTaskId, "tracking", finalMessage, "error", error, "stopped");
           return;
         }
 
@@ -4327,7 +4370,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         "success"
       );
     } catch (error) {
-      modules.ui.logToWorkspace(`图像捕获失败：${error.message}`, "error");
+      modules.ui.logToWorkspace(`图像捕获失败：${error.message}`, "error", { stage: "capture", provider: "Photoshop" });
     } finally {
       resumeAutoPlacementRetry();
       if (card) delete card.dataset.captureBusy;
@@ -4888,6 +4931,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return isAutoPlacementBlockedError(error) || isResultDownloadRetryableError(error);
   }
 
+  function logPlacementFailure(taskId, error, prefix, errorType = getAutoPlacementErrorType(error)) {
+    const download = errorType === "result-download";
+    const hint = errorType === "target-document" ? "target" : errorType === "photoshop-busy" ? "busy" : download ? "download" : "place";
+    logTask(taskId, download ? "download" : "place", `${prefix}：${getAutoPlacementErrorMessage(error)}`, "warn", error, hint);
+  }
+
   function markAutoPlacementFailed(taskId, error, options = {}) {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId) return null;
@@ -4902,6 +4951,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       ? options.retryable !== false
       : errorType === "photoshop-busy" || (errorType === "result-download" && isResultDownloadRetryableError(error));
     const prefix = options.background ? "后台追踪确认任务已完成，但自动贴回失败" : "任务已完成，但自动贴回失败";
+    if (options.log !== false) {
+      logPlacementFailure(normalizedTaskId, error, errorType === "result-download" ? "生成已完成，但下载失败" : prefix, errorType);
+    }
     const retryHint = errorType === "target-document"
       ? "源文档已关闭，无法安全回贴；请打开原文档，或明确选择“贴到当前文档”"
       : retryable
@@ -5230,7 +5282,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             resultImage: queued.cachedResult ? null : queued.resultImage,
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`返图已恢复执行并贴回 Photoshop：${taskId}`, "success");
+          logTask(taskId, "place", `返图已恢复执行并贴回 Photoshop：${taskId}`, "success");
         } catch (error) {
           if (isAutoPlacementBlockedError(error)) {
             const blockedAttempts = Number(queued.blockedAttempts || 0) + 1;
@@ -5243,7 +5295,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                 errorType: "photoshop-busy",
                 retryCount: blockedAttempts
               });
-              modules.ui.logToWorkspace(`返图重试已停止：${message}`, "warn");
               continue;
             }
             const message = error && error.message ? error.message : String(error || "自动贴回 Photoshop 暂不可用");
@@ -5269,7 +5320,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }
           const message = error && error.message ? error.message : String(error || "自动贴回 Photoshop 失败");
           markAutoPlacementFailed(taskId, message, { retryable: false });
-          modules.ui.logToWorkspace(`返图重试已停止：${message}`, "warn");
         }
       }
     } finally {
@@ -5381,7 +5431,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           refreshResultReference: false
         };
         if (previewDataUrl) {
-          modules.ui.logToWorkspace("临时文件读取失败，正在使用已加载的结果图贴回。", "warn");
+          logTask(preparedResult.taskId, "place", "临时文件读取失败，正在使用已加载的结果图贴回。", "warn");
           try {
             return await autoPlaceResult({
               ...recoveryBase,
@@ -5404,7 +5454,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }], { timeoutMs: 65000 }).catch(() => null);
         }
         if (preparedResult.outputUrl || (fresh?.ok && hasResultReference(fresh))) {
-          modules.ui.logToWorkspace("回贴图片读取失败，正在重新获取结果图。", "warn");
+          logTask(preparedResult.taskId, "download", "回贴图片读取失败，正在重新获取结果图。", "warn");
           return autoPlaceResult({
             ...recoveryBase,
             previewDataUrl: fresh?.dataUrl || "",
@@ -5476,7 +5526,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           { timeoutMs: 60000 }
         );
       } catch (detailError) {
-        modules.ui.logToWorkspace(`自动细节迁移未完成（已保留返图）：${detailError && detailError.message ? detailError.message : detailError}`, "warn");
+        logTask(preparedResult.taskId, "place", `自动细节迁移未完成（已保留返图）：${detailError && detailError.message ? detailError.message : detailError}`, "warn");
       }
     }
 
@@ -5486,7 +5536,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       : "已自动贴回源文档";
     const fallbackLayerName = buildAutoPlacementPayload(preparedResult).layerName;
     const detailSuffix = detailTransferResponse && detailTransferResponse.ok !== false ? "，细节迁移完成" : "";
-    modules.ui.logToWorkspace(
+    logTask(preparedResult.taskId, "place",
       `${placementSummary}，文档 #${response.documentId}，图层：${response.layerName || fallbackLayerName}${getAutoPlacementFusionSuffix(preparedResult, fusionResponse)}${detailSuffix}`,
       "success"
     );
@@ -5557,7 +5607,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: response.message || "返图暂未成功，稍后会自动继续重试。",
           placementErrorType: response.phase === "download" ? "result-download" : "photoshop-busy"
         });
-        modules.ui.logToWorkspace(`返图重试已进入等待队列：${result.taskId}`, "warn");
+        logTask(normalizedTaskId, response.phase === "download" ? "download" : "place", `返图重试已进入等待队列：${result.taskId}`, "warn");
         return response;
       }
 
@@ -5585,11 +5635,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         placementRetryCount: 0,
         finishedAt: Date.now()
       });
-      modules.ui.logToWorkspace(`返图重试成功：${result.taskId}`, "success");
+      logTask(normalizedTaskId, "place", `返图重试成功：${result.taskId}`, "success");
       return response;
     } catch (error) {
-      markAutoPlacementFailed(normalizedTaskId, error, { appName: result.appName });
-      modules.ui.logToWorkspace(`返图重试失败：${error && error.message ? error.message : error}`, "warn");
+      markAutoPlacementFailed(normalizedTaskId, error, { appName: result.appName, log: false });
       throw error;
     }
   }
@@ -5614,6 +5663,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         `当前文档尺寸 ${currentWidth}x${currentHeight} 与源文档 ${sourceWidth}x${sourceHeight} 不一致，无法安全沿用原回贴位置`
       );
       markAutoPlacementFailed(normalizedTaskId, mismatchError, {
+        log: false,
         retryable: false,
         errorType: "target-document"
       });
@@ -5695,6 +5745,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     });
     upsertRunningTask({
       taskId: localTaskId,
+      logContext: {
+        runId: localTaskId,
+        provider: providerLabel,
+        region: providerLabel === "RunningHub" ? payload.region : "",
+        appName: payload.appName,
+        appId: payload.appId,
+        model: isThirdPartyRunPayload(payload) ? payload.inputs?.model || payload.config?.selectedModel : "",
+        batch: payload._batchTotal > 1 ? `${payload._batchIndex}/${payload._batchTotal}` : ""
+      },
       remoteTaskId: "",
       provider: payload.provider || "",
       channelId: payload.channelId || "",
@@ -5710,7 +5769,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       createdAt: Date.now(),
       submittedAt: 0
     });
-    modules.ui.logToWorkspace(`任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
+    logTask(localTaskId, "queue", `任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
     scheduleRunSubmissionFlush();
     return localTaskId;
   }
@@ -5736,7 +5795,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       activeRunSubmissions.add(localTaskId);
       void startRunTaskFlow(pending.payload, pending.sourceDocument, { localTaskId })
         .catch((error) => {
-          modules.ui.logToWorkspace(`本地队列任务执行异常：${error && error.message ? error.message : error}`, "error");
+          logTask(localTaskId, "queue", `本地队列任务执行异常：${error.message || error}`, "error", error);
         })
         .finally(() => {
           activeRunSubmissions.delete(localTaskId);
@@ -5753,6 +5812,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const tempTaskId = String(options.localTaskId || "").trim() || createLocalTaskId();
     let activeTaskId = tempTaskId;
     let activeRemoteTaskId = "";
+    let stage = "prepare";
     const submissionAccountSnapshot = isThirdPartyTask ? getThirdPartyAccountSnapshot(payload) : null;
     upsertRunningTask({
       taskId: tempTaskId,
@@ -5797,7 +5857,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           const forcedRatio = correction.forcedAspectRatioValue
             ? `，比例字段已强制为 ${correction.forcedAspectRatioValue}`
             : "，未识别到可写入的 1:1 比例字段，将由工作流根据方形主图决定输出比例";
-          modules.ui.logToWorkspace(
+          logTask(tempTaskId, "prepare",
             `比例偏移修正已应用：${correction.originalWidth}x${correction.originalHeight} -> ${correction.squareSize}x${correction.squareSize}，裁回后保留约 ${retainedPercent}% 有效面积${forcedRatio}。`,
             correction.forcedAspectRatioValue ? "info" : "warn"
           );
@@ -5807,11 +5867,13 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `比例偏移修正完成，正在提交到 ${statusLabel}...`
           });
         } else if (prepared.reason === "missing-primary-image") {
-          modules.ui.logToWorkspace("已开启比例偏移修正，但当前任务没有可处理的主图，任务将按原参数运行。", "warn");
+          logTask(tempTaskId, "prepare", "已开启比例偏移修正，但当前任务没有可处理的主图，任务将按原参数运行。", "warn");
         }
       }
-      modules.ui.logToWorkspace(
-        `[运行提交] provider=${payload.provider || "runninghub"} appId=${payload.appId} appName=${payload.appName || "-"} instanceType=${payload.instanceType || "default"} inputCount=${Object.keys(payload.inputs || {}).length}`,
+      stage = "submit";
+      const source = isComfyTask ? "" : `${statusLabel}${payload.instanceType === "plus" ? " Plus" : ""} · `;
+      logTask(tempTaskId, stage,
+        `${source}${payload.appName || payload.appId} · ${Object.keys(payload.inputs || {}).length} 项输入`,
         "info"
       );
 
@@ -5848,12 +5910,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const remoteTaskId = String(submitResult.taskId || "").trim();
       activeTaskId = remoteTaskId || tempTaskId;
       activeRemoteTaskId = remoteTaskId;
-      modules.ui.logToWorkspace(
-        isComfyTask && submitResult.uploadReusedCount > 0
-          ? `任务已提交：${remoteTaskId}（复用已上传图片 ${submitResult.uploadReusedCount} 张）`
-          : `任务已提交：${remoteTaskId}`,
-        "success"
-      );
+      stage = "run";
       replaceRunningTaskId(tempTaskId, {
         taskId: remoteTaskId,
         remoteTaskId,
@@ -5864,6 +5921,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         sourceDocument,
         submittedAt: Date.now()
       });
+      logTask(activeTaskId, "submit",
+        isComfyTask && submitResult.uploadReusedCount > 0
+          ? `任务已提交：${remoteTaskId}（复用已上传图片 ${submitResult.uploadReusedCount} 张）`
+          : `任务已提交：${remoteTaskId}`,
+        "success"
+      );
       activeRunSubmissions.delete(tempTaskId);
       scheduleRunSubmissionFlush();
 
@@ -5889,6 +5952,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           provider: payload.provider || "",
           appName: payload.appName,
           errorCode: pollResult.errorCode,
+          httpStatus: pollResult.httpStatus,
           platformErrorMessage: pollResult.errorMessage
         });
         const failureLabel = getTaskFailureLabel({
@@ -5904,6 +5968,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: failedMessage,
           errorMessage: failedMessage,
           errorCode: pollResult.errorCode,
+          httpStatus: pollResult.httpStatus,
           platformErrorMessage: pollResult.errorMessage,
           platformErrorRaw: pollResult.result,
           charge: pollResult.charge,
@@ -5916,6 +5981,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           sourceDocument,
           finishedAt
         });
+        logTask(remoteTaskId, "run", failedMessage, "error", pollResult);
         if (isThirdPartyTask) {
           await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
         } else if (!isComfyTask) {
@@ -5928,7 +5994,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             nodeTimings: pollResult.nodeTimings
           });
         }
-        modules.ui.logToWorkspace(`任务失败：${failureLabel || failedMessage}`, "error");
         return;
       }
 
@@ -5944,7 +6009,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: timeoutDetail,
           sourceDocument
         });
-        modules.ui.logToWorkspace(timeoutDetail, "warn");
+        logTask(remoteTaskId, "tracking", timeoutDetail, "warn", pollResult, "tracking");
         startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
         return;
       }
@@ -6025,7 +6090,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         resultImage: pollResult.resultImage,
         taskId: remoteTaskId
       }, payload, { returned: false });
-      modules.ui.logToWorkspace(`任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
+      logTask(remoteTaskId, "run", `任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
       if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         if (isComfyTask && payload && Array.isArray(payload._promptHistoryInputs) && payload._promptHistoryInputs.length > 0) {
           await modules.promptHistory.recordSuccessfulRun({
@@ -6077,11 +6142,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           return;
         }
       } catch (placementError) {
-        const placementMessage =
-          placementError && placementError.message
-            ? placementError.message
-            : String(placementError || "自动贴回 Photoshop 失败");
-        modules.ui.logToWorkspace(`任务已完成，但自动贴回失败：${placementMessage}`, "warn");
         markAutoPlacementFailed(remoteTaskId, placementError, { appName: payload.appName });
         return;
       }
@@ -6126,6 +6186,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         provider: payload.provider || "",
         appName: payload.appName,
         errorCode: error && error.errorCode,
+        httpStatus: error?.httpStatus,
         platformErrorMessage: error && error.errorMessage
       });
       const cancelled = /cancel|中断|取消/i.test(rawMessage);
@@ -6140,7 +6201,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           errorMessage: "",
           sourceDocument
         });
-        modules.ui.logToWorkspace(`${retryDetail} 远端任务可能仍在运行。`, "warn");
+        logTask(activeTaskId, "tracking", retryDetail, "warn", error, "tracking");
         startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument);
         return;
       }
@@ -6160,9 +6221,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         status: cancelled ? "cancelled" : "failed",
         detail: cancelled ? "任务已取消。" : normalizedMessage,
         errorMessage: cancelled ? "" : normalizedMessage,
-          errorCode: cancelled ? null : error && error.errorCode,
-          platformErrorMessage: cancelled ? "" : error && error.errorMessage,
-          platformErrorRaw: cancelled ? null : error && error.raw,
+        errorCode: cancelled ? null : error?.errorCode,
+        httpStatus: cancelled ? 0 : error?.httpStatus,
+        platformErrorMessage: cancelled ? "" : error?.errorMessage,
+        platformErrorRaw: cancelled ? null : error?.raw,
         livePreviewDataUrl: "",
         failureLabel,
         sourceDocument,
@@ -6180,7 +6242,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       } else if (!isComfyTask) {
         scheduleAccountSummaryRefresh();
       }
-      modules.ui.logToWorkspace(normalizedMessage, cancelled ? "warn" : "error");
+      logTask(activeTaskId, cancelled ? "cancel" : stage,
+        stage === "prepare" ? rawMessage : normalizedMessage, cancelled ? "warn" : "error", error);
     }
   }
 
@@ -6836,7 +6899,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           } catch (error) {
             const message = error && error.message ? error.message : String(error || "快捷入口运行失败");
             openQuickEntryNoticeModal(message);
-            modules.ui.logToWorkspace(`快捷入口运行失败：${message.replace(/\s+/g, " ")}`, "warn");
+            modules.ui.logToWorkspace(`快捷入口运行失败：${message.replace(/\s+/g, " ")}`, "warn", {
+              stage: "prepare", appName: modules.state.state.quickEntries.find(item => item.id === entryId)?.title
+            });
             updateRunButtonState();
           } finally {
             delete actionTarget.dataset.submitting;
@@ -6893,7 +6958,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await runCurrentWorkspaceTask();
         } catch (error) {
-          modules.ui.logToWorkspace(error.message, "warn");
+          logPreflightError(error);
           updateRunButtonState();
         }
       });
@@ -6904,7 +6969,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await runCurrentWorkspaceTask({ instanceType: "plus" });
         } catch (error) {
-          modules.ui.logToWorkspace(error.message, "warn");
+          logPreflightError(error);
           updateRunButtonState();
         }
       });
@@ -6937,7 +7002,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeSucceededTaskById(taskId);
         } catch (error) {
-          modules.ui.logToWorkspace(`从任务卡片贴回失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, "从任务卡片贴回失败");
         } finally {
           target.disabled = false;
         }
@@ -6952,7 +7017,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeSucceededTaskOutputById(taskId, outputIndex);
         } catch (error) {
-          modules.ui.logToWorkspace(`单独贴回第 ${outputIndex + 1} 张结果失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, `单独贴回第 ${outputIndex + 1} 张结果失败`);
         } finally {
           target.disabled = false;
         }
@@ -6982,8 +7047,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         target.disabled = true;
         try {
           await retryTaskAutoPlacement(taskId);
-        } catch (_) {
-          // retryTaskAutoPlacement keeps the task card in a retryable failure state.
+        } catch (error) {
+          logPlacementFailure(taskId, error, "返图重试失败");
         } finally {
           target.disabled = false;
         }
@@ -6997,7 +7062,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeTaskResultInCurrentDocument(taskId);
         } catch (error) {
-          modules.ui.logToWorkspace(`重新指定回贴文档失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, "重新指定回贴文档失败");
         } finally {
           target.disabled = false;
         }
@@ -7022,7 +7087,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             failureLabel: "已取消",
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`本地排队任务已取消：${currentTask && currentTask.appName ? currentTask.appName : taskId}`, "warn");
+          logTask(taskId, "cancel", `本地排队任务已取消：${currentTask && currentTask.appName ? currentTask.appName : taskId}`, "warn");
           flushQueuedTasks();
           target.disabled = false;
           return;
@@ -7081,9 +7146,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           } else if (!isComfyTask) {
             scheduleAccountSummaryRefresh();
           }
-          modules.ui.logToWorkspace(`任务已取消：${remoteTaskId}`, "warn");
+          logTask(taskId, "cancel", `任务已取消：${remoteTaskId}`, "warn");
         } catch (error) {
-          modules.ui.logToWorkspace(`取消任务失败：${error.message}`, "error");
+          logTask(taskId, "cancel", `取消任务失败：${error.message}`, "error", error);
         } finally {
           target.disabled = false;
         }
@@ -7121,7 +7186,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }
           modules.ui.logToWorkspace(`已打开${targetName}${taskId ? `：${taskId}` : ""}`, "info");
         } catch (error) {
-          modules.ui.logToWorkspace(`打开${targetName}失败：${error.message || error}`, "error");
+          logTask(taskId, "details", `打开${targetName}失败：${error.message || error}`, "error", error);
         } finally {
           target.disabled = false;
         }
