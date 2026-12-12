@@ -156,8 +156,21 @@ npm --prefix PixelRunner test
 
 随后在 UXP Developer Tool 中加载 `PixelRunner/manifest.json`。Windows 桌面版与 macOS 桌面版的构建说明分别位于 [`PixelRunner_Desktop`](PixelRunner_Desktop/) 和 [`PixelRunner_Macos`](PixelRunner_Macos/) 目录。
 
+## 合作伙伴
+
+<p align="center">
+  <a href="https://www.runninghub.ai/call-api?source=github">
+    <img src="runninghub合作/主横幅预览.png" width="100%" alt="RunningHub API，提供模型服务与免费测试入口" />
+  </a>
+</p>
+
+<p align="center">
+  <strong>本项目由 RunningHub 提供支持。</strong><br />
+  <a href="https://www.runninghub.ai/call-api?source=github">免费测试 API</a>
+  &nbsp; · &nbsp;
+  <a href="mailto:zhenyuedong@haima.me">合作与折扣咨询</a>
+</p>
+
 ## 许可证
 
 像素起子使用 [GNU General Public License v3.0 only](LICENSE)。
-
-本项目由 [RunningHub](https://www.runninghub.ai/call-api?source=github) 提供支持。
