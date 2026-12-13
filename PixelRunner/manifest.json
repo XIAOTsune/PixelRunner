@@ -1,7 +1,7 @@
 {
   "id": "com.tsune.pixelrunner",
   "name": "像素起子",
-  "version": "3.1.5",
+  "version": "3.1.6",
   "main": "index.html",
   "manifestVersion": 5,
   "entrypoints": [
@@ -34,43 +34,76 @@
           "width": 23,
           "height": 23,
           "path": "icons/toolbar.png",
-          "scale": [1],
-          "theme": ["darkest", "dark", "medium"]
+          "scale": [
+            1
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
         },
         {
           "width": 23,
           "height": 23,
           "path": "icons/toolbar@1x.png",
-          "scale": [1],
-          "theme": ["darkest", "dark", "medium"]
+          "scale": [
+            1
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
         },
         {
           "width": 23,
           "height": 23,
           "path": "icons/toolbar@2x.png",
-          "scale": [2],
-          "theme": ["darkest", "dark", "medium"]
+          "scale": [
+            2
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
         },
         {
           "width": 23,
           "height": 23,
           "path": "icons/toolbar.png",
-          "scale": [1],
-          "theme": ["lightest", "light"]
+          "scale": [
+            1
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
         },
         {
           "width": 23,
           "height": 23,
           "path": "icons/toolbar@1x.png",
-          "scale": [1],
-          "theme": ["lightest", "light"]
+          "scale": [
+            1
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
         },
         {
           "width": 23,
           "height": 23,
           "path": "icons/toolbar@2x.png",
-          "scale": [2],
-          "theme": ["lightest", "light"]
+          "scale": [
+            2
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
         }
       ]
     }
@@ -84,56 +117,115 @@
       "width": 24,
       "height": 24,
       "path": "icons/plugin.png",
-      "scale": [1],
-      "theme": ["darkest", "dark", "medium"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        1
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     },
     {
       "width": 24,
       "height": 24,
       "path": "icons/plugin@1x.png",
-      "scale": [1],
-      "theme": ["darkest", "dark", "medium"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        1
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     },
     {
       "width": 24,
       "height": 24,
       "path": "icons/plugin@2x.png",
-      "scale": [2],
-      "theme": ["darkest", "dark", "medium"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        2
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     },
     {
       "width": 24,
       "height": 24,
       "path": "icons/plugin.png",
-      "scale": [1],
-      "theme": ["lightest", "light"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        1
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     },
     {
       "width": 24,
       "height": 24,
       "path": "icons/plugin@1x.png",
-      "scale": [1],
-      "theme": ["lightest", "light"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        1
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     },
     {
       "width": 24,
       "height": 24,
       "path": "icons/plugin@2x.png",
-      "scale": [2],
-      "theme": ["lightest", "light"],
-      "species": ["pluginList", "generic"]
+      "scale": [
+        2
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ],
+      "species": [
+        "pluginList",
+        "generic"
+      ]
     }
   ],
   "requiredPermissions": {
     "localFileSystem": "fullAccess",
     "launchProcess": {
-      "schemes": ["https", "http", "file"],
-      "extensions": ["", ".html", ".htm"]
+      "schemes": [
+        "https",
+        "http",
+        "file"
+      ],
+      "extensions": [
+        "",
+        ".html",
+        ".htm"
+      ]
     },
     "webview": {
       "allow": "yes",

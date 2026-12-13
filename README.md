@@ -32,16 +32,16 @@
   <img src="docs/images/readme-overview.svg" width="100%" alt="像素起子在 Photoshop 中串起图像选区、AI 工作流、任务进度和结果回贴的界面示意图" />
 </p>
 
-## 下载像素起子 3.1.5
+## 下载像素起子 3.1.6
 
 选择你习惯的运行方式。桌面浮窗版提供独立联网助手，UXP 版以 Photoshop 插件面板运行。
 
-- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.1.5d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-Windows.zip)
-- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.1.5d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-macOS.zip)
-- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.1.5 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-UXP-3.1.5.zip)
+- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.1.6d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-Windows.zip)
+- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.1.6d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-macOS.zip)
+- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.1.6 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-UXP-3.1.6.zip)
 
 <p align="center">
-  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.5">版本说明</a>
+  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.6">版本说明</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/XIAOTsune/PixelRunner/releases">所有版本</a>
   &nbsp; · &nbsp;
