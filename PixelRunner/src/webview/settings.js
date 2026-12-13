@@ -742,7 +742,7 @@
     const options = list.includes(value) || !value ? list : [value, ...list];
     select.innerHTML = options
       .map((model) => {
-        const label = String(model) === modules.state.MOMO_MIDJOURNEY_MODEL_ID ? "Midjourney Imagine (mj_imagine)" : String(model);
+        const label = String(model) === "midjourney" ? "Midjourney" : String(model);
         return `<option value="${modules.runtime.escapeHtml(String(model))}" ${String(model) === value ? "selected" : ""}>${modules.runtime.escapeHtml(label)}</option>`;
       })
       .join("");
@@ -758,7 +758,7 @@
     const resolutions = Array.isArray(capabilities.resolutions) && capabilities.resolutions.length
       ? capabilities.resolutions
       : modules.state.GEMINI_RESOLUTIONS;
-    const ratio = ratios.includes(String(selectedAspectRatio || "")) ? String(selectedAspectRatio) : "auto";
+    const ratio = ratios.includes(String(selectedAspectRatio || "")) ? String(selectedAspectRatio) : capabilities.defaultAspectRatio;
     const resolution = resolutions.includes(String(selectedResolution || "").toUpperCase())
       ? String(selectedResolution).toUpperCase()
       : "1K";
@@ -768,6 +768,11 @@
         .join("");
     }
     if (resolutionSelect) {
+      resolutionSelect.disabled = capabilities.midjourneyProtocol === "momo-openai-images";
+      if (resolutionSelect.disabled) {
+        resolutionSelect.innerHTML = '<option value="">请在工作台选择标准或 HD</option>';
+        return;
+      }
       resolutionSelect.innerHTML = resolutions
         .map((value) => `<option value="${value}" ${value === resolution ? "selected" : ""}>${value}</option>`)
         .join("");
@@ -830,6 +835,7 @@
     const config = descriptor.config;
     modules.state.state.currentApp = app;
     modules.state.state.formValues = {
+      ...modules.state.buildDefaultFormValues(app),
       ...modules.state.state.formValues,
       model: config.selectedModel || config.imageModels?.[0] || "",
       aspectRatio: config.aspectRatio || "auto",
@@ -1720,6 +1726,7 @@
         [runningHubRegion]: aiOptimizeAppId
       },
       irregularSelectionEnabled: modules.runtime.getById("settingsIrregularSelectionEnabledInput")?.checked === true,
+      captureResolution: modules.state.state.settings.captureResolution,
       generativeFillFeather: modules.runtime.getById("settingsGenerativeFillFeatherInput")?.value,
       generativeFillContextExpansion: modules.runtime.getById("settingsGenerativeFillContextInput")?.value,
       generativeFillMaskExpansion: modules.runtime.getById("settingsGenerativeFillMaskExpansionInput")?.value,
@@ -1783,6 +1790,7 @@
         locale: nextSettings.locale,
         runningHubRegion: nextSettings.runningHubRegion,
         activeApiProfileId: nextSettings.activeApiProfileId,
+        captureResolution: nextSettings.captureResolution,
         thirdParty
       })
     );
@@ -1887,6 +1895,7 @@
       aiOptimizeAppId: rawSettings && rawSettings.aiOptimizeAppId,
       aiOptimizeAppIds: rawSettings && rawSettings.aiOptimizeAppIds,
       irregularSelectionEnabled: rawSettings ? rawSettings.irregularSelectionEnabled : undefined,
+      captureResolution: rawSettings ? rawSettings.captureResolution : undefined,
       generativeFillContextExpansion: rawSettings && rawSettings.generativeFillContextExpansion,
       generativeFillMaskExpansion: rawSettings && rawSettings.generativeFillMaskExpansion,
       generativeFillFeather: rawSettings && rawSettings.generativeFillFeather,
@@ -1971,10 +1980,13 @@
       ...(partial && typeof partial === "object" ? partial : {})
     });
     modules.state.state.activeApiProfileId = nextSettings.activeApiProfileId;
-    applySettingsSnapshot(nextSettings, thirdParty, {
-      diagnosticsMessage: "运行快捷选项已同步。",
-      skipFillForm: false
-    });
+    if (options.rerender === false) {
+      modules.state.state.settings = nextSettings;
+    } else {
+      applySettingsSnapshot(nextSettings, thirdParty, {
+        diagnosticsMessage: "运行快捷选项已同步。"
+      });
+    }
     await writeSettingsStorage(nextSettings, thirdParty);
     if (!options.quiet && modules.ui && typeof modules.ui.logToWorkspace === "function" && options.logMessage) {
       modules.ui.logToWorkspace(options.logMessage, "info");
@@ -2693,7 +2705,9 @@ if (customApiFormatInput) {
           const textModels = (Array.isArray(result && result.chatModels) ? result.chatModels : [])
             .map((model) => String(model || "").replace(/^models\//i, "").trim())
             .filter((model, index, models) => model && models.indexOf(model) === index);
-          const effectiveImageModels = imageModels.length ? imageModels : active.imageModels;
+          const effectiveImageModels = imageModels.length ? imageModels : active.imageModels.filter(
+            model => !modules.state.isMomoChannel(gemini.channelId, active.apiUrl) || !/^midjourney$/i.test(model)
+          );
           const effectiveChatModels = textModels.length ? textModels : active.chatModels;
           if (!effectiveImageModels.length && !effectiveChatModels.length) {
             throw new Error("当前渠道未返回可用的生图或文字模型");

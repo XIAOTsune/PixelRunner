@@ -344,6 +344,146 @@ workspace.updateThirdPartyDynamicOptions("AS原生-gemini-3-pro-image-preview");
 assert.equal(appState.formValues.resolution, "1K", "switching away from Banana 3 clamps 8K back to 1K");
 assert.equal(appState.currentApp.inputs.find((i) => i.key === "background"), undefined);
 
+// KZ and Momo use one paid request, without changing the global batch preference.
+appState.settings.batchDrawCount = 4;
+appState.workspaceMode = "app";
+const quickBar = {};
+elements.set("workspaceQuickBar", quickBar);
+workspace.updateThirdPartyDynamicOptions("KZ-gemini-nano-banana-3");
+assert.equal(appState.formValues.layer, false);
+assert.equal(appState.formValues.layer_max_count, "4");
+appState.formValues.layer = true;
+workspace.renderRunQuickBar();
+assert.match(quickBar.innerHTML, /quick-cycle-batch"\s+disabled.*[\s\S]*×1/);
+const kzEntry = await quickEntries.createFromCurrentApp("KZ 分层");
+assert.equal(kzEntry.thirdParty.layer, true);
+assert.equal(kzEntry.thirdParty.layer_max_count, "4");
+appState.formValues.layer = false;
+workspace.renderRunQuickBar();
+assert.match(quickBar.innerHTML, /×4/);
+
+const key = modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS;
+const momo = { apiKey: "momo-secret-key", selectedModel: "midjourney", imageModels: ["midjourney"] };
+appState.thirdPartySettings = normalizeThirdPartySettings({
+  provider: "gemini", gemini: { channelId: "momo", channels: { momo } }
+});
+appState.currentApp = getThirdPartyApp();
+appState.formValues = {
+  ...modules.state.buildDefaultFormValues(appState.currentApp),
+  model: "midjourney", prompt: "private prompt", speed: "fast", seed: 0,
+  imageUrls: "https://assets.example/secret", splitGrid: "split", mode: "turbo", mainImage: { url: "stale" }
+};
+workspace.renderRunQuickBar();
+assert.match(quickBar.innerHTML, /quick-cycle-batch"\s+disabled.*[\s\S]*×1/);
+assert.equal(appState.settings.batchDrawCount, 4);
+const mjEntry = await quickEntries.createFromCurrentApp("Momo MJ");
+assert.equal(mjEntry.thirdParty.speed, "fast");
+assert.equal(mjEntry.inputValues.seed, 0);
+const legacyMj = quickEntries.normalizeQuickEntryRecord({
+  ...mjEntry, thirdParty: { ...mjEntry.thirdParty, model: "mj_imagine" }
+});
+assert.equal(legacyMj.thirdParty.model, "midjourney");
+const mjPayload = workspace.buildThirdPartyRunPayload();
+assert.equal(mjPayload.inputs.splitGrid, undefined);
+assert.equal(mjPayload.inputs.mode, undefined);
+assert.equal(mjPayload.inputs.mainImage, undefined);
+elements.delete("workspaceQuickBar");
+
+// Exercise the workbench with a simulated clock, including backoff and resuming after restart.
+const timers = new Map();
+window.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+window.clearTimeout = fn => timers.delete(fn);
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const runTimer = async ms => {
+  const fn = [...timers.keys()].find(callback => timers.get(callback) === ms);
+  assert.ok(fn, "expected timer " + ms + "ms");
+  timers.delete(fn);
+  await fn();
+  await settle();
+};
+const outputs = [1, 2, 3, 4].map(i => ({ dataUrl: "data:image/png;base64," + i }));
+const gallery = [];
+modules.resultGallery = { addTaskResults: items => gallery.push(...items) };
+const statusCalls = [];
+let submitCount = 0;
+let status = { status: "PENDING", stillRunning: true, progress: "0%" };
+modules.runtime.callHost = async (method, [args]) => {
+  if (method.endsWith(".fetchAccountStatus")) return { ok: true };
+  if (method === "thirdParty.gemini.submitTask") {
+    submitCount += 1;
+    return { taskId: "task_momo" };
+  }
+  if (method === "thirdParty.gemini.fetchTaskStatus") {
+    statusCalls.push(args);
+    if (status instanceof Error) throw status;
+    return status;
+  }
+  throw new Error("Unexpected call " + method);
+};
+appState.runningTasks = [];
+appState.settings.maxConcurrentTasks = 4;
+appState.settings.autoReturnToPhotoshop = true;
+const current = () => appState.runningTasks.find(task => task.taskId === "task_momo");
+workspace.enqueueRunTaskFlow(mjPayload);
+workspace.flushQueuedTasks();
+await settle();
+assert.equal(current()?.status, "queued", JSON.stringify(logs.slice(-3)));
+const snapshot = storage.get(key);
+assert.equal(JSON.parse(snapshot)[0].taskId, "task_momo");
+assert.doesNotMatch(snapshot, /secret|prompt|imageUrls|apiKey/i);
+appState.thirdPartySettings.gemini.channelId = "aji";
+status = Object.assign(new Error("limited"), { httpStatus: 429 });
+await runTimer(3000);
+status = { status: "IN_PROGRESS", stillRunning: true, progress: "37%" };
+await runTimer(6000);
+assert.match(current().detail, /37%/);
+assert.match(workspace.renderRunningTaskList([current()]), /停止查询/);
+assert.match(workspace.getRunningHubProgressMarkup(current()), /aria-valuenow="37"/);
+workspace.pauseMomoTask("task_momo");
+assert.equal(current().status, "query-paused");
+assert.match(workspace.renderRunningTaskList([current()]), /继续查询/);
+assert.doesNotMatch(workspace.renderRunningTaskList([current()]), /已取消/);
+assert.ok(![...timers.values()].includes(3000));
+workspace.clearCompletedRunningTasks();
+assert.ok(current(), "paused tasks survive clearing completed cards");
+workspace.deleteRunningTask("task_momo");
+await settle();
+assert.deepEqual(JSON.parse(storage.get(key)), []);
+storage.set(key, snapshot);
+await workspace.restorePendingMomoTasks();
+assert.equal(current().status, "query-paused");
+assert.equal(current().apiKey, "");
+status = { status: "SUCCESS", dataUrl: outputs[0].dataUrl, outputs };
+workspace.resumeMomoTask("task_momo");
+workspace.resumeMomoTask("task_momo");
+await settle();
+assert.equal(current().status, "succeeded", current().detail);
+assert.deepEqual(gallery.map(item => item.outputIndex), [0, 1, 2, 3]);
+assert.ok(gallery.every(item => !item.returned));
+assert.equal(submitCount, 1);
+assert.equal(statusCalls.length, 4);
+assert.ok(statusCalls.every(args => args.taskId === "task_momo" && args.config.selectedModel === "midjourney" &&
+  args.config.apiKey === "momo-secret-key" && args.config.channelId === "momo"));
+assert.ok(statusCalls.every(args => !args.inputs && !args.app));
+assert.deepEqual(JSON.parse(storage.get(key)), []);
+workspace.deleteRunningTask("task_momo");
+storage.set(key, snapshot);
+await workspace.restorePendingMomoTasks();
+status = { status: "PENDING", stillRunning: true };
+workspace.resumeMomoTask("task_momo");
+await settle();
+for (let i = 1; i < 200; i += 1) await runTimer(3000);
+assert.equal(current().status, "query-paused");
+assert.match(current().detail, /200/);
+assert.ok(![...timers.values()].includes(3000));
+status = { status: "FAILED", failed: true, message: "model unavailable" };
+workspace.resumeMomoTask("task_momo");
+await settle();
+assert.equal(current().status, "failed");
+assert.match(current().detail, /model unavailable/);
+assert.deepEqual(JSON.parse(storage.get(key)), []);
+assert.equal(submitCount, 1);
+
 for (const t of activeTimeouts) clearTimeout(t);
 for (const t of activeIntervals) clearInterval(t);
 

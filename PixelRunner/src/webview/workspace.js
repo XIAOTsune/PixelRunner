@@ -1,4 +1,5 @@
 import { encodeLocalImageAsJpeg } from "./local-image.js";
+import { CAPTURE_PREVIEW_MAX_DIMENSION, CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
 import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runninghub-progress.js";
@@ -7,6 +8,7 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
 import { stageBlobForPlacement } from "./placement-transfer.js";
 import { cleanLogText } from "./workspace-log.js";
+import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../shared/gemini-config.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -39,13 +41,23 @@ import { cleanLogText } from "./workspace-log.js";
   let captureInProgress = false;
   let captureInFlightCount = 0;
   const taskTrackingTimers = new Map();
-  const taskTrackingFailureCounts = new Map();
+  const pendingMomoTasks = new Map();
+  let pendingMomoWrite = Promise.resolve();
   const pendingAutoPlacements = new Map();
   const pendingResultDownloads = new Map();
   const pendingRunSubmissions = new Map();
   const activeRunSubmissions = new Set();
   let runSubmissionFlushScheduled = false;
   let quickMorePopoverOpen = false;
+
+  function getImageCaptureResolution() {
+    return modules.state.state.settings?.captureResolution || "native";
+  }
+
+  function getCaptureResolutionTitle(resolution) {
+    const label = resolution === "native" ? pickLocaleText("原生", "Native") : resolution.toUpperCase();
+    return `${pickLocaleText("捕获分辨率", "Capture resolution")} · ${label}`;
+  }
 
   function hasVisibleModal() {
     return Boolean(document.querySelector(".overlay-modal.is-open, .overlay-modal.is-closing"));
@@ -282,18 +294,14 @@ import { cleanLogText } from "./workspace-log.js";
   }
 
   function getImageCaptureSettings() {
-    const state = modules.state.state;
-    const maxDimensionInput = modules.runtime.getById("imageCaptureMaxDimension");
-    const qualityInput = modules.runtime.getById("imageCaptureQuality");
-    if (maxDimensionInput) {
-      state.imageCapture.maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(maxDimensionInput.value) || 1536)));
-    }
-    if (qualityInput) {
-      state.imageCapture.quality = Math.max(20, Math.min(100, Math.floor(Number(qualityInput.value) || 82)));
-    }
+    const captureResolution = getImageCaptureResolution();
+    const maxDimension = CAPTURE_RESOLUTION_LIMITS[captureResolution];
     return {
-      maxDimension: state.imageCapture.maxDimension,
-      quality: state.imageCapture.quality
+      maxDimension,
+      previewMaxDimension: CAPTURE_PREVIEW_MAX_DIMENSION,
+      forceMaxDimension: maxDimension > 0,
+      quality: modules.state.state.imageCapture.quality,
+      captureResolution
     };
   }
 
@@ -613,6 +621,9 @@ import { cleanLogText } from "./workspace-log.js";
     const clearLabel = pickLocaleText("清空", "Clear");
     const clickCaptureLabel = pickLocaleText("点击捕获", "Capture");
     const localLabel = pickLocaleText("本地", "Local");
+    const captureResolution = getImageCaptureResolution();
+    const resolutionLabel = pickLocaleText("捕获分辨率", "Capture resolution");
+    const settingsTitle = runtime.escapeHtml(getCaptureResolutionTitle(captureResolution));
 
     return `
       <div class="field dynamic-field image-field">
@@ -620,7 +631,30 @@ import { cleanLogText } from "./workspace-log.js";
           <div class="image-capture-stage ${hasAssignedAsset ? "image-capture-stage-filled" : "image-capture-stage-empty"}" data-image-drop-zone="true" data-form-key="${runtime.escapeHtml(key)}">
             <div class="image-capture-stage-corners">
               <span class="image-capture-corner-label">${label}${requiredMark}</span>
-              <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
+              <div class="image-capture-corner-actions">
+                <button class="mini-btn image-capture-settings-btn" type="button" data-action="toggle-capture-resolution" title="${settingsTitle}" aria-label="${settingsTitle}" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h8m5 0h5M3 17h3m5 0h10"></path><circle cx="13.5" cy="7" r="2.5"></circle><circle cx="8.5" cy="17" r="2.5"></circle></svg>
+                  <span class="image-capture-resolution-badge">${captureResolution === "native" ? "" : runtime.escapeHtml(captureResolution.toUpperCase())}</span>
+                </button>
+                <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
+              </div>
+            </div>
+            <div class="image-capture-settings-popover" hidden>
+              <div class="image-capture-settings-panel" role="group" aria-label="${resolutionLabel}">
+                <div class="image-capture-settings-head">
+                  <strong>${resolutionLabel}</strong>
+                  <button class="image-capture-settings-close" type="button" data-action="close-capture-resolution" aria-label="${pickLocaleText("关闭", "Close")}">×</button>
+                </div>
+                <div class="image-capture-resolution-choices">
+                  ${Object.entries(CAPTURE_RESOLUTION_LIMITS).map(([value, limit]) => `
+                    <button class="image-capture-resolution-choice" type="button" data-resolution="${value}" aria-pressed="${captureResolution === value}">
+                      <strong>${limit ? value.toUpperCase() : pickLocaleText("原生", "Native")}</strong>
+                      <span>${limit ? `≤ ${limit} px` : pickLocaleText("原始尺寸", "Original")}</span>
+                    </button>
+                  `).join("")}
+                </div>
+                <div class="image-capture-settings-hint">${pickLocaleText("长边上限 · 下次捕获或导入生效", "Max edge for new captures and imports")}</div>
+              </div>
             </div>
             ${
               hasAssignedAsset && previewSrc
@@ -827,7 +861,7 @@ import { cleanLogText } from "./workspace-log.js";
 
   function isTaskTerminalStatus(status) {
     const normalized = String(status || "").trim().toLowerCase();
-    return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed"].includes(normalized);
+    return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized);
   }
 
   function isTaskRemoteCompleteStatus(status) {
@@ -845,6 +879,7 @@ import { cleanLogText } from "./workspace-log.js";
     if (["placing", "downloading"].includes(String(task.status || "").trim().toLowerCase())) return false;
     const status = String(task.status || "").trim().toLowerCase();
     if (status === "submitting") {
+      if (isMomoImageTask(task)) return false;
       return String(task.provider || "").trim() === "gemini" && Boolean(String(task.taskId || "").trim());
     }
     return Boolean(String(task.remoteTaskId || task.taskId || "").trim());
@@ -1003,6 +1038,22 @@ import { cleanLogText } from "./workspace-log.js";
       return `${errorHint}${codeText ? `（错误码 ${codeText}）` : ""}${buildTaskRawSuffix(platformMessage, errorHint)}`;
     }
     const httpStatus = task?.httpStatus || getTaskMessageHttpStatus(raw);
+    if (isMomoImageTask(task)) {
+      if (raw.startsWith("Momo Midjourney")) return raw;
+      const unavailable = raw.match(/No available channel for model ([^\s]+) under group ([^\s]+) \(distributor\)/i);
+      if (unavailable) {
+        const hint = `Momo Midjourney 在分组「${unavailable[2]}」中找不到模型「${unavailable[1]}」的可用通道。请刷新模型列表，确认账号可用 midjourney，并核对渠道配置。`;
+        return hint + buildTaskRawSuffix(raw, hint);
+      }
+      const hint = {
+        400: "请检查提示词和生成参数",
+        401: "请检查原账号的 API Key",
+        403: "请检查余额、额度和模型权限",
+        404: "请核对任务编号和提交任务时使用的账号",
+        429: "请求频率受限，请稍后再试"
+      }[httpStatus];
+      return `Momo Midjourney ${hint ? hint + "。" : ""}${raw.replace(/^Gemini\s*/, "") || "未返回具体原因"}`;
+    }
     const taskStatusErrorCode = getTaskStatusErrorCode(raw);
     if (taskStatusErrorCode) {
       return `${providerLabel} 返回任务状态异常，请点击“详情”进入任务页面，在“任务响应信息”中查看具体失败原因。（状态：${taskStatusErrorCode}）`;
@@ -1139,7 +1190,7 @@ import { cleanLogText } from "./workspace-log.js";
     const normalized = String(status || "").trim().toLowerCase();
     if (["succeeded", "success", "done"].includes(normalized)) return "success";
     if (["failed", "error"].includes(normalized)) return "error";
-    if (["cancelled", "canceled", "placement-failed"].includes(normalized)) return "warn";
+    if (["cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized)) return "warn";
     return "info";
   }
 
@@ -1151,6 +1202,7 @@ import { cleanLogText } from "./workspace-log.js";
     if (normalized === "running") return pickLocaleText("运行中", "Running");
     if (normalized === "queued") return pickLocaleText("排队中", "Queued");
     if (normalized === "tracking") return pickLocaleText("追踪中", "Tracking");
+    if (normalized === "query-paused") return pickLocaleText("已停止查询", "Paused");
     if (normalized === "remote-running") return pickLocaleText("云端运行中", "Cloud Running");
     if (normalized === "downloading") return pickLocaleText("下载中", "Downloading");
     if (normalized === "placing") return pickLocaleText("回贴中", "Placing");
@@ -1168,7 +1220,7 @@ import { cleanLogText } from "./workspace-log.js";
     if (["success", "succeeded", "done"].includes(normalized)) return "success";
     if (["failed", "error"].includes(normalized)) return "error";
     if (normalized === "placement-failed") return "placement-failed";
-    if (["cancelled", "canceled"].includes(normalized)) return "cancelled";
+    if (["cancelled", "canceled", "query-paused"].includes(normalized)) return "cancelled";
     if ([
       "submitting",
       "submitted",
@@ -1507,12 +1559,20 @@ import { cleanLogText } from "./workspace-log.js";
     return Boolean(payload && ["grs", "gemini"].includes(String(payload.provider || "").trim()));
   }
 
+  function isMomoImageTask(task) {
+    return task?.provider === "gemini" && getMidjourneyProtocol(
+      task.model || task.inputs?.model || task.config?.selectedModel,
+      task.channelId || task.config?.channelId, task.apiUrl || task.config?.apiUrl
+    ) === "momo-openai-images";
+  }
+
   function isComfyRunPayload(payload) {
     return Boolean(payload && String(payload.provider || "").trim() === "comfyui");
   }
 
   function getTaskProviderLabel(payload) {
     if (isComfyRunPayload(payload)) return "ComfyUI";
+    if (isMomoImageTask(payload)) return "Momo Midjourney";
     if (String(payload && payload.provider || "").trim() === "gemini") {
       return String(payload && payload.providerLabel || "Gemini").trim() || "Gemini";
     }
@@ -1569,21 +1629,18 @@ import { cleanLogText } from "./workspace-log.js";
     if (isThirdPartyRunPayload(payload)) {
       const sourceInputs = payload && payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
       const sourceConfig = payload && payload.config && typeof payload.config === "object" ? payload.config : {};
-      let taskModel = String(
+      const taskModel = String(
         payload && (payload.model || payload.selectedModel) ||
         sourceInputs.model || sourceConfig.selectedModel || ""
       ).trim();
-      // Older task cards did not persist the selected model. Only infer it
-      // from the active Momo selection when that selection is explicitly MJ.
-      if (!taskModel && String(payload.provider || "").trim() === "gemini" && String(payload.channelId || "").trim() === "momo") {
-        const activeDescriptor = modules.state.getThirdPartyProviderDescriptor();
-        const activeModel = String(activeDescriptor && activeDescriptor.config && activeDescriptor.config.selectedModel || "").trim();
-        const isMjModel = typeof modules.state.isMidjourneyModel === "function"
-          ? modules.state.isMidjourneyModel(activeModel, "momo", activeDescriptor && activeDescriptor.apiUrl)
-          : /^(?:mj_imagine|midjourney)$/i.test(activeModel);
-        if (String(activeDescriptor && activeDescriptor.channelId || "").trim() === "momo" && isMjModel) {
-          taskModel = activeModel;
-        }
+      if (isMomoImageTask(payload)) {
+        return {
+          method: getThirdPartyHostMethod(payload, "fetchTaskStatus"),
+          args: [{ taskId: remoteTaskId, timeoutMs: 30000, config: {
+            apiKey: sourceConfig.apiKey || payload.apiKey, apiUrl: sourceConfig.apiUrl || payload.apiUrl,
+            channelId: sourceConfig.channelId || payload.channelId, selectedModel: taskModel
+          } }]
+        };
       }
       const statusPayload = {
         ...payload,
@@ -1710,6 +1767,10 @@ import { cleanLogText } from "./workspace-log.js";
   }
 
   function getRunningHubProgressModel(task) {
+    if (isMomoImageTask(task) && task.status === "remote-running" && task.stepProgress) {
+      const percent = task.stepProgress.value;
+      return { isIndeterminate: false, percent, label: "", accessibleLabel: `Midjourney ${percent}%` };
+    }
     if (isThirdPartyTaskRecord(task) || isTaskTerminalStatus(task.status)) return null;
     const isComfy = isComfyTaskRecord(task);
     const running = ["running", "remote-running"].includes(task.status);
@@ -1919,7 +1980,8 @@ import { cleanLogText } from "./workspace-log.js";
     const statusTone = getTaskStatusTone(task.status || "running");
     const statusStage = normalizeTaskStatusStage(task.status || "running");
     const isRunningHub = !isThirdPartyTaskRecord(task);
-    const progressValue = isRunningHub ? "0" : getTaskProgressForStage(statusStage).toFixed(2);
+    const progressValue = isRunningHub ? "0" : isMomoImageTask(task) && task.status === "remote-running" && task.stepProgress
+      ? (task.stepProgress.value / 100).toFixed(2) : getTaskProgressForStage(statusStage).toFixed(2);
     const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
     const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
     const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
@@ -1966,7 +2028,8 @@ import { cleanLogText } from "./workspace-log.js";
         : pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop")
     );
     const taskCompareTitle = modules.runtime.escapeHtml(pickLocaleText("点击打开大图卷帘对比 / 宫格挑卡 / 设为输入图", "Open full-screen Before/After compare & actions"));
-    const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
+    const cancelLabel = modules.runtime.escapeHtml(isMomoImageTask(task) && !isLocalQueuedTask(task)
+      ? pickLocaleText("停止查询", "Stop polling") : pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
     const livePreviewSrc = previewItems.length === 0 && isActive && isComfyTaskRecord(task)
       ? String(task.livePreviewDataUrl || "").trim()
@@ -2045,6 +2108,11 @@ import { cleanLogText } from "./workspace-log.js";
                   ${
                     canOpenAction
                       ? `<button class="mini-btn running-task-inline-btn running-task-detail-btn" type="button" data-action="open-task-action-url" data-task-id="${actionTaskId}" title="${modules.runtime.escapeHtml(actionTitle)}">${modules.runtime.escapeHtml(actionLabel)}</button>`
+                      : ""
+                  }
+                  ${
+                    task.status === "query-paused"
+                      ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="resume-momo-task" data-task-id="${actionTaskId}">${pickLocaleText("继续查询", "Resume")}</button>`
                       : ""
                   }
                   ${
@@ -2296,7 +2364,21 @@ import { cleanLogText } from "./workspace-log.js";
       .join("");
   }
 
+  function getSingleRequestHint() {
+    const state = modules.state.state;
+    if (state.workspaceMode === "comfyui" || !state.currentApp || !modules.state.isThirdPartyApp(state.currentApp)) return "";
+    const values = state.formValues || {};
+    const caps = modules.state.getThirdPartyModelCapabilities(values.model);
+    if (caps.midjourneyProtocol === "momo-openai-images") {
+      return pickLocaleText("Midjourney 一次请求生成 4 张图，按次计费。", "Midjourney returns four images per request.");
+    }
+    return values.layer === true && caps.supportsLayering
+      ? pickLocaleText("分层生成只提交一次，返回多个图层。", "Layered output uses a single request.")
+      : "";
+  }
+
   function getCurrentBatchDrawCount() {
+    if (getSingleRequestHint()) return 1;
     const raw = Number(modules.state?.state?.settings?.batchDrawCount);
     return Number.isFinite(raw) ? Math.min(4, Math.max(1, Math.floor(raw))) : 1;
   }
@@ -2330,6 +2412,7 @@ import { cleanLogText } from "./workspace-log.js";
     const detailOn = settings.autoDetailTransferEnabled === true;
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
     const batchCount = getCurrentBatchDrawCount();
+    const singleRequestHint = getSingleRequestHint();
     const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
 
     bar.innerHTML = `
@@ -2379,7 +2462,8 @@ import { cleanLogText } from "./workspace-log.js";
         class="run-quick-pill run-quick-batch-pill ${batchCount > 1 ? "is-active" : ""}"
         type="button"
         data-action="quick-cycle-batch"
-        title="${runtime.escapeHtml(pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
+        ${singleRequestHint ? 'disabled aria-disabled="true"' : ""}
+        title="${runtime.escapeHtml(singleRequestHint || pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
       >
         <span>×${batchCount}</span>
       </button>
@@ -3115,7 +3199,7 @@ import { cleanLogText } from "./workspace-log.js";
     }
 
     if (input.type === "boolean" || input.type === "switch" || input.type === "checkbox") {
-      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><label class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>${runtime.escapeHtml(pickLocaleText("启用", "Enable"))}</span></label></label>`;
+      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><span class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>${runtime.escapeHtml(pickLocaleText("启用", "Enable"))}</span></span>${renderFieldHint(input)}</label>`;
     }
 
     if (input.type === "select" || input.type === "enum") {
@@ -3140,6 +3224,23 @@ import { cleanLogText } from "./workspace-log.js";
     }
 
     return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}" value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
+  }
+
+  function renderAppFields(app, values) {
+    if (!modules.state.isThirdPartyApp(app)) return app.inputs.map(renderField).join("");
+    const grouped = app.inputs.filter(input => input.group);
+    const fields = app.inputs.filter(input => !input.group).map(renderField);
+    for (const [group, title] of [
+      ["mj-references", pickLocaleText("参考图", "Reference images")],
+      ["mj-advanced", pickLocaleText("高级参数", "Advanced parameters")]
+    ]) {
+      const inputs = grouped.filter(input => input.group === group);
+      if (!inputs.length) continue;
+      const hasValue = inputs.some(({ key }) => values[key] === 0 || Boolean(values[key]));
+      fields.push(`<details class="mj-parameters" ${hasValue ? "open" : ""}><summary>${title}</summary>
+        <div class="dynamic-form">${inputs.map(renderField).join("")}</div></details>`);
+    }
+    return fields.join("");
   }
 
   function getQuickEntryDisplayTitle(entry, index, entries) {
@@ -3251,7 +3352,7 @@ import { cleanLogText } from "./workspace-log.js";
       } else if (!Array.isArray(state.currentApp.inputs) || state.currentApp.inputs.length === 0) {
         dynamicInputContainer.innerHTML = `<div class="empty-panel"><h4>${runtime.escapeHtml(modules.state.getAppDisplayName(state.currentApp))}</h4><p>当前应用还没有输入结构。你可以先去设置页编辑应用，手动补齐输入 JSON。</p></div>`;
       } else {
-        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${state.currentApp.inputs.map(renderField).join("")}</div>`;
+        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${renderAppFields(state.currentApp, state.formValues)}</div>`;
       }
     }
 
@@ -3354,6 +3455,15 @@ import { cleanLogText } from "./workspace-log.js";
       };
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
+    if (capabilities.midjourneyProtocol === "momo-openai-images" || capabilities.supportsLayering) {
+      for (const input of inputs) {
+        if (input.default == null) continue;
+        const current = state.formValues[input.key];
+        if (current == null || (input.type === "select" && !input.options.some(option => (option.value ?? option) === current))) {
+          state.formValues[input.key] = input.default;
+        }
+      }
+    }
     const ratioInput = inputs.find((input) => String(input.key || "") === "aspectRatio");
     const resolutionInput = inputs.find((input) => String(input.key || "") === "resolution");
     const backgroundInput = inputs.find((input) => String(input.key || "") === "background");
@@ -3408,7 +3518,13 @@ import { cleanLogText } from "./workspace-log.js";
       aspectRatio: String(state.formValues.aspectRatio || state.formValues.aspectRatioCustom || "").trim(),
       aspectRatioCustom: String(state.formValues.aspectRatioCustom || "").trim(),
       resolution: String(state.formValues.resolution || "").trim(),
-      background: String(state.formValues.background || "").trim()
+      background: String(state.formValues.background || "").trim(),
+      layer: state.formValues.layer === true,
+      layer_max_count: String(state.formValues.layer_max_count || "").trim(),
+      ...Object.fromEntries([
+        "speed", "quality", "style", "model_version", "response_format",
+        "stylize", "chaos", "weird", "imageWeight", "qualityValue", "seed", "tile"
+      ].filter((key) => state.formValues[key] !== undefined).map((key) => [key, state.formValues[key]]))
     };
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_LAST_SELECTION, JSON.stringify(snapshot));
     const normalizedCurrent = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -3496,6 +3612,15 @@ import { cleanLogText } from "./workspace-log.js";
       config.selectedModel ||
       ""
     ).trim();
+    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl) === "momo-openai-images") {
+      if (!config.imageModels?.some(model => /^midjourney$/i.test(model))) {
+        throw new Error("请先在第三方支持刷新 Momo 模型列表，确认当前账号可用 midjourney。");
+      }
+      const allowed = new Set(app.inputs.map(input => input.key));
+      for (const key of Object.keys(normalizedInputs)) {
+        if (!allowed.has(key)) delete normalizedInputs[key];
+      }
+    }
     const payload = {
       provider: descriptor.id,
       providerLabel: descriptor.label,
@@ -3709,7 +3834,7 @@ import { cleanLogText } from "./workspace-log.js";
         detailUrl: nextTask.detailUrl !== undefined ? nextTask.detailUrl : current.detailUrl || "",
         createdAt: Number(current.createdAt) > 0 ? Number(current.createdAt) : nextTask.createdAt,
         submittedAt: Number(current.submittedAt) > 0 ? Number(current.submittedAt) : nextTask.submittedAt,
-        finishedAt: Number(nextTask.finishedAt) > 0 ? Number(nextTask.finishedAt) : Number(current.finishedAt) || 0,
+        finishedAt: patch.finishedAt === 0 ? 0 : Number(nextTask.finishedAt) || Number(current.finishedAt) || 0,
         placementDocumentId:
           Number(nextTask.placementDocumentId) > 0 ? Number(nextTask.placementDocumentId) : Number(current.placementDocumentId) || 0
       };
@@ -3772,6 +3897,7 @@ import { cleanLogText } from "./workspace-log.js";
       (item) => String(item && item.taskId || "") === normalizedTaskId
     ) || null;
     const remoteTaskId = String(task && (task.remoteTaskId || task.taskId) || normalizedTaskId).trim();
+    forgetMomoTask(remoteTaskId);
     stopTaskStatusTracking(normalizedTaskId);
     if (remoteTaskId && remoteTaskId !== normalizedTaskId) stopTaskStatusTracking(remoteTaskId);
     pendingRunSubmissions.delete(normalizedTaskId);
@@ -3802,7 +3928,7 @@ import { cleanLogText } from "./workspace-log.js";
     const keptTasks = [];
 
     tasks.forEach((task) => {
-      if (task && isTaskTerminalStatus(task.status) && !isTaskPlacementRetryable(task)) {
+      if (task && task.status !== "query-paused" && isTaskTerminalStatus(task.status) && !isTaskPlacementRetryable(task)) {
         const taskId = String(task.taskId || "").trim();
         const remoteTaskId = String(task.remoteTaskId || taskId).trim();
         if (taskId) {
@@ -3836,15 +3962,92 @@ import { cleanLogText } from "./workspace-log.js";
     return removedCount;
   }
 
+  function savePendingMomoTasks() {
+    // Serialize writes so concurrent completions can't restore an older snapshot.
+    const snapshot = JSON.stringify([...pendingMomoTasks.values()]);
+    pendingMomoWrite = pendingMomoWrite
+      .then(() => modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS, snapshot, { requireHost: true }))
+      .catch(() => modules.ui.logToWorkspace("未能保存 Momo 查询记录。关闭插件前请保留任务编号。", "warn"));
+  }
+
+  function registerMomoTask(taskId, payload) {
+    pendingMomoTasks.set(taskId, {
+      taskId, channelId: payload.channelId, model: "midjourney",
+      apiUrl: payload.apiUrl, submittedAt: Date.now()
+    });
+    savePendingMomoTasks();
+  }
+
+  function forgetMomoTask(taskId) {
+    if (pendingMomoTasks.delete(taskId)) savePendingMomoTasks();
+  }
+
+  async function restorePendingMomoTasks() {
+    if (!modules.runtime.isPluginRuntime()) return;
+    try {
+      const raw = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS, { requireHost: true });
+      const records = modules.runtime.readJsonText(raw, []);
+      if (!Array.isArray(records)) return;
+      for (const item of records) {
+        const { taskId, channelId, apiUrl, model, submittedAt } = item || {};
+        if (typeof taskId !== "string" || !taskId.trim() || pendingMomoTasks.has(taskId) ||
+            model !== "midjourney" || !["momo", "custom"].includes(channelId) || !isMomoChannel(channelId, apiUrl)) continue;
+        if (channelId === "momo" && normalizeMomoEndpoint(apiUrl) !== apiUrl) continue;
+        const record = { taskId, channelId, apiUrl, model, submittedAt: Number(submittedAt) || Date.now() };
+        pendingMomoTasks.set(taskId, record);
+        upsertRunningTask({
+          ...record, remoteTaskId: taskId, createdAt: record.submittedAt, provider: "gemini",
+          status: "query-paused", appName: "Momo Midjourney",
+          detail: "上次查询未完成。请使用原账号继续查询，结果将保存到画廊。"
+        });
+      }
+    } catch (_) {
+      modules.ui.logToWorkspace("读取 Momo 未完成任务失败，请在渠道任务日志核对记录。", "warn");
+    }
+  }
+
+  function pauseMomoTask(taskId, message = "已停止本地查询，云端任务不会因此取消或退款。") {
+    if (!pendingMomoTasks.has(taskId)) return;
+    stopTaskStatusTracking(taskId);
+    upsertRunningTask({ taskId, status: "query-paused", detail: message, finishedAt: Date.now() });
+    logTask(taskId, "tracking", message, "warn");
+  }
+
+  function resumeMomoTask(taskId) {
+    const record = pendingMomoTasks.get(taskId);
+    const task = getRunningTasks().find(item => item.taskId === taskId);
+    if (!record || task?.status !== "query-paused" || taskTrackingTimers.has(taskId)) return;
+    const { channelId, apiUrl, model } = record;
+    const descriptor = modules.state.getThirdPartyProviderDescriptor(modules.state.state.thirdPartySettings, {
+      provider: "gemini", channelId
+    });
+    // Only use a preset endpoint or the configured custom address, never a new address from storage.
+    if (channelId === "custom" && descriptor.apiUrl !== apiUrl) {
+      pauseMomoTask(taskId, "请先恢复提交任务时的自定义服务地址，再继续查询。");
+      return;
+    }
+    const apiKey = task.apiKey || descriptor.config.apiKey;
+    if (!apiKey) {
+      pauseMomoTask(taskId, "请先配置提交任务时使用的 Momo API Key。");
+      return;
+    }
+    const payload = {
+      provider: "gemini", providerLabel: descriptor.label, appName: task.appName,
+      channelId, apiUrl, apiKey, inputs: { model }, recoveredMomoTask: true,
+      config: { channelId, apiUrl, apiKey, selectedModel: model }
+    };
+    upsertRunningTask({ taskId, status: "tracking", finishedAt: 0, detail: "正在查询原任务，结果将保存到画廊。" });
+    startTaskStatusTracking(taskId, payload, null);
+  }
+
   function stopTaskStatusTracking(taskId = "") {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId) return;
-    const timerId = taskTrackingTimers.get(normalizedTaskId);
-    if (timerId) {
-      window.clearInterval(timerId);
+    const tracker = taskTrackingTimers.get(normalizedTaskId);
+    if (tracker) {
+      window.clearTimeout(tracker.timer);
       taskTrackingTimers.delete(normalizedTaskId);
     }
-    taskTrackingFailureCounts.delete(normalizedTaskId);
   }
 
   async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult) {
@@ -3896,11 +4099,11 @@ import { cleanLogText } from "./workspace-log.js";
       taskId: remoteTaskId
     });
     logTask(remoteTaskId, "tracking", `后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
-    if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
+    if (!payload.recoveredMomoTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
 
-    const autoReturnEnabled = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    const autoReturnEnabled = !payload.recoveredMomoTask && modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
     recordResultToGallery({
       appName: payload.appName,
       sourceDocument,
@@ -3991,26 +4194,37 @@ import { cleanLogText } from "./workspace-log.js";
     const remoteTaskId = String(taskId || "").trim();
     if (!remoteTaskId || taskTrackingTimers.has(remoteTaskId) || !modules.runtime.isPluginRuntime()) return;
     const providerLabel = getTaskProviderLabel(payload);
-    taskTrackingFailureCounts.set(remoteTaskId, 0);
-
-    let trackingInFlight = false;
+    const momo = isMomoImageTask(payload);
+    const tracker = { timer: null, attempts: 0, failures: 0 };
+    const isCurrent = () => taskTrackingTimers.get(remoteTaskId) === tracker;
     const trackOnce = async () => {
-      if (trackingInFlight) return;
-      trackingInFlight = true;
+      if (!isCurrent()) return;
+      let delay = momo ? 3000 : TASK_TRACKING_INTERVAL_MS;
+      tracker.attempts += 1;
       try {
         const statusRequest = buildTaskStatusRequest(remoteTaskId, payload);
         const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
-          timeoutMs: payload.provider === "gemini" ? 65000 : 35000
+          timeoutMs: momo ? 160000 : payload.provider === "gemini" ? 65000 : 35000
         });
-        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
+        if (!isCurrent()) return;
         const remoteStatus = String((statusResult && statusResult.status) || "").trim().toUpperCase();
 
         if (statusResult && !statusResult.failed && hasResultReference(statusResult)) {
-          await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+          try {
+            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+            if (momo) forgetMomoTask(remoteTaskId);
+          } catch (error) {
+            if (!momo) throw error;
+            pauseMomoTask(remoteTaskId, "Momo 已完成生成，但未能保存结果。请继续查询原任务。");
+          }
           return;
         }
 
         if (shouldStopTrackingFromStatusResult(statusResult)) {
+          if (momo) {
+            pauseMomoTask(remoteTaskId, "暂未查到有效状态，请稍后继续查询原任务。");
+            return;
+          }
           stopTaskStatusTracking(remoteTaskId);
           const finishedAt = Date.now();
           const rawFailMessage = String(
@@ -4018,6 +4232,8 @@ import { cleanLogText } from "./workspace-log.js";
           ).trim();
           const failMessage = normalizeTaskFailureMessage(rawFailMessage, {
             provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
             appName: payload.appName,
             errorCode: statusResult && statusResult.errorCode,
             httpStatus: statusResult?.httpStatus,
@@ -4048,12 +4264,15 @@ import { cleanLogText } from "./workspace-log.js";
 
         if (statusResult && statusResult.failed) {
           stopTaskStatusTracking(remoteTaskId);
+          if (momo) forgetMomoTask(remoteTaskId);
           const finishedAt = Date.now();
           const rawFailMessage = String(
             (statusResult && statusResult.message) || `${providerLabel} 返回失败状态 ${remoteStatus || "FAILED"}`
           ).trim();
           const failMessage = normalizeTaskFailureMessage(rawFailMessage, {
             provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
             appName: payload.appName,
             errorCode: statusResult.errorCode,
             httpStatus: statusResult.httpStatus,
@@ -4093,7 +4312,17 @@ import { cleanLogText } from "./workspace-log.js";
           return;
         }
 
-        taskTrackingFailureCounts.set(remoteTaskId, 0);
+        tracker.failures = 0;
+
+        if (momo) {
+          const stepProgress = normalizeRunningHubStep(String(statusResult?.progress ?? "").replace(/%$/, ""), 100);
+          const queued = ["PENDING", "QUEUE", "QUEUED"].includes(remoteStatus);
+          upsertRunningTask({
+            taskId: remoteTaskId, status: queued ? "queued" : "remote-running",
+            stepProgress, detail: `Momo Midjourney ${queued ? "排队中" : "生成中"}${stepProgress ? ` · ${stepProgress.value}%` : ""}`
+          });
+          return;
+        }
 
         const nextStatus =
           statusResult && statusResult.stillRunning
@@ -4112,10 +4341,25 @@ import { cleanLogText } from "./workspace-log.js";
           sourceDocument
         });
       } catch (error) {
-        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
+        if (!isCurrent()) return;
         const message = String(error && error.message ? error.message : error || "后台追踪失败").trim();
-        const nextFailureCount = Number(taskTrackingFailureCounts.get(remoteTaskId) || 0) + 1;
-        taskTrackingFailureCounts.set(remoteTaskId, nextFailureCount);
+        const nextFailureCount = ++tracker.failures;
+
+        if (momo) {
+          const httpStatus = error?.httpStatus || getTaskMessageHttpStatus(message);
+          const detail = normalizeTaskFailureMessage(message, { ...payload, httpStatus });
+          if ([400, 401, 403, 404].includes(httpStatus) || isPermanentTrackingErrorMessage(message) ||
+              nextFailureCount >= TASK_TRACKING_MAX_TEMP_FAILURES) {
+            pauseMomoTask(remoteTaskId, `${detail}。已保留原任务，可稍后继续查询。`);
+            return;
+          }
+          delay = Math.min(60000, 3000 * 2 ** nextFailureCount);
+          upsertRunningTask({
+            taskId: remoteTaskId, status: "tracking",
+            detail: `${detail}。${delay / 1000} 秒后重查原任务。`
+          });
+          return;
+        }
 
         if (isPermanentTrackingErrorMessage(message) || nextFailureCount >= TASK_TRACKING_MAX_TEMP_FAILURES) {
           stopTaskStatusTracking(remoteTaskId);
@@ -4123,7 +4367,10 @@ import { cleanLogText } from "./workspace-log.js";
             ? message
             : `${message}（已连续失败 ${nextFailureCount} 次，停止自动重试）`;
           const finalMessage = normalizeTaskFailureMessage(rawFinalMessage, {
-            provider: payload.provider || "", appName: payload.appName,
+            provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
+            appName: payload.appName,
             errorCode: error?.errorCode, httpStatus: error?.httpStatus
           });
           upsertRunningTask({
@@ -4156,14 +4403,17 @@ import { cleanLogText } from "./workspace-log.js";
           sourceDocument
         });
       } finally {
-        trackingInFlight = false;
+        if (isCurrent()) {
+          if (momo && tracker.attempts >= 200) {
+            pauseMomoTask(remoteTaskId, "已查询 200 次，保留原任务编号，稍后可继续查询。");
+          } else {
+            tracker.timer = window.setTimeout(trackOnce, delay);
+          }
+        }
       }
     };
 
-    const timerId = window.setInterval(() => {
-      void trackOnce();
-    }, TASK_TRACKING_INTERVAL_MS);
-    taskTrackingTimers.set(remoteTaskId, timerId);
+    taskTrackingTimers.set(remoteTaskId, tracker);
     void trackOnce();
   }
 
@@ -4514,10 +4764,17 @@ import { cleanLogText } from "./workspace-log.js";
       const asset = imageInput ? await captureCurrentDocumentImage() : null;
       const lockedOverrides = { model: tp.model };
       if (tp.mode) lockedOverrides.mode = tp.mode;
+      if (tp.speed) lockedOverrides.speed = tp.speed;
       if (tp.aspectRatio) lockedOverrides.aspectRatio = tp.aspectRatio;
       if (tp.aspectRatioCustom) lockedOverrides.aspectRatioCustom = tp.aspectRatioCustom;
       if (tp.resolution) lockedOverrides.resolution = tp.resolution;
       if (tp.background) lockedOverrides.background = tp.background;
+      if (typeof tp.layer === "boolean") lockedOverrides.layer = tp.layer;
+      if (tp.layer_max_count) lockedOverrides.layer_max_count = tp.layer_max_count;
+      if (tp.quality) lockedOverrides.quality = tp.quality;
+      if (tp.style) lockedOverrides.style = tp.style;
+      if (tp.model_version) lockedOverrides.model_version = tp.model_version;
+      if (tp.response_format) lockedOverrides.response_format = tp.response_format;
 
       const values = {
         ...modules.state.buildDefaultFormValues(app),
@@ -4704,7 +4961,7 @@ import { cleanLogText } from "./workspace-log.js";
       return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
     }
 
-    const shouldSplitGrid = String(payload && payload.inputs && payload.inputs.splitGrid || "").trim().toLowerCase() === "split";
+    const shouldSplitGrid = !isMomoImageTask(payload) && String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split";
     if (shouldSplitGrid && String(result && result.dataUrl || "").trim()) {
       const slices = await splitMidjourneyFourGridDataUrl(result.dataUrl);
       if (slices.length === 4) {
@@ -5930,6 +6187,12 @@ import { cleanLogText } from "./workspace-log.js";
       activeRunSubmissions.delete(tempTaskId);
       scheduleRunSubmissionFlush();
 
+      if (isMomoImageTask(payload)) {
+        registerMomoTask(remoteTaskId, payload);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        return;
+      }
+
       const pollArgs = isComfyTask
         ? [{
             url: payload.url,
@@ -5950,6 +6213,8 @@ import { cleanLogText } from "./workspace-log.js";
         const finishedAt = Date.now();
         const failedMessage = normalizeTaskFailureMessage(String(pollResult.message || "任务执行失败").trim(), {
           provider: payload.provider || "",
+          channelId: payload.channelId || "",
+          model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
           appName: payload.appName,
           errorCode: pollResult.errorCode,
           httpStatus: pollResult.httpStatus,
@@ -6184,6 +6449,8 @@ import { cleanLogText } from "./workspace-log.js";
       const rawMessage = String(message).trim();
       const normalizedMessage = normalizeTaskFailureMessage(rawMessage, {
         provider: payload.provider || "",
+        channelId: payload.channelId || "",
+        model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
         appName: payload.appName,
         errorCode: error && error.errorCode,
         httpStatus: error?.httpStatus,
@@ -6510,6 +6777,7 @@ import { cleanLogText } from "./workspace-log.js";
 
       if (action === "quick-cycle-batch") {
         event.preventDefault();
+        if (getSingleRequestHint()) return;
         const cur = getCurrentBatchDrawCount();
         const next = cur >= 4 ? 1 : cur + 1;
         const autoSwitchToGallery = next > 1 && modules.state.state.settings.autoReturnToPhotoshop !== false;
@@ -6730,6 +6998,7 @@ import { cleanLogText } from "./workspace-log.js";
         if (!key) return;
         if (element.matches('input[type="checkbox"]')) {
           modules.state.state.formValues[key] = Boolean(element.checked);
+          if (key === "layer") updateRunButtonState();
           if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
             modules.aiOptimize.handleWorkspacePromptChange(key, modules.state.state.formValues[key]);
           }
@@ -6772,6 +7041,7 @@ import { cleanLogText } from "./workspace-log.js";
         if (!key) return;
         if (element.matches('input[type="checkbox"]')) {
           modules.state.state.formValues[key] = Boolean(element.checked);
+          if (key === "layer") updateRunButtonState();
           if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
             modules.aiOptimize.handleWorkspacePromptChange(key, modules.state.state.formValues[key]);
           }
@@ -6813,7 +7083,75 @@ import { cleanLogText } from "./workspace-log.js";
         }
       });
 
-      dynamicInputContainer.addEventListener("click", (event) => {
+      function closeCaptureSettings(restoreFocus = false) {
+        const popover = dynamicInputContainer.querySelector(".image-capture-settings-popover:not([hidden])");
+        if (!popover) return false;
+        popover.hidden = true;
+        const toggle = popover.closest(".image-capture-stage").querySelector(".image-capture-settings-btn");
+        toggle.setAttribute("aria-expanded", "false");
+        if (restoreFocus) toggle.focus({ preventScroll: true });
+        return true;
+      }
+
+      function refreshCaptureSettings() {
+        const resolution = getImageCaptureResolution();
+        const title = getCaptureResolutionTitle(resolution);
+        dynamicInputContainer.querySelectorAll(".image-capture-settings-btn").forEach(button => {
+          button.title = title;
+          button.setAttribute("aria-label", title);
+          button.querySelector(".image-capture-resolution-badge").textContent = resolution === "native" ? "" : resolution.toUpperCase();
+        });
+        dynamicInputContainer.querySelectorAll(".image-capture-resolution-choice").forEach(choice => {
+          choice.setAttribute("aria-pressed", String(choice.dataset.resolution === resolution));
+        });
+      }
+
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".image-capture-settings-popover, .image-capture-settings-btn")) closeCaptureSettings();
+      }, true);
+
+      dynamicInputContainer.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !closeCaptureSettings(true)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+
+      dynamicInputContainer.addEventListener("click", async (event) => {
+        // Handle the settings surface before the enclosing card's capture action.
+        const toggle = event.target.closest(".image-capture-settings-btn");
+        const popover = event.target.closest(".image-capture-settings-popover");
+        if (toggle || popover) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (toggle) {
+            const panel = toggle.closest(".image-capture-stage").querySelector(".image-capture-settings-popover");
+            const opening = panel.hidden;
+            closeCaptureSettings();
+            if (opening) {
+              panel.hidden = false;
+              toggle.setAttribute("aria-expanded", "true");
+              panel.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (event.target === popover || event.target.closest(".image-capture-settings-close")) {
+            closeCaptureSettings(true);
+            return;
+          }
+          const choice = event.target.closest("[data-resolution]");
+          if (!choice) return;
+          const captureResolution = choice.dataset.resolution;
+          closeCaptureSettings(true);
+          if (captureResolution === getImageCaptureResolution()) return;
+          try {
+            const saved = modules.settings.patchQuickSettings({ captureResolution }, { quiet: true, rerender: false });
+            refreshCaptureSettings();
+            await saved;
+          } catch (error) {
+            modules.ui.logToWorkspace(pickLocaleText("捕获分辨率保存失败", "Could not save capture resolution") + " · " + error.message, "error");
+          }
+          return;
+        }
         const actionTarget = event.target && event.target.closest("[data-action][data-form-key]");
         if (!actionTarget) return;
         const action = actionTarget.getAttribute("data-action");
@@ -7069,6 +7407,11 @@ import { cleanLogText } from "./workspace-log.js";
         return;
       }
 
+      if (action === "resume-momo-task") {
+        resumeMomoTask(target.getAttribute("data-task-id"));
+        return;
+      }
+
       if (action === "cancel-running-task") {
         const taskId = String(target.getAttribute("data-task-id") || "").trim();
         if (!taskId) return;
@@ -7090,6 +7433,14 @@ import { cleanLogText } from "./workspace-log.js";
           logTask(taskId, "cancel", `本地排队任务已取消：${currentTask && currentTask.appName ? currentTask.appName : taskId}`, "warn");
           flushQueuedTasks();
           target.disabled = false;
+          return;
+        }
+        if (isMomoImageTask(currentTask)) {
+          pauseMomoTask(remoteTaskId);
+          void modules.runtime.callHost("thirdParty.gemini.cancelTask", [{
+            taskId: remoteTaskId,
+            config: { channelId: currentTask.channelId, apiUrl: currentTask.apiUrl, selectedModel: currentTask.model }
+          }], { timeoutMs: 20000 }).catch(() => {});
           return;
         }
         const taskProvider = String(currentTask && currentTask.provider || "").trim();
@@ -7119,7 +7470,8 @@ import { cleanLogText } from "./workspace-log.js";
                 ...activeThirdPartyConfig,
                 apiKey: String((currentTask && currentTask.apiKey) || activeThirdPartyConfig.apiKey || ""),
                 apiUrl: String((currentTask && currentTask.apiUrl) || activeThirdPartyConfig.apiUrl || ""),
-                channelId: String(currentTask && currentTask.channelId || "")
+                channelId: String(currentTask && currentTask.channelId || ""),
+                selectedModel: currentTask?.model || activeThirdPartyConfig.selectedModel
               }
             }
           : {
@@ -7195,6 +7547,9 @@ import { cleanLogText } from "./workspace-log.js";
   }
 
   modules.workspace = {
+    restorePendingMomoTasks,
+    resumeMomoTask,
+    pauseMomoTask,
     setModalOpen,
     updateRunButtonState,
     renderRunQuickBar,

@@ -168,6 +168,12 @@ globalThis.window = {
 };
 await import("../src/webview/workspace.js");
 const workspace = window.PixelRunnerModules.workspace;
+const momoChannelError = workspace.normalizeTaskFailureMessage(
+  "Gemini 渠道服务异常（HTTP 503）：No available channel for model mj_imagine under group default (distributor) (request id: momo-req-123)",
+  { provider: "gemini", channelId: "momo", model: "midjourney" }
+);
+assert.match(momoChannelError, /Momo Midjourney 在分组「default」中找不到模型「mj_imagine」的可用通道/);
+assert.match(momoChannelError, /momo-req-123/);
 const payload = { settings: {}, inputs: { prompt: "private" }, apiKey: "private", region: "cn" };
 const runId = workspace.enqueueRunTaskFlow({ ...payload, appId: "first", appName: "精修", _batchIndex: 2, _batchTotal: 3 });
 const other = workspace.enqueueRunTaskFlow({ ...payload, appId: "second", appName: "重绘", provider: "comfyui" });

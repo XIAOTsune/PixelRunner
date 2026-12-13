@@ -57,16 +57,24 @@
     const provider = String(tp.provider || "").trim().toLowerCase();
     const model = String(tp.model || "").trim();
     if (!["gemini", "grs"].includes(provider) || !model) return null;
+    const channelId = provider === "gemini" ? String(tp.channelId || "").trim() : "";
     return {
       provider,
-      channelId: provider === "gemini" ? String(tp.channelId || "").trim() : "",
+      channelId,
       channelLabel: String(tp.channelLabel || "").trim(),
-      model,
+      model: provider === "gemini" && channelId === "momo" && model.toLowerCase() === "mj_imagine" ? "midjourney" : model,
       mode: String(tp.mode || "").trim(),
+      speed: String(tp.speed || "").trim(),
       aspectRatio: String(tp.aspectRatio || "").trim(),
       aspectRatioCustom: String(tp.aspectRatioCustom || "").trim(),
       resolution: String(tp.resolution || "").trim(),
-      background: String(tp.background || "").trim()
+      background: String(tp.background || "").trim(),
+      layer: tp.layer === true,
+      layer_max_count: String(tp.layer_max_count || "").trim(),
+      quality: String(tp.quality || "").trim(),
+      style: String(tp.style || "").trim(),
+      model_version: String(tp.model_version || "").trim(),
+      response_format: String(tp.response_format || "").trim()
     };
   }
 
@@ -207,10 +215,17 @@
           channelLabel,
           model,
           mode: String(formValues.mode || "").trim(),
+          speed: String(formValues.speed || "").trim(),
           aspectRatio: String(formValues.aspectRatio || "").trim(),
           aspectRatioCustom: String(formValues.aspectRatioCustom || "").trim(),
           resolution: String(formValues.resolution || "").trim(),
-          background: String(formValues.background || "").trim()
+          background: String(formValues.background || "").trim(),
+          layer: formValues.layer === true,
+          layer_max_count: String(formValues.layer_max_count || "").trim(),
+          quality: String(formValues.quality || "").trim(),
+          style: String(formValues.style || "").trim(),
+          model_version: String(formValues.model_version || "").trim(),
+          response_format: String(formValues.response_format || "").trim()
         },
         inputValues: normalizeInputValues(formValues, app),
         imageBindings: normalizeImageBindings([], app),

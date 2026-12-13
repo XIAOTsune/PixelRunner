@@ -90,6 +90,7 @@ function initializePixelRunnerApp() {
       await modules.templates.renderPromptBundleManager();
       modules.promptHistory.renderSettingsSummary();
       modules.workspace.renderWorkspace();
+      await modules.workspace.restorePendingMomoTasks();
       modules.ui.setActiveView("tabWorkspace");
       if (typeof modules.ui.refreshDynamicLabels === "function") {
         modules.ui.refreshDynamicLabels();

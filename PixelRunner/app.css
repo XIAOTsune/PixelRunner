@@ -5787,6 +5787,17 @@ button.prompt-history-item:focus-visible {
   width: 100%;
 }
 
+.mj-parameters > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mj-parameters .dynamic-form {
+  padding: 0 0 6px;
+}
+
 .field-required {
   margin-left: 4px;
   color: #ffb8a7;
@@ -6085,11 +6096,143 @@ button.prompt-history-item:focus-visible {
   pointer-events: none;
 }
 
+.image-capture-corner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
+
 .image-capture-stage-corners .mini-btn {
   pointer-events: auto;
 }
 
+.image-capture-corner-actions .image-capture-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 34px;
+  padding: 0 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.image-capture-settings-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.image-capture-resolution-badge:empty {
+  display: none;
+}
+
+.image-capture-settings-popover {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  background: rgba(0, 0, 0, 0.36);
+  cursor: default;
+}
+
+.image-capture-settings-panel {
+  width: min(250px, 100%);
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: rgb(var(--surface-rgb));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  color: var(--text-strong);
+  text-align: left;
+}
+
+.image-capture-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+
+.image-capture-settings-hint {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.image-capture-settings-close,
+.image-capture-resolution-choice {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--control-rgb), 0.48);
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: border-color var(--motion-base), background var(--motion-base);
+}
+
+.image-capture-settings-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.image-capture-resolution-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.image-capture-resolution-choice {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 3px 1px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.image-capture-resolution-choice span {
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.image-capture-settings-close:hover,
+.image-capture-resolution-choice:hover,
+.image-capture-resolution-choice[aria-pressed="true"] {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.image-capture-resolution-choice[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent-strong);
+}
+
+.image-capture-settings-close:focus-visible,
+.image-capture-resolution-choice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .image-capture-corner-label {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -6123,6 +6266,19 @@ button.prompt-history-item:focus-visible {
 .image-capture-stage-text {
   font-size: 13px;
   font-weight: 700;
+}
+
+@media (max-width: 360px) {
+  .image-capture-stage-empty-inner {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  .image-capture-stage-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
+  }
 }
 
 .image-capture-stage-note {
