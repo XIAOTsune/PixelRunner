@@ -77,6 +77,24 @@ assert.deepEqual(hardLimit.attempts.map(({ quality }) => quality), [100, 95, 90,
 const resized = encodeLocalImageAsJpeg(image, limits, () => sizeControlledCanvas((width) => width > 1600 ? 12 : 8));
 assert.deepEqual([resized.width, resized.height, resized.quality], [1600, 800, 100]);
 assert.equal(resized.attempts.length, 13, "retry highest quality after size fallback");
+const native = encodeLocalImageAsJpeg(image, { maxDimension: 0, forceMaxDimension: false }, () => sizeControlledCanvas(() => 8));
+assert.deepEqual([native.width, native.height], [4000, 2000], "native capture keeps original dimensions");
+const capped2k = encodeLocalImageAsJpeg(image, { maxDimension: 2048, forceMaxDimension: true }, (width, height) => {
+  assert.deepEqual([width, height], [2048, 1024], "allocate only the reduced canvas for a capped upload");
+  return sizeControlledCanvas(() => 8);
+});
+assert.deepEqual([capped2k.width, capped2k.height], [2048, 1024], "2K selection caps the long edge before upload");
+const capped4k = encodeLocalImageAsJpeg({ width: 6000, height: 3000 }, { maxDimension: 4096, forceMaxDimension: true }, () => sizeControlledCanvas(() => 8));
+assert.deepEqual([capped4k.width, capped4k.height], [4096, 2048], "4K selection caps the long edge before upload");
+const nativeWidths = new Set();
+const nativeNoResize = sizeControlledCanvas(width => { nativeWidths.add(width); return 12; });
+assert.throws(() => encodeLocalImageAsJpeg(image, { ...limits, maxDimension: 0, forceMaxDimension: false }, () => nativeNoResize), /超过上传限制.*2K.*4K/);
+assert.deepEqual([...nativeWidths], [4000], "native mode never resizes as a byte-size fallback");
+assert.equal(nativeNoResize.width, 0, "release the canvas on failure as well");
+const portrait = encodeLocalImageAsJpeg({ width: 3000, height: 6000 }, { maxDimension: 2048, forceMaxDimension: true }, () => sizeControlledCanvas(() => 8));
+assert.deepEqual([portrait.width, portrait.height], [1024, 2048]);
+const smallCapped = encodeLocalImageAsJpeg({ width: 726, height: 483 }, { maxDimension: 4096, forceMaxDimension: true }, () => sizeControlledCanvas(() => 8));
+assert.deepEqual([smallCapped.width, smallCapped.height], [726, 483]);
 assert.throws(() => encodeLocalImageAsJpeg(image, limits, () => sizeControlledCanvas(() => 12)), /超过上传限制/);
 assert.throws(() => encodeLocalImageAsJpeg({ width: 0, height: 0 }), /尺寸无效/);
 assert.throws(() => encodeLocalImageAsJpeg(image, limits, () => ({ getContext() { return null; } })), /无法创建/);

@@ -31,3 +31,8 @@ test("WKWebView bridge routes messages and native window state only from the loc
 test("native build explicitly requires Apple SDK instead of emitting a placeholder binary",()=>{
   if(process.platform!=="darwin")assert.throws(()=>requireMac(),/必须在 Mac/);
 });
+test("macOS workspace build CSP permits WebAssembly for offline face alignment without enabling JS eval",async()=>{
+  const buildScript=await fs.readFile(new URL("../scripts/build.mjs",import.meta.url),"utf8");
+  assert.match(buildScript,/script-src \\'self\\' \\'wasm-unsafe-eval\\'/);
+  assert.doesNotMatch(buildScript,/script-src[^;]*\\'unsafe-eval\\'/);
+});

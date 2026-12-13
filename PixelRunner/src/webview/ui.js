@@ -1,3 +1,5 @@
+import { createWorkspaceLog } from "./workspace-log.js";
+
 (function initUiModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const DONATION_LINKS = {
@@ -150,34 +152,35 @@
     return zh;
   }
 
-  function updateLogLatestPreview(text, type = "info") {
-    const preview = modules.runtime.getById("logLatestPreview");
-    if (!preview) return;
-    const clean = String(text || "").replace(/\s+/g, " ").trim();
-    preview.textContent = clean || pickText("空闲", "Idle");
-    preview.dataset.level = String(type || "info");
-    preview.classList.remove("is-pulsing");
-    void preview.offsetWidth;
-    preview.classList.add("is-pulsing");
+  async function copyText(value) {
+    const text = String(value || "");
+    if (!text) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    let helper = null;
+    try {
+      helper = document.createElement("textarea");
+      helper.value = text;
+      helper.setAttribute("readonly", "readonly");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.focus();
+      helper.select();
+      return Boolean(document.execCommand && document.execCommand("copy"));
+    } catch (_) {
+      return false;
+    } finally {
+      if (helper && helper.parentNode) helper.parentNode.removeChild(helper);
+    }
   }
 
-  function logToWorkspace(message, type = "info") {
-    const runtime = modules.runtime;
-    const logWindow = runtime.getById("logWindow");
-    if (!logWindow) return;
-
-    const normalizedType = String(type || "info").toUpperCase();
-    const text = `[${normalizedType}] ${String(message || "")}`;
-    logWindow.value = logWindow.value ? `${logWindow.value}\n${text}` : text;
-    logWindow.scrollTop = logWindow.scrollHeight;
-    updateLogLatestPreview(String(message || ""), type);
-
-    runtime.postHostMessage({
-      type: "pixelrunner.webview.log",
-      level: String(type || "info"),
-      message: String(message || "")
-    });
-  }
+  const workspaceLog = createWorkspaceLog(modules, copyText);
+  const { logToWorkspace } = workspaceLog;
 
   function syncNavIndicator(activeTabId) {
     const indicator = modules.runtime.getById("navActiveIndicator");
@@ -229,19 +232,7 @@
         requestAnimationFrame(() => syncNavIndicator());
       }
     }
-    const logCard = modules.runtime.getById("logCard");
-    const toggleLogBtn = modules.runtime.getById("btnToggleLog");
-    if (logCard && toggleLogBtn) {
-      toggleLogBtn.addEventListener("click", () => {
-        const collapsed = logCard.classList.toggle("is-collapsed");
-        toggleLogBtn.setAttribute("aria-expanded", String(!collapsed));
-      });
-    }
-    const logWindow = modules.runtime.getById("logWindow");
-    if (logWindow && logWindow.value) {
-      const lastLine = logWindow.value.split(/\r?\n/).filter(Boolean).pop() || "";
-      updateLogLatestPreview(lastLine.replace(/^\[[^\]]+\]\s*/, ""), "info");
-    }
+    workspaceLog.bind();
   }
 
   function bindTactileFeedback() {
@@ -424,8 +415,6 @@
 
   function bindPlaceholderActions() {
     const runtime = modules.runtime;
-    const logWindow = runtime.getById("logWindow");
-    const clearButton = runtime.getById("btnClearLog");
     const donateButtons = ["btnDonate", "btnDonateTools", "btnDonateSettings"]
       .map((id) => runtime.getById(id))
       .filter(Boolean);
@@ -548,32 +537,6 @@
       });
     });
 
-    const copyDonationText = async (text) => {
-      const value = String(text || "");
-      if (!value) return false;
-      try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          await navigator.clipboard.writeText(value);
-          return true;
-        }
-      } catch (_) {}
-      try {
-        const helper = document.createElement("textarea");
-        helper.value = value;
-        helper.setAttribute("readonly", "readonly");
-        helper.style.position = "fixed";
-        helper.style.opacity = "0";
-        document.body.appendChild(helper);
-        helper.focus();
-        helper.select();
-        const copied = Boolean(document.execCommand && document.execCommand("copy"));
-        document.body.removeChild(helper);
-        return copied;
-      } catch (_) {
-        return false;
-      }
-    };
-
     document.querySelectorAll("[data-donation-invite-action]").forEach((button) => {
       button.addEventListener("click", async () => {
         const action = button.getAttribute("data-donation-invite-action");
@@ -581,7 +544,7 @@
         const info = DONATION_LINKS.runninghubInvite[region];
         if (!info) return;
         if (action === "copy-open") {
-          const copied = await copyDonationText(info.code);
+          const copied = await copyText(info.code);
           await openExternalLink(
             info.inviteUrl,
             `RunningHub ${info.label}邀请填写页`,
@@ -609,19 +572,6 @@
     if (btnOpenTutorialSite) {
       btnOpenTutorialSite.addEventListener("click", () => {
         void openTutorialPage();
-      });
-    }
-
-    if (clearButton && logWindow) {
-      clearButton.addEventListener("click", () => {
-        const removedCount =
-          modules.workspace && typeof modules.workspace.clearCompletedRunningTasks === "function"
-            ? modules.workspace.clearCompletedRunningTasks()
-            : 0;
-        logWindow.value =
-          removedCount > 0
-            ? `[系统] 日志已清空，已移除 ${removedCount} 张已结束的任务卡片，等待新的操作记录。`
-            : "[系统] 日志已清空，等待新的操作记录。";
       });
     }
   }
@@ -2133,19 +2083,7 @@
     if (modules.sound && typeof modules.sound.refreshUi === "function") {
       modules.sound.refreshUi();
     }
-    const logWindow = modules.runtime.getById("logWindow");
-    if (logWindow && logWindow.value) {
-      const lines = logWindow.value.split(/\r?\n/).filter(Boolean);
-      if (lines.length === 1 && /已启动|ready\. Select an app/i.test(lines[0])) {
-        const versionEl = document.querySelector(".version-text");
-        const ver = (versionEl ? versionEl.textContent : "3.1.0").replace(/^v/i, "");
-        const boot = modules.i18n
-          ? modules.i18n.t("workspace.log.bootMessage", { version: ver })
-          : lines[0];
-        logWindow.value = boot;
-        updateLogLatestPreview(boot.replace(/^\[[^\]]+\]\s*/, ""), "info");
-      }
-    }
+    workspaceLog.refresh();
   }
 
   modules.ui = {

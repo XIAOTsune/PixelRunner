@@ -1,5 +1,9 @@
 import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
+import { pickLocaleText, t } from "../shared/i18n.js";
+import { analyzeFaces } from "./blend-match/face-landmarker.js";
+import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
+
 (function initBlendMatchModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -17,6 +21,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     createBackupLayer: true,
     pixelPipelineEnabled: true,
     alignmentEnabled: true,
+    faceAlignmentEnabled: true,
     alignmentMaxOffset: 120,
     alignmentScaleEnabled: true,
     alignmentFlex: 56,
@@ -43,7 +48,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   const GPU_ALIGNMENT_SEED_TTL_MS = 30000;
 
   const MODE_PRESETS = {
-    natural: { toneStrength: 68, colorMatchStrength: 62, alignmentMaxOffset: 72, alignmentFlex: 30 },
+    natural: { toneStrength: 68, colorMatchStrength: 62, alignmentMaxOffset: 120, alignmentFlex: 56 },
     // Color modes must not silently reduce the baseline correction range.
     balanced: { toneStrength: 78, colorMatchStrength: 76, alignmentMaxOffset: 120, alignmentFlex: 56 },
     strong: { toneStrength: 90, colorMatchStrength: 86, alignmentMaxOffset: 120, alignmentFlex: 56 }
@@ -51,7 +56,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   const MODE_LABELS = {
     natural: "自然",
     balanced: "均衡",
-    strong: "强融合"
+    strong: "强效"
   };
 
   const localState = {
@@ -66,6 +71,9 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     alignmentGpuUnavailableReason: "",
     alignmentValidationDone: false,
     previewPlanBusy: false,
+    planRevision: 0,
+    replanTimer: 0,
+    captureRevision: 0,
     previewGpuDiagnosticBusy: false,
     latestGpuAlignmentSeed: null,
     gpuAlignmentSeedWaiters: [],
@@ -104,11 +112,17 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const toneStrength = clampNumber(source.toneStrength, 0, 100, preset.toneStrength);
     const colorMatchStrength = clampNumber(source.colorMatchStrength, 0, 100, preset.colorMatchStrength);
     const alignmentFlex = clampNumber(source.alignmentFlex, 0, 100, preset.alignmentFlex);
+    // Upgrade the old 72/96 px presets once, so changing color modes on an
+    // existing installation cannot silently change the search distance.
+    const priorOffset = Number(source.alignmentMaxOffset);
+    const alignmentMaxOffset = [72, 96].includes(priorOffset)
+      ? DEFAULT_SETTINGS.alignmentMaxOffset
+      : clampNumber(source.alignmentMaxOffset, 1, 320, preset.alignmentMaxOffset);
     const detailed = deriveDetailedSettings({
       toneStrength,
       colorMatchStrength,
       alignmentFlex,
-      alignmentEnabled: true
+      alignmentEnabled: source.alignmentEnabled !== false
     });
     return {
       autoEnabled: Boolean(source.autoEnabled),
@@ -124,7 +138,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       createBackupLayer: source.createBackupLayer !== false,
       pixelPipelineEnabled: true,
       alignmentEnabled: source.alignmentEnabled !== false,
-      alignmentMaxOffset: clampNumber(source.alignmentMaxOffset, 1, 320, preset.alignmentMaxOffset),
+      faceAlignmentEnabled: source.faceAlignmentEnabled !== false,
+      alignmentMaxOffset,
       alignmentScaleEnabled: detailed.alignmentScaleEnabled,
       alignmentFlex,
       alignmentMaxScale: detailed.alignmentMaxScale,
@@ -201,9 +216,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
   function renderSettings() {
     const settings = localState.settings;
-    const modeLabel = MODE_LABELS[settings.mode] || MODE_LABELS.balanced;
+    const modeLabel = t("tools.blendMatch.mode" + settings.mode[0].toUpperCase() + settings.mode.slice(1), undefined, MODE_LABELS[settings.mode]);
     setText("blendMatchModeBadge", modeLabel);
-    setText("blendMatchQuickHint", `模式 ${modeLabel} / 强度 ${settings.totalStrength}% / 羽化 ${settings.featherRadius}px`);
+    const alignmentLabel = !settings.alignmentEnabled ? pickLocaleText("对齐关", "Alignment off")
+      : settings.faceAlignmentEnabled ? pickLocaleText("像素 + 人脸", "Pixels + faces") : pickLocaleText("像素对齐", "Pixels");
+    setText("blendMatchQuickHint", `${alignmentLabel} / ${pickLocaleText("校色", "Color")} ${settings.totalStrength}% / ${pickLocaleText("羽化", "Feather")} ${settings.featherRadius}px`);
     setText("blendMatchTotalValue", settings.totalStrength);
     setText("blendMatchToneValue", settings.toneStrength);
     setText("blendMatchColorMatchValue", settings.colorMatchStrength);
@@ -219,6 +236,10 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     setValue("blendMatchAlignmentFlexInput", settings.alignmentFlex);
     setChecked("blendMatchBackupToggle", settings.createBackupLayer);
     setChecked("blendMatchAlignmentToggle", settings.alignmentEnabled);
+    setChecked("blendMatchFaceToggle", settings.faceAlignmentEnabled);
+    const faceToggle = getById("blendMatchFaceToggle");
+    if (faceToggle) faceToggle.disabled = !settings.alignmentEnabled;
+    renderFaceStatus();
     setChecked("blendMatchAutoToggle", settings.autoEnabled);
     setChecked("blendMatchModalAutoToggle", settings.autoEnabled);
     document.querySelectorAll("[data-blend-match-mode]").forEach((button) => {
@@ -242,6 +263,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const alignmentFlexInput = getById("blendMatchAlignmentFlexInput");
     const backupToggle = getById("blendMatchBackupToggle");
     const alignmentToggle = getById("blendMatchAlignmentToggle");
+    const faceToggle = getById("blendMatchFaceToggle");
     const autoToggle = getById("blendMatchAutoToggle");
     const modalAutoToggle = getById("blendMatchModalAutoToggle");
     const targetId = event && event.target ? String(event.target.id || "") : "";
@@ -250,20 +272,28 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       : autoToggle
         ? autoToggle.checked
         : localState.settings.autoEnabled;
+    const previous = localState.settings;
+    const mode = modeInput?.value || previous.mode;
+    const preset = MODE_PRESETS[mode] || MODE_PRESETS.balanced;
     localState.settings = normalizeSettings({
-      ...localState.settings,
-      mode: modeInput ? String(modeInput.value || localState.settings.mode) : localState.settings.mode,
+      ...previous,
+      mode,
       totalStrength: totalInput ? totalInput.value : localState.settings.totalStrength,
-      toneStrength: toneInput ? toneInput.value : localState.settings.toneStrength,
-      colorMatchStrength: colorMatchInput ? colorMatchInput.value : localState.settings.colorMatchStrength,
+      toneStrength: toneInput ? toneInput.value : mode !== previous.mode ? preset.toneStrength : previous.toneStrength,
+      colorMatchStrength: colorMatchInput ? colorMatchInput.value : mode !== previous.mode ? preset.colorMatchStrength : previous.colorMatchStrength,
       featherRadius: featherInput ? featherInput.value : localState.settings.featherRadius,
       alignmentMaxOffset: alignInput ? alignInput.value : localState.settings.alignmentMaxOffset,
       alignmentFlex: alignmentFlexInput ? alignmentFlexInput.value : localState.settings.alignmentFlex,
       createBackupLayer: backupToggle ? backupToggle.checked : true,
       pixelPipelineEnabled: true,
       alignmentEnabled: alignmentToggle ? alignmentToggle.checked : true,
+      faceAlignmentEnabled: faceToggle ? faceToggle.checked : previous.faceAlignmentEnabled,
       autoEnabled: nextAutoEnabled
     });
+    if (JSON.stringify(previous) === JSON.stringify(localState.settings)) return;
+    if (["alignmentEnabled", "faceAlignmentEnabled", "totalStrength", "mode"].some(key => previous[key] !== localState.settings[key])) {
+      queuePreviewPlan();
+    }
     renderSettings();
     void persistSettings();
     if (modules.workspace && typeof modules.workspace.renderRunQuickBar === "function") {
@@ -300,9 +330,9 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       const modal = getById("blendMatchModal");
       if (modal) modal.classList.add("is-open");
     }
-    setText("blendMatchPanelStatus", "当前图层：使用 Photoshop 当前活动图层");
+    setText("blendMatchPanelStatus", t("tools.blendMatch.currentLayer"));
     renderSettings();
-    setPreviewLoadingState("正在采样图层", "正在采样当前图层并生成融合预览");
+    setPreviewLoadingState(t("tools.blendMatch.overlayTitle"), t("tools.blendMatch.overlayDetail"));
     if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
       modules.ui.logToWorkspace("[对齐与校色] 已开始准备预览采样：打开面板后立即刷新当前图层。", "info");
     }
@@ -311,6 +341,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
   function closePanel() {
     localState.open = false;
+    localState.captureRevision++;
+    localState.planRevision++;
+    clearTimeout(localState.replanTimer);
+    localState.previewBusy = localState.previewPlanBusy = false;
+    localState.preview = localState.previewCache = localState.previewAssets = null;
     setCompareOriginal(false);
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
       modules.workspace.setModalOpen("blendMatchModal", false);
@@ -324,6 +359,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   function resetSettings() {
     localState.settings = { ...DEFAULT_SETTINGS, autoEnabled: localState.settings.autoEnabled };
     localState.previewCache = null;
+    queuePreviewPlan();
     renderSettings();
     void persistSettings();
     schedulePreviewRender({ immediate: true });
@@ -332,8 +368,101 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     }
   }
 
+  function usesFaces(settings) {
+    return settings.alignmentEnabled && settings.faceAlignmentEnabled;
+  }
+
+  function renderFaceStatus() {
+    const { settings, preview } = localState;
+    const status = preview?.planPending ? null : preview?.alignment?.faceStatus;
+    const label = !settings.alignmentEnabled ? pickLocaleText("需开启像素对齐", "Requires pixel alignment")
+      : !settings.faceAlignmentEnabled ? pickLocaleText("已关闭", "Off")
+      : preview?.faceCache?.failed ? pickLocaleText("模型不可用，使用像素对齐", "Model unavailable · pixels only")
+      : preview?.planHydrationError ? pickLocaleText("请刷新预览", "Refresh preview")
+      : status === "aligned" ? pickLocaleText("已对齐", "Aligned")
+      : status === "protected" ? pickLocaleText("仅保护脸部", "Protected")
+      : status === "unchanged" ? pickLocaleText("沿用像素对齐", "Pixels only")
+      : status === "none" ? pickLocaleText("未检测到人脸", "No face found")
+      : localState.previewBusy || preview?.planPending ? pickLocaleText("分析中…", "Analyzing…")
+      : pickLocaleText("自动检测", "Auto detect");
+    setText("blendMatchFaceStatus", label);
+  }
+
+  async function detectPair(source, reference) {
+    try {
+      const result = await analyzeFaces(source, reference, modules.runtime.callHost);
+      modules.ui?.logToWorkspace?.(`[对齐与校色] 本地人脸检测：加载 ${result.loadMs} ms，检测 ${result.detectMs} ms；原图 ${result.reference.length}，返图 ${result.source.length}。`, "info");
+      return result;
+    } catch (error) {
+      modules.ui?.logToWorkspace?.(`[对齐与校色] 人脸检测失败，沿用像素对齐。${error.message}`, "warn");
+      return null;
+    }
+  }
+
+  // Keep only the current sample pair. Spread copies made by GPU diagnostics
+  // and color changes share this cache, including an in-flight first load.
+  const FACE_RETRY_COOLDOWN_MS = 1500;
+  function faceResult(preview) {
+    if (!preview?.sourceImageData || !preview?.referenceImageData) return null;
+    const cache = preview.faceCache;
+    if (!cache.promise && cache.failed && Date.now() - (cache.failedAt || 0) < FACE_RETRY_COOLDOWN_MS) {
+      return Promise.resolve(null);
+    }
+    if (!cache.promise) {
+      cache.promise = detectPair(preview.sourceImageData, preview.referenceImageData).then(result => {
+        cache.failed = !result;
+        if (!result) {
+          cache.failedAt = Date.now();
+          cache.promise = null;
+        } else {
+          cache.failedAt = 0;
+        }
+        if (localState.preview?.faceCache === cache) renderFaceStatus();
+        return result;
+      });
+    }
+    return cache.promise;
+  }
+
+  async function prepareFacePayload(payload, preview = null) {
+    if (!usesFaces(payload)) return;
+    if (preview?.sampleHash && preview.sourceImageData && Date.now() - preview.sampledAt < 110000) {
+      payload.faceAnalysis = await faceResult(preview);
+      return;
+    }
+    try {
+      const samples = await modules.runtime.callHost("photoshop.runToolAction", [{
+        ...payload, action: "blendMatchPreviewSamples", previewDeferCpuPlan: true
+      }], { timeoutMs: 45000 });
+      const source = decodePreviewSample(samples?.sourceSample);
+      const reference = decodePreviewSample(samples?.referenceSample);
+      if (!source || !reference || !samples.sampleHash) throw new Error("face-sample-unavailable");
+      payload.expectedDocumentId = samples.document?.documentId || payload.expectedDocumentId;
+      payload.expectedLayerId = samples.layerId;
+      payload.previewCacheKey = samples.previewCacheKey;
+      payload.sampleHash = samples.sampleHash;
+      delete payload.planId;
+      payload.faceAnalysis = await detectPair(source, reference);
+    } catch (error) {
+      modules.ui?.logToWorkspace?.(`[对齐与校色] 未取得人脸采样，沿用像素对齐。${error.message}`, "warn");
+    }
+  }
+
+  function queuePreviewPlan() {
+    const preview = localState.preview;
+    if (!localState.open || !preview?.sampleHash || localState.busy) return;
+    clearTimeout(localState.replanTimer);
+    localState.planRevision++;
+    preview.planPending = true;
+    preview.planHydrationError = "";
+    localState.replanTimer = setTimeout(() => {
+      if (!localState.open || localState.busy || preview.faceCache !== localState.preview?.faceCache) return;
+      if (Date.now() - preview.sampledAt > 110000) void refreshPreview();
+      else void hydratePreviewPlanFromHost(localState.preview, getPreviewNowMs());
+    }, 180);
+  }
+
   function buildPayload(options = {}) {
-    readSettingsFromInputs();
     const detailed = deriveDetailedSettings(localState.settings);
     const payload = {
       action: "blendMatch",
@@ -342,6 +471,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     };
     if (options && options.includePreviewCache && localState.preview && localState.preview.previewCacheKey) {
       payload.previewCacheKey = localState.preview.previewCacheKey;
+      payload.expectedDocumentId = localState.preview.document?.documentId;
+      payload.expectedLayerId = localState.preview.layerId;
     }
     if (options && options.includePreviewCache && localState.preview && localState.preview.planId) {
       payload.planId = localState.preview.planId;
@@ -462,7 +593,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     updatePreviewControls();
   }
 
-  function setPreviewReadyState(message = "实时预览") {
+  function setPreviewReadyState(message = pickLocaleText("实时预览", "Live preview")) {
     setPreviewState(message, { mode: "ready" });
     updatePreviewBackgroundOverlay();
     updatePreviewControls();
@@ -472,7 +603,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const refreshButton = getById("btnBlendMatchRefreshPreview");
     if (refreshButton) {
       refreshButton.disabled = Boolean(localState.previewBusy || localState.busy);
-      refreshButton.textContent = localState.previewBusy ? "准备中" : "刷新预览";
+      refreshButton.textContent = localState.previewBusy ? pickLocaleText("准备中", "Preparing") : pickLocaleText("刷新预览", "Refresh");
       refreshButton.setAttribute("aria-busy", localState.previewBusy ? "true" : "false");
     }
 
@@ -488,17 +619,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       const waitingForPlan = Boolean(localState.previewPlanBusy || (localState.preview && localState.preview.planPending));
       const canApplyDirectly = canApplyFromPreviewCache && (localState.previewBusy || waitingForPlan);
       applyButton.disabled = Boolean(localState.busy || waitingForPreview);
-      applyButton.textContent = localState.busy
-        ? "融合中"
-        : canApplyDirectly
-          ? "直接融合"
-          : waitingForPreview
-          ? "预览准备中"
-          : waitingForPlan
-            ? "分析中"
-            : localState.preview && localState.preview.planHydrationError
-              ? "分析并融合"
-          : "分析并融合";
+      applyButton.textContent = localState.busy ? pickLocaleText("融合中", "Blending…")
+        : canApplyDirectly ? pickLocaleText("直接融合", "Blend now")
+        : waitingForPreview ? pickLocaleText("预览准备中", "Preparing preview…")
+        : waitingForPlan ? pickLocaleText("分析中", "Analyzing…")
+        : t("tools.blendMatch.apply");
       applyButton.setAttribute("aria-busy", localState.busy ? "true" : "false");
     }
   }
@@ -1209,15 +1334,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     return !summary || summary.previewRenderable !== true || String(summary.previewFallback || "") === "simplified-corrections";
   }
 
-  function formatColorPlanMeta(preview) {
-    const summary = getPreviewColorSummary(preview);
-    if (!summary) return "color plan 无";
-    const profile = summary.profile || {};
-    const weight = Number(profile.subjectWeight) || 0;
-    const fallback = isPreviewUsingSimplifiedColorFallback(preview) ? "simplified fallback" : "plan renderer";
-    return `ColorPlan ${summary.method || "unknown"} / ${fallback}${weight ? ` / 权重 ${Math.round(weight)}` : ""}`;
-  }
-
   function buildCorrectionsFromStats(sourceStats, referenceStats, config) {
     const safeConfig = config || {};
     const total = (Number(safeConfig.totalStrength) || 0) / 100;
@@ -1390,24 +1506,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     return sharedMask;
   }
 
-  function decodePreviewSharedMask(preview, width, height) {
-    const sharedMask = getPreviewSharedMask(preview);
-    if (!sharedMask || Number(sharedMask.width) !== width || Number(sharedMask.height) !== height) return null;
-    try {
-      const bytes = decodeBase64Bytes(sharedMask.base64);
-      if (!bytes || bytes.length !== width * height) return null;
-      const out = new Float32Array(bytes.length);
-      for (let index = 0; index < bytes.length; index += 1) out[index] = bytes[index] / 255;
-      return out;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function getMaskThresholdFactor() {
-    return { offset: 8, scale: 42, edge: 0.18 };
-  }
-
   function buildPreviewAssets(preview) {
     if (!preview) return null;
     const width = Math.max(1, preview.width);
@@ -1430,16 +1528,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     }
     if (!sourceCanvas) sourceCanvas = imageDataToCanvas(source);
     if (!referenceCanvas) referenceCanvas = imageDataToCanvas(reference);
-    const threshold = getMaskThresholdFactor();
-    const mask = new Float32Array(width * height);
-    for (let i = 0, p = 0; i < source.data.length; i += 4, p += 1) {
-      const diff = (
-        Math.abs(source.data[i] - reference.data[i]) +
-        Math.abs(source.data[i + 1] - reference.data[i + 1]) +
-        Math.abs(source.data[i + 2] - reference.data[i + 2])
-      ) / 3;
-      mask[p] = clamp01((diff - threshold.offset) / threshold.scale);
-    }
     const key = buildPreviewAssetsKey(preview);
     return {
       key,
@@ -1448,72 +1536,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       sourceImageData: source,
       referenceImageData: reference,
       sourceCanvas,
-      referenceCanvas,
-      mask,
-      maskKey: key
+      referenceCanvas
     };
-  }
-
-  function computeErodedMask(mask, width, height, radius) {
-    const r = Math.max(1, Math.min(18, Math.round(radius)));
-    if (r <= 1) return mask;
-    const horizontal = new Float32Array(mask.length);
-    const vertical = new Float32Array(mask.length);
-    const out = new Float32Array(mask.length);
-    const windowSize = r * 2 + 1;
-    for (let y = 0; y < height; y += 1) {
-      const row = y * width;
-      for (let x = 0; x < width; x += 1) {
-        let minValue = 1;
-        for (let xx = -r; xx <= r; xx += 1) {
-          const sx = Math.max(0, Math.min(width - 1, x + xx));
-          minValue = Math.min(minValue, mask[row + sx]);
-        }
-        horizontal[row + x] = minValue;
-      }
-    }
-    for (let x = 0; x < width; x += 1) {
-      for (let y = 0; y < height; y += 1) {
-        let minValue = 1;
-        for (let yy = -r; yy <= r; yy += 1) {
-          const sy = Math.max(0, Math.min(height - 1, y + yy));
-          minValue = Math.min(minValue, horizontal[sy * width + x]);
-        }
-        vertical[y * width + x] = minValue;
-      }
-    }
-    out.set(vertical);
-    return out;
-  }
-
-  function computeBlurMask(mask, width, height, radius) {
-    const r = Math.max(1, Math.min(18, Math.round(radius)));
-    if (r <= 1) return mask;
-    const temp = new Float32Array(mask.length);
-    const out = new Float32Array(mask.length);
-    for (let y = 0; y < height; y += 1) {
-      let acc = 0;
-      for (let x = -r; x <= r; x += 1) acc += mask[y * width + Math.max(0, Math.min(width - 1, x))];
-      for (let x = 0; x < width; x += 1) {
-        temp[y * width + x] = acc / (r * 2 + 1);
-        acc -= mask[y * width + Math.max(0, x - r)];
-        acc += mask[y * width + Math.min(width - 1, x + r + 1)];
-      }
-    }
-    for (let x = 0; x < width; x += 1) {
-      let acc = 0;
-      for (let y = -r; y <= r; y += 1) acc += temp[Math.max(0, Math.min(height - 1, y)) * width + x];
-      for (let y = 0; y < height; y += 1) {
-        out[y * width + x] = acc / (r * 2 + 1);
-        acc -= temp[Math.max(0, y - r) * width + x];
-        acc += temp[Math.min(height - 1, y + r + 1) * width + x];
-      }
-    }
-    return out;
-  }
-
-  function computeInwardMask(mask, width, height, radius) {
-    return computeErodedMask(mask, width, height, radius);
   }
 
   function buildCpuPreviewCache(preview, settings) {
@@ -1523,18 +1547,12 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const nextAssets = assets || buildPreviewAssets(preview);
     if (!nextAssets) return null;
     const featherScale = Math.max(1, Math.max(preview.boundsWidth || nextAssets.width, preview.boundsHeight || nextAssets.height) / Math.max(nextAssets.width, nextAssets.height));
-    const featherRadius = Math.max(1, Number(settings && settings.featherRadius) || 1);
-    const scaledRadius = Math.max(1, featherRadius / featherScale);
-    const inwardMask = computeInwardMask(nextAssets.mask, nextAssets.width, nextAssets.height, scaledRadius);
-    const inwardHasContent = inwardMask.some ? inwardMask.some((value) => value > 0.04) : Array.from(inwardMask).some((value) => value > 0.04);
-    const baseMask = inwardHasContent ? inwardMask : nextAssets.mask;
-    const blurred = computeBlurMask(baseMask, nextAssets.width, nextAssets.height, scaledRadius);
-    const sharedInlierMask = decodePreviewSharedMask(preview, nextAssets.width, nextAssets.height);
-    if (sharedInlierMask) {
-      for (let index = 0; index < blurred.length; index += 1) {
-        blurred[index] *= sharedInlierMask[index];
-      }
-    }
+    const fullFrame = preview.document && preview.boundsWidth >= preview.document.width &&
+      preview.boundsHeight >= preview.document.height;
+    const radius = fullFrame ? 0 : Math.max(0, Number(settings.featherRadius) || 0) / featherScale;
+    // Shared-content weights belong to color estimation, never to compositing.
+    const aligned = applyGlobalAndLocalWarp(nextAssets.sourceImageData, preview.alignment, nextAssets.sourceImageData)
+      || nextAssets.sourceImageData;
     const sourceDisplay = createCanvas(nextAssets.width, nextAssets.height);
     const afterDisplay = createCanvas(nextAssets.width, nextAssets.height);
     const sourceCtx = sourceDisplay.getContext("2d");
@@ -1544,12 +1562,17 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const afterImage = sourceCtx.createImageData(nextAssets.width, nextAssets.height);
     for (let i = 0, p = 0; i < nextAssets.sourceImageData.data.length; i += 4, p += 1) {
       const corrected = applyPreviewCorrection(
-        nextAssets.sourceImageData.data[i],
-        nextAssets.sourceImageData.data[i + 1],
-        nextAssets.sourceImageData.data[i + 2],
+        aligned.data[i],
+        aligned.data[i + 1],
+        aligned.data[i + 2],
         preview
       );
-      const alpha = clamp01(blurred[p]);
+      // Preview samples are composited. Approximate Photoshop's inward
+      // transparency feather at the layer bounds, leaving the face visible.
+      const x = p % nextAssets.width, y = Math.floor(p / nextAssets.width);
+      const edge = Math.min(x, y, nextAssets.width - x - 1, nextAssets.height - y - 1);
+      const blend = radius ? clamp01((edge + 0.5) / (2 * radius)) : 1;
+      const alpha = blend * blend * (3 - 2 * blend);
       afterImage.data[i] = clampByte(nextAssets.referenceImageData.data[i] * (1 - alpha) + corrected[0] * alpha);
       afterImage.data[i + 1] = clampByte(nextAssets.referenceImageData.data[i + 1] * (1 - alpha) + corrected[1] * alpha);
       afterImage.data[i + 2] = clampByte(nextAssets.referenceImageData.data[i + 2] * (1 - alpha) + corrected[2] * alpha);
@@ -1565,10 +1588,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       sourceImageData: nextAssets.sourceImageData,
       referenceImageData: nextAssets.referenceImageData,
       afterImageData: afterImage,
-      mask: nextAssets.mask,
-      baseMask,
-      blurred,
-      sharedInlierMask,
       split: getPreviewSplit()
     };
   }
@@ -1588,28 +1607,14 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     const source = cache.sourceImageData.data;
     const after = cache.afterImageData && cache.afterImageData.data;
     if (!after) return false;
-    const blurred = cache.blurred;
-    const mask = cache.mask;
     const splitX = Math.round(width * clamp01(split));
     for (let i = 0, p = 0; i < source.length; i += 4, p += 1) {
-      const alpha = Math.max(0, Math.min(1, blurred[p] || 0));
       const x = p % width;
       const useAfter = x >= splitX;
       display.data[i] = useAfter ? after[i] : source[i];
       display.data[i + 1] = useAfter ? after[i + 1] : source[i + 1];
       display.data[i + 2] = useAfter ? after[i + 2] : source[i + 2];
       display.data[i + 3] = 255;
-      const band = alpha > 0.08 && alpha < 0.92 ? Math.min(0.34, 0.08 + Math.sin(alpha * Math.PI) * 0.22) : 0;
-      if (band > 0) {
-        display.data[i] = clampByte(display.data[i] * (1 - band) + 80 * band);
-        display.data[i + 1] = clampByte(display.data[i + 1] * (1 - band) + 226 * band);
-        display.data[i + 2] = clampByte(display.data[i + 2] * (1 - band) + 140 * band);
-      }
-      if (findMaskEdge(mask, width, height, p, 0.18)) {
-        display.data[i] = 80;
-        display.data[i + 1] = 232;
-        display.data[i + 2] = 232;
-      }
     }
     ctx.putImageData(display, 0, 0);
     ctx.save();
@@ -1619,13 +1624,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     ctx.moveTo(splitX + 0.5, 0);
     ctx.lineTo(splitX + 0.5, height);
     ctx.stroke();
-    ctx.fillStyle = "rgba(5, 12, 16, 0.68)";
-    ctx.fillRect(8, 8, 74, 22);
-    ctx.fillRect(Math.max(8, width - 82), 8, 74, 22);
-    ctx.fillStyle = "rgba(255,255,255,0.9)";
-    ctx.font = `${Math.max(11, Math.round(width / 62))}px sans-serif`;
-    ctx.fillText("融合前", 16, 24);
-    ctx.fillText("融合后", Math.max(16, width - 74), 24);
     ctx.restore();
     frame.classList.add("has-preview");
     const splitInput = getById("blendMatchPreviewSplitInput");
@@ -1640,7 +1638,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     // The preview renderer has no mask texture input. Use the CPU compositor whenever
     // a trusted shared mask exists so preview and Apply consume the same plan data.
     const previewColorPlan = getPreviewColorPlan(preview);
-    if (getPreviewSharedMask(preview) || previewColorPlan && previewColorPlan.method === "internal-color-profile") return false;
+    if (preview.alignment?.faces?.length || preview.alignment?.applied || preview.alignment?.local?.applied || getPreviewSharedMask(preview) || previewColorPlan && previewColorPlan.method === "internal-color-profile") return false;
     const sourceImage = preview.sourceTextureInput || preview.sourceCanvas || preview.sourceImage;
     const referenceImage = preview.referenceTextureInput || preview.referenceCanvas || preview.referenceImage;
     if (!sourceImage || !referenceImage) return false;
@@ -1777,60 +1775,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     return bounds.maxX > 0.5 || bounds.maxY > 0.5;
   }
 
-  function boxBlurMask(mask, width, height, radius) {
-    const r = Math.max(1, Math.min(18, Math.round(radius)));
-    if (r <= 1) return mask;
-    const temp = new Float32Array(mask.length);
-    const out = new Float32Array(mask.length);
-    for (let y = 0; y < height; y += 1) {
-      let acc = 0;
-      for (let x = -r; x <= r; x += 1) acc += mask[y * width + Math.max(0, Math.min(width - 1, x))];
-      for (let x = 0; x < width; x += 1) {
-        temp[y * width + x] = acc / (r * 2 + 1);
-        acc -= mask[y * width + Math.max(0, x - r)];
-        acc += mask[y * width + Math.min(width - 1, x + r + 1)];
-      }
-    }
-    for (let x = 0; x < width; x += 1) {
-      let acc = 0;
-      for (let y = -r; y <= r; y += 1) acc += temp[Math.max(0, Math.min(height - 1, y)) * width + x];
-      for (let y = 0; y < height; y += 1) {
-        out[y * width + x] = acc / (r * 2 + 1);
-        acc -= temp[Math.max(0, y - r) * width + x];
-        acc += temp[Math.min(height - 1, y + r + 1) * width + x];
-      }
-    }
-    return out;
-  }
-
-  function erodeMask(mask, width, height, radius) {
-    const r = Math.max(1, Math.min(18, Math.round(radius)));
-    const out = new Float32Array(mask.length);
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        let minValue = 1;
-        for (let yy = Math.max(0, y - r); yy <= Math.min(height - 1, y + r); yy += 1) {
-          for (let xx = Math.max(0, x - r); xx <= Math.min(width - 1, x + r); xx += 1) {
-            minValue = Math.min(minValue, mask[yy * width + xx]);
-          }
-        }
-        out[y * width + x] = minValue;
-      }
-    }
-    return out;
-  }
-
-  function findMaskEdge(mask, width, height, index, threshold) {
-    if (mask[index] <= threshold) return false;
-    const x = index % width;
-    const y = Math.floor(index / width);
-    const left = x > 0 ? mask[index - 1] : 0;
-    const right = x < width - 1 ? mask[index + 1] : 0;
-    const top = y > 0 ? mask[index - width] : 0;
-    const bottom = y < height - 1 ? mask[index + width] : 0;
-    return left <= threshold || right <= threshold || top <= threshold || bottom <= threshold;
-  }
-
   function resetPreviewTransform() {
     localState.previewView.scale = 1;
     localState.previewView.x = 0;
@@ -1888,7 +1832,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       setPreviewErrorState("预览失败", "预览画布渲染失败，请刷新重试");
       return false;
     }
-    localState.previewRenderMode = localState.previewRenderer ? "webgl2" : "cpu";
+    localState.previewRenderMode = "cpu";
     applyPreviewTransform();
     return true;
   }
@@ -1938,8 +1882,12 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       return false;
     }
     const previous = localState.preview;
+    localState.previewCache = null;
     localState.preview = {
       ...previous,
+      config: planResult.config || previous.config,
+      configHash: planResult.configHash || previous.configHash,
+      planHydrationError: "",
       corrections: planResult.corrections || previous.corrections,
       alignment: planResult.alignment || previous.alignment,
       cpuAlignment: planResult && planResult.alignment && planResult.alignment.backend === "cpu"
@@ -1969,7 +1917,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       localState.preview.gpuAlignmentShadowValidation = validation;
       logGpuAlignmentCandidate(localState.preview.gpuAlignmentCandidate, validation, "CPU plan ready shadow validation");
     }
-    setText("blendMatchPreviewMeta", `${buildAlignmentMeta(localState.preview.alignment)} / ${formatColorPlanMeta(localState.preview)}`);
+    renderFaceStatus();
+    setText("blendMatchPreviewMeta", buildAlignmentMeta(localState.preview.alignment));
     schedulePreviewRender({ immediate: true });
     updatePreviewControls();
     return true;
@@ -1982,7 +1931,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       planPending: false,
       planHydrationDeferred: true
     };
-    setPreviewReadyState("快速预览");
+    setPreviewReadyState(pickLocaleText("快速预览", "Quick preview"));
     if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
       modules.ui.logToWorkspace("[对齐与校色] CPU 最终 plan 改为在点击融合时构建；将复用当前 raw sample，不重新 Photoshop 采样。", "info");
     }
@@ -1990,6 +1939,9 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
 
   async function hydratePreviewPlanFromHost(sampleResult, startedAt, gpuPlan = null) {
     if (!sampleResult || !sampleResult.previewCacheKey || !modules.runtime.isPluginRuntime()) return;
+    const revision = ++localState.planRevision;
+    const preview = localState.preview;
+    if (!preview) return;
     localState.previewPlanBusy = true;
     updatePreviewBackgroundOverlay();
     updatePreviewControls();
@@ -1999,7 +1951,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
           ? "[对齐与校色] WebGL2 可信 plan 提交：复用刚才的 raw sample，不重新采样 Photoshop 像素，也不启动 CPU shadow search。"
           : "[对齐与校色] GPU 不可用或结果不可信，开始使用预览 raw sample 构建 CPU fallback plan。", "info");
       }
-      const seedWait = gpuPlan ? { waitedMs: 0, timedOut: false, seed: null } : await waitForGpuAlignmentSeed(sampleResult.previewCacheKey, GPU_ALIGNMENT_SEED_GRACE_MS);
+      const seedWait = gpuPlan || preview.planId || !localState.alignmentEngine || !localState.settings.alignmentEnabled ? { waitedMs: 0, timedOut: false, seed: null } : await waitForGpuAlignmentSeed(sampleResult.previewCacheKey, GPU_ALIGNMENT_SEED_GRACE_MS);
       const gpuSeed = seedWait && seedWait.seed ? seedWait.seed : null;
       const latestSeed = localState.latestGpuAlignmentSeed;
       const seedKeyMatch = Boolean(gpuSeed) || Boolean(latestSeed && String(latestSeed.previewCacheKey || "") === String(sampleResult.previewCacheKey || ""));
@@ -2017,7 +1969,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         };
         updatePreviewBackgroundOverlay();
       }
+      if (revision !== localState.planRevision) return;
+      const faceAnalysis = usesFaces(localState.settings) ? await faceResult(preview) : null;
+      if (revision !== localState.planRevision || localState.busy) return;
       const hydratePayload = {
+        faceAnalysis,
         ...buildPayload({ includePreviewCache: true }),
         previewCacheKey: sampleResult.previewCacheKey,
         action: "blendMatchPreviewPlan",
@@ -2030,16 +1986,18 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
           ? gpuSeed.search.topCandidates
           : [];
       }
-      const planResult = await modules.runtime.callHost("photoshop.runToolAction", [{
-        ...hydratePayload
-      }], { timeoutMs: 45000 });
+      const request = modules.runtime.callHost("photoshop.runToolAction", [hydratePayload], { timeoutMs: 45000 });
+      preview.faceCache.hostPlan = request;
+      const planResult = await request;
+      if (revision !== localState.planRevision) return;
       logPreviewLines(planResult && planResult.logs, "info");
       const merged = mergePreviewPlanHydration(planResult);
-      if (merged) setPreviewReadyState("实时预览");
+      if (merged) setPreviewReadyState();
       if (merged && modules.ui && typeof modules.ui.logToWorkspace === "function") {
         modules.ui.logToWorkspace(`[对齐与校色] ${gpuPlan ? "WebGL2" : "CPU fallback"} plan 已准备：planId=${planResult && planResult.planId || "无"}，从打开面板到 plan ready ${formatPreviewMs(getPreviewNowMs() - startedAt)}；Apply 将复用 cached plan。`, "info");
       }
     } catch (error) {
+      if (revision !== localState.planRevision) return;
       const message = error && error.message ? error.message : "BlendMatchPlan 后台准备失败";
       if (localState.preview) {
         localState.preview.planPending = false;
@@ -2049,9 +2007,12 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         modules.ui.logToWorkspace(`[对齐与校色] ${gpuPlan ? "WebGL2 plan" : "CPU fallback plan"} 准备失败：${message}。Apply 会在缓存失效时回退 CPU 分析。`, "warn");
       }
     } finally {
-      localState.previewPlanBusy = false;
-      updatePreviewBackgroundOverlay();
-      updatePreviewControls();
+      if (revision === localState.planRevision) {
+        localState.previewPlanBusy = false;
+        renderFaceStatus();
+        updatePreviewBackgroundOverlay();
+        updatePreviewControls();
+      }
     }
   }
 
@@ -2123,21 +2084,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   }
 
   function buildAlignmentMeta(alignment) {
-    const localMeta = alignment && alignment.local && alignment.local.enabled
-      ? ` / 网格 ${alignment.local.validTiles || 0}/${alignment.local.totalTiles || 0}${alignment.localDeformation ? " 已启用" : " 已跳过"}`
-      : "";
-    if (alignment && alignment.applied) {
-      const prefix = alignment.backend === "webgl2" ? "GPU 加速 / " : alignment.gpu ? "GPU 诊断 / " : "CPU 回退 / ";
-      const sharedMask = alignment.sharedMask || {};
-      const shared = Number.isFinite(Number(sharedMask.sharedRatio))
-        ? ` / 共享 ${Math.round(Number(sharedMask.sharedRatio) * 100)}% / 排除 ${Math.round(Number(sharedMask.excludedRatio || 0) * 100)}%`
-        : "";
-      const total = alignment.timings && Number(alignment.timings.total) > 0
-        ? ` / ${formatPreviewMs(alignment.timings.total)}`
-        : "";
-      return `${prefix}左融合前 / 右融合后 / dx ${alignment.dx}px / dy ${alignment.dy}px / X ${Number(alignment.scaleXPercent || alignment.scalePercent || 100).toFixed(2)}% / Y ${Number(alignment.scaleYPercent || alignment.scalePercent || 100).toFixed(2)}% / 旋转 ${Number(alignment.rotation || 0).toFixed(2)}° / 置信 ${Number(alignment.confidence || 0).toFixed(2)}${shared}${localMeta}${total}`;
-    }
-    return `左侧融合前 / 右侧融合后 / 青色边界 / 绿色羽化范围${localMeta}`;
+    if (alignment?.reason === "disabled") return pickLocaleText("像素对齐已关闭 · 拖动底部滑杆对比校色", "Alignment off · Use the bottom slider to compare colors");
+    return t("tools.blendMatch.previewMeta");
   }
 
   async function installPreviewResult(result) {
@@ -2175,6 +2123,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     }
     localState.preview = {
       ...result,
+      faceCache: {},
+      sampledAt: Date.now(),
       rawAssetKey,
       sourceImage,
       referenceImage,
@@ -2212,12 +2162,12 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       }
     }
     setPreviewLoadingState("正在生成融合预览", "正在绘制融合前后对比");
-    setText("blendMatchPreviewMeta", `${buildAlignmentMeta(result.alignment)} / ${formatColorPlanMeta(localState.preview)}`);
+    setText("blendMatchPreviewMeta", buildAlignmentMeta(result.alignment));
     const drawStartedAt = getPreviewNowMs();
     const rendered = drawPreviewCanvas();
     const drawDoneAt = getPreviewNowMs();
     if (rendered) {
-      setPreviewReadyState(result && result.planPending ? "快速预览" : "实时预览");
+      setPreviewReadyState(result?.planPending ? pickLocaleText("快速预览", "Quick preview") : undefined);
     } else {
       setPreviewErrorState("预览失败", "预览画布渲染失败，请刷新重试");
     }
@@ -2351,10 +2301,16 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
   async function refreshPreview() {
     if (modules.license && !modules.license.requireFeature("blendMatch")) return;
     if (localState.previewBusy || !modules.runtime.isPluginRuntime()) return;
+    const capture = ++localState.captureRevision;
+    clearTimeout(localState.replanTimer);
+    localState.planRevision++;
+    localState.preview = localState.previewAssets = localState.previewCache = null;
+    localState.previewPlanBusy = false;
     localState.previewBusy = true;
+    renderFaceStatus();
     localState.latestGpuAlignmentSeed = null;
     resolveGpuAlignmentSeedWaiters(null);
-    setPreviewLoadingState("正在采样图层", "正在采样当前图层并生成融合预览");
+    setPreviewLoadingState(t("tools.blendMatch.overlayTitle"), t("tools.blendMatch.overlayDetail"));
     const startedAt = getPreviewNowMs();
     try {
       if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
@@ -2369,12 +2325,14 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         modules.ui.logToWorkspace("[对齐与校色] preview host call 开始：blendMatchPreviewSamples。", "info");
       }
       setPreviewLoadingState("正在采样图层", "正在从 Photoshop 采样 source/reference raw 图层");
+      if (capture !== localState.captureRevision) return;
       const sampleResult = await modules.runtime.callHost("photoshop.runToolAction", [{
         ...buildPayload(),
         gpuAlignmentValidation: requestCpuBaseline,
         previewDeferCpuPlan: true,
         action: "blendMatchPreviewSamples"
       }], { timeoutMs: 45000 });
+      if (capture !== localState.captureRevision) return;
       const hostDoneAt = getPreviewNowMs();
       setPreviewLoadingState("正在解码采样", "正在解码 raw 采样数据");
       if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
@@ -2402,7 +2360,6 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         sampleResult.corrections = buildCorrectionsFromStats(sourceSample.stats, referenceSample.stats, sampleResult.config || localState.settings);
       }
       const correctionsDoneAt = getPreviewNowMs();
-      sampleResult.alignment = sampleResult.alignment;
       setPreviewLoadingState("正在生成融合预览", "正在生成融合前后对比");
       const installSummary = await installPreviewResult(sampleResult);
       const drawDoneAt = getPreviewNowMs();
@@ -2411,6 +2368,8 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         modules.ui.logToWorkspace(`[对齐与校色] quick preview render：corrections ${formatPreviewMs(correctionsDoneAt - correctionsStartedAt)} / raw->canvas ${formatPreviewMs(installSummary ? installSummary.rawCanvasMs : 0)} / canvas render ${formatPreviewMs(installSummary ? installSummary.renderMs : drawDoneAt - correctionsDoneAt)} / render install ${formatPreviewMs(installSummary ? installSummary.installMs : drawDoneAt - correctionsDoneAt)}。`, "info");
         modules.ui.logToWorkspace(`[对齐与校色] first preview visible total：host raw capture+encode+bridge ${formatPreviewMs(hostDoneAt - startedAt)} / front decode ${formatPreviewMs(decodeDoneAt - decodeStartedAt)} / quick render ${formatPreviewMs(drawDoneAt - correctionsStartedAt)} / total ${formatPreviewMs(drawDoneAt - startedAt)}。`, "info");
       }
+      if (capture !== localState.captureRevision) return;
+      if (usesFaces(localState.settings)) void faceResult(localState.preview);
       let gpuResult = null;
       if (shouldRunGpuDiagnostic) {
         const engine = ensureAlignmentEngine();
@@ -2432,17 +2391,17 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
           modules.ui.logToWorkspace(`[对齐与校色] WebGL2 未启动：${localState.alignmentGpuUnavailableReason || "WebGL2 对齐不可用"}；将构建 CPU fallback plan。`, "warn");
         }
       }
+      if (capture !== localState.captureRevision) return;
       if (localState.busy) {
         deferCpuPreviewPlanUntilApply(sampleResult);
         if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
           modules.ui.logToWorkspace("[对齐与校色] 已启动直接融合，跳过后续预览 plan 补齐以避免重复分析。", "info");
         }
-      } else if (gpuResult && gpuResult.gpuPlan) {
-        await hydratePreviewPlanFromHost(sampleResult, startedAt, gpuResult.gpuPlan);
       } else {
-        deferCpuPreviewPlanUntilApply(sampleResult);
+        await hydratePreviewPlanFromHost(sampleResult, startedAt, gpuResult?.gpuPlan);
       }
     } catch (error) {
+      if (capture !== localState.captureRevision) return;
       const message = error && error.message ? error.message : "预览刷新失败";
       try {
         await refreshPreviewWithCpu(startedAt, `GPU 预览路径失败：${message}`);
@@ -2454,8 +2413,10 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
         }
       }
     } finally {
-      localState.previewBusy = false;
-      updatePreviewControls();
+      if (capture === localState.captureRevision) {
+        localState.previewBusy = false;
+        updatePreviewControls();
+      }
     }
   }
 
@@ -2477,7 +2438,14 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
     }
 
     try {
-      const result = await modules.runtime.callHost("photoshop.runToolAction", [buildPayload({ includePreviewCache: true })], { timeoutMs: 90000 });
+      clearTimeout(localState.replanTimer);
+      // If the host already started a full CPU search, let it populate the
+      // sample cache before Apply. GPU diagnostics and model loading may race.
+      const preview = localState.preview;
+      const payload = buildPayload({ includePreviewCache: true });
+      await preview?.faceCache?.hostPlan?.catch(() => null);
+      await prepareFacePayload(payload, preview);
+      const result = await modules.runtime.callHost("photoshop.runToolAction", [payload], { timeoutMs: 90000 });
       const logs = Array.isArray(result && result.logs) ? result.logs : [];
       logs.forEach((line) => modules.ui.logToWorkspace(line, "info"));
       if (result && result.skipped) {
@@ -2536,9 +2504,11 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       action: "blendMatch",
       ...localState.settings,
       ...(isIrregularPlacement ? { featherRadius: 0 } : {}),
-      layerId: Number(placementResponse.layerId) || 0
+      layerId: Number(placementResponse.layerId) || 0,
+      expectedDocumentId: placementResponse.documentId || placementResponse.document?.documentId || resultContext.sourceDocument?.documentId
     };
     try {
+      await prepareFacePayload(payload);
       const fusion = await modules.runtime.callHost("photoshop.runToolAction", [payload], { timeoutMs: 90000 });
       const logs = Array.isArray(fusion && fusion.logs) ? fusion.logs : [];
       logs.forEach((line) => modules.ui.logToWorkspace(line, "info"));
@@ -2585,6 +2555,7 @@ import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
       "blendMatchAlignmentFlexInput",
       "blendMatchBackupToggle",
       "blendMatchAlignmentToggle",
+      "blendMatchFaceToggle",
       "blendMatchAutoToggle",
       "blendMatchModalAutoToggle"
     ].forEach((id) => {

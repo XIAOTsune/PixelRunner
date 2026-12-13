@@ -692,6 +692,7 @@
     const last = modules.runtime.readJsonText(rawLast, {});
     const matchingLast = last && typeof last === "object" &&
       String(last.provider || "grs") === descriptor.id &&
+      (descriptor.id !== "gemini" || !last.model || config.imageModels.includes(last.model)) &&
       (descriptor.id !== "gemini" || String(last.channelId || "") === String(descriptor.channelId || ""))
       ? last
       : {};

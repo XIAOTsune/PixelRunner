@@ -5,6 +5,7 @@ const displayVersion = typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRU
 window.PixelRunnerModules = window.PixelRunnerModules || {};
 
 window.PixelRunnerModules.main = {
+  displayVersion,
   VIEW_MAP: {
     tabWorkspace: "viewWorkspace",
     tabTools: "viewTools",
@@ -89,6 +90,7 @@ function initializePixelRunnerApp() {
       await modules.templates.renderPromptBundleManager();
       modules.promptHistory.renderSettingsSummary();
       modules.workspace.renderWorkspace();
+      await modules.workspace.restorePendingMomoTasks();
       modules.ui.setActiveView("tabWorkspace");
       if (typeof modules.ui.refreshDynamicLabels === "function") {
         modules.ui.refreshDynamicLabels();
@@ -109,7 +111,7 @@ function initializePixelRunnerApp() {
         runtime: modules.state.state.hostRuntime,
         hasApiKey: false
       });
-      modules.ui.logToWorkspace(`初始化失败：${error.message}`, "error");
+      modules.ui.logToWorkspace(`初始化失败：${error.message}`, "error", { stage: "startup", provider: "PixelRunner" });
     });
 }
 

@@ -1,3 +1,5 @@
+import { normalizeCaptureMaxDimension } from "../shared/capture-resolution.js";
+
 const TARGET_BYTES = 9_000_000;
 const HARD_LIMIT_BYTES = 10_000_000;
 const QUALITY_STEPS = [100, 95, 90, 85, 80, 70, 60, 50, 40, 30, 20, 10];
@@ -13,22 +15,28 @@ export function encodeLocalImageAsJpeg(image, settings = {}, createCanvas = (wid
   if (!(originalWidth > 0 && originalHeight > 0) || !Number.isFinite(originalWidth + originalHeight)) {
     throw new Error("本地图片尺寸无效，请重新选择图片。");
   }
-  const maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(settings.maxDimension) || 1536)));
+  const maxDimension = normalizeCaptureMaxDimension(settings.maxDimension);
   const targetBytes = Math.max(1, Math.floor(Number(settings.targetBytes) || TARGET_BYTES));
   const hardLimitBytes = Math.max(targetBytes, Math.floor(Number(settings.hardLimitBytes) || HARD_LIMIT_BYTES));
   const attempts = [];
-  // Capture settings describe the preview, not an unconditional upload resize.
+  const originalLongEdge = Math.max(originalWidth, originalHeight);
   const scales = [1];
-  if (Math.max(originalWidth, originalHeight) > maxDimension) {
-    scales.push(maxDimension / Math.max(originalWidth, originalHeight));
+  if (maxDimension > 0 && originalLongEdge > maxDimension) {
+    const capScale = maxDimension / originalLongEdge;
+    if (settings.forceMaxDimension === true) {
+      scales[0] = capScale;
+    } else {
+      scales.push(capScale);
+    }
   }
-  const canvas = createCanvas(originalWidth, originalHeight);
+  let canvas;
   try {
     for (const scale of scales) {
       const width = Math.max(1, Math.round(originalWidth * scale));
       const height = Math.max(1, Math.round(originalHeight * scale));
-      canvas.width = width;
-      canvas.height = height;
+      if (!canvas) canvas = createCanvas(width, height);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
 
       let context = null;
       try {
@@ -56,9 +64,13 @@ export function encodeLocalImageAsJpeg(image, settings = {}, createCanvas = (wid
       }
       if (lastAttempt && lastAttempt.bytes <= hardLimitBytes) return lastAttempt;
     }
-    throw new Error("本地图片压缩后仍超过上传限制，请选择更小的图片。");
+    throw new Error(maxDimension === 0
+      ? "本地图片压缩后仍超过上传限制，请将捕获分辨率改为 2K 或 4K 后重新导入。"
+      : "本地图片压缩后仍超过上传限制，请选择更小的图片。");
   } finally {
-    canvas.width = 0;
-    canvas.height = 0;
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }

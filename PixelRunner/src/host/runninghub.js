@@ -1903,6 +1903,7 @@ function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options
     chargeDisplay: formatTaskChargeDisplay(balanceCharge, coinsCharge, options.region, pointsCharge),
     message,
     errorCode: normalizeRunningHubErrorCode(errorCode),
+    ...(snapshot?.status >= 400 && snapshot.status < 600 ? { httpStatus: Number(snapshot.status) } : {}),
     errorMessage: resolvedFailed || errorHint ? message : "",
     taskCostTime: outputUrl && !resolvedFailed ? extractRunningHubTaskCostTime(result) : null,
     stillRunning,

@@ -7,7 +7,7 @@ import {
   normalizeFloatComponentToByte,
   selectConsistentPngColorChunks
 } from "../src/host/photoshop/pixel-capture.js";
-import { buildPlaceSessionDescriptor } from "../src/host/photoshop/service.js";
+import { buildPlaceSessionDescriptor, captureDocumentPreview } from "../src/host/photoshop/service.js";
 
 assert.deepEqual(buildPixelCaptureOptions({ documentID: 12, componentSize: 16 }), {
   documentID: 12,
@@ -144,4 +144,79 @@ assert.equal(placeDescriptor._obj, "placeEvent");
 assert.deepEqual(placeDescriptor.null, { _path: "token-123", _kind: "local" });
 assert.equal(placeDescriptor._options.dialogOptions, "dontDisplay");
 
-console.log("Pixel capture color conversion tests passed.");
+// Exercise the host's actual cropping, resizing and JPEG export sequence on a disposable copy.
+const operations = [];
+const source = {
+  id: 91, width: 6000, height: 3000, layers: [], selection: { bounds: null },
+  async duplicate() {
+    return {
+      id: 92, width: this.width, height: this.height,
+      async flatten() {},
+      async crop(bounds) {
+        operations.push("crop");
+        this.width = bounds.right - bounds.left;
+        this.height = bounds.bottom - bounds.top;
+      },
+      async resizeImage(width, height) {
+        operations.push("resize");
+        this.width = width;
+        this.height = height;
+      },
+      async closeWithoutSaving() { operations.push("close"); }
+    };
+  }
+};
+const photoshop = {
+  app: { activeDocument: source },
+  core: { executeAsModal: run => run() },
+  action: {
+    async batchPlay([event]) {
+      assert.equal(event.documentID, 92);
+      operations.push(event._obj);
+      return [];
+    }
+  },
+  imaging: {
+    async getPixels({ targetSize }) { return { imageData: { ...returnedImageData, ...targetSize } }; },
+    async encodeImageData() { return "QUJDRA=="; }
+  }
+};
+const storage = {
+  formats: { binary: "binary" },
+  localFileSystem: {
+    async getTemporaryFolder() { return { async createFile() { return { read: async () => new ArrayBuffer(8) }; } }; },
+    createSessionToken: () => "capture-copy"
+  }
+};
+const previousRequire = globalThis.require;
+globalThis.require = name => ({ photoshop, uxp: { storage } })[name];
+try {
+  for (const [limit, width, height] of [[0, 6000, 3000], [2048, 2048, 1024], [4096, 4096, 2048]]) {
+    operations.length = 0;
+    const asset = await captureDocumentPreview({ maxDimension: limit, forceMaxDimension: limit > 0, previewMaxDimension: 1536 });
+    assert.deepEqual([asset.width, asset.height], [1536, 768]);
+    assert.deepEqual([asset.uploadWidth, asset.uploadHeight], [width, height]);
+    assert.deepEqual(operations, limit ? ["resize", "save", "close"] : ["save", "close"]);
+  }
+  operations.length = 0;
+  await assert.rejects(captureDocumentPreview({
+    maxDimension: 0, previewMaxDimension: 1536, qualitySteps: [12, 6], targetBytes: 4, hardLimitBytes: 6
+  }), /超过上传限制.*2K.*4K/);
+  assert.deepEqual(operations, ["save", "save", "close"], "native mode retries only JPEG quality and always closes the copy");
+
+  for (const [width, height, expectedWidth, expectedHeight] of [[1200, 2400, 1024, 2048], [510, 790, 510, 790]]) {
+    operations.length = 0;
+    source.selection.bounds = { left: 120, top: 200, right: 120 + width, bottom: 200 + height };
+    const asset = await captureDocumentPreview({ maxDimension: 2048, forceMaxDimension: true, previewMaxDimension: 1536 });
+    assert.deepEqual(asset.selectionBounds, source.selection.bounds, "placement uses the original coordinates");
+    assert.deepEqual([asset.originalWidth, asset.originalHeight], [width, height]);
+    assert.deepEqual([asset.uploadWidth, asset.uploadHeight], [expectedWidth, expectedHeight]);
+    assert.deepEqual(operations, height > 2048 ? ["crop", "resize", "save", "close"] : ["crop", "save", "close"]);
+  }
+  assert.deepEqual([source.width, source.height], [6000, 3000]);
+} finally {
+  if (previousRequire === undefined) delete globalThis.require;
+  else globalThis.require = previousRequire;
+}
+
+console.log("Pixel capture color conversion and resolution tests passed.");

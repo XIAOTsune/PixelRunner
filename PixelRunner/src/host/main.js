@@ -86,6 +86,7 @@ import {
   getPhotoshopDocumentInfo,
   placeResultAndBlendIntoPhotoshop,
   placeResultIntoPhotoshop,
+  readPhotoshopFaceAssetChunk,
   runPhotoshopToolAction
 } from "./photoshop-bridge.js";
 import { createHostLicenseEnforcer } from "./license-enforcement.js";
@@ -545,6 +546,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "comfyui.importWorkflowFile":
         result = await importComfyUiWorkflowFile();
         break;
+      case "file.saveImage":
       case "comfyui.saveImage":
         result = await saveComfyUiImage(message.args);
         break;
@@ -647,11 +649,19 @@ async function handleBridgeRequest(message, responseTarget) {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
         break;
-      case "photoshop.runToolAction":
+      case "photoshop.runToolAction": {
+        const actionPayload = message.args && message.args[0] && typeof message.args[0] === "object"
+          ? message.args[0]
+          : null;
+        if (actionPayload && String(actionPayload.action || "").trim() === "blendMatchFaceAsset") {
+          result = await readPhotoshopFaceAssetChunk(message.args);
+          break;
+        }
         result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
         break;
+      }
       case "photoshop.cacheResultFromUrl":
         result = await cacheResultForPhotoshop(message.args);
         break;
@@ -683,7 +693,15 @@ async function handleBridgeRequest(message, responseTarget) {
         result = await checkForAppUpdate(message.args);
         break;
       case "updater.downloadPackage":
-        result = await downloadAppUpdatePackage(message.args);
+        result = await downloadAppUpdatePackage(message.args, {
+          onProgress: (progress) => {
+            postBridgeResponse(responseTarget, {
+              type: "pixelrunner.updater.progress",
+              requestId: message.id || "",
+              ...progress
+            });
+          }
+        });
         break;
       default:
         throw new Error(`Unknown bridge method: ${message.method}`);

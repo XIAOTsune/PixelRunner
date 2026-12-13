@@ -28,7 +28,7 @@
       "defaultBadge": "Auto",
       "desc": "Sample the underlying image to match pixel alignment, tone, color, and soft seams.",
       "open": "Open Align & Match",
-      "hint": "Strength 100% / Auto align & color match",
+      "hint": "Pixels + faces / Color 100% / Feather 72px",
       "autoAfterAi": "Auto-align & color match after AI return"
     },
     "imageSplitter": {
@@ -280,17 +280,20 @@
     "overlayTitle": "Preparing Preview",
     "overlayDetail": "Sampling active layer...",
     "emptyPreview": "Refresh to inspect seam alignment preview",
-    "previewMeta": "Left: Before / Right: After / Cyan: Seam / Green: Feather",
-    "modeLabel": "Mode",
+    "previewMeta": "Use the bottom slider to compare · Feathering is approximate",
+    "modeLabel": "Color Matching",
     "modeNatural": "Natural",
     "modeBalanced": "Balanced",
     "modeStrong": "Strong",
-    "totalStrength": "Strength",
-    "featherRadius": "Feather",
+    "totalStrength": "Color strength",
+    "featherRadius": "Edge feather",
     "keepBackup": "Keep original layer as hidden backup",
-    "pixelAlign": "Pixel-precise alignment (slower)",
-    "hint": "Newly generated regions are automatically protected from skewing color inference.",
-    "apply": "Analyze & Blend"
+    "pixelAlign": "Pixel alignment",
+    "hint": "0% keeps original colors. Alignment stays the same.",
+    "apply": "Analyze & Blend",
+    "geometry": "Image Alignment",
+    "faceAlign": "Face alignment",
+    "output": "Edges & Output"
   },
   "imageSplitter": {
     "title": "Social Grid Splitter",

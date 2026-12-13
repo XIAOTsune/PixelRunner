@@ -15,6 +15,7 @@ const TOOL_ACTION_FEATURES = Object.freeze({
   glowPreviewCommit: "glow",
   blendMatch: "blendMatch",
   blendMatchPreview: "blendMatch",
+  blendMatchFaceAsset: "blendMatch",
   blendMatchPreviewSamples: "blendMatch",
   blendMatchPreviewPlan: "blendMatch"
 });

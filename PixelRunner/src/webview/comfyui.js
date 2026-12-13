@@ -473,7 +473,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     } catch (error) {
       const msg = String((error && error.message) || error || "获取工作流列表失败");
       comfy.lastError = msg;
-      if (!options.quiet) modules.ui.logToWorkspace(`ComfyUI 工作流刷新失败：${msg}`, "error");
+      if (!options.quiet) modules.ui.logToWorkspace(`ComfyUI 工作流刷新失败：${msg}`, "error", { stage: "workflow", provider: "ComfyUI" });
       return false;
     } finally {
       comfy.loadingWorkflows = false;
@@ -584,7 +584,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       return true;
     } catch (error) {
       const msg = String((error && error.message) || error || "加载 PSCT 工作流失败");
-      if (!options.quiet) modules.ui.logToWorkspace(`加载 PSCT 工作流失败：${msg}`, "error");
+      if (!options.quiet) modules.ui.logToWorkspace(`加载 PSCT 工作流失败：${msg}`, "error", { stage: "workflow", provider: "ComfyUI" });
       return false;
     } finally {
       comfy.loadingWorkflow = false;
@@ -618,7 +618,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       return true;
     } catch (error) {
       const msg = String((error && error.message) || error || "加载工作流失败");
-      if (!options.quiet) modules.ui.logToWorkspace(`加载 ComfyUI 工作流失败：${msg}`, "error");
+      if (!options.quiet) modules.ui.logToWorkspace(`加载 ComfyUI 工作流失败：${msg}`, "error", { stage: "workflow", provider: "ComfyUI" });
       return false;
     } finally {
       comfy.loadingWorkflow = false;
@@ -698,7 +698,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         await registerImportedWorkflow(res.name, res.workflow, res.sourceType || "json");
         return true;
       } catch (error) {
-        modules.ui.logToWorkspace(`导入工作流失败：${error.message || error}`, "error");
+        modules.ui.logToWorkspace(`导入工作流失败：${error.message || error}`, "error", { stage: "workflow", provider: "ComfyUI" });
         return false;
       }
     }
@@ -728,7 +728,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         await registerImportedWorkflow(cleanName, parsed, isPsctV2Workflow(parsed) ? "psapi" : "json");
       }
     } catch (error) {
-      modules.ui.logToWorkspace(`导入工作流失败：${error.message || error}`, "error");
+      modules.ui.logToWorkspace(`导入工作流失败：${error.message || error}`, "error", { stage: "workflow", provider: "ComfyUI" });
     }
   }
 
@@ -1134,7 +1134,9 @@ import { pickLocaleText } from "../shared/i18n.js";
         "success"
       );
     } catch (error) {
-      modules.ui.logToWorkspace(`捕获 Photoshop 图像失败：${error.message || error}`, "error");
+      modules.ui.logToWorkspace(`捕获 Photoshop 图像失败：${error.message || error}`, "error", {
+        stage: "capture", provider: "ComfyUI", appName: comfy.currentWorkflowName
+      });
     }
   }
 

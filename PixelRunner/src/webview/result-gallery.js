@@ -469,7 +469,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
         modules.ui.logToWorkspace(
           pickText(`从画廊贴回失败：${error && error.message ? error.message : error}`, `Failed to place from gallery: ${error && error.message ? error.message : error}`),
-          "error"
+          "error", { stage: "place", taskId: item.taskId, appName: item.appName, hint: "place" }
         );
       }
     } finally {

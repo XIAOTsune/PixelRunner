@@ -21,7 +21,9 @@ import {
   runToolActionByName,
   setLayerVisible
 } from "./tool-actions.js";
+import { readFaceAssetChunk } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
+import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
 
 const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
 const DEFAULT_UPLOAD_HARD_LIMIT_BYTES = 10_000_000;
@@ -587,9 +589,8 @@ function expandBoundsWithinDocument(bounds, padding, docInfo) {
 function getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, maxPixels = 0) {
   const width = Math.max(1, Number(sourceWidth) || 1);
   const height = Math.max(1, Number(sourceHeight) || 1);
-  const limitedMax = Math.max(256, Math.min(4096, Math.floor(Number(maxDimension) || 1536)));
   const limitedPixels = Math.max(0, Math.floor(Number(maxPixels) || 0));
-  const dimensionRatio = Math.min(1, limitedMax / Math.max(width, height));
+  const dimensionRatio = maxDimension > 0 ? Math.min(1, maxDimension / Math.max(width, height)) : 1;
   const pixelRatio = limitedPixels > 0
     ? Math.min(1, Math.sqrt(limitedPixels / Math.max(1, width * height)))
     : 1;
@@ -1006,7 +1007,8 @@ async function captureGenerativeFillAssets(deps, doc, selectionBounds, sourceBou
       Math.floor(Number(options.hardLimitBytes) || DEFAULT_UPLOAD_HARD_LIMIT_BYTES)
     );
     if (bytes > hardLimitBytes) {
-      throw new Error(`上下文图像超过上传限制（${bytes} > ${hardLimitBytes} bytes），请缩小选区后重试`);
+      const hint = options.maxDimension === 0 ? "请将捕获分辨率改为 2K 或 4K，或缩小选区后重试" : "请缩小选区后重试";
+      throw new Error(`上下文图像超过上传限制（${bytes} > ${hardLimitBytes} bytes），${hint}`);
     }
     console.log("[PixelRunner/Photoshop] generativeFillCapture:context-complete", JSON.stringify({
       bytes,
@@ -1084,16 +1086,9 @@ async function getTemporaryFileByNativePath(fs, nativePath, missingMessage) {
 }
 
 async function resizeDocumentToLongEdge(action, docRef, maxEdge) {
-  const limitedEdge = Math.max(256, Math.min(4096, Math.floor(Number(maxEdge) || 0)));
-  if (!limitedEdge) return;
-
   const { width, height } = getDocumentPixelSize(docRef);
-  const currentLongEdge = Math.max(width, height);
-  if (currentLongEdge <= limitedEdge) return;
-
-  const scale = limitedEdge / currentLongEdge;
-  const targetWidth = Math.max(1, Math.round(width * scale));
-  const targetHeight = Math.max(1, Math.round(height * scale));
+  if (!maxEdge || Math.max(width, height) <= maxEdge) return;
+  const { width: targetWidth, height: targetHeight } = getPreviewTargetSize(width, height, maxEdge);
 
   if (typeof docRef.resizeImage === "function") {
     await docRef.resizeImage(targetWidth, targetHeight);
@@ -1187,7 +1182,7 @@ async function buildCompressedUploadAsset(doc, docInfo, selectionBounds, compres
   const action = deps.photoshop.action;
   const storage = deps.storage;
   const cropBounds = clampBoundsToDocument(selectionBounds, docInfo);
-  const maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(compressionOptions.maxDimension) || 1536)));
+  const maxDimension = normalizeCaptureMaxDimension(compressionOptions.maxDimension);
   const targetBytes = Math.max(1, Math.floor(Number(compressionOptions.targetBytes) || DEFAULT_UPLOAD_TARGET_BYTES));
   const hardLimitBytes = Math.max(targetBytes, Math.floor(Number(compressionOptions.hardLimitBytes) || DEFAULT_UPLOAD_HARD_LIMIT_BYTES));
   const qualitySteps = Array.isArray(compressionOptions.qualitySteps) && compressionOptions.qualitySteps.length
@@ -1214,7 +1209,7 @@ async function buildCompressedUploadAsset(doc, docInfo, selectionBounds, compres
       await tempDoc.crop(cropBounds);
     }
 
-    const forceMaxDimension = compressionOptions.forceMaxDimension === true;
+    const forceMaxDimension = compressionOptions.forceMaxDimension === true && maxDimension > 0;
     if (forceMaxDimension) {
       await resizeDocumentToLongEdge(action, tempDoc, maxDimension);
     }
@@ -1230,7 +1225,7 @@ async function buildCompressedUploadAsset(doc, docInfo, selectionBounds, compres
     attempts = originalCandidate.attempts;
     uploadResult = originalCandidate.acceptedResult;
 
-    if (!uploadResult && !forceMaxDimension) {
+    if (!uploadResult && !forceMaxDimension && maxDimension > 0) {
       await resizeDocumentToLongEdge(action, tempDoc, maxDimension);
       const resizedCandidate = await exportCompressedJpegCandidate(
         storage,
@@ -1254,7 +1249,9 @@ async function buildCompressedUploadAsset(doc, docInfo, selectionBounds, compres
     }
 
     if (!uploadResult) {
-      const error = new Error("图片压缩后仍超过上传限制");
+      const error = new Error(maxDimension === 0
+        ? "原生图片压缩后仍超过上传限制，请将捕获分辨率改为 2K 或 4K 后重新捕获。"
+        : "图片压缩后仍超过上传限制，请缩小选区或降低捕获分辨率后重试。");
       error.attempts = attempts;
       error.targetBytes = targetBytes;
       error.hardLimitBytes = hardLimitBytes;
@@ -1681,7 +1678,8 @@ async function captureDocumentPreviewInternal(options = {}) {
   if (expectedSelectionBounds && !boundsNearlyEqual(docInfo.selectionBounds, expectedSelectionBounds)) {
     throw new Error("Photoshop 当前选区已发生变化，请重新获取选区");
   }
-  const maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(options.maxDimension) || 1536)));
+  const maxDimension = normalizeCaptureMaxDimension(options.maxDimension);
+  const previewMaxDimension = normalizeCaptureMaxDimension(options.previewMaxDimension, maxDimension);
   const quality = Math.max(20, Math.min(100, Math.floor(Number(options.quality) || 82)));
   const ignoreSelection = options.ignoreSelection === true || options.captureFullDocument === true;
   const rawSelectionBounds = ignoreSelection ? null : normalizeBounds(docInfo.selectionBounds);
@@ -1694,6 +1692,9 @@ async function captureDocumentPreviewInternal(options = {}) {
   const sourceWidth = Math.max(1, Number(captureBounds.right) - Number(captureBounds.left));
   const sourceHeight = Math.max(1, Number(captureBounds.bottom) - Number(captureBounds.top));
   const targetSize = options.fullResolution === true
+    ? { width: sourceWidth, height: sourceHeight }
+    : getPreviewTargetSize(sourceWidth, sourceHeight, previewMaxDimension, options.maxPixels);
+  const uploadTargetSize = options.fullResolution === true
     ? { width: sourceWidth, height: sourceHeight }
     : getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, options.maxPixels);
   return core.executeAsModal(async () => {
@@ -1713,7 +1714,7 @@ async function captureDocumentPreviewInternal(options = {}) {
         doc,
         selectionBounds,
         captureBounds,
-        targetSize,
+        uploadTargetSize,
         quality,
         options
       );
@@ -1780,15 +1781,15 @@ async function captureDocumentPreviewInternal(options = {}) {
             base64: "",
             dataUrl: "",
             bytes: 0,
-            width: targetSize.width,
-            height: targetSize.height,
+            width: uploadTargetSize.width,
+            height: uploadTargetSize.height,
             quality: 0,
             targetBytes: 0,
             hardLimitBytes: 0,
             attempts: []
           }
         : options.useImagingUpload === true
-          ? await buildImagingUploadAsset(imaging, doc.id, captureBounds, targetSize, options)
+          ? await buildImagingUploadAsset(imaging, doc.id, captureBounds, uploadTargetSize, options)
           : await buildCompressedUploadAsset(doc, docInfo, captureBounds, options, deps);
       let selectionMaskDataUrl = "";
       let selectionMaskShape = "none";
@@ -1954,7 +1955,12 @@ export async function captureDocumentPreview(options = {}) {
   }
 }
 
+export { readFaceAssetChunk };
+
 export async function runToolAction(payload = {}) {
+  if (String(payload && payload.action || "").trim() === "blendMatchFaceAsset") {
+    return readFaceAssetChunk(payload);
+  }
   const context = await ensureActiveDocument();
   return runToolActionByName(payload, context);
 }

@@ -21,25 +21,28 @@ import {
   GEMINI_CHAT_MODEL_IDS,
   GEMINI_IMAGE_MODEL_IDS,
   GEMINI_RESOLUTIONS,
-  MOMO_MIDJOURNEY_MODEL_ID,
   MOMO_SERVICE_ENDPOINTS,
   MOMO_DEFAULT_API_URL,
+  MOMO_MJ_REFERENCES,
   getGeminiChannelModelDefaults,
   getGeminiChannelPreset,
   getGeminiImageModelCapabilities,
   getMidjourneyProtocol,
   isBanana3Model,
+  isMaiguangLayeredBanana3Model,
   isMidjourneyModel,
   isMomoChannel,
-  isMomoMidjourneyModel,
   isOfficialGoogleGeminiChannel,
   isPureGeminiProtocol,
   normalizeCustomApiFormat,
   normalizeGeminiBackground,
   normalizeGeminiChannelId,
   normalizeGeminiSettings,
-  normalizeMomoEndpoint
+  normalizeMomoEndpoint,
+  normalizeMomoModelId
 } from "../shared/gemini-config.js";
+import { pickLocaleText } from "../shared/i18n.js";
+import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
 
 (function initStateModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -73,6 +76,7 @@ import {
     THIRD_PARTY_GRS_API_KEY: "pixelrunner.thirdParty.grs.apiKey",
     THIRD_PARTY_GEMINI_API_KEYS: "pixelrunner.thirdParty.gemini.apiKeys.v1",
     THIRD_PARTY_LAST_SELECTION: "pixelrunner.thirdParty.lastSelection.v1",
+    MOMO_PENDING_TASKS: "pixelrunner.thirdParty.momo.pendingTasks.v1",
     THIRD_PARTY_EFFECT_FAVORITES: "pixelrunner.thirdParty.effectFavorites.v1",
     THIRD_PARTY_EFFECT_MEMORY: "pixelrunner.thirdParty.effectMemory.v1",
     DISCOVERY_LIST_CACHE: "pixelrunner.runninghub.discoveryListCache.v1",
@@ -141,6 +145,7 @@ import {
       global: DEFAULT_GLOBAL_AI_OPTIMIZE_APP_ID
     },
     irregularSelectionEnabled: false,
+    captureResolution: "native",
     generativeFillContextExpansion: 128,
     generativeFillMaskExpansion: 4,
     generativeFillFeather: 36,
@@ -278,7 +283,6 @@ import {
       asset: null,
       assets: [],
       selectedAssetId: "",
-      maxDimension: 1536,
       quality: 82
     },
     lastRunPayload: null,
@@ -417,6 +421,7 @@ import {
     const pollInterval = Math.min(15, Math.max(1, Math.floor(Number(source.pollInterval) || DEFAULT_SETTINGS.pollInterval)));
     const timeout = Math.min(600, Math.max(10, Math.floor(Number(source.timeout) || DEFAULT_SETTINGS.timeout)));
     const maxConcurrentTasks = Math.min(100, Math.max(1, Math.floor(Number(source.maxConcurrentTasks) || DEFAULT_SETTINGS.maxConcurrentTasks)));
+    const captureResolution = String(source.captureResolution || "").trim().toLowerCase();
     const rawGenerativeFillFeather = Number(source.generativeFillFeather);
     const rawGenerativeFillContextExpansion = Number(source.generativeFillContextExpansion);
     const rawGenerativeFillMaskExpansion = Number(source.generativeFillMaskExpansion);
@@ -450,6 +455,7 @@ import {
       aiOptimizeAppId: aiOptimizeAppIds[runningHubRegion],
       aiOptimizeAppIds,
       irregularSelectionEnabled: source.irregularSelectionEnabled === true,
+      captureResolution: Object.hasOwn(CAPTURE_RESOLUTION_LIMITS, captureResolution) ? captureResolution : DEFAULT_SETTINGS.captureResolution,
       generativeFillContextExpansion,
       generativeFillMaskExpansion,
       generativeFillFeather,
@@ -682,9 +688,91 @@ import {
       const geminiSettings = state.thirdPartySettings && state.thirdPartySettings.gemini;
       const channelId = String(options && options.channelId || (geminiSettings && geminiSettings.channelId) || "").trim();
       const apiUrl = String(options && options.apiUrl || (geminiSettings && geminiSettings.apiUrl) || "").trim();
-      return getGeminiImageModelCapabilities(normalizedModel, channelId, apiUrl);
+      const apiFormat = String(options && options.apiFormat || (geminiSettings && geminiSettings.apiFormat) || "");
+      return getGeminiImageModelCapabilities(normalizedModel, channelId, apiUrl, apiFormat);
     }
     return getGrsImageModelCapabilities(model);
+  }
+
+  function getNewApiMidjourneyInputs(prompt, model, capabilities) {
+    const t = pickLocaleText;
+    const field = (key, label, type, group, options = {}) => ({
+      key, label, name: label, type, group, required: false, ...options
+    });
+    const select = (key, label, value, options, group = "mj-advanced") =>
+      field(key, label, "select", group, {
+        default: value,
+        options: options.map(([id, text]) => ({ value: String(id), label: text }))
+      });
+    const preset = (key, label, value, options, range, group) => ({
+      ...select(key, label, value, [...options, ["__custom__", t("自定义", "Custom")]], group),
+      allowCustom: true, customPlaceholder: range
+    });
+    const ratios = {
+      "1:1": t("方图", "Square"), "16:9": t("横屏", "Wide"), "9:16": t("竖屏", "Vertical"),
+      "3:2": t("横幅", "Landscape"), "2:3": t("人像", "Portrait"), "21:9": t("宽银幕", "Cinema")
+    };
+    return [
+      {
+        ...prompt, label: t("画面描述", "Prompt"), hint: "",
+        placeholder: t("描述想画的内容，例如清晨的松林里，一只白鹿穿过薄雾，电影感逆光",
+          "Describe the scene, e.g. a white deer in a misty pine forest, cinematic backlight")
+      },
+      {
+        ...model, label: t("模型", "Model"), hidden: false, group: "mj-basic",
+        options: model.options.map(option => option.value === "midjourney" ? { ...option, label: "Midjourney" } : option)
+      },
+      select("model_version", t("版本", "Version"), "9", [
+        ["9", "V9"], ["8.2", "V8.2"], ["7", "V7"], ["6.1", "V6.1"], ["niji_8", t("Niji 8 · 动漫", "Niji 8 · Anime")]
+      ], "mj-basic"),
+      select("aspectRatio", t("画幅", "Aspect ratio"), capabilities.defaultAspectRatio,
+        capabilities.aspectRatios.map(ratio => [ratio, ratios[ratio] ? ratio + " · " + ratios[ratio] : ratio]), "mj-basic"),
+      select("speed", t("速度", "Speed"), "relax", [
+        ["relax", t("Relax · 经济", "Relax · Economy")], ["fast", t("Fast · 快速", "Fast · Priority")]
+      ], "mj-basic"),
+      { key: "response_format", type: "hidden", default: "url" },
+      ...MOMO_MJ_REFERENCES.flatMap(({ key, zh, en }) => {
+        if (key === "depthReferenceUrl") {
+          return [field(key, t("深度参考链接 · V9", "Depth reference URL · V9"), "text", "mj-references", {
+            promptLike: false, placeholder: t("可选，粘贴一个公开图片链接", "Optional, paste one public image URL")
+          })];
+        }
+        const linksKey = key === "imageUrls" ? "imageUrlLinks"
+          : key === "styleUrls" ? "styleUrlLinks" : "characterUrlLinks";
+        return [
+          field(key, t(zh, en), "image", "mj-references"),
+          field(linksKey, t("或粘贴图片链接", "Or paste image URLs"), "textarea", "mj-references", {
+            promptLike: false, placeholder: t("可选，公开 HTTP(S) 图片链接，每行一个", "Optional public HTTP(S) image URLs, one per line")
+          })
+        ];
+      }),
+      preset("imageWeight", t("构图参考强度", "Image weight"), "1", [
+        [0.5, t("弱 · 0.5", "Low · 0.5")], [1, t("标准 · 1", "Normal · 1")], [1.5, t("强 · 1.5", "High · 1.5")],
+        [2, t("很强 · 2", "Very high · 2")]
+      ], "0–3", "mj-references"),
+      select("quality", t("清晰度", "Quality"), "standard", [["standard", t("标准", "Standard")], ["hd", t("高清 HD", "HD")]]),
+      select("style", t("风格模式", "Style"), "vivid", [["vivid", t("标准", "Standard")], ["natural", t("自然 Raw", "Raw")]]),
+      preset("stylize", t("风格化", "Stylize"), "100", [
+        [0, t("关闭 · 0", "Off · 0")], [50, t("克制 · 50", "Low · 50")], [100, t("标准 · 100", "Normal · 100")],
+        [250, t("艺术 · 250", "Artistic · 250")], [500, t("强烈 · 500", "High · 500")], [1000, t("极致 · 1000", "Max · 1000")]
+      ], "0–1000"),
+      preset("chaos", t("画面变化", "Variety"), "0", [
+        [0, t("稳定 · 0", "Stable · 0")], [10, t("轻微 · 10", "Low · 10")], [25, t("多样 · 25", "Varied · 25")],
+        [50, t("大胆 · 50", "Bold · 50")], [100, t("随机 · 100", "Wild · 100")]
+      ], "0–100"),
+      preset("weird", t("奇异度", "Weirdness"), "0", [
+        [0, t("关闭 · 0", "Off · 0")], [100, t("轻微 · 100", "Low · 100")], [300, t("超现实 · 300", "Surreal · 300")],
+        [1000, t("强烈 · 1000", "High · 1000")]
+      ], "0–3000"),
+      select("qualityValue", t("细节档位 · V7", "Detail · V7"), "", [
+        ["", t("跟随模型", "Model default")], [1, "1"], [2, "2"], [4, "4"]
+      ]),
+      field("seed", t("随机种子", "Seed"), "number", "mj-advanced", { step: 1, placeholder: t("留空随机", "Random if empty") }),
+      field("tile", t("无缝平铺", "Seamless tile"), "checkbox", "mj-advanced"),
+      field("negativePrompt", t("排除内容", "Exclude"), "text", "mj-advanced", {
+        promptLike: false, placeholder: t("例如文字，水印，边框", "e.g. text, watermark, border")
+      })
+    ];
   }
 
   function getThirdPartyApp(options = {}) {
@@ -694,23 +782,35 @@ import {
       : getThirdPartyProviderDescriptor(normalized, options);
     const config = (descriptor && descriptor.config) || {};
     const imageModels = Array.isArray(config.imageModels) ? config.imageModels : [];
-    const selectedModel = String(options.model || config.selectedModel || imageModels[0] || "").trim();
+    const rawSelectedModel = String(options.model || config.selectedModel || imageModels[0] || "").trim();
+    const selectedModel = descriptor.id === "gemini" && isMomoChannel(descriptor.channelId, descriptor.apiUrl || config.apiUrl)
+      ? normalizeMomoModelId(rawSelectedModel)
+      : rawSelectedModel;
     const modelOptionsSource = selectedModel && !imageModels.includes(selectedModel)
       ? [selectedModel, ...imageModels]
       : imageModels;
     const capabilities = getThirdPartyModelCapabilities(selectedModel, descriptor.id, {
       channelId: descriptor.channelId,
-      apiUrl: descriptor.apiUrl || config.apiUrl || ""
+      apiUrl: descriptor.apiUrl || config.apiUrl || "",
+      apiFormat: config.apiFormat || ""
     });
     const mjProtocol = descriptor.id === "gemini" ? String(capabilities.midjourneyProtocol || "") : "";
     const isMjProxy = mjProtocol === "mj-proxy";
     const isMaiguangMj = mjProtocol === "maiguang-mj";
-    const promptHint = isMjProxy
-      ? "支持直接捕获画布/参考图垫图；下方选择比例后自动附带 --ar，也可在提示词末尾附带 --v、--stylize、--chaos、--cref 等 MJ 原生参数。"
+    const isMaiguangTlMj = isMaiguangMj && /^TL-Mjdjourney-凯多$/i.test(selectedModel);
+    const isSingleRequestMj = mjProtocol === "newapi-openai-images";
+    const momoMidjourney = isSingleRequestMj && isMomoChannel(descriptor.channelId, descriptor.apiUrl || config.apiUrl);
+    const isGeminiMj = mjProtocol === "newapi-gemini-mj";
+    const promptHint = isSingleRequestMj
+      ? pickLocaleText("捕获或导入参考图后会随请求以 Base64 发送。V9 可能需要中转站适配，暂时无法保证参考图可用。", "Captured or imported references are sent as Base64. V9 may require relay support, so references may not work yet.")
+      : isGeminiMj
+        ? pickLocaleText("可直接捕获 Photoshop 画布或导入图片作为垫图。V9 的 Base64 参考图可能需要中转站适配。", "Capture the Photoshop canvas or import an image as a prompt. V9 Base64 references may require relay support.")
+      : isMjProxy
+        ? "支持直接捕获画布/参考图垫图；下方选择比例后自动附带 --ar，也可在提示词末尾附带 --v、--stylize、--chaos、--cref 等 MJ 原生参数。若使用 V9，Base64 参考图可能需要中转站适配。"
       : isMaiguangMj
         ? "单次提交最多返回 4 张独立成图并全部自动贴回；比例、画质与 2K 高清可在下方直接选择。"
         : "";
-    const inputs = [
+    let inputs = [
       { key: "prompt", label: "提示词", name: "提示词", type: "textarea", required: true, hint: promptHint },
       {
         key: "model",
@@ -718,6 +818,8 @@ import {
         name: "模型",
         type: "select",
         required: true,
+        hidden: isSingleRequestMj,
+        ...(isSingleRequestMj ? { default: selectedModel } : {}),
         options: modelOptionsSource.map((model) => ({
           value: model,
           label: descriptor.id === "grs" ? getGrsImageModelLabel(model) : model
@@ -725,21 +827,117 @@ import {
       }
     ];
     if (isMaiguangMj) {
-      inputs.unshift(
-        { key: "mainImage", label: "参考图（最多 1 张）", name: "参考图", type: "image", required: false }
-      );
+      const referenceFields = [
+        { key: "mainImage", label: "参考图 1", name: "参考图 1", type: "image", required: false,
+          ...(isMaiguangTlMj ? { hint: pickLocaleText("凯多型号最多可添加 4 张参考图。", "The TL model accepts up to four reference images.") } : {}),
+          ...( /midjourney\s*v9/i.test(selectedModel) ? { warning: pickLocaleText("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.") } : {}) }
+      ];
+      if (isMaiguangTlMj) {
+        for (let index = 2; index <= 4; index += 1) {
+          referenceFields.push({ key: `referenceImage${index}`, label: `参考图 ${index}`, name: `参考图 ${index}`, type: "image", required: false });
+        }
+      }
+      inputs.unshift(...referenceFields);
     } else if (isMjProxy) {
       inputs.unshift(
         { key: "mainImage", label: "主图 / 垫图", name: "主图", type: "image", required: false },
         { key: "referenceImage", label: "参考图", name: "参考图", type: "image", required: false }
       );
-    } else {
+    } else if (!isSingleRequestMj) {
       inputs.unshift(
         { key: "mainImage", label: "主图", name: "主图", type: "image", required: false },
         { key: "referenceImage", label: "参考图", name: "参考图", type: "image", required: false }
       );
     }
-    if (isMjProxy) {
+    if (isSingleRequestMj) {
+      inputs = getNewApiMidjourneyInputs(inputs[0], inputs[1], capabilities);
+    } else if (isSingleRequestMj || isGeminiMj) {
+      inputs.push(
+        {
+          key: "speed",
+          label: pickLocaleText("生成速度", "Speed"),
+          name: pickLocaleText("生成速度", "Speed"),
+          type: "select",
+          default: "relax",
+          required: true,
+          options: [
+            { value: "relax", label: "Relax" },
+            { value: "fast", label: "Fast" }
+          ],
+          hint: pickLocaleText("一次请求生成 4 张图，按提交的速度计费。Fast 即使降速仍按 Fast 计价。", "One request returns four images. Fast is billed at the Fast rate even if generation slows down.")
+        },
+        {
+          key: "aspectRatio",
+          label: pickLocaleText("画幅比例", "Aspect ratio"),
+          name: pickLocaleText("画幅比例", "Aspect ratio"),
+          type: "select",
+          default: capabilities.defaultAspectRatio,
+          required: true,
+          options: capabilities.aspectRatios
+        },
+        {
+          key: "quality",
+          label: pickLocaleText("图像品质", "Image quality"),
+          name: pickLocaleText("图像品质", "Image quality"),
+          type: "select",
+          default: "",
+          group: "mj-advanced",
+          options: [
+            { value: "standard", label: pickLocaleText("标准", "Standard") },
+            { value: "hd", label: "HD" }
+          ]
+        },
+        {
+          key: "style",
+          label: pickLocaleText("风格", "Style"),
+          name: pickLocaleText("风格", "Style"),
+          type: "select",
+          default: "",
+          group: "mj-advanced",
+          options: [
+            { value: "vivid", label: pickLocaleText("标准风格", "Vivid") },
+            { value: "natural", label: "Raw" }
+          ]
+        },
+        {
+          key: "model_version",
+          label: pickLocaleText("模型版本", "Model version"),
+          name: pickLocaleText("模型版本", "Model version"),
+          type: "select",
+          default: "",
+          group: "mj-advanced",
+          options: ["9", "8.2", "7", "6.1", "niji_8"].map(value => ({ value, label: value }))
+        },
+        {
+          key: "response_format",
+          type: "hidden",
+          default: "url"
+        },
+        ...[
+          ["imageUrls", "参考图链接", "Reference image URLs"],
+          ["styleUrls", "风格参考链接", "Style reference URLs"],
+          ["characterUrls", "角色参考链接", "Character reference URLs"]
+        ].map(([key, zh, en]) => ({
+          key, label: pickLocaleText(zh, en), name: pickLocaleText(zh, en),
+          type: "textarea", promptLike: false, group: key === "imageUrls" ? "mj-references" : "mj-advanced",
+          hint: pickLocaleText("每行一个公开可访问的 HTTP(S) 图片地址。", "One public HTTP(S) image URL per line.")
+        })),
+        ...[
+          ["stylize", "风格化", "Stylize", "--s", 1, 1000],
+          ["chaos", "混乱度", "Chaos", "--chaos", 1, 100],
+          ["weird", "怪异度", "Weird", "--weird", 1],
+          ["imageWeight", "图片权重", "Image weight", "--iw", 0.1],
+          ["qualityValue", "画质参数", "Quality value", "--q", 0.1],
+          ["seed", "种子", "Seed", "--seed", 1]
+        ].map(([key, zh, en, flag, step, max]) => {
+          const label = `${pickLocaleText(zh, en)} (${flag})${max ? ` · 0–${max}` : ""}`;
+          return { key, label, name: label, type: "number", group: "mj-advanced", step, ...(max ? { min: 0, max } : {}) };
+        }),
+        { key: "negativePrompt", label: pickLocaleText("排除内容 (--no)", "Exclude (--no)"), type: "text", promptLike: false, group: "mj-advanced" },
+        { key: "tile", label: pickLocaleText("平铺 (--tile)", "Tile (--tile)"), type: "checkbox", group: "mj-advanced", default: false },
+        { key: "depthReferenceUrl", label: pickLocaleText("深度参考 URL (--dref)", "Depth reference URL (--dref)"), type: "text", promptLike: false, group: "mj-advanced" }
+      );
+    } else if (isMjProxy) {
       inputs.push(
         {
           key: "mode",
@@ -869,6 +1067,27 @@ import {
           hint: "默认 auto 不传该字段以兼容所有中转；选择 transparent 可输出带透明通道的 PNG（需渠道支持）。"
         });
       }
+      if (capabilities.supportsLayering) {
+        inputs.push({
+          key: "layer",
+          label: pickLocaleText("分层生成", "Layered output"),
+          name: pickLocaleText("分层生成", "Layered output"),
+          type: "checkbox",
+          default: false,
+          hint: pickLocaleText(
+            "单次提交最多拆成 6 层，层数为上限，实际返回张数由服务决定。启用后会忽略透明背景选项。",
+            "One request can return up to 6 layers. This is a maximum, not a guaranteed count. Transparent-background options are omitted when enabled."
+          )
+        });
+        inputs.push({
+          key: "layer_max_count",
+          label: pickLocaleText("最多图层数", "Maximum layers"),
+          name: pickLocaleText("最多图层数", "Maximum layers"),
+          type: "select",
+          default: "4",
+          options: [2, 3, 4, 5, 6].map(value => ({ value: String(value), label: String(value) }))
+        });
+      }
     }
     return {
       id: THIRD_PARTY_APP_ID,
@@ -878,6 +1097,8 @@ import {
       provider: descriptor.id,
       channelId: descriptor.channelId,
       thirdParty: true,
+      momoMidjourney,
+      newApiMidjourney: isSingleRequestMj,
       inputs
     };
   }
@@ -1123,6 +1344,7 @@ import {
 
   function isPromptLikeInput(input) {
     if (!input || typeof input !== "object") return false;
+    if (input.promptLike === false) return false;
     const key = String(input.key || "").toLowerCase();
     const label = String(input.label || input.name || "").toLowerCase();
     const fieldType = String(input.fieldType || input.type || "").toLowerCase();
@@ -1163,6 +1385,31 @@ import {
     return values;
   }
 
+  function getThirdPartyFormValues(app) {
+    const previous = state.formValues || {};
+    const switchingMJ = Boolean(state.currentApp?.newApiMidjourney) !== Boolean(app.newApiMidjourney);
+    // Keep the prompt and ratio when switching between Midjourney and other models.
+    const values = {
+      ...buildDefaultFormValues(app),
+      ...(switchingMJ ? { prompt: previous.prompt || "", aspectRatio: previous.aspectRatio } : previous)
+    };
+    if (app.newApiMidjourney) {
+      for (const ref of MOMO_MJ_REFERENCES) {
+        if (ref.key === "depthReferenceUrl") continue;
+        const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
+          : ref.key === "styleUrls" ? "styleUrlLinks" : "characterUrlLinks";
+        if (typeof values[ref.key] === "string" && values[ref.key].trim()) {
+          values[linksKey] = values[linksKey] || values[ref.key];
+          values[ref.key] = "";
+        }
+        if (!values[ref.key] && previous[ref.legacyImageKey] && typeof previous[ref.legacyImageKey] === "object") {
+          values[ref.key] = previous[ref.legacyImageKey];
+        }
+      }
+    }
+    return values;
+  }
+
   modules.state = {
     STORAGE_KEYS,
     DEFAULT_AI_OPTIMIZE_APP_ID,
@@ -1175,7 +1422,6 @@ import {
     GRS_IMAGE_MODEL_IDS,
     MOMO_SERVICE_ENDPOINTS,
     MOMO_DEFAULT_API_URL,
-    MOMO_MIDJOURNEY_MODEL_ID,
     CUSTOM_API_FORMATS,
     GEMINI_ASPECT_RATIOS,
     GEMINI_BACKGROUND_OPTIONS,
@@ -1205,6 +1451,7 @@ import {
     getGeminiImageModelCapabilities,
     getMidjourneyProtocol,
     isBanana3Model,
+    isMaiguangLayeredBanana3Model,
     isMidjourneyModel,
     isMomoChannel,
     isOfficialGoogleGeminiChannel,
@@ -1227,6 +1474,7 @@ import {
     isGrsGptImageModel,
     getThirdPartyModelCapabilities,
     getThirdPartyApp,
+    getThirdPartyFormValues,
     normalizeAppInputs,
     resolveAppId,
     normalizeAppRecord,

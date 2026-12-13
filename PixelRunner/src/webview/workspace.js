@@ -1,4 +1,5 @@
 import { encodeLocalImageAsJpeg } from "./local-image.js";
+import { CAPTURE_PREVIEW_MAX_DIMENSION, CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
 import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runninghub-progress.js";
@@ -6,6 +7,11 @@ import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErr
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
 import { stageBlobForPlacement } from "./placement-transfer.js";
+import { cleanLogText } from "./workspace-log.js";
+import {
+  getMidjourneyProtocol, getMomoMidjourneyReferenceLinks, getMomoReferenceUrls,
+  isMomoChannel, MOMO_MJ_REFERENCES, normalizeMomoEndpoint
+} from "../shared/gemini-config.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -38,13 +44,23 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   let captureInProgress = false;
   let captureInFlightCount = 0;
   const taskTrackingTimers = new Map();
-  const taskTrackingFailureCounts = new Map();
+  const pendingMomoTasks = new Map();
+  let pendingMomoWrite = Promise.resolve();
   const pendingAutoPlacements = new Map();
   const pendingResultDownloads = new Map();
   const pendingRunSubmissions = new Map();
   const activeRunSubmissions = new Set();
   let runSubmissionFlushScheduled = false;
   let quickMorePopoverOpen = false;
+
+  function getImageCaptureResolution() {
+    return modules.state.state.settings?.captureResolution || "native";
+  }
+
+  function getCaptureResolutionTitle(resolution) {
+    const label = resolution === "native" ? pickLocaleText("原生", "Native") : resolution.toUpperCase();
+    return `${pickLocaleText("捕获分辨率", "Capture resolution")} · ${label}`;
+  }
 
   function hasVisibleModal() {
     return Boolean(document.querySelector(".overlay-modal.is-open, .overlay-modal.is-closing"));
@@ -281,18 +297,14 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function getImageCaptureSettings() {
-    const state = modules.state.state;
-    const maxDimensionInput = modules.runtime.getById("imageCaptureMaxDimension");
-    const qualityInput = modules.runtime.getById("imageCaptureQuality");
-    if (maxDimensionInput) {
-      state.imageCapture.maxDimension = Math.max(256, Math.min(4096, Math.floor(Number(maxDimensionInput.value) || 1536)));
-    }
-    if (qualityInput) {
-      state.imageCapture.quality = Math.max(20, Math.min(100, Math.floor(Number(qualityInput.value) || 82)));
-    }
+    const captureResolution = getImageCaptureResolution();
+    const maxDimension = CAPTURE_RESOLUTION_LIMITS[captureResolution];
     return {
-      maxDimension: state.imageCapture.maxDimension,
-      quality: state.imageCapture.quality
+      maxDimension,
+      previewMaxDimension: CAPTURE_PREVIEW_MAX_DIMENSION,
+      forceMaxDimension: maxDimension > 0,
+      quality: modules.state.state.imageCapture.quality,
+      captureResolution
     };
   }
 
@@ -467,7 +479,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function clearImageInputValue(key) {
-    modules.state.state.formValues[key] = null;
+    const values = modules.state.state.formValues;
+    values[key] = null;
     renderWorkspace();
   }
 
@@ -612,6 +625,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const clearLabel = pickLocaleText("清空", "Clear");
     const clickCaptureLabel = pickLocaleText("点击捕获", "Capture");
     const localLabel = pickLocaleText("本地", "Local");
+    const captureResolution = getImageCaptureResolution();
+    const resolutionLabel = pickLocaleText("捕获分辨率", "Capture resolution");
+    const settingsTitle = runtime.escapeHtml(getCaptureResolutionTitle(captureResolution));
 
     return `
       <div class="field dynamic-field image-field">
@@ -619,7 +635,30 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           <div class="image-capture-stage ${hasAssignedAsset ? "image-capture-stage-filled" : "image-capture-stage-empty"}" data-image-drop-zone="true" data-form-key="${runtime.escapeHtml(key)}">
             <div class="image-capture-stage-corners">
               <span class="image-capture-corner-label">${label}${requiredMark}</span>
-              <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
+              <div class="image-capture-corner-actions">
+                <button class="mini-btn image-capture-settings-btn" type="button" data-action="toggle-capture-resolution" title="${settingsTitle}" aria-label="${settingsTitle}" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h8m5 0h5M3 17h3m5 0h10"></path><circle cx="13.5" cy="7" r="2.5"></circle><circle cx="8.5" cy="17" r="2.5"></circle></svg>
+                  <span class="image-capture-resolution-badge">${captureResolution === "native" ? "" : runtime.escapeHtml(captureResolution.toUpperCase())}</span>
+                </button>
+                <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
+              </div>
+            </div>
+            <div class="image-capture-settings-popover" hidden>
+              <div class="image-capture-settings-panel" role="group" aria-label="${resolutionLabel}">
+                <div class="image-capture-settings-head">
+                  <strong>${resolutionLabel}</strong>
+                  <button class="image-capture-settings-close" type="button" data-action="close-capture-resolution" aria-label="${pickLocaleText("关闭", "Close")}">×</button>
+                </div>
+                <div class="image-capture-resolution-choices">
+                  ${Object.entries(CAPTURE_RESOLUTION_LIMITS).map(([value, limit]) => `
+                    <button class="image-capture-resolution-choice" type="button" data-resolution="${value}" aria-pressed="${captureResolution === value}">
+                      <strong>${limit ? value.toUpperCase() : pickLocaleText("原生", "Native")}</strong>
+                      <span>${limit ? `≤ ${limit} px` : pickLocaleText("原始尺寸", "Original")}</span>
+                    </button>
+                  `).join("")}
+                </div>
+                <div class="image-capture-settings-hint">${pickLocaleText("长边上限 · 下次捕获或导入生效", "Max edge for new captures and imports")}</div>
+              </div>
             </div>
             ${
               hasAssignedAsset && previewSrc
@@ -639,6 +678,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           </div>
           <div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>
         </div>
+        ${input.warning ? `<span class="dynamic-field-hint mj-v9-warning" role="status">${runtime.escapeHtml(input.warning)}</span>` : ""}
+        ${input.hint ? `<span class="dynamic-field-hint">${runtime.escapeHtml(input.hint)}</span>` : ""}
       </div>
     `;
   }
@@ -826,7 +867,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
 
   function isTaskTerminalStatus(status) {
     const normalized = String(status || "").trim().toLowerCase();
-    return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed"].includes(normalized);
+    return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized);
   }
 
   function isTaskRemoteCompleteStatus(status) {
@@ -844,6 +885,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     if (["placing", "downloading"].includes(String(task.status || "").trim().toLowerCase())) return false;
     const status = String(task.status || "").trim().toLowerCase();
     if (status === "submitting") {
+      if (isNewApiMidjourneyImageTask(task)) return false;
       return String(task.provider || "").trim() === "gemini" && Boolean(String(task.taskId || "").trim());
     }
     return Boolean(String(task.remoteTaskId || task.taskId || "").trim());
@@ -960,7 +1002,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function getTaskMessageHttpStatus(message) {
-    const match = String(message || "").match(/\b(?:http\s*)?([1-5]\d\d)\b/i);
+    const match = String(message || "").match(/(?:\bHTTP\s*[:：]?\s*|^)([45]\d\d)\b/i);
     if (!match) return 0;
     const code = Number(match[1]);
     return Number.isFinite(code) ? code : 0;
@@ -990,7 +1032,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       return rawComfy;
     }
     const providerLabel = taskProvider === "gemini" ? "Gemini" : isThirdPartyTaskRecord(task) ? "GRS" : "RunningHub";
-    if (!isThirdPartyTaskRecord(task)) return getRunningHubSafeError(message, task?.errorCode).message;
+    if (!isThirdPartyTaskRecord(task)) return getRunningHubSafeError(message, task?.errorCode, task?.httpStatus).message;
     const raw = compactTaskMessage(message, 500);
     const errorCode = task && task.errorCode != null ? task.errorCode : null;
     const errorHint = !isThirdPartyTaskRecord(task) && modules.runningHubErrors
@@ -1001,7 +1043,23 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const platformMessage = compactTaskMessage(task.platformErrorMessage || task.errorMessage || raw, 260);
       return `${errorHint}${codeText ? `（错误码 ${codeText}）` : ""}${buildTaskRawSuffix(platformMessage, errorHint)}`;
     }
-    const httpStatus = getTaskMessageHttpStatus(raw);
+    const httpStatus = task?.httpStatus || getTaskMessageHttpStatus(raw);
+    if (isNewApiMidjourneyImageTask(task)) {
+      if (raw.startsWith("NewAPI Midjourney")) return raw;
+      const unavailable = raw.match(/No available channel for model ([^\s]+) under group ([^\s]+) \(distributor\)/i);
+      if (unavailable) {
+        const hint = `NewAPI Midjourney 在分组「${unavailable[2]}」中找不到模型「${unavailable[1]}」的可用通道。请刷新模型列表，确认账号可用 midjourney，并核对渠道配置。`;
+        return hint + buildTaskRawSuffix(raw, hint);
+      }
+      const hint = {
+        400: "请检查提示词和生成参数",
+        401: "请检查原账号的 API Key",
+        403: "请检查余额、额度和模型权限",
+        404: "请核对任务编号和提交任务时使用的账号",
+        429: "请求频率受限，请稍后再试"
+      }[httpStatus];
+      return `NewAPI Midjourney ${hint ? hint + "。" : ""}${raw.replace(/^Gemini\s*/, "") || "未返回具体原因"}`;
+    }
     const taskStatusErrorCode = getTaskStatusErrorCode(raw);
     if (taskStatusErrorCode) {
       return `${providerLabel} 返回任务状态异常，请点击“详情”进入任务页面，在“任务响应信息”中查看具体失败原因。（状态：${taskStatusErrorCode}）`;
@@ -1138,7 +1196,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const normalized = String(status || "").trim().toLowerCase();
     if (["succeeded", "success", "done"].includes(normalized)) return "success";
     if (["failed", "error"].includes(normalized)) return "error";
-    if (["cancelled", "canceled", "placement-failed"].includes(normalized)) return "warn";
+    if (["cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized)) return "warn";
     return "info";
   }
 
@@ -1150,6 +1208,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     if (normalized === "running") return pickLocaleText("运行中", "Running");
     if (normalized === "queued") return pickLocaleText("排队中", "Queued");
     if (normalized === "tracking") return pickLocaleText("追踪中", "Tracking");
+    if (normalized === "query-paused") return pickLocaleText("已停止查询", "Paused");
     if (normalized === "remote-running") return pickLocaleText("云端运行中", "Cloud Running");
     if (normalized === "downloading") return pickLocaleText("下载中", "Downloading");
     if (normalized === "placing") return pickLocaleText("回贴中", "Placing");
@@ -1167,7 +1226,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     if (["success", "succeeded", "done"].includes(normalized)) return "success";
     if (["failed", "error"].includes(normalized)) return "error";
     if (normalized === "placement-failed") return "placement-failed";
-    if (["cancelled", "canceled"].includes(normalized)) return "cancelled";
+    if (["cancelled", "canceled", "query-paused"].includes(normalized)) return "cancelled";
     if ([
       "submitting",
       "submitted",
@@ -1506,16 +1565,55 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return Boolean(payload && ["grs", "gemini"].includes(String(payload.provider || "").trim()));
   }
 
+  function isNewApiMidjourneyImageTask(task) {
+    return task?.provider === "gemini" && getMidjourneyProtocol(
+      task.model || task.inputs?.model || task.config?.selectedModel,
+      task.channelId || task.config?.channelId, task.apiUrl || task.config?.apiUrl,
+      task.config?.apiFormat || task.apiFormat
+    ) === "newapi-openai-images";
+  }
+
   function isComfyRunPayload(payload) {
     return Boolean(payload && String(payload.provider || "").trim() === "comfyui");
   }
 
   function getTaskProviderLabel(payload) {
     if (isComfyRunPayload(payload)) return "ComfyUI";
+    if (isNewApiMidjourneyImageTask(payload)) return "NewAPI Midjourney";
     if (String(payload && payload.provider || "").trim() === "gemini") {
       return String(payload && payload.providerLabel || "Gemini").trim() || "Gemini";
     }
     return isThirdPartyRunPayload(payload) ? "GRS" : "RunningHub";
+  }
+
+  // Use the submitted app and channel even if the user has since switched workspaces.
+  function logTask(taskId, stage, message, level, error = null, hint = "") {
+    const task = getRunningTasks().find(item => item.taskId === taskId);
+    const local = isLocalTaskId(taskId);
+    const context = task?.logContext || {
+      provider: task ? getTaskProviderLabel(task) : "",
+      appName: task?.appName,
+      model: task?.model,
+      runId: local ? taskId : ""
+    };
+    modules.ui.logToWorkspace(message, level, {
+      ...context, stage, hint,
+      taskId: local ? "" : taskId,
+      errorCode: context.provider === "RunningHub" ? normalizeRunningHubErrorCode(error?.errorCode) : error?.errorCode,
+      httpStatus: error?.httpStatus || getTaskMessageHttpStatus(error?.message)
+    });
+  }
+
+  function logPreflightError(error) {
+    const state = modules.state.state;
+    const comfy = state.workspaceMode === "comfyui";
+    const thirdParty = !comfy && modules.state.isThirdPartyApp(state.currentApp);
+    modules.ui.logToWorkspace(error.message, "warn", {
+      stage: "prepare",
+      provider: comfy ? "ComfyUI" : thirdParty ? modules.state.getThirdPartyProviderDescriptor().label : "RunningHub",
+      appName: comfy ? state.comfyui?.currentWorkflowName : state.currentApp?.name,
+      model: thirdParty ? state.formValues.model : ""
+    });
   }
 
   function getThirdPartyHostMethod(payload, action) {
@@ -1538,21 +1636,19 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     if (isThirdPartyRunPayload(payload)) {
       const sourceInputs = payload && payload.inputs && typeof payload.inputs === "object" ? payload.inputs : {};
       const sourceConfig = payload && payload.config && typeof payload.config === "object" ? payload.config : {};
-      let taskModel = String(
+      const taskModel = String(
         payload && (payload.model || payload.selectedModel) ||
         sourceInputs.model || sourceConfig.selectedModel || ""
       ).trim();
-      // Older task cards did not persist the selected model. Only infer it
-      // from the active Momo selection when that selection is explicitly MJ.
-      if (!taskModel && String(payload.provider || "").trim() === "gemini" && String(payload.channelId || "").trim() === "momo") {
-        const activeDescriptor = modules.state.getThirdPartyProviderDescriptor();
-        const activeModel = String(activeDescriptor && activeDescriptor.config && activeDescriptor.config.selectedModel || "").trim();
-        const isMjModel = typeof modules.state.isMidjourneyModel === "function"
-          ? modules.state.isMidjourneyModel(activeModel, "momo", activeDescriptor && activeDescriptor.apiUrl)
-          : /^(?:mj_imagine|midjourney)$/i.test(activeModel);
-        if (String(activeDescriptor && activeDescriptor.channelId || "").trim() === "momo" && isMjModel) {
-          taskModel = activeModel;
-        }
+      if (isNewApiMidjourneyImageTask(payload)) {
+        return {
+          method: getThirdPartyHostMethod(payload, "fetchTaskStatus"),
+          args: [{ taskId: remoteTaskId, timeoutMs: 30000, config: {
+            apiKey: sourceConfig.apiKey || payload.apiKey, apiUrl: sourceConfig.apiUrl || payload.apiUrl,
+            channelId: sourceConfig.channelId || payload.channelId, selectedModel: taskModel,
+            apiFormat: sourceConfig.apiFormat || payload.apiFormat
+          } }]
+        };
       }
       const statusPayload = {
         ...payload,
@@ -1679,6 +1775,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function getRunningHubProgressModel(task) {
+    if (isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress) {
+      const percent = task.stepProgress.value;
+      return { isIndeterminate: false, percent, label: "", accessibleLabel: `Midjourney ${percent}%` };
+    }
     if (isThirdPartyTaskRecord(task) || isTaskTerminalStatus(task.status)) return null;
     const isComfy = isComfyTaskRecord(task);
     const running = ["running", "remote-running"].includes(task.status);
@@ -1743,7 +1843,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     }
     if (!isThirdPartyTaskRecord(task)) {
       if (task.errorCode == null && !task.platformErrorMessage && !task.platformErrorRaw) return "";
-      const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode);
+      const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode, task.httpStatus);
       return `<details class="running-task-platform-error"><summary>安全错误详情${safe.errorCode == null ? "" : ` · ${modules.runtime.escapeHtml(safe.errorCode)}`}</summary><div>${modules.runtime.escapeHtml(safe.message)}</div></details>`;
     }
     const errorCode = task.errorCode == null ? "" : String(task.errorCode).trim();
@@ -1888,7 +1988,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const statusTone = getTaskStatusTone(task.status || "running");
     const statusStage = normalizeTaskStatusStage(task.status || "running");
     const isRunningHub = !isThirdPartyTaskRecord(task);
-    const progressValue = isRunningHub ? "0" : getTaskProgressForStage(statusStage).toFixed(2);
+    const progressValue = isRunningHub ? "0" : isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress
+      ? (task.stepProgress.value / 100).toFixed(2) : getTaskProgressForStage(statusStage).toFixed(2);
     const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
     const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
     const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
@@ -1935,7 +2036,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         : pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop")
     );
     const taskCompareTitle = modules.runtime.escapeHtml(pickLocaleText("点击打开大图卷帘对比 / 宫格挑卡 / 设为输入图", "Open full-screen Before/After compare & actions"));
-    const cancelLabel = modules.runtime.escapeHtml(pickLocaleText("取消", "Cancel"));
+    const cancelLabel = modules.runtime.escapeHtml(isNewApiMidjourneyImageTask(task) && !isLocalQueuedTask(task)
+      ? pickLocaleText("停止查询", "Stop polling") : pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
     const livePreviewSrc = previewItems.length === 0 && isActive && isComfyTaskRecord(task)
       ? String(task.livePreviewDataUrl || "").trim()
@@ -2014,6 +2116,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                   ${
                     canOpenAction
                       ? `<button class="mini-btn running-task-inline-btn running-task-detail-btn" type="button" data-action="open-task-action-url" data-task-id="${actionTaskId}" title="${modules.runtime.escapeHtml(actionTitle)}">${modules.runtime.escapeHtml(actionLabel)}</button>`
+                      : ""
+                  }
+                  ${
+                    task.status === "query-paused"
+                      ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="resume-momo-task" data-task-id="${actionTaskId}">${pickLocaleText("继续查询", "Resume")}</button>`
                       : ""
                   }
                   ${
@@ -2265,7 +2372,19 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       .join("");
   }
 
+  function getBatchDrawRestrictionHint() {
+    const state = modules.state.state;
+    if (state.workspaceMode === "comfyui" || !state.currentApp || !modules.state.isThirdPartyApp(state.currentApp)) return "";
+    const values = state.formValues || {};
+    const caps = modules.state.getThirdPartyModelCapabilities(values.model);
+    if (caps.midjourneyProtocol === "newapi-openai-images") {
+      return pickLocaleText("Midjourney 一次请求生成 4 张图，按次计费。", "Midjourney returns four images per request.");
+    }
+    return "";
+  }
+
   function getCurrentBatchDrawCount() {
+    if (getBatchDrawRestrictionHint()) return 1;
     const raw = Number(modules.state?.state?.settings?.batchDrawCount);
     return Number.isFinite(raw) ? Math.min(4, Math.max(1, Math.floor(raw))) : 1;
   }
@@ -2299,6 +2418,14 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const detailOn = settings.autoDetailTransferEnabled === true;
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
     const batchCount = getCurrentBatchDrawCount();
+    const batchRestrictionHint = getBatchDrawRestrictionHint();
+    const currentModelCapabilities = modules.state.getThirdPartyModelCapabilities(state.formValues?.model);
+    const layeredBatchHint = state.formValues?.layer === true && currentModelCapabilities.supportsLayering && batchCount > 1
+      ? pickLocaleText(
+          `本次将提交 ${batchCount} 个分层任务，每个任务最多返回 ${state.formValues.layer_max_count || 4} 层。`,
+          `Submits ${batchCount} layered requests, with up to ${state.formValues.layer_max_count || 4} layers per request.`
+        )
+      : "";
     const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
 
     bar.innerHTML = `
@@ -2348,7 +2475,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         class="run-quick-pill run-quick-batch-pill ${batchCount > 1 ? "is-active" : ""}"
         type="button"
         data-action="quick-cycle-batch"
-        title="${runtime.escapeHtml(pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
+        ${batchRestrictionHint ? 'disabled aria-disabled="true"' : ""}
+        title="${runtime.escapeHtml(batchRestrictionHint || layeredBatchHint || pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
       >
         <span>×${batchCount}</span>
       </button>
@@ -2638,7 +2766,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       return response;
     } catch (error) {
       if (taskIdToSync) {
-        markAutoPlacementFailed(taskIdToSync, error, { appName: item.appName || (matchedTask && matchedTask.appName) || "" });
+        markAutoPlacementFailed(taskIdToSync, error, { appName: item.appName || (matchedTask && matchedTask.appName) || "", log: false });
       }
       throw error;
     }
@@ -2802,7 +2930,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         });
         return res;
       } catch (error) {
-        markAutoPlacementFailed(normalizedTaskId, error, { appName: String(task.appName || "") });
+        markAutoPlacementFailed(normalizedTaskId, error, { appName: String(task.appName || ""), log: false });
         throw error;
       }
     }
@@ -3022,6 +3150,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const requiredMark = input.required ? '<span class="field-required">*</span>' : "";
     const value = state.formValues[key];
     const escapedKey = runtime.escapeHtml(key);
+    const placeholder = input.placeholder ? ` placeholder="${runtime.escapeHtml(input.placeholder)}"` : "";
+
+    if (input.hidden || input.type === "hidden") {
+      return `<input type="hidden" data-form-key="${escapedKey}" value="${runtime.escapeHtml(String(value ?? input.default ?? ""))}" />`;
+    }
 
     if (isImageInput(input)) return renderImageField(input);
 
@@ -3069,7 +3202,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           </span>
           ${isPromptField(input) && modules.promptHistory ? modules.promptHistory.renderPanel(key) : ""}
           ${effectDeck.html}
-          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}" ${effectDeck.hideTextarea ? "hidden" : ""}>${runtime.escapeHtml(syncedValue)}</textarea>
+          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}"${placeholder} ${effectDeck.hideTextarea ? "hidden" : ""}>${runtime.escapeHtml(syncedValue)}</textarea>
           ${isPromptField(input) ? renderPromptHint(syncedValue, { hidden: effectDeck.hideTextarea }) : ""}
           ${renderFieldHint(input)}
         </div>
@@ -3080,11 +3213,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const numberKind = getNumericInputKind(input, value) || "int";
       const step = getNumericInputStep(input, value);
       const formattedValue = formatNumericInputValue(input, value);
-      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="number" data-form-key="${escapedKey}" data-number-kind="${runtime.escapeHtml(numberKind)}" step="${runtime.escapeHtml(String(step))}" value="${runtime.escapeHtml(formattedValue)}" /></label>`;
+      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="number" data-form-key="${escapedKey}"${placeholder} data-number-kind="${runtime.escapeHtml(numberKind)}" step="${runtime.escapeHtml(String(step))}" value="${runtime.escapeHtml(formattedValue)}" /></label>`;
     }
 
     if (input.type === "boolean" || input.type === "switch" || input.type === "checkbox") {
-      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><label class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>${runtime.escapeHtml(pickLocaleText("启用", "Enable"))}</span></label></label>`;
+      return `<label class="field toggle-field"><span class="field-label">${label}${requiredMark}</span><span class="checkbox-line"><input type="checkbox" data-form-key="${escapedKey}" ${value ? "checked" : ""} /><span>${runtime.escapeHtml(pickLocaleText("启用", "Enable"))}</span></span>${renderFieldHint(input)}</label>`;
     }
 
     if (input.type === "select" || input.type === "enum") {
@@ -3095,7 +3228,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const optionValues = options.map((option) => String((typeof option === "object" ? option.value : option) ?? ""));
       const isCustomSelected = Boolean(input.allowCustom && currentValue && !optionValues.includes(currentValue));
       const selectedValue = isCustomSelected ? "__custom__" : currentValue;
-      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}"><option value="">${runtime.escapeHtml(pickLocaleText("请选择", "Select..."))}</option>${options
+      const emptyOption = state.currentApp?.newApiMidjourney ? "" : `<option value="">${runtime.escapeHtml(pickLocaleText("请选择", "Select..."))}</option>`;
+      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}">${emptyOption}${options
         .map((option) => {
           const optValue = typeof option === "object" ? option.value : option;
           const optLabel = typeof option === "object" ? option.label : option;
@@ -3103,12 +3237,145 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         })
         .join("")}</select>${
         input.allowCustom
-          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="text" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || pickLocaleText("输入自定义值", "Enter custom value"))}" />`
+          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="${state.currentApp?.newApiMidjourney ? "number" : "text"}" aria-label="${label}" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || pickLocaleText("输入自定义值", "Enter custom value"))}" />`
           : ""
       }${renderFieldHint(input)}</label>`;
     }
 
-    return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}" value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
+    return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}"${placeholder} value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
+  }
+
+  function getMomoVersionOptions(values) {
+    const flag = String(values.prompt || "").match(/(?:^|\s)--(v|version|niji)(?:\s+|=)([\d.]+)/i);
+    const version = flag ? (flag[1].toLowerCase() === "niji" ? "niji_" : "") + flag[2] : values.model_version || "9";
+    return {
+      version, fromPrompt: Boolean(flag),
+      hd: ["9", "8.2"].includes(version),
+      detail: version === "7",
+      effects: ["9", "8.2", "7"].includes(version),
+      depth: version === "9"
+    };
+  }
+
+  function syncNewApiMidjourneyVersionFields(container, values) {
+    const form = container.querySelector?.(".mj-form");
+    if (!form) return;
+    const options = getMomoVersionOptions(values);
+    const versionWarning = form.querySelector("[data-mj-v9-warning]");
+    if (versionWarning) versionWarning.hidden = options.version !== "9";
+    for (const [key, visible] of Object.entries({
+      quality: options.hd, qualityValue: options.detail, weird: options.effects, tile: options.effects
+    })) {
+      form.querySelector(`[data-form-key="${key}"]`).closest(".field").hidden = !visible;
+    }
+    const role = form.querySelector("[data-mj-role]");
+    // Let the user clear a depth link after changing versions.
+    const disableDepth = !options.depth && !String(values.depthReferenceUrl || "").trim();
+    if (disableDepth && role.value === "depthReferenceUrl") {
+      role.value = "imageUrls";
+      role.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    role.querySelector('option[value="depthReferenceUrl"]').disabled = disableDepth;
+    form.querySelector('[data-form-key="imageWeightCustom"]').placeholder = options.version === "niji_8" ? "0–2" : "0–3";
+  }
+
+  function syncNewApiMidjourneyReferenceFields(container, values) {
+    const selector = container.querySelector?.("[data-mj-role]");
+    if (!selector) return;
+    let total = 0;
+    let invalid = false;
+    MOMO_MJ_REFERENCES.forEach((ref, index) => {
+      const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
+        : ref.key === "styleUrls" ? "styleUrlLinks"
+          : ref.key === "characterUrls" ? "characterUrlLinks" : ref.key;
+      const field = container.querySelector(`[data-form-key="${linksKey}"]`);
+      const hint = container.querySelector(`#mj-error-${ref.key}`);
+      const label = pickLocaleText(ref.zh, ref.en);
+      try {
+        const urls = getMomoReferenceUrls(ref, values[linksKey]);
+        total += urls.length;
+        const captured = hasImageAsset(values[ref.key]) ? 1 : 0;
+        total += captured;
+        selector.options[index].textContent = label + (urls.length + captured ? ` · ${urls.length + captured}` : "");
+        field.removeAttribute("aria-invalid");
+        field.removeAttribute("aria-describedby");
+        hint.hidden = true;
+      } catch (error) {
+        invalid = true;
+        selector.options[index].textContent = label + " !";
+        field.setAttribute("aria-invalid", "true");
+        field.setAttribute("aria-describedby", hint.id);
+        hint.textContent = pickLocaleText(error.message, ref.key === "depthReferenceUrl"
+          ? "Paste a single public HTTP(S) image URL." : "Paste one public HTTP(S) image URL per line.");
+        hint.hidden = false;
+      }
+    });
+    const count = container.querySelector("[data-mj-count]");
+    count.textContent = invalid ? pickLocaleText(" · 请检查链接", " · Check URLs")
+      : total ? pickLocaleText(` · ${total} 张`, ` · ${total} ${total === 1 ? "image" : "images"}`)
+      : pickLocaleText("（可选）", " (optional)");
+  }
+
+  function renderNewApiMidjourneyFields(app) {
+    const t = pickLocaleText;
+    const values = modules.state.state.formValues;
+    const fields = Object.fromEntries(app.inputs.map(input => [input.key, input]));
+    const render = key => renderField(fields[key]);
+    const grid = group => `<div class="mj-grid">${app.inputs.filter(input => input.group === group).map(renderField).join("")}</div>`;
+    const previous = modules.runtime.getById("dynamicInputContainer")?.querySelector?.(".mj-form");
+    const open = selector => previous?.querySelector(selector)?.open ? "open" : "";
+    const filled = MOMO_MJ_REFERENCES.find(({ key }) => hasImageAsset(values[key]) || String(values[key] || "").trim());
+    const active = previous?.querySelector("[data-mj-role]")?.value || filled?.key || "imageUrls";
+    const roles = MOMO_MJ_REFERENCES.map(ref =>
+      `<option value="${ref.key}" ${active === ref.key ? "selected" : ""}>${t(ref.zh, ref.en)}</option>`
+    ).join("");
+    const slots = MOMO_MJ_REFERENCES.map(({ key }) => `
+      <div class="mj-slot" data-mj-slot="${key}" ${active === key ? "" : "hidden"}>
+        ${render(key)}
+        ${key === "depthReferenceUrl" ? "" : render(key === "imageUrls" ? "imageUrlLinks"
+          : key === "styleUrls" ? "styleUrlLinks" : "characterUrlLinks")}
+        <span class="dynamic-field-hint mj-url-error" id="mj-error-${key}" role="alert" hidden></span>
+        ${key === "imageUrls" ? render("imageWeight") : ""}
+      </div>`).join("");
+    return `<div class="mj-form">
+      ${render("prompt")}
+      <span class="dynamic-field-hint mj-v9-warning" data-mj-v9-warning role="status" hidden>${t("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.")}</span>
+      ${grid("mj-basic")}
+      <span class="dynamic-field-hint">${t("每次生成 4 张，按所选速度计费。", "Four images per request, billed at the selected speed.")}</span>
+      <details class="mj-parameters mj-refs" ${open(".mj-refs")}>
+        <summary>${t("参考图", "References")}<span data-mj-count></span></summary>
+        <label class="field"><span class="field-label">${t("参考用途", "Use image for")}</span>
+          <select class="field-input" data-mj-role>${roles}</select>
+        </label>
+        ${slots}
+        <div class="mj-reference-help">
+          <span class="dynamic-field-hint" role="status">${t("捕获图像会以 Base64 随请求发送。", "Captured images are sent as Base64 with the request.")}</span>
+        </div>
+      </details>
+      <details class="mj-parameters mj-more" ${open(".mj-more")}>
+        <summary>${t("高级参数", "Advanced settings")}</summary>
+        ${grid("mj-advanced")}
+        <span class="dynamic-field-hint">${t("提示词末尾手写的同名参数优先。", "Parameters typed at the end of the prompt take priority.")}</span>
+      </details>
+    </div>`;
+  }
+
+  function renderAppFields(app) {
+    if (!modules.state.isThirdPartyApp(app)) return app.inputs.map(renderField).join("");
+    if (app.newApiMidjourney) return renderNewApiMidjourneyFields(app);
+    const visibleInputs = app.inputs.filter(input => !input.hidden && input.type !== "hidden");
+    const grouped = visibleInputs.filter(input => input.group);
+    const fields = visibleInputs.filter(input => !input.group).map(renderField);
+    for (const [group, title] of [
+      ["mj-references", pickLocaleText("参考图", "Reference images")],
+      ["mj-advanced", pickLocaleText("高级参数", "Advanced parameters")]
+    ]) {
+      const inputs = grouped.filter(input => input.group === group);
+      if (!inputs.length) continue;
+      fields.push(`<details class="mj-parameters"><summary>${title}</summary>
+        <div class="dynamic-form">${inputs.map(renderField).join("")}</div></details>`);
+    }
+    return fields.join("");
   }
 
   function getQuickEntryDisplayTitle(entry, index, entries) {
@@ -3125,9 +3392,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const providerLabel = tp.provider === "gemini" ? "Gemini" : "GRS";
       const channelName = String(tp.channelLabel || tp.channelId || (tp.provider === "grs" ? "GRS" : "")).trim();
       const modelName = String(tp.model || "").trim();
-      return ["第三方", providerLabel, channelName, modelName].filter(Boolean).join(" · ");
+      if (isMomoChannel(tp.channelId) && modelName === "midjourney") {
+        const selection = entry.imageBindings?.length
+          ? pickLocaleText("旧版选区绑定 · 请更新参考图", "Legacy selection binding · update the reference")
+          : pickLocaleText("无需选区", "No selection required");
+        return `${selection} · ${channelName} · Midjourney`;
+      }
+      return ["第三方", providerLabel, channelName, modelName, "需要选区"].filter(Boolean).join(" · ");
     }
-    return String((entry && entry.appRef && entry.appRef.appName) || "未命名应用");
+    return String((entry && entry.appRef && entry.appRef.appName) || "未命名应用") + " · 需要选区";
   }
 
   function renderQuickEntriesPanel() {
@@ -3157,7 +3430,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                 <article class="quick-entry-card" data-quick-entry-id="${id}">
                   <div class="quick-entry-main">
                     <strong>${title}</strong>
-                    <span>${subtitle} · 需要选区${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
+                    <span>${subtitle}${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
                   </div>
                   <div class="inline-actions quick-entry-actions">
                     <button class="mini-btn quick-entry-run-btn" type="button" data-action="run-quick-entry" data-quick-entry-id="${id}">运行</button>
@@ -3220,7 +3493,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       } else if (!Array.isArray(state.currentApp.inputs) || state.currentApp.inputs.length === 0) {
         dynamicInputContainer.innerHTML = `<div class="empty-panel"><h4>${runtime.escapeHtml(modules.state.getAppDisplayName(state.currentApp))}</h4><p>当前应用还没有输入结构。你可以先去设置页编辑应用，手动补齐输入 JSON。</p></div>`;
       } else {
-        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${state.currentApp.inputs.map(renderField).join("")}</div>`;
+        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${renderAppFields(state.currentApp)}</div>`;
+        if (state.currentApp.newApiMidjourney) {
+          syncNewApiMidjourneyVersionFields(dynamicInputContainer, state.formValues);
+          syncNewApiMidjourneyReferenceFields(dynamicInputContainer, state.formValues);
+        }
       }
     }
 
@@ -3313,20 +3590,31 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const currentKeys = (state.currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     const nextKeys = (currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     if (currentKeys !== nextKeys) {
-      state.currentApp = currentApp;
       state.formValues = {
-        ...modules.state.buildDefaultFormValues(currentApp),
-        ...state.formValues,
+        ...modules.state.getThirdPartyFormValues(currentApp),
         model,
         mode: selectedMode,
         ...(capabilities.midjourneyProtocol === "maiguang-mj" ? { hd: capabilities.defaultHd || "false" } : {})
       };
+      state.currentApp = currentApp;
+    } else {
+      state.currentApp = currentApp;
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
+    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.supportsLayering) {
+      for (const input of inputs) {
+        if (input.default == null) continue;
+        const current = state.formValues[input.key];
+        const custom = input.allowCustom && String(current ?? "").trim() && Number.isFinite(Number(current));
+        if (current == null || (input.type === "select" && !custom && !input.options.some(option => String(option.value ?? option) === String(current)))) {
+          state.formValues[input.key] = input.default;
+        }
+      }
+    }
     const ratioInput = inputs.find((input) => String(input.key || "") === "aspectRatio");
     const resolutionInput = inputs.find((input) => String(input.key || "") === "resolution");
     const backgroundInput = inputs.find((input) => String(input.key || "") === "background");
-    if (ratioInput) {
+    if (ratioInput && !state.currentApp.newApiMidjourney) {
       ratioInput.options = capabilities.allowCustomAspectRatio
         ? [...capabilities.aspectRatios, { value: "__custom__", label: "自定义比例" }]
         : capabilities.aspectRatios;
@@ -3377,7 +3665,13 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       aspectRatio: String(state.formValues.aspectRatio || state.formValues.aspectRatioCustom || "").trim(),
       aspectRatioCustom: String(state.formValues.aspectRatioCustom || "").trim(),
       resolution: String(state.formValues.resolution || "").trim(),
-      background: String(state.formValues.background || "").trim()
+      background: String(state.formValues.background || "").trim(),
+      layer: state.formValues.layer === true,
+      layer_max_count: String(state.formValues.layer_max_count || "").trim(),
+      ...Object.fromEntries([
+        "speed", "quality", "style", "model_version", "response_format",
+        "stylize", "chaos", "weird", "imageWeight", "qualityValue", "seed", "tile"
+      ].filter((key) => state.formValues[key] !== undefined).map((key) => [key, state.formValues[key]]))
     };
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_LAST_SELECTION, JSON.stringify(snapshot));
     const normalizedCurrent = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -3445,6 +3739,33 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return payload;
   }
 
+  function prepareNewApiMidjourneyInputs(inputs) {
+    const prompt = String(inputs.prompt || "");
+    const options = getMomoVersionOptions(inputs);
+    if (options.fromPrompt) delete inputs.model_version;
+    if (/(?:^|\s)--(?:ar|aspect)\b/i.test(prompt)) delete inputs.aspectRatio;
+    if (/(?:^|\s)--(?:raw|style)\b/i.test(prompt)) delete inputs.style;
+    if (!options.hd || /(?:^|\s)--hd\b/i.test(prompt)) delete inputs.quality;
+    const references = getMomoMidjourneyReferenceLinks(inputs);
+    if (!references.imageUrls.length && !hasImageAsset(inputs.imageUrls)) delete inputs.imageWeight;
+    if (!options.depth && references.depthReferenceUrl.length) {
+      throw new Error("深度参考需要 V9，请切换版本或移除深度参考。");
+    }
+    if (!options.detail) delete inputs.qualityValue;
+    if (!options.effects) {
+      delete inputs.tile;
+      delete inputs.weird;
+    }
+    if (Number(inputs.weird) === 0) delete inputs.weird;
+    if (inputs.negativePrompt) inputs.negativePrompt = String(inputs.negativePrompt).replace(/[，、]/g, ", ");
+    const maxWeight = options.version === "niji_8" ? 2 : 3;
+    if (Number(inputs.imageWeight) < 0 || Number(inputs.imageWeight) > maxWeight) {
+      throw new Error(`构图参考强度必须在 0 至 ${maxWeight} 之间。`);
+    }
+    if (Number(inputs.weird) < 0 || Number(inputs.weird) > 3000) throw new Error("奇异度必须在 0 至 3000 之间。");
+    if (Number(inputs.seed) < 0 || Number(inputs.seed) > 4294967295) throw new Error("随机种子必须在 0 至 4294967295 之间。");
+  }
+
   function buildThirdPartyRunPayload(options = {}) {
     const state = modules.state.state;
     const normalized = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -3465,6 +3786,16 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       config.selectedModel ||
       ""
     ).trim();
+    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images") {
+      if (!config.imageModels?.some(model => /^midjourney$/i.test(model))) {
+        throw new Error("请先在第三方支持刷新模型列表，确认当前 NewAPI 账号可用 midjourney。");
+      }
+      if (app.newApiMidjourney) prepareNewApiMidjourneyInputs(normalizedInputs);
+      const allowed = new Set(app.inputs.map(input => input.key));
+      for (const key of Object.keys(normalizedInputs)) {
+        if (!allowed.has(key)) delete normalizedInputs[key];
+      }
+    }
     const payload = {
       provider: descriptor.id,
       providerLabel: descriptor.label,
@@ -3481,7 +3812,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         pollInterval: state.settings.pollInterval,
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
-        ratioOffsetCorrectionEnabled: state.settings.ratioOffsetCorrectionEnabled === true
+        // MJ references guide a new composition, not a pixel-aligned edit of a primary image.
+        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && state.settings.ratioOffsetCorrectionEnabled === true
       },
       config: {
         region,
@@ -3543,9 +3875,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const hasOwn = (key) => Object.prototype.hasOwnProperty.call(patch, key);
 
     const existing = getRunningTasks().find(item => item.taskId === normalizedTaskId);
-    const isRunningHub = !isThirdPartyTaskRecord({ ...existing, ...patch, provider: patch.provider || existing?.provider || "" });
-    if (isRunningHub) {
-      const safe = getRunningHubSafeError(patch.platformErrorMessage || patch.errorMessage || patch.detail, patch.errorCode);
+    const taskSource = { ...existing, ...patch, provider: patch.provider || existing?.provider || "" };
+    const isRunningHub = !isComfyTaskRecord(taskSource) && !isThirdPartyTaskRecord(taskSource);
+    if (isComfyTaskRecord(taskSource)) {
+      if (patch.platformErrorMessage) patch.platformErrorMessage = cleanLogText(patch.platformErrorMessage);
+      if (patch.errorMessage) patch.errorMessage = cleanLogText(patch.errorMessage);
+      if (["failed", "error"].includes(patch.status)) patch.detail = cleanLogText(patch.detail);
+      patch.platformErrorRaw = null;
+    } else if (isRunningHub) {
+      const safe = getRunningHubSafeError(patch.platformErrorMessage || patch.errorMessage || patch.detail, patch.errorCode, patch.httpStatus);
       if (patch.platformErrorMessage) patch.platformErrorMessage = safe.message;
       if (patch.errorMessage) patch.errorMessage = safe.message;
       if (["failed", "error"].includes(patch.status)) patch.detail = safe.message;
@@ -3555,6 +3893,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const now = Date.now();
     const nextTask = {
       taskId: normalizedTaskId,
+      logContext: existing?.logContext || patch.logContext,
+      httpStatus: patch.httpStatus || existing?.httpStatus || 0,
       remoteTaskId: String(patch.remoteTaskId || patch.taskId || "").trim(),
       provider: String(patch.provider || "").trim(),
       channelId: String(patch.channelId || "").trim(),
@@ -3670,7 +4010,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         detailUrl: nextTask.detailUrl !== undefined ? nextTask.detailUrl : current.detailUrl || "",
         createdAt: Number(current.createdAt) > 0 ? Number(current.createdAt) : nextTask.createdAt,
         submittedAt: Number(current.submittedAt) > 0 ? Number(current.submittedAt) : nextTask.submittedAt,
-        finishedAt: Number(nextTask.finishedAt) > 0 ? Number(nextTask.finishedAt) : Number(current.finishedAt) || 0,
+        finishedAt: patch.finishedAt === 0 ? 0 : Number(nextTask.finishedAt) || Number(current.finishedAt) || 0,
         placementDocumentId:
           Number(nextTask.placementDocumentId) > 0 ? Number(nextTask.placementDocumentId) : Number(current.placementDocumentId) || 0
       };
@@ -3733,6 +4073,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       (item) => String(item && item.taskId || "") === normalizedTaskId
     ) || null;
     const remoteTaskId = String(task && (task.remoteTaskId || task.taskId) || normalizedTaskId).trim();
+    forgetMomoTask(remoteTaskId);
     stopTaskStatusTracking(normalizedTaskId);
     if (remoteTaskId && remoteTaskId !== normalizedTaskId) stopTaskStatusTracking(remoteTaskId);
     pendingRunSubmissions.delete(normalizedTaskId);
@@ -3763,7 +4104,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const keptTasks = [];
 
     tasks.forEach((task) => {
-      if (task && isTaskTerminalStatus(task.status) && !isTaskPlacementRetryable(task)) {
+      if (task && task.status !== "query-paused" && isTaskTerminalStatus(task.status) && !isTaskPlacementRetryable(task)) {
         const taskId = String(task.taskId || "").trim();
         const remoteTaskId = String(task.remoteTaskId || taskId).trim();
         if (taskId) {
@@ -3797,15 +4138,96 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return removedCount;
   }
 
+  function savePendingMomoTasks() {
+    // Serialize writes so concurrent completions can't restore an older snapshot.
+    const snapshot = JSON.stringify([...pendingMomoTasks.values()]);
+    pendingMomoWrite = pendingMomoWrite
+      .then(() => modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS, snapshot, { requireHost: true }))
+      .catch(() => modules.ui.logToWorkspace("未能保存 NewAPI Midjourney 查询记录。关闭插件前请保留任务编号。", "warn"));
+  }
+
+  function registerMomoTask(taskId, payload) {
+    pendingMomoTasks.set(taskId, {
+      taskId, channelId: payload.channelId, model: "midjourney",
+      apiUrl: payload.apiUrl, apiFormat: payload.config?.apiFormat || "auto", submittedAt: Date.now()
+    });
+    savePendingMomoTasks();
+  }
+
+  function forgetMomoTask(taskId) {
+    if (pendingMomoTasks.delete(taskId)) savePendingMomoTasks();
+  }
+
+  async function restorePendingMomoTasks() {
+    if (!modules.runtime.isPluginRuntime()) return;
+    try {
+      const raw = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS, { requireHost: true });
+      const records = modules.runtime.readJsonText(raw, []);
+      if (!Array.isArray(records)) return;
+      for (const item of records) {
+        const { taskId, channelId, apiUrl, apiFormat = "auto", model, submittedAt } = item || {};
+        if (typeof taskId !== "string" || !taskId.trim() || pendingMomoTasks.has(taskId) ||
+            model !== "midjourney" || !["aji", "momo", "maiguang", "custom"].includes(channelId)) continue;
+        if (channelId === "momo" && normalizeMomoEndpoint(apiUrl) !== apiUrl) continue;
+        const descriptor = modules.state.getThirdPartyProviderDescriptor(modules.state.state.thirdPartySettings, {
+          provider: "gemini", channelId
+        });
+        if (!descriptor || descriptor.apiUrl !== apiUrl || (descriptor.config.apiFormat || "auto") !== apiFormat) continue;
+        const record = { taskId, channelId, apiUrl, apiFormat, model, submittedAt: Number(submittedAt) || Date.now() };
+        pendingMomoTasks.set(taskId, record);
+        upsertRunningTask({
+          ...record, remoteTaskId: taskId, createdAt: record.submittedAt, provider: "gemini",
+          status: "query-paused", appName: "NewAPI Midjourney",
+          detail: "上次查询未完成。请使用原账号继续查询，结果将保存到画廊。"
+        });
+      }
+    } catch (_) {
+      modules.ui.logToWorkspace("读取 NewAPI Midjourney 未完成任务失败，请在渠道任务日志核对记录。", "warn");
+    }
+  }
+
+  function pauseMomoTask(taskId, message = "已停止本地查询，云端任务不会因此取消或退款。") {
+    if (!pendingMomoTasks.has(taskId)) return;
+    stopTaskStatusTracking(taskId);
+    upsertRunningTask({ taskId, status: "query-paused", detail: message, finishedAt: Date.now() });
+    logTask(taskId, "tracking", message, "warn");
+  }
+
+  function resumeMomoTask(taskId) {
+    const record = pendingMomoTasks.get(taskId);
+    const task = getRunningTasks().find(item => item.taskId === taskId);
+    if (!record || task?.status !== "query-paused" || taskTrackingTimers.has(taskId)) return;
+    const { channelId, apiUrl, model } = record;
+    const descriptor = modules.state.getThirdPartyProviderDescriptor(modules.state.state.thirdPartySettings, {
+      provider: "gemini", channelId
+    });
+    // Only use a preset endpoint or the configured custom address, never a new address from storage.
+    if (channelId === "custom" && descriptor.apiUrl !== apiUrl) {
+      pauseMomoTask(taskId, "请先恢复提交任务时的自定义服务地址，再继续查询。");
+      return;
+    }
+    const apiKey = task.apiKey || descriptor.config.apiKey;
+    if (!apiKey) {
+      pauseMomoTask(taskId, "请先配置提交任务时使用的 NewAPI Key。");
+      return;
+    }
+    const payload = {
+      provider: "gemini", providerLabel: descriptor.label, appName: task.appName,
+      channelId, apiUrl, apiKey, inputs: { model }, recoveredMomoTask: true,
+      config: { channelId, apiUrl, apiKey, apiFormat: descriptor.config.apiFormat || "auto", selectedModel: model }
+    };
+    upsertRunningTask({ taskId, status: "tracking", finishedAt: 0, detail: "正在查询原任务，结果将保存到画廊。" });
+    startTaskStatusTracking(taskId, payload, null);
+  }
+
   function stopTaskStatusTracking(taskId = "") {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId) return;
-    const timerId = taskTrackingTimers.get(normalizedTaskId);
-    if (timerId) {
-      window.clearInterval(timerId);
+    const tracker = taskTrackingTimers.get(normalizedTaskId);
+    if (tracker) {
+      window.clearTimeout(tracker.timer);
       taskTrackingTimers.delete(normalizedTaskId);
     }
-    taskTrackingFailureCounts.delete(normalizedTaskId);
   }
 
   async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult) {
@@ -3856,12 +4278,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
       taskId: remoteTaskId
     });
-    modules.ui.logToWorkspace(`后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
-    if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
+    logTask(remoteTaskId, "tracking", `后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
+    if (!payload.recoveredMomoTask && modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
 
-    const autoReturnEnabled = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    const autoReturnEnabled = !payload.recoveredMomoTask && modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
     recordResultToGallery({
       appName: payload.appName,
       sourceDocument,
@@ -3941,12 +4363,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                     : "后台追踪确认完成，浏览器预览模式不会自动贴回 Photoshop。"
       });
     } catch (placementError) {
-      const placementMessage =
-        placementError && placementError.message
-          ? placementError.message
-          : String(placementError || "自动贴回 Photoshop 失败");
-      modules.ui.logToWorkspace(`后台追踪确认任务完成，但自动贴回失败：${placementMessage}`, "warn");
-      markAutoPlacementFailed(remoteTaskId, placementMessage, {
+      markAutoPlacementFailed(remoteTaskId, placementError, {
         appName: payload.appName,
         background: true
       });
@@ -3957,26 +4374,37 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const remoteTaskId = String(taskId || "").trim();
     if (!remoteTaskId || taskTrackingTimers.has(remoteTaskId) || !modules.runtime.isPluginRuntime()) return;
     const providerLabel = getTaskProviderLabel(payload);
-    taskTrackingFailureCounts.set(remoteTaskId, 0);
-
-    let trackingInFlight = false;
+    const momo = isNewApiMidjourneyImageTask(payload);
+    const tracker = { timer: null, attempts: 0, failures: 0 };
+    const isCurrent = () => taskTrackingTimers.get(remoteTaskId) === tracker;
     const trackOnce = async () => {
-      if (trackingInFlight) return;
-      trackingInFlight = true;
+      if (!isCurrent()) return;
+      let delay = momo ? 3000 : TASK_TRACKING_INTERVAL_MS;
+      tracker.attempts += 1;
       try {
         const statusRequest = buildTaskStatusRequest(remoteTaskId, payload);
         const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
-          timeoutMs: payload.provider === "gemini" ? 65000 : 35000
+          timeoutMs: momo ? 160000 : payload.provider === "gemini" ? 65000 : 35000
         });
-        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
+        if (!isCurrent()) return;
         const remoteStatus = String((statusResult && statusResult.status) || "").trim().toUpperCase();
 
         if (statusResult && !statusResult.failed && hasResultReference(statusResult)) {
-          await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+          try {
+            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+            if (momo) forgetMomoTask(remoteTaskId);
+          } catch (error) {
+            if (!momo) throw error;
+            pauseMomoTask(remoteTaskId, "NewAPI 已完成生成，但未能保存结果。请继续查询原任务。");
+          }
           return;
         }
 
         if (shouldStopTrackingFromStatusResult(statusResult)) {
+          if (momo) {
+            pauseMomoTask(remoteTaskId, "暂未查到有效状态，请稍后继续查询原任务。");
+            return;
+          }
           stopTaskStatusTracking(remoteTaskId);
           const finishedAt = Date.now();
           const rawFailMessage = String(
@@ -3984,8 +4412,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           ).trim();
           const failMessage = normalizeTaskFailureMessage(rawFailMessage, {
             provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
             appName: payload.appName,
             errorCode: statusResult && statusResult.errorCode,
+            httpStatus: statusResult?.httpStatus,
             platformErrorMessage: statusResult && statusResult.errorMessage
           });
           upsertRunningTask({
@@ -3996,6 +4427,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `后台追踪已停止：${failMessage}`,
             errorMessage: failMessage,
             errorCode: statusResult && statusResult.errorCode,
+            httpStatus: statusResult?.httpStatus,
             platformErrorMessage: statusResult && statusResult.errorMessage,
             platformErrorRaw: statusResult && statusResult.raw,
             failureLabel: getTaskFailureLabel({
@@ -4006,20 +4438,24 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt
           });
-          modules.ui.logToWorkspace(`后台追踪已停止：${failMessage}`, "error");
+          logTask(remoteTaskId, "tracking", failMessage, "error", statusResult, "stopped");
           return;
         }
 
         if (statusResult && statusResult.failed) {
           stopTaskStatusTracking(remoteTaskId);
+          if (momo) forgetMomoTask(remoteTaskId);
           const finishedAt = Date.now();
           const rawFailMessage = String(
             (statusResult && statusResult.message) || `${providerLabel} 返回失败状态 ${remoteStatus || "FAILED"}`
           ).trim();
           const failMessage = normalizeTaskFailureMessage(rawFailMessage, {
             provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
             appName: payload.appName,
             errorCode: statusResult.errorCode,
+            httpStatus: statusResult.httpStatus,
             platformErrorMessage: statusResult.errorMessage
           });
           upsertRunningTask({
@@ -4030,6 +4466,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `后台追踪确认云端任务失败：${failMessage}`,
             errorMessage: failMessage,
             errorCode: statusResult.errorCode,
+            httpStatus: statusResult.httpStatus,
             platformErrorMessage: statusResult.errorMessage,
             platformErrorRaw: statusResult.raw,
             charge: statusResult && statusResult.charge,
@@ -4046,16 +4483,26 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt
           });
+          logTask(remoteTaskId, "tracking", failMessage, "error", statusResult);
           if (isThirdPartyRunPayload(payload)) {
             await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
           } else {
             scheduleAccountSummaryRefresh();
           }
-          modules.ui.logToWorkspace(`后台追踪确认任务失败：${failMessage}`, "error");
           return;
         }
 
-        taskTrackingFailureCounts.set(remoteTaskId, 0);
+        tracker.failures = 0;
+
+        if (momo) {
+          const stepProgress = normalizeRunningHubStep(String(statusResult?.progress ?? "").replace(/%$/, ""), 100);
+          const queued = ["PENDING", "QUEUE", "QUEUED"].includes(remoteStatus);
+          upsertRunningTask({
+            taskId: remoteTaskId, status: queued ? "queued" : "remote-running",
+            stepProgress, detail: `NewAPI Midjourney ${queued ? "排队中" : "生成中"}${stepProgress ? ` · ${stepProgress.value}%` : ""}`
+          });
+          return;
+        }
 
         const nextStatus =
           statusResult && statusResult.stillRunning
@@ -4074,17 +4521,38 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           sourceDocument
         });
       } catch (error) {
-        if (taskTrackingTimers.get(remoteTaskId) !== timerId) return;
+        if (!isCurrent()) return;
         const message = String(error && error.message ? error.message : error || "后台追踪失败").trim();
-        const nextFailureCount = Number(taskTrackingFailureCounts.get(remoteTaskId) || 0) + 1;
-        taskTrackingFailureCounts.set(remoteTaskId, nextFailureCount);
+        const nextFailureCount = ++tracker.failures;
+
+        if (momo) {
+          const httpStatus = error?.httpStatus || getTaskMessageHttpStatus(message);
+          const detail = normalizeTaskFailureMessage(message, { ...payload, httpStatus });
+          if ([400, 401, 403, 404].includes(httpStatus) || isPermanentTrackingErrorMessage(message) ||
+              nextFailureCount >= TASK_TRACKING_MAX_TEMP_FAILURES) {
+            pauseMomoTask(remoteTaskId, `${detail}。已保留原任务，可稍后继续查询。`);
+            return;
+          }
+          delay = Math.min(60000, 3000 * 2 ** nextFailureCount);
+          upsertRunningTask({
+            taskId: remoteTaskId, status: "tracking",
+            detail: `${detail}。${delay / 1000} 秒后重查原任务。`
+          });
+          return;
+        }
 
         if (isPermanentTrackingErrorMessage(message) || nextFailureCount >= TASK_TRACKING_MAX_TEMP_FAILURES) {
           stopTaskStatusTracking(remoteTaskId);
           const rawFinalMessage = isPermanentTrackingErrorMessage(message)
             ? message
             : `${message}（已连续失败 ${nextFailureCount} 次，停止自动重试）`;
-          const finalMessage = normalizeTaskFailureMessage(rawFinalMessage, { provider: payload.provider || "", appName: payload.appName });
+          const finalMessage = normalizeTaskFailureMessage(rawFinalMessage, {
+            provider: payload.provider || "",
+            channelId: payload.channelId || "",
+            model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
+            appName: payload.appName,
+            errorCode: error?.errorCode, httpStatus: error?.httpStatus
+          });
           upsertRunningTask({
             taskId: remoteTaskId,
             remoteTaskId,
@@ -4092,6 +4560,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             status: "failed",
             detail: `后台追踪已停止：${finalMessage}`,
             errorMessage: finalMessage,
+            httpStatus: error?.httpStatus,
+            errorCode: error?.errorCode,
             failureLabel: getTaskFailureLabel({
               status: "failed",
               errorMessage: finalMessage,
@@ -4100,7 +4570,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             sourceDocument,
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`后台追踪已停止：${finalMessage}`, "error");
+          logTask(remoteTaskId, "tracking", finalMessage, "error", error, "stopped");
           return;
         }
 
@@ -4113,14 +4583,17 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           sourceDocument
         });
       } finally {
-        trackingInFlight = false;
+        if (isCurrent()) {
+          if (momo && tracker.attempts >= 200) {
+            pauseMomoTask(remoteTaskId, "已查询 200 次，保留原任务编号，稍后可继续查询。");
+          } else {
+            tracker.timer = window.setTimeout(trackOnce, delay);
+          }
+        }
       }
     };
 
-    const timerId = window.setInterval(() => {
-      void trackOnce();
-    }, TASK_TRACKING_INTERVAL_MS);
-    taskTrackingTimers.set(remoteTaskId, timerId);
+    taskTrackingTimers.set(remoteTaskId, tracker);
     void trackOnce();
   }
 
@@ -4295,6 +4768,31 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     }
   }
 
+  async function saveMomoReferenceFile(button) {
+    if (captureInProgress || button.disabled) return;
+    button.disabled = true;
+    pauseAutoPlacementRetry();
+    try {
+      // Export only. Keep the selected pixels out of form values, capture history and API calls.
+      const captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [getImageCaptureSettings()], { timeoutMs: 60000 });
+      const image = buildImageInputPayloadValue(captured);
+      const saved = await modules.runtime.callHost("file.saveImage", [{
+        filename: `midjourney-${Date.now()}`,
+        ...(image.dataUrl ? { dataUrl: image.dataUrl } : { base64: image.base64, mimeType: image.mimeType })
+      }], { timeoutMs: 600000 });
+      if (saved?.outcome === "saved") {
+        const message = pickLocaleText("已保存到本机。请上传到墨墨素材库，再粘贴公开链接。", "Saved locally. Upload the file to Momo’s media library, then paste the public URL.");
+        button.parentElement.querySelector('[role="status"]').textContent = message;
+        modules.ui.logToWorkspace(message, "success");
+      }
+    } catch (error) {
+      modules.ui.logToWorkspace(pickLocaleText("参考图另存失败", "Could not save the reference") + " · " + error.message, "error");
+    } finally {
+      button.disabled = false;
+      resumeAutoPlacementRetry();
+    }
+  }
+
   async function handleCaptureFieldClick(actionTarget) {
     const key = actionTarget && actionTarget.getAttribute("data-form-key");
     if (!key) return;
@@ -4327,7 +4825,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         "success"
       );
     } catch (error) {
-      modules.ui.logToWorkspace(`图像捕获失败：${error.message}`, "error");
+      modules.ui.logToWorkspace(`图像捕获失败：${error.message}`, "error", { stage: "capture", provider: "Photoshop" });
     } finally {
       resumeAutoPlacementRetry();
       if (card) delete card.dataset.captureBusy;
@@ -4390,6 +4888,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const imageInputs = findImageInputs(app);
     if (imageInputs.length === 0) return null;
     const bindings = Array.isArray(entry && entry.imageBindings) ? entry.imageBindings : [];
+    if (app.newApiMidjourney) return null;
     for (const binding of bindings) {
       const key = String((binding && binding.inputKey) || "").trim();
       const matched = imageInputs.find((input) => String(input.key || "") === key);
@@ -4463,18 +4962,28 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       }
 
       const app = modules.state.getThirdPartyApp({ model: tp.model, descriptor });
+      if (app.newApiMidjourney && entry.imageBindings?.length) {
+        throw new Error("此快捷入口保存了旧版 Midjourney 选区参考图，无法自动恢复。请在 MJ 表单重新捕获图片，或更新为公开图片链接后再创建快捷入口。");
+      }
       const imageInput = getQuickEntryImageInput(entry, app);
-      const docInfo = await ensureSelectionForQuickEntry(entry);
+      const docInfo = app.newApiMidjourney ? await captureSourceDocumentInfo() : await ensureSelectionForQuickEntry(entry);
 
       markRunCooldown();
       clearLastResult();
       const asset = imageInput ? await captureCurrentDocumentImage() : null;
       const lockedOverrides = { model: tp.model };
       if (tp.mode) lockedOverrides.mode = tp.mode;
+      if (tp.speed) lockedOverrides.speed = tp.speed;
       if (tp.aspectRatio) lockedOverrides.aspectRatio = tp.aspectRatio;
       if (tp.aspectRatioCustom) lockedOverrides.aspectRatioCustom = tp.aspectRatioCustom;
       if (tp.resolution) lockedOverrides.resolution = tp.resolution;
       if (tp.background) lockedOverrides.background = tp.background;
+      if (typeof tp.layer === "boolean") lockedOverrides.layer = tp.layer;
+      if (tp.layer_max_count) lockedOverrides.layer_max_count = tp.layer_max_count;
+      if (tp.quality) lockedOverrides.quality = tp.quality;
+      if (tp.style) lockedOverrides.style = tp.style;
+      if (tp.model_version) lockedOverrides.model_version = tp.model_version;
+      if (tp.response_format) lockedOverrides.response_format = tp.response_format;
 
       const values = {
         ...modules.state.buildDefaultFormValues(app),
@@ -4482,6 +4991,16 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         ...lockedOverrides,
         ...(imageInput && asset ? { [String(imageInput.key || "")]: cloneCaptureAsset(asset) } : {})
       };
+      if (app.newApiMidjourney) {
+        for (const [key, linksKey] of [
+          ["imageUrls", "imageUrlLinks"], ["styleUrls", "styleUrlLinks"], ["characterUrls", "characterUrlLinks"]
+        ]) {
+          const legacyUrl = entry.inputValues && entry.inputValues[key];
+          if (typeof legacyUrl === "string" && /^https?:\/\//i.test(legacyUrl.trim())) {
+            values[linksKey] = values[linksKey] || legacyUrl;
+          }
+        }
+      }
       const effectiveValues = validateAppValues(app, values);
       const payload = buildThirdPartyRunPayload({
         app,
@@ -4661,7 +5180,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
     }
 
-    const shouldSplitGrid = String(payload && payload.inputs && payload.inputs.splitGrid || "").trim().toLowerCase() === "split";
+    const shouldSplitGrid = !isNewApiMidjourneyImageTask(payload) && String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split";
     if (shouldSplitGrid && String(result && result.dataUrl || "").trim()) {
       const slices = await splitMidjourneyFourGridDataUrl(result.dataUrl);
       if (slices.length === 4) {
@@ -4710,7 +5229,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       typeof modules.blendMatch.getSettings === "function"
       ? modules.blendMatch.getSettings()
       : null;
-    if (!blendMatchSettings || !blendMatchSettings.autoEnabled) {
+    // Face landmarks run inside the WebView between placement and fusion.
+    if (!blendMatchSettings || !blendMatchSettings.autoEnabled ||
+        (blendMatchSettings.alignmentEnabled && blendMatchSettings.faceAlignmentEnabled === true)) {
       return {
         method: "photoshop.placeResultFromUrl",
         payload,
@@ -4886,6 +5407,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     return isAutoPlacementBlockedError(error) || isResultDownloadRetryableError(error);
   }
 
+  function logPlacementFailure(taskId, error, prefix, errorType = getAutoPlacementErrorType(error)) {
+    const download = errorType === "result-download";
+    const hint = errorType === "target-document" ? "target" : errorType === "photoshop-busy" ? "busy" : download ? "download" : "place";
+    logTask(taskId, download ? "download" : "place", `${prefix}：${getAutoPlacementErrorMessage(error)}`, "warn", error, hint);
+  }
+
   function markAutoPlacementFailed(taskId, error, options = {}) {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId) return null;
@@ -4900,6 +5427,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       ? options.retryable !== false
       : errorType === "photoshop-busy" || (errorType === "result-download" && isResultDownloadRetryableError(error));
     const prefix = options.background ? "后台追踪确认任务已完成，但自动贴回失败" : "任务已完成，但自动贴回失败";
+    if (options.log !== false) {
+      logPlacementFailure(normalizedTaskId, error, errorType === "result-download" ? "生成已完成，但下载失败" : prefix, errorType);
+    }
     const retryHint = errorType === "target-document"
       ? "源文档已关闭，无法安全回贴；请打开原文档，或明确选择“贴到当前文档”"
       : retryable
@@ -5228,7 +5758,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             resultImage: queued.cachedResult ? null : queued.resultImage,
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`返图已恢复执行并贴回 Photoshop：${taskId}`, "success");
+          logTask(taskId, "place", `返图已恢复执行并贴回 Photoshop：${taskId}`, "success");
         } catch (error) {
           if (isAutoPlacementBlockedError(error)) {
             const blockedAttempts = Number(queued.blockedAttempts || 0) + 1;
@@ -5241,7 +5771,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                 errorType: "photoshop-busy",
                 retryCount: blockedAttempts
               });
-              modules.ui.logToWorkspace(`返图重试已停止：${message}`, "warn");
               continue;
             }
             const message = error && error.message ? error.message : String(error || "自动贴回 Photoshop 暂不可用");
@@ -5267,7 +5796,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }
           const message = error && error.message ? error.message : String(error || "自动贴回 Photoshop 失败");
           markAutoPlacementFailed(taskId, message, { retryable: false });
-          modules.ui.logToWorkspace(`返图重试已停止：${message}`, "warn");
         }
       }
     } finally {
@@ -5379,7 +5907,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           refreshResultReference: false
         };
         if (previewDataUrl) {
-          modules.ui.logToWorkspace("临时文件读取失败，正在使用已加载的结果图贴回。", "warn");
+          logTask(preparedResult.taskId, "place", "临时文件读取失败，正在使用已加载的结果图贴回。", "warn");
           try {
             return await autoPlaceResult({
               ...recoveryBase,
@@ -5402,7 +5930,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }], { timeoutMs: 65000 }).catch(() => null);
         }
         if (preparedResult.outputUrl || (fresh?.ok && hasResultReference(fresh))) {
-          modules.ui.logToWorkspace("回贴图片读取失败，正在重新获取结果图。", "warn");
+          logTask(preparedResult.taskId, "download", "回贴图片读取失败，正在重新获取结果图。", "warn");
           return autoPlaceResult({
             ...recoveryBase,
             previewDataUrl: fresh?.dataUrl || "",
@@ -5474,7 +6002,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           { timeoutMs: 60000 }
         );
       } catch (detailError) {
-        modules.ui.logToWorkspace(`自动细节迁移未完成（已保留返图）：${detailError && detailError.message ? detailError.message : detailError}`, "warn");
+        logTask(preparedResult.taskId, "place", `自动细节迁移未完成（已保留返图）：${detailError && detailError.message ? detailError.message : detailError}`, "warn");
       }
     }
 
@@ -5484,7 +6012,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       : "已自动贴回源文档";
     const fallbackLayerName = buildAutoPlacementPayload(preparedResult).layerName;
     const detailSuffix = detailTransferResponse && detailTransferResponse.ok !== false ? "，细节迁移完成" : "";
-    modules.ui.logToWorkspace(
+    logTask(preparedResult.taskId, "place",
       `${placementSummary}，文档 #${response.documentId}，图层：${response.layerName || fallbackLayerName}${getAutoPlacementFusionSuffix(preparedResult, fusionResponse)}${detailSuffix}`,
       "success"
     );
@@ -5555,7 +6083,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: response.message || "返图暂未成功，稍后会自动继续重试。",
           placementErrorType: response.phase === "download" ? "result-download" : "photoshop-busy"
         });
-        modules.ui.logToWorkspace(`返图重试已进入等待队列：${result.taskId}`, "warn");
+        logTask(normalizedTaskId, response.phase === "download" ? "download" : "place", `返图重试已进入等待队列：${result.taskId}`, "warn");
         return response;
       }
 
@@ -5583,11 +6111,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         placementRetryCount: 0,
         finishedAt: Date.now()
       });
-      modules.ui.logToWorkspace(`返图重试成功：${result.taskId}`, "success");
+      logTask(normalizedTaskId, "place", `返图重试成功：${result.taskId}`, "success");
       return response;
     } catch (error) {
-      markAutoPlacementFailed(normalizedTaskId, error, { appName: result.appName });
-      modules.ui.logToWorkspace(`返图重试失败：${error && error.message ? error.message : error}`, "warn");
+      markAutoPlacementFailed(normalizedTaskId, error, { appName: result.appName, log: false });
       throw error;
     }
   }
@@ -5612,6 +6139,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         `当前文档尺寸 ${currentWidth}x${currentHeight} 与源文档 ${sourceWidth}x${sourceHeight} 不一致，无法安全沿用原回贴位置`
       );
       markAutoPlacementFailed(normalizedTaskId, mismatchError, {
+        log: false,
         retryable: false,
         errorType: "target-document"
       });
@@ -5693,6 +6221,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     });
     upsertRunningTask({
       taskId: localTaskId,
+      logContext: {
+        runId: localTaskId,
+        provider: providerLabel,
+        region: providerLabel === "RunningHub" ? payload.region : "",
+        appName: payload.appName,
+        appId: payload.appId,
+        model: isThirdPartyRunPayload(payload) ? payload.inputs?.model || payload.config?.selectedModel : "",
+        batch: payload._batchTotal > 1 ? `${payload._batchIndex}/${payload._batchTotal}` : ""
+      },
       remoteTaskId: "",
       provider: payload.provider || "",
       channelId: payload.channelId || "",
@@ -5708,7 +6245,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       createdAt: Date.now(),
       submittedAt: 0
     });
-    modules.ui.logToWorkspace(`任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
+    logTask(localTaskId, "queue", `任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
     scheduleRunSubmissionFlush();
     return localTaskId;
   }
@@ -5734,7 +6271,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       activeRunSubmissions.add(localTaskId);
       void startRunTaskFlow(pending.payload, pending.sourceDocument, { localTaskId })
         .catch((error) => {
-          modules.ui.logToWorkspace(`本地队列任务执行异常：${error && error.message ? error.message : error}`, "error");
+          logTask(localTaskId, "queue", `本地队列任务执行异常：${error.message || error}`, "error", error);
         })
         .finally(() => {
           activeRunSubmissions.delete(localTaskId);
@@ -5751,6 +6288,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const tempTaskId = String(options.localTaskId || "").trim() || createLocalTaskId();
     let activeTaskId = tempTaskId;
     let activeRemoteTaskId = "";
+    let stage = "prepare";
     const submissionAccountSnapshot = isThirdPartyTask ? getThirdPartyAccountSnapshot(payload) : null;
     upsertRunningTask({
       taskId: tempTaskId,
@@ -5795,7 +6333,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           const forcedRatio = correction.forcedAspectRatioValue
             ? `，比例字段已强制为 ${correction.forcedAspectRatioValue}`
             : "，未识别到可写入的 1:1 比例字段，将由工作流根据方形主图决定输出比例";
-          modules.ui.logToWorkspace(
+          logTask(tempTaskId, "prepare",
             `比例偏移修正已应用：${correction.originalWidth}x${correction.originalHeight} -> ${correction.squareSize}x${correction.squareSize}，裁回后保留约 ${retainedPercent}% 有效面积${forcedRatio}。`,
             correction.forcedAspectRatioValue ? "info" : "warn"
           );
@@ -5805,11 +6343,13 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             detail: `比例偏移修正完成，正在提交到 ${statusLabel}...`
           });
         } else if (prepared.reason === "missing-primary-image") {
-          modules.ui.logToWorkspace("已开启比例偏移修正，但当前任务没有可处理的主图，任务将按原参数运行。", "warn");
+          logTask(tempTaskId, "prepare", "已开启比例偏移修正，但当前任务没有可处理的主图，任务将按原参数运行。", "warn");
         }
       }
-      modules.ui.logToWorkspace(
-        `[运行提交] provider=${payload.provider || "runninghub"} appId=${payload.appId} appName=${payload.appName || "-"} instanceType=${payload.instanceType || "default"} inputCount=${Object.keys(payload.inputs || {}).length}`,
+      stage = "submit";
+      const source = isComfyTask ? "" : `${statusLabel}${payload.instanceType === "plus" ? " Plus" : ""} · `;
+      logTask(tempTaskId, stage,
+        `${source}${payload.appName || payload.appId} · ${Object.keys(payload.inputs || {}).length} 项输入`,
         "info"
       );
 
@@ -5846,12 +6386,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const remoteTaskId = String(submitResult.taskId || "").trim();
       activeTaskId = remoteTaskId || tempTaskId;
       activeRemoteTaskId = remoteTaskId;
-      modules.ui.logToWorkspace(
-        isComfyTask && submitResult.uploadReusedCount > 0
-          ? `任务已提交：${remoteTaskId}（复用已上传图片 ${submitResult.uploadReusedCount} 张）`
-          : `任务已提交：${remoteTaskId}`,
-        "success"
-      );
+      stage = "run";
       replaceRunningTaskId(tempTaskId, {
         taskId: remoteTaskId,
         remoteTaskId,
@@ -5862,8 +6397,20 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         sourceDocument,
         submittedAt: Date.now()
       });
+      logTask(activeTaskId, "submit",
+        isComfyTask && submitResult.uploadReusedCount > 0
+          ? `任务已提交：${remoteTaskId}（复用已上传图片 ${submitResult.uploadReusedCount} 张）`
+          : `任务已提交：${remoteTaskId}`,
+        "success"
+      );
       activeRunSubmissions.delete(tempTaskId);
       scheduleRunSubmissionFlush();
+
+      if (isNewApiMidjourneyImageTask(payload)) {
+        registerMomoTask(remoteTaskId, payload);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        return;
+      }
 
       const pollArgs = isComfyTask
         ? [{
@@ -5885,8 +6432,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         const finishedAt = Date.now();
         const failedMessage = normalizeTaskFailureMessage(String(pollResult.message || "任务执行失败").trim(), {
           provider: payload.provider || "",
+          channelId: payload.channelId || "",
+          model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
           appName: payload.appName,
           errorCode: pollResult.errorCode,
+          httpStatus: pollResult.httpStatus,
           platformErrorMessage: pollResult.errorMessage
         });
         const failureLabel = getTaskFailureLabel({
@@ -5902,6 +6452,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: failedMessage,
           errorMessage: failedMessage,
           errorCode: pollResult.errorCode,
+          httpStatus: pollResult.httpStatus,
           platformErrorMessage: pollResult.errorMessage,
           platformErrorRaw: pollResult.result,
           charge: pollResult.charge,
@@ -5914,6 +6465,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           sourceDocument,
           finishedAt
         });
+        logTask(remoteTaskId, "run", failedMessage, "error", pollResult);
         if (isThirdPartyTask) {
           await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
         } else if (!isComfyTask) {
@@ -5926,7 +6478,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             nodeTimings: pollResult.nodeTimings
           });
         }
-        modules.ui.logToWorkspace(`任务失败：${failureLabel || failedMessage}`, "error");
         return;
       }
 
@@ -5942,7 +6493,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           detail: timeoutDetail,
           sourceDocument
         });
-        modules.ui.logToWorkspace(timeoutDetail, "warn");
+        logTask(remoteTaskId, "tracking", timeoutDetail, "warn", pollResult, "tracking");
         startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
         return;
       }
@@ -6023,7 +6574,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         resultImage: pollResult.resultImage,
         taskId: remoteTaskId
       }, payload, { returned: false });
-      modules.ui.logToWorkspace(`任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
+      logTask(remoteTaskId, "run", `任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
       if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         if (isComfyTask && payload && Array.isArray(payload._promptHistoryInputs) && payload._promptHistoryInputs.length > 0) {
           await modules.promptHistory.recordSuccessfulRun({
@@ -6075,11 +6626,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           return;
         }
       } catch (placementError) {
-        const placementMessage =
-          placementError && placementError.message
-            ? placementError.message
-            : String(placementError || "自动贴回 Photoshop 失败");
-        modules.ui.logToWorkspace(`任务已完成，但自动贴回失败：${placementMessage}`, "warn");
         markAutoPlacementFailed(remoteTaskId, placementError, { appName: payload.appName });
         return;
       }
@@ -6122,8 +6668,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       const rawMessage = String(message).trim();
       const normalizedMessage = normalizeTaskFailureMessage(rawMessage, {
         provider: payload.provider || "",
+        channelId: payload.channelId || "",
+        model: payload.inputs && payload.inputs.model || payload.config && payload.config.selectedModel || "",
         appName: payload.appName,
         errorCode: error && error.errorCode,
+        httpStatus: error?.httpStatus,
         platformErrorMessage: error && error.errorMessage
       });
       const cancelled = /cancel|中断|取消/i.test(rawMessage);
@@ -6138,7 +6687,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           errorMessage: "",
           sourceDocument
         });
-        modules.ui.logToWorkspace(`${retryDetail} 远端任务可能仍在运行。`, "warn");
+        logTask(activeTaskId, "tracking", retryDetail, "warn", error, "tracking");
         startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument);
         return;
       }
@@ -6158,9 +6707,10 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         status: cancelled ? "cancelled" : "failed",
         detail: cancelled ? "任务已取消。" : normalizedMessage,
         errorMessage: cancelled ? "" : normalizedMessage,
-          errorCode: cancelled ? null : error && error.errorCode,
-          platformErrorMessage: cancelled ? "" : error && error.errorMessage,
-          platformErrorRaw: cancelled ? null : error && error.raw,
+        errorCode: cancelled ? null : error?.errorCode,
+        httpStatus: cancelled ? 0 : error?.httpStatus,
+        platformErrorMessage: cancelled ? "" : error?.errorMessage,
+        platformErrorRaw: cancelled ? null : error?.raw,
         livePreviewDataUrl: "",
         failureLabel,
         sourceDocument,
@@ -6178,7 +6728,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       } else if (!isComfyTask) {
         scheduleAccountSummaryRefresh();
       }
-      modules.ui.logToWorkspace(normalizedMessage, cancelled ? "warn" : "error");
+      logTask(activeTaskId, cancelled ? "cancel" : stage,
+        stage === "prepare" ? rawMessage : normalizedMessage, cancelled ? "warn" : "error", error);
     }
   }
 
@@ -6445,6 +6996,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
 
       if (action === "quick-cycle-batch") {
         event.preventDefault();
+        if (getBatchDrawRestrictionHint()) return;
         const cur = getCurrentBatchDrawCount();
         const next = cur >= 4 ? 1 : cur + 1;
         const autoSwitchToGallery = next > 1 && modules.state.state.settings.autoReturnToPhotoshop !== false;
@@ -6560,7 +7112,11 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       }
       if (quickEntryNameSave) quickEntryNameSave.textContent = "保存";
       if (quickEntryNameHint) {
-        modules.runtime.setSummaryStatus(quickEntryNameHint, "将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。", "info");
+        const state = modules.state.state;
+        const hint = state.currentApp?.newApiMidjourney
+          ? "保存描述、参数和图片链接。捕获的图片不会写入快捷入口，请先使用公开图片链接。"
+          : "将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。";
+        modules.runtime.setSummaryStatus(quickEntryNameHint, hint, "info");
       }
       setModalOpen("quickEntryNameModal", true);
       window.setTimeout(() => quickEntryNameInput && quickEntryNameInput.focus(), 0);
@@ -6663,8 +7219,14 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         if (!element || !element.matches("[data-form-key]")) return;
         const key = element.getAttribute("data-form-key");
         if (!key) return;
+        if (modules.state.state.currentApp?.newApiMidjourney) {
+          if (element.matches(".third-party-custom-input")) {
+            modules.state.state.formValues[key.slice(0, -"Custom".length)] = element.value;
+          }
+        }
         if (element.matches('input[type="checkbox"]')) {
           modules.state.state.formValues[key] = Boolean(element.checked);
+          if (key === "layer") updateRunButtonState();
           if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
             modules.aiOptimize.handleWorkspacePromptChange(key, modules.state.state.formValues[key]);
           }
@@ -6683,6 +7245,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         } else {
           modules.state.state.formValues[key] = nextValue;
         }
+        if (modules.state.state.currentApp?.newApiMidjourney && ["model_version", "prompt", "depthReferenceUrl"].includes(key)) {
+          syncNewApiMidjourneyVersionFields(dynamicInputContainer, modules.state.state.formValues);
+        }
+        if (modules.state.state.currentApp?.newApiMidjourney && MOMO_MJ_REFERENCES.some(ref => ref.key === key)) {
+          syncNewApiMidjourneyReferenceFields(dynamicInputContainer, modules.state.state.formValues);
+        }
         if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
           modules.aiOptimize.handleWorkspacePromptChange(key, nextValue);
         }
@@ -6698,6 +7266,12 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
 
       dynamicInputContainer.addEventListener("change", (event) => {
         const element = event.target;
+        if (element?.matches("[data-mj-role]")) {
+          dynamicInputContainer.querySelectorAll("[data-mj-slot]").forEach(slot => {
+            slot.hidden = slot.dataset.mjSlot !== element.value;
+          });
+          return;
+        }
         if (element && element.matches("[data-local-image-key]")) {
           void handleLocalImageFile(element);
           return;
@@ -6707,6 +7281,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         if (!key) return;
         if (element.matches('input[type="checkbox"]')) {
           modules.state.state.formValues[key] = Boolean(element.checked);
+          if (key === "layer") updateRunButtonState();
           if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
             modules.aiOptimize.handleWorkspacePromptChange(key, modules.state.state.formValues[key]);
           }
@@ -6743,12 +7318,90 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           collectFormValuesFromDom();
           updateThirdPartyDynamicOptions(nextValue);
           renderWorkspace();
+        } else if (inputMeta.allowCustom && modules.state.state.currentApp?.newApiMidjourney) {
+          const custom = element.parentElement.querySelector(".third-party-custom-input");
+          const show = element.value === "__custom__";
+          custom.classList.toggle("is-hidden", !show);
+          if (show) custom.focus();
         } else if (inputMeta.allowCustom) {
           renderWorkspace();
         }
       });
 
-      dynamicInputContainer.addEventListener("click", (event) => {
+      function closeCaptureSettings(restoreFocus = false) {
+        const popover = dynamicInputContainer.querySelector(".image-capture-settings-popover:not([hidden])");
+        if (!popover) return false;
+        popover.hidden = true;
+        const toggle = popover.closest(".image-capture-stage").querySelector(".image-capture-settings-btn");
+        toggle.setAttribute("aria-expanded", "false");
+        if (restoreFocus) toggle.focus({ preventScroll: true });
+        return true;
+      }
+
+      function refreshCaptureSettings() {
+        const resolution = getImageCaptureResolution();
+        const title = getCaptureResolutionTitle(resolution);
+        dynamicInputContainer.querySelectorAll(".image-capture-settings-btn").forEach(button => {
+          button.title = title;
+          button.setAttribute("aria-label", title);
+          button.querySelector(".image-capture-resolution-badge").textContent = resolution === "native" ? "" : resolution.toUpperCase();
+        });
+        dynamicInputContainer.querySelectorAll(".image-capture-resolution-choice").forEach(choice => {
+          choice.setAttribute("aria-pressed", String(choice.dataset.resolution === resolution));
+        });
+      }
+
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".image-capture-settings-popover, .image-capture-settings-btn")) closeCaptureSettings();
+      }, true);
+
+      dynamicInputContainer.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !closeCaptureSettings(true)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+
+      dynamicInputContainer.addEventListener("click", async (event) => {
+        const saveReference = event.target.closest('[data-action="mj-capture-to-file"]');
+        if (saveReference) {
+          await saveMomoReferenceFile(saveReference);
+          return;
+        }
+        // Handle the settings surface before the enclosing card's capture action.
+        const toggle = event.target.closest(".image-capture-settings-btn");
+        const popover = event.target.closest(".image-capture-settings-popover");
+        if (toggle || popover) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (toggle) {
+            const panel = toggle.closest(".image-capture-stage").querySelector(".image-capture-settings-popover");
+            const opening = panel.hidden;
+            closeCaptureSettings();
+            if (opening) {
+              panel.hidden = false;
+              toggle.setAttribute("aria-expanded", "true");
+              panel.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (event.target === popover || event.target.closest(".image-capture-settings-close")) {
+            closeCaptureSettings(true);
+            return;
+          }
+          const choice = event.target.closest("[data-resolution]");
+          if (!choice) return;
+          const captureResolution = choice.dataset.resolution;
+          closeCaptureSettings(true);
+          if (captureResolution === getImageCaptureResolution()) return;
+          try {
+            const saved = modules.settings.patchQuickSettings({ captureResolution }, { quiet: true, rerender: false });
+            refreshCaptureSettings();
+            await saved;
+          } catch (error) {
+            modules.ui.logToWorkspace(pickLocaleText("捕获分辨率保存失败", "Could not save capture resolution") + " · " + error.message, "error");
+          }
+          return;
+        }
         const actionTarget = event.target && event.target.closest("[data-action][data-form-key]");
         if (!actionTarget) return;
         const action = actionTarget.getAttribute("data-action");
@@ -6834,7 +7487,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           } catch (error) {
             const message = error && error.message ? error.message : String(error || "快捷入口运行失败");
             openQuickEntryNoticeModal(message);
-            modules.ui.logToWorkspace(`快捷入口运行失败：${message.replace(/\s+/g, " ")}`, "warn");
+            modules.ui.logToWorkspace(`快捷入口运行失败：${message.replace(/\s+/g, " ")}`, "warn", {
+              stage: "prepare", appName: modules.state.state.quickEntries.find(item => item.id === entryId)?.title
+            });
             updateRunButtonState();
           } finally {
             delete actionTarget.dataset.submitting;
@@ -6891,7 +7546,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await runCurrentWorkspaceTask();
         } catch (error) {
-          modules.ui.logToWorkspace(error.message, "warn");
+          logPreflightError(error);
           updateRunButtonState();
         }
       });
@@ -6902,7 +7557,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await runCurrentWorkspaceTask({ instanceType: "plus" });
         } catch (error) {
-          modules.ui.logToWorkspace(error.message, "warn");
+          logPreflightError(error);
           updateRunButtonState();
         }
       });
@@ -6935,7 +7590,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeSucceededTaskById(taskId);
         } catch (error) {
-          modules.ui.logToWorkspace(`从任务卡片贴回失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, "从任务卡片贴回失败");
         } finally {
           target.disabled = false;
         }
@@ -6950,7 +7605,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeSucceededTaskOutputById(taskId, outputIndex);
         } catch (error) {
-          modules.ui.logToWorkspace(`单独贴回第 ${outputIndex + 1} 张结果失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, `单独贴回第 ${outputIndex + 1} 张结果失败`);
         } finally {
           target.disabled = false;
         }
@@ -6980,8 +7635,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         target.disabled = true;
         try {
           await retryTaskAutoPlacement(taskId);
-        } catch (_) {
-          // retryTaskAutoPlacement keeps the task card in a retryable failure state.
+        } catch (error) {
+          logPlacementFailure(taskId, error, "返图重试失败");
         } finally {
           target.disabled = false;
         }
@@ -6995,10 +7650,15 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
         try {
           await placeTaskResultInCurrentDocument(taskId);
         } catch (error) {
-          modules.ui.logToWorkspace(`重新指定回贴文档失败：${error && error.message ? error.message : error}`, "warn");
+          logPlacementFailure(taskId, error, "重新指定回贴文档失败");
         } finally {
           target.disabled = false;
         }
+        return;
+      }
+
+      if (action === "resume-momo-task") {
+        resumeMomoTask(target.getAttribute("data-task-id"));
         return;
       }
 
@@ -7020,9 +7680,17 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
             failureLabel: "已取消",
             finishedAt: Date.now()
           });
-          modules.ui.logToWorkspace(`本地排队任务已取消：${currentTask && currentTask.appName ? currentTask.appName : taskId}`, "warn");
+          logTask(taskId, "cancel", `本地排队任务已取消：${currentTask && currentTask.appName ? currentTask.appName : taskId}`, "warn");
           flushQueuedTasks();
           target.disabled = false;
+          return;
+        }
+        if (isNewApiMidjourneyImageTask(currentTask)) {
+          pauseMomoTask(remoteTaskId);
+          void modules.runtime.callHost("thirdParty.gemini.cancelTask", [{
+            taskId: remoteTaskId,
+            config: { channelId: currentTask.channelId, apiUrl: currentTask.apiUrl, selectedModel: currentTask.model }
+          }], { timeoutMs: 20000 }).catch(() => {});
           return;
         }
         const taskProvider = String(currentTask && currentTask.provider || "").trim();
@@ -7052,7 +7720,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
                 ...activeThirdPartyConfig,
                 apiKey: String((currentTask && currentTask.apiKey) || activeThirdPartyConfig.apiKey || ""),
                 apiUrl: String((currentTask && currentTask.apiUrl) || activeThirdPartyConfig.apiUrl || ""),
-                channelId: String(currentTask && currentTask.channelId || "")
+                channelId: String(currentTask && currentTask.channelId || ""),
+                selectedModel: currentTask?.model || activeThirdPartyConfig.selectedModel
               }
             }
           : {
@@ -7079,9 +7748,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           } else if (!isComfyTask) {
             scheduleAccountSummaryRefresh();
           }
-          modules.ui.logToWorkspace(`任务已取消：${remoteTaskId}`, "warn");
+          logTask(taskId, "cancel", `任务已取消：${remoteTaskId}`, "warn");
         } catch (error) {
-          modules.ui.logToWorkspace(`取消任务失败：${error.message}`, "error");
+          logTask(taskId, "cancel", `取消任务失败：${error.message}`, "error", error);
         } finally {
           target.disabled = false;
         }
@@ -7119,7 +7788,7 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
           }
           modules.ui.logToWorkspace(`已打开${targetName}${taskId ? `：${taskId}` : ""}`, "info");
         } catch (error) {
-          modules.ui.logToWorkspace(`打开${targetName}失败：${error.message || error}`, "error");
+          logTask(taskId, "details", `打开${targetName}失败：${error.message || error}`, "error", error);
         } finally {
           target.disabled = false;
         }
@@ -7128,6 +7797,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   modules.workspace = {
+    restorePendingMomoTasks,
+    resumeMomoTask,
+    pauseMomoTask,
     setModalOpen,
     updateRunButtonState,
     renderRunQuickBar,

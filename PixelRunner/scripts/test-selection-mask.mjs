@@ -219,6 +219,7 @@ const normalizedDefault = normalizeSettings({
   generativeFillFeather: 24
 });
 assert.equal(normalizedDefault.irregularSelectionEnabled, false);
+assert.equal(normalizedDefault.captureResolution, "native", "capture resolution defaults to native pixels");
 assert.equal(normalizedDefault.generativeFillContextExpansion, 256);
 assert.equal(normalizedDefault.generativeFillMaskExpansion, 8);
 assert.equal(normalizedDefault.generativeFillFeather, 24);
@@ -228,6 +229,9 @@ assert.equal("generativeFillSource" in normalizedDefault, false);
 assert.equal("generativeFillColorCorrectionEnabled" in normalizedDefault, false);
 assert.equal(normalizeSettings({ irregularSelectionEnabled: true }).irregularSelectionEnabled, true);
 assert.equal(normalizeSettings({ irregularSelectionEnabled: "true" }).irregularSelectionEnabled, false);
+assert.equal(normalizeSettings({ captureResolution: "2K" }).captureResolution, "2k");
+assert.equal(normalizeSettings({ captureResolution: "4k" }).captureResolution, "4k");
+assert.equal(normalizeSettings({ captureResolution: "8k" }).captureResolution, "native", "unknown capture resolutions fall back to native");
 
 // 2. Mask math & variants (no apiMask)
 assert.equal(selectionMask.getCaptureContextPadding(128, 4, 36), 128);
@@ -312,16 +316,32 @@ modules.runtime.callHost = origCallHost;
 
 // 4. captureCurrentDocumentImage routes to irregular capture when switch ON + has selection, and regular when OFF
 hostCalls.length = 0;
-appState.settings = normalizeSettings({ irregularSelectionEnabled: true });
+appState.settings = normalizeSettings({ irregularSelectionEnabled: true, captureResolution: "4k" });
 const capturedViaWorkspace = await workspace.captureCurrentDocumentImage();
 assert.ok(capturedViaWorkspace.selectionMask && capturedViaWorkspace.selectionMask.placementMaskDataUrl, "captureCurrentDocumentImage attaches selectionMask when enabled");
-assert.ok(hostCalls.some((c) => c.method === "photoshop.captureDocumentPreview" && c.args[0].generativeFillCapture === true));
+const irregularOptions = hostCalls.find((call) => call.method === "photoshop.captureDocumentPreview").args[0];
+assert.equal(irregularOptions.generativeFillCapture, true);
+assert.equal(irregularOptions.maxDimension, 4096);
+assert.equal(irregularOptions.forceMaxDimension, true);
+assert.deepEqual(capturedViaWorkspace.selectionBounds, { left: 100, top: 120, right: 500, bottom: 420 });
 
 hostCalls.length = 0;
 appState.settings = normalizeSettings({ irregularSelectionEnabled: false });
 const capturedRegularViaWorkspace = await workspace.captureCurrentDocumentImage();
 assert.equal(capturedRegularViaWorkspace.selectionMask, undefined, "captureCurrentDocumentImage uses regular capture when switch is off");
-assert.ok(hostCalls.some((c) => c.method === "photoshop.captureDocumentPreview" && !c.args[0].generativeFillCapture));
+const nativeOptions = hostCalls.find((call) => call.method === "photoshop.captureDocumentPreview").args[0];
+assert.ok(!nativeOptions.generativeFillCapture);
+assert.equal(nativeOptions.maxDimension, 0, "native uploads retain original dimensions");
+assert.equal(nativeOptions.previewMaxDimension, 1536, "native capture keeps a lightweight preview");
+assert.equal(nativeOptions.forceMaxDimension, false);
+
+appState.settings = normalizeSettings({ captureResolution: "2k", irregularSelectionEnabled: false });
+hostCalls.length = 0;
+await workspace.captureCurrentDocumentImage();
+const capture2kCall = hostCalls.find((call) => call.method === "photoshop.captureDocumentPreview");
+assert.equal(capture2kCall.args[0].maxDimension, 2048, "Photoshop uploads are capped at the selected 2K edge");
+assert.equal(capture2kCall.args[0].previewMaxDimension, 1536, "workspace previews remain memory-friendly");
+assert.equal(capture2kCall.args[0].forceMaxDimension, true, "selected limits resize before compression");
 
 // 4b. cloneCaptureAsset preserves selectionMask; preview uses maskedPreviewDataUrl; upload uses rectangular uploadDataUrl
 const cloned = workspace.cloneCaptureAsset(captured);
@@ -350,6 +370,27 @@ const twoImageApp = {
     { key: "imageB", type: "image" }
   ]
 };
+const previousApp = appState.currentApp;
+const previousSettings = appState.settings;
+const container = { innerHTML: "", querySelectorAll: () => [] };
+elements.set("dynamicInputContainer", container);
+appState.currentApp = twoImageApp;
+const resolutions = ["native", "2k", "4k"];
+for (const captureResolution of resolutions) {
+  appState.settings = normalizeSettings({ captureResolution });
+  workspace.renderWorkspace();
+  const cards = container.innerHTML.split('data-action="toggle-capture-resolution"').slice(1);
+  assert.equal(cards.length, 2, "each image field has a resolution button");
+  for (const card of cards) {
+    for (const value of resolutions) {
+      assert.ok(card.includes(`data-resolution="${value}" aria-pressed="${value === captureResolution}"`));
+    }
+  }
+}
+elements.delete("dynamicInputContainer");
+appState.currentApp = previousApp;
+appState.settings = previousSettings;
+
 const regularAsset = workspace.cloneCaptureAsset({ ...captured, selectionMask: null });
 const irregularAsset2 = workspace.cloneCaptureAsset({
   ...captured,
@@ -414,6 +455,15 @@ assert.equal(reqIrregularAuto.payload.blendMatch.totalStrength, 64, "other toolb
 assert.equal(reqIrregularAuto.payload.blendMatch.alignmentEnabled, true, "alignmentEnabled preserved");
 assert.equal(reqIrregularAuto.payload.blendMatch.mode, "natural", "mode preserved");
 
+// Face analysis happens in the WebView after placement. Disabling either
+// alignment switch restores the single bundled host operation.
+blendMatchSettings.faceAlignmentEnabled = true;
+assert.equal(workspace.buildAutoPlacementHostRequest(regularResult).method, "photoshop.placeResultFromUrl");
+blendMatchSettings.alignmentEnabled = false;
+assert.equal(workspace.buildAutoPlacementHostRequest(regularResult).method, "photoshop.placeResultWithBlendMatch");
+blendMatchSettings.alignmentEnabled = true;
+delete blendMatchSettings.faceAlignmentEnabled;
+
 // Matrix: autoEnabled ON + unlicensed -> falls back to placeResultFromUrl
 blendMatchUnlocked = false;
 assert.equal(workspace.buildAutoPlacementHostRequest(irregularResult).method, "photoshop.placeResultFromUrl");
@@ -434,14 +484,16 @@ await new Promise((r) => setTimeout(r, 10));
 
 hostCalls.length = 0;
 await bmModule.applyAutoPlacementFusion({ layerId: 101 }, { taskId: "t-irreg", sourceDocument: resolvedFirst });
-const fallbackIrregCall = hostCalls.find((c) => c.method === "photoshop.runToolAction");
+assert.equal(bmModule.getSettings().faceAlignmentEnabled, true);
+assert.equal(hostCalls[0].args[0].action, "blendMatchPreviewSamples");
+const fallbackIrregCall = hostCalls.find((c) => c.method === "photoshop.runToolAction" && c.args[0].action === "blendMatch");
 assert.ok(fallbackIrregCall, "fallback path invokes photoshop.runToolAction");
 assert.equal(fallbackIrregCall.args[0].featherRadius, 0, "fallback path forces featherRadius = 0 for irregular placement");
 assert.equal(fallbackIrregCall.args[0].totalStrength, 64);
 
 hostCalls.length = 0;
 await bmModule.applyAutoPlacementFusion({ layerId: 102 }, { taskId: "t-reg", sourceDocument: resolvedRegular });
-const fallbackRegCall = hostCalls.find((c) => c.method === "photoshop.runToolAction");
+const fallbackRegCall = hostCalls.find((c) => c.method === "photoshop.runToolAction" && c.args[0].action === "blendMatch");
 assert.ok(fallbackRegCall);
 assert.equal(fallbackRegCall.args[0].featherRadius, 72, "fallback path keeps toolbox featherRadius for rectangular placement");
 
