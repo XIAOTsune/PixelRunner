@@ -419,28 +419,103 @@ function buildDataUrl(mimeType, base64) {
 
 // Binary URL reads are unavailable on some plugin:/ WebViews. Only serve the
 // two bundled detector files and release each buffer after the last chunk.
+const FACE_ASSET_CACHE_TTL_MS = 60000;
 const faceAssetBuffers = new Map();
-export async function readFaceAssetChunk({ name, offset }) {
+
+async function resolveFaceAssetStorage(storageOverride) {
+  if (storageOverride && storageOverride.localFileSystem) return storageOverride;
+  if (typeof require === "function") {
+    try {
+      const uxp = require("uxp");
+      if (uxp && uxp.storage && uxp.storage.localFileSystem) return uxp.storage;
+    } catch (_) {}
+  }
+  const { storage } = await ensureDeps();
+  return storage;
+}
+
+async function getPluginFaceAssetEntry(folder, name) {
+  if (!folder || typeof folder.getEntry !== "function") {
+    throw new Error("plugin-folder-unavailable");
+  }
+  try {
+    const assetsFolder = await folder.getEntry("assets");
+    if (assetsFolder && typeof assetsFolder.getEntry === "function") {
+      const landmarkerFolder = await assetsFolder.getEntry("face-landmarker");
+      if (landmarkerFolder && typeof landmarkerFolder.getEntry === "function") {
+        const fileEntry = await landmarkerFolder.getEntry(name);
+        if (fileEntry) return fileEntry;
+      }
+    }
+  } catch (_) {
+    // Fall back to direct relative lookup below for hosts/mocks supporting slash paths.
+  }
+  return folder.getEntry("assets/face-landmarker/" + name);
+}
+
+function toUint8Bytes(raw) {
+  if (!raw) return null;
+  if (raw instanceof Uint8Array) return raw;
+  if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (raw instanceof ArrayBuffer || Object.prototype.toString.call(raw) === "[object ArrayBuffer]") {
+    return new Uint8Array(raw);
+  }
+  return null;
+}
+
+function scheduleFaceAssetEviction(name, record) {
+  if (record.timer) clearTimeout(record.timer);
+  const timer = setTimeout(() => {
+    if (faceAssetBuffers.get(name) === record) faceAssetBuffers.delete(name);
+  }, FACE_ASSET_CACHE_TTL_MS);
+  if (timer && typeof timer.unref === "function") timer.unref();
+  record.timer = timer;
+}
+
+export async function readFaceAssetChunk({ name, offset } = {}, options = {}) {
   if (!["vision_wasm_internal.wasm", "face_landmarker.task"].includes(name) ||
       !Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid-face-asset");
-  let buffer = faceAssetBuffers.get(name);
-  if (!buffer) {
-    const { storage } = await ensureDeps();
-    const folder = await storage.localFileSystem.getPluginFolder();
-    const file = await folder.getEntry("assets/face-landmarker/" + name);
-    buffer = await file.read({ format: storage.formats.binary });
+  const useSharedCache = !options || !options.storage;
+  let record = useSharedCache ? faceAssetBuffers.get(name) : null;
+  if (!record) {
+    const loadPromise = (async () => {
+      const storage = await resolveFaceAssetStorage(options && options.storage);
+      const folder = await storage.localFileSystem.getPluginFolder();
+      const file = await getPluginFaceAssetEntry(folder, name);
+      const raw = await file.read({ format: storage.formats && storage.formats.binary });
+      const bytes = toUint8Bytes(raw);
+      if (!bytes || bytes.byteLength === 0) throw new Error("face-asset-empty");
+      return bytes;
+    })();
+    record = { promise: loadPromise, timer: null };
+    if (useSharedCache) {
+      faceAssetBuffers.set(name, record);
+      scheduleFaceAssetEviction(name, record);
+      loadPromise.catch(() => {
+        if (faceAssetBuffers.get(name) === record) {
+          if (record.timer) clearTimeout(record.timer);
+          faceAssetBuffers.delete(name);
+        }
+      });
+    }
+  } else if (useSharedCache) {
+    scheduleFaceAssetEviction(name, record);
   }
-  const size = buffer.byteLength;
+  const bytes = await record.promise;
+  const size = bytes.byteLength;
   if (offset >= size) throw new Error("invalid-face-offset");
   const end = Math.min(size, offset + 1024 * 1024);
-  if (end === size) faceAssetBuffers.delete(name);
-  else faceAssetBuffers.set(name, buffer);
-  return { base64: arrayBufferToBase64(buffer.slice(offset, end)), size };
+  if (useSharedCache && end === size && faceAssetBuffers.get(name) === record) {
+    if (record.timer) clearTimeout(record.timer);
+    faceAssetBuffers.delete(name);
+  }
+  return { base64: arrayBufferToBase64(bytes.subarray(offset, end)), size };
 }
 
 function arrayBufferToBase64(buffer) {
-  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) return "";
-  const bytes = new Uint8Array(buffer);
+  const bytes = toUint8Bytes(buffer);
+  if (!bytes || bytes.byteLength === 0) return "";
+  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
   let binary = "";
   const chunkSize = 0x8000;
   for (let index = 0; index < bytes.length; index += chunkSize) {

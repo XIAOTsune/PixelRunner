@@ -252,13 +252,129 @@ try {
   }]);
   assert.equal(dlCancel.cancelled, true);
   assert.equal(fetchCalledOnCancel, false);
+
+  // 7b. Range-chunked 206 download reports real multi-chunk byte progress and reassembles exact SHA-256
+  const largeZipBytes = new Uint8Array(1200 * 1024);
+  largeZipBytes.set([0x50, 0x4b, 0x03, 0x04], 0);
+  for (let i = 4; i < largeZipBytes.length; i += 1) largeZipBytes[i] = (i * 31 + 17) & 0xff;
+  const largeZipSha = crypto.createHash("sha256").update(largeZipBytes).digest("hex");
+  const rangeEvents = [];
+  let rangeChunkRequests = 0;
+  let writtenLargeBytes = null;
+  globalThis.fetch = async (_url, opts = {}) => {
+    const rangeHeader = String((opts.headers && (opts.headers.Range || opts.headers.range)) || "");
+    const match = rangeHeader.match(/^bytes=(\d+)-(\d+)$/);
+    assert.ok(match, "expected Range request header");
+    rangeChunkRequests += 1;
+    const start = Number(match[1]);
+    const end = Math.min(largeZipBytes.length - 1, Number(match[2]));
+    const slice = largeZipBytes.slice(start, end + 1);
+    return {
+      ok: true,
+      status: 206,
+      url: "https://objects.githubusercontent.com/signed-update-archive.zip",
+      headers: new Headers({
+        "content-range": `bytes ${start}-${end}/${largeZipBytes.length}`,
+        "content-length": String(slice.byteLength)
+      }),
+      arrayBuffer: async () => slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength)
+    };
+  };
+  const dlRange = await downloadAppUpdatePackage([{
+    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+    fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
+    expectedSize: largeZipBytes.length,
+    expectedSha256: largeZipSha,
+    autoInstall: true,
+    storageOverride: {
+      formats: { binary: "binary" },
+      localFileSystem: {
+        getTemporaryFolder: async () => ({
+          createFile: async (name) => ({
+            nativePath: `C:\\Users\\Test\\Temp\\${name}`,
+            write: async (buf) => { writtenLargeBytes = new Uint8Array(buf); }
+          })
+        })
+      }
+    },
+    installerLauncherOverride: async () => true
+  }], {
+    onProgress: (ev) => rangeEvents.push(ev)
+  });
+  assert.equal(dlRange.ok, true);
+  assert.equal(dlRange.verified, true);
+  assert.equal(dlRange.byteLength, largeZipBytes.length);
+  assert.equal(rangeChunkRequests, 3, "1200 KiB payload should download in 3 Range chunks (512 + 512 + 176 KiB)");
+  assert.equal(crypto.createHash("sha256").update(writtenLargeBytes).digest("hex"), largeZipSha);
+  const downloadProgressEvents = rangeEvents.filter((e) => e.phase === "downloading");
+  assert.equal(downloadProgressEvents.length, 3, "each Range chunk must emit a downloading progress update");
+  assert.equal(downloadProgressEvents[0].loadedBytes, 512 * 1024);
+  assert.equal(downloadProgressEvents[1].loadedBytes, 1024 * 1024);
+  assert.equal(downloadProgressEvents[2].loadedBytes, largeZipBytes.length);
+  assert.ok(downloadProgressEvents.every((e) => e.indeterminate === false && e.totalBytes === largeZipBytes.length));
+  assert.deepEqual(
+    rangeEvents.map((e) => e.phase),
+    ["connecting", "downloading", "downloading", "downloading", "verifying", "writing", "launching", "done"]
+  );
+  assert.equal(rangeEvents.at(-1).percent, 100);
+
+  // 7c. Range rejection (416) falls back cleanly to plain GET + ReadableStream progress
+  const streamEvents = [];
+  let plainGetCalled = false;
+  globalThis.fetch = async (_url, opts = {}) => {
+    const hasRange = Boolean(opts.headers && (opts.headers.Range || opts.headers.range));
+    if (hasRange) {
+      return { ok: false, status: 416, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
+    }
+    plainGetCalled = true;
+    const partA = validZipBytes.slice(0, 5);
+    const partB = validZipBytes.slice(5);
+    let idx = 0;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-length": String(validZipBytes.length) }),
+      body: {
+        getReader() {
+          return {
+            async read() {
+              if (idx === 0) { idx = 1; return { done: false, value: partA }; }
+              if (idx === 1) { idx = 2; return { done: false, value: partB }; }
+              return { done: true, value: undefined };
+            },
+            releaseLock() {}
+          };
+        }
+      }
+    };
+  };
+  const dlFallback = await downloadAppUpdatePackage([{
+    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+    fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
+    expectedSha256: validZipSha,
+    storageOverride: mockStorage
+  }], {
+    onProgress: (ev) => streamEvents.push(ev)
+  });
+  assert.equal(plainGetCalled, true);
+  assert.equal(dlFallback.ok, true);
+  assert.equal(dlFallback.verified, true);
+  assert.ok(streamEvents.some((e) => e.phase === "downloading" && e.loadedBytes === validZipBytes.length));
+  assert.equal(streamEvents.at(-1).phase, "done");
 } finally {
   globalThis.fetch = originalFetch;
 }
 
-// 8. Webview updater modal uses overlay-modal .is-open contract
+// 8. Webview updater modal uses overlay-modal .is-open contract and wires progress bar UI
 const webviewUpdaterSrc = fs.readFileSync(new URL("../src/webview/updater.js", import.meta.url), "utf8");
+const appHtmlSrc = fs.readFileSync(new URL("../app.html", import.meta.url), "utf8");
+const runtimeSrc = fs.readFileSync(new URL("../src/webview/runtime.js", import.meta.url), "utf8");
+const hostMainSrc = fs.readFileSync(new URL("../src/host/main.js", import.meta.url), "utf8");
 assert.match(webviewUpdaterSrc, /is-open/, "updater modal must toggle .is-open to match .overlay-modal CSS");
 assert.doesNotMatch(webviewUpdaterSrc, /classList\.toggle\(["']open["']/, "updater modal must never toggle nonexistent .open class");
+assert.match(appHtmlSrc, /id="updateProgressBox"/, "update modal must render progress bar container");
+assert.match(appHtmlSrc, /id="updateProgressFill"/, "update modal must render progress bar fill");
+assert.match(runtimeSrc, /pixelrunner\.updater\.progress/, "webview runtime must dispatch updater progress events");
+assert.match(hostMainSrc, /pixelrunner\.updater\.progress/, "host bridge must stream updater progress events");
 
 console.log("Online updater config, multi-source fallback, SHA-256, and download verification checks passed.");

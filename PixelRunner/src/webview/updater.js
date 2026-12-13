@@ -27,7 +27,8 @@ import {
     flavor: normalizeBuildFlavor(typeof PIXELRUNNER_BUILD_FLAVOR === "string" ? PIXELRUNNER_BUILD_FLAVOR : "uxp-standard"),
     prefs: { ...DEFAULT_PREFS },
     latestResult: null,
-    lastDownload: null
+    lastDownload: null,
+    progress: null
   };
 
   function isEnglish() {
@@ -49,6 +50,128 @@ import {
     if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(2)} MB`;
     if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
     return `${value} B`;
+  }
+
+  function formatSpeed(bytesPerSec) {
+    const value = Number(bytesPerSec);
+    if (!Number.isFinite(value) || value <= 0) return "";
+    return `${formatBytes(value)}/s`;
+  }
+
+  function getProgressPhaseLabel(phase) {
+    switch (String(phase || "")) {
+      case "preparing":
+        return pickText("等待选择保存位置…", "Choosing save location…");
+      case "connecting":
+        return pickText("正在连接下载服务器…", "Connecting to download server…");
+      case "downloading":
+        return pickText("正在下载安装包…", "Downloading update package…");
+      case "verifying":
+        return pickText("正在校验安装包完整性 (SHA-256)…", "Verifying package integrity (SHA-256)…");
+      case "writing":
+        return pickText("正在写入本地安装包…", "Saving package to disk…");
+      case "launching":
+        return pickText("正在启动自动更新程序…", "Launching auto-updater…");
+      case "done":
+        return pickText("更新包准备完成", "Update package ready");
+      case "error":
+        return pickText("更新下载失败", "Update download failed");
+      default:
+        return pickText("正在处理更新…", "Updating…");
+    }
+  }
+
+  function renderUpdateProgress() {
+    const box = modules.runtime.getById("updateProgressBox");
+    if (!box) return;
+    const progress = updaterState.progress;
+    if (!progress || !progress.visible) {
+      box.hidden = true;
+      box.classList.remove("is-success", "is-error");
+      return;
+    }
+    box.hidden = false;
+    box.classList.toggle("is-success", progress.state === "success");
+    box.classList.toggle("is-error", progress.state === "error");
+
+    const pct = Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
+    const indeterminate = Boolean(progress.indeterminate) && progress.state !== "success" && progress.state !== "error";
+
+    const labelEl = modules.runtime.getById("updateProgressLabel");
+    if (labelEl) labelEl.textContent = progress.label || getProgressPhaseLabel(progress.phase);
+
+    const percentEl = modules.runtime.getById("updateProgressPercent");
+    if (percentEl) {
+      percentEl.textContent = progress.state === "error"
+        ? pickText("失败", "Failed")
+        : indeterminate
+          ? pickText("处理中", "Working")
+          : `${pct}%`;
+    }
+
+    const trackEl = modules.runtime.getById("updateProgressTrack");
+    if (trackEl) {
+      trackEl.classList.toggle("is-indeterminate", indeterminate);
+      trackEl.setAttribute("aria-valuenow", String(pct));
+    }
+
+    const fillEl = modules.runtime.getById("updateProgressFill");
+    if (fillEl) {
+      fillEl.style.width = `${pct}%`;
+    }
+
+    const metaEl = modules.runtime.getById("updateProgressMeta");
+    if (metaEl) {
+      if (progress.metaText) {
+        metaEl.textContent = progress.metaText;
+      } else {
+        const parts = [];
+        const loadedText = formatBytes(progress.loadedBytes);
+        const totalText = formatBytes(progress.totalBytes);
+        if (loadedText && totalText) {
+          parts.push(`${loadedText} / ${totalText}`);
+        } else if (loadedText) {
+          parts.push(loadedText);
+        } else if (totalText) {
+          parts.push(pickText(`包体大小 ${totalText}`, `Package size ${totalText}`));
+        }
+        const speedText = progress.phase === "downloading" ? formatSpeed(progress.speedBytesPerSec) : "";
+        if (speedText) parts.push(speedText);
+        metaEl.textContent = parts.join(" · ");
+      }
+    }
+
+    const downloadBtn = modules.runtime.getById("btnUpdateDownloadPackage");
+    if (downloadBtn && updaterState.downloading) {
+      downloadBtn.textContent = indeterminate
+        ? pickText("正在下载更新…", "Downloading update…")
+        : pickText(`正在更新 ${pct}%…`, `Updating ${pct}%…`);
+    }
+  }
+
+  function handleProgressEvent(event) {
+    if (!event || typeof event !== "object") return;
+    if (!updaterState.downloading && event.phase !== "done" && event.phase !== "cancelled") return;
+    if (event.phase === "cancelled") {
+      updaterState.progress = null;
+      renderUpdateProgress();
+      return;
+    }
+    const prev = updaterState.progress || {};
+    const nextPercent = Number.isFinite(Number(event.percent)) ? Number(event.percent) : (prev.percent || 0);
+    updaterState.progress = {
+      visible: true,
+      phase: String(event.phase || prev.phase || "downloading"),
+      percent: event.phase === "done" ? 100 : Math.max(prev.percent || 0, nextPercent),
+      loadedBytes: Number(event.loadedBytes) || prev.loadedBytes || 0,
+      totalBytes: Number(event.totalBytes) || prev.totalBytes || 0,
+      speedBytesPerSec: Number(event.speedBytesPerSec) || 0,
+      indeterminate: Boolean(event.indeterminate),
+      state: event.phase === "done" ? "success" : "active",
+      label: "",
+      metaText: ""
+    };
+    renderUpdateProgress();
   }
 
   function formatPublishedDate(value) {
@@ -210,17 +333,24 @@ import {
     if (downloadBtn) {
       downloadBtn.hidden = !pkg;
       downloadBtn.disabled = updaterState.downloading || !pkg;
+      const pct = updaterState.progress && !updaterState.progress.indeterminate
+        ? Math.max(0, Math.min(100, Math.round(Number(updaterState.progress.percent) || 0)))
+        : null;
       downloadBtn.textContent = updaterState.downloading
-        ? pickText("正在下载并校验...", "Downloading & verifying...")
+        ? (pct != null ? pickText(`正在更新 ${pct}%…`, `Updating ${pct}%…`) : pickText("正在下载并校验...", "Downloading & verifying..."))
         : pickText("下载并自动更新", "Download & Auto-Update");
     }
+    const closeBtn = modules.runtime.getById("updateModalClose");
+    if (closeBtn) closeBtn.disabled = updaterState.downloading;
     if (openFolderBtn) {
       const hasFolder = Boolean(updaterState.lastDownload && updaterState.lastDownload.folderPath);
       openFolderBtn.hidden = !hasFolder;
     }
     if (skipBtn) {
       skipBtn.hidden = !result.hasUpdate;
+      skipBtn.disabled = updaterState.downloading;
     }
+    renderUpdateProgress();
   }
 
   function setModalOpen(open) {
@@ -285,6 +415,7 @@ import {
       );
       updaterState.latestResult = result;
       updaterState.lastDownload = null;
+      updaterState.progress = null;
       await savePrefs({ lastCheckedAt: Date.now() });
       renderHeaderBadges();
 
@@ -335,6 +466,18 @@ import {
     if (!modules.runtime.isPluginRuntime()) return;
 
     updaterState.downloading = true;
+    updaterState.progress = {
+      visible: true,
+      phase: "connecting",
+      percent: 4,
+      loadedBytes: 0,
+      totalBytes: Number(pkg.size) || 0,
+      speedBytesPerSec: 0,
+      indeterminate: true,
+      state: "active",
+      label: "",
+      metaText: ""
+    };
     renderUpdateModal();
     setModalStatus(
       pickText("正在下载并校验安装包，完成后将自动启动更新程序...", "Downloading and verifying package; installer will launch automatically..."),
@@ -347,6 +490,7 @@ import {
         [{
           url: pkg.url,
           fileName: pkg.name,
+          expectedSize: Number(pkg.size) || 0,
           expectedSha256: pkg.sha256 || "",
           autoInstall: true,
           timeoutMs: 300000
@@ -354,6 +498,8 @@ import {
         { timeoutMs: 320000 }
       );
       if (downloaded && downloaded.cancelled) {
+        updaterState.progress = null;
+        renderUpdateProgress();
         setModalStatus(pickText("已取消下载。", "Download cancelled."), "warn");
         return;
       }
@@ -362,6 +508,21 @@ import {
       const verifyNote = downloaded.verified
         ? pickText("SHA-256 校验通过", "SHA-256 verified")
         : pickText("下载完成", "Downloaded");
+      updaterState.progress = {
+        visible: true,
+        phase: "done",
+        percent: 100,
+        loadedBytes: Number(downloaded.byteLength) || Number(pkg.size) || 0,
+        totalBytes: Number(downloaded.byteLength) || Number(pkg.size) || 0,
+        speedBytesPerSec: 0,
+        indeterminate: false,
+        state: "success",
+        label: downloaded.autoInstallLaunched
+          ? pickText("下载完成，自动更新程序已启动", "Downloaded · Auto-updater launched")
+          : pickText("安装包已下载并校验完成", "Package downloaded & verified"),
+        metaText: `${verifyNote}${sizeText ? ` · ${sizeText}` : ""}`
+      };
+      renderUpdateProgress();
       if (downloaded.autoInstallLaunched) {
         setModalStatus(
           pickText(
@@ -388,6 +549,20 @@ import {
         );
       }
     } catch (error) {
+      const prev = updaterState.progress || {};
+      updaterState.progress = {
+        visible: true,
+        phase: "error",
+        percent: Math.max(8, Number(prev.percent) || 8),
+        loadedBytes: Number(prev.loadedBytes) || 0,
+        totalBytes: Number(prev.totalBytes) || Number(pkg.size) || 0,
+        speedBytesPerSec: 0,
+        indeterminate: false,
+        state: "error",
+        label: pickText("更新下载未完成", "Update download failed"),
+        metaText: String(error && error.message || error || "")
+      };
+      renderUpdateProgress();
       setModalStatus(
         pickText(
           `下载失败：请确认已开启网络代理（挂梯子）后重试，或点击「前往下载页」改用浏览器下载。（${String(error && error.message || error)}）`,
@@ -451,8 +626,8 @@ import {
 
     const closeBtn = runtime.getById("updateModalClose");
     const backdrop = runtime.getById("updateModalBackdrop");
-    if (closeBtn) closeBtn.addEventListener("click", () => setModalOpen(false));
-    if (backdrop) backdrop.addEventListener("click", () => setModalOpen(false));
+    if (closeBtn) closeBtn.addEventListener("click", () => { if (!updaterState.downloading) setModalOpen(false); });
+    if (backdrop) backdrop.addEventListener("click", () => { if (!updaterState.downloading) setModalOpen(false); });
 
     const downloadBtn = runtime.getById("btnUpdateDownloadPackage");
     if (downloadBtn) {
@@ -511,6 +686,7 @@ import {
     initialize,
     checkForUpdates,
     downloadMatchedPackage,
+    handleProgressEvent,
     setModalOpen,
     syncVersionTexts,
     getFlavorLabel

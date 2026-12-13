@@ -401,12 +401,23 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
 
   // Keep only the current sample pair. Spread copies made by GPU diagnostics
   // and color changes share this cache, including an in-flight first load.
+  const FACE_RETRY_COOLDOWN_MS = 1500;
   function faceResult(preview) {
     if (!preview?.sourceImageData || !preview?.referenceImageData) return null;
     const cache = preview.faceCache;
+    if (!cache.promise && cache.failed && Date.now() - (cache.failedAt || 0) < FACE_RETRY_COOLDOWN_MS) {
+      return Promise.resolve(null);
+    }
     if (!cache.promise) {
       cache.promise = detectPair(preview.sourceImageData, preview.referenceImageData).then(result => {
         cache.failed = !result;
+        if (!result) {
+          cache.failedAt = Date.now();
+          cache.promise = null;
+        } else {
+          cache.failedAt = 0;
+        }
+        if (localState.preview?.faceCache === cache) renderFaceStatus();
         return result;
       });
     }

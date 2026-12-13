@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { analyzeFaces } from "../src/webview/blend-match/face-landmarker.js";
+import { analyzeFaces, resetFaceLandmarkerCache } from "../src/webview/blend-match/face-landmarker.js";
 import { buildFaceAlignment } from "../src/shared/blend-match-face.js";
 import { faceOffsetAt } from "../src/shared/blend-match-warp.js";
 import { readFaceAssetChunk } from "../src/host/photoshop/blend-match.js";
@@ -170,7 +170,70 @@ try {
   assert.equal(detections, 3);
   assert.equal(detected.source[0].length, 956);
   assert.deepEqual(detected.source[0].slice(0, 2), [2, 3]);
+
+  // Verify the UXP plugin:/ fallback path when local binary fetch is unavailable:
+  // segment-by-segment getEntry(), Uint8Array + ArrayBuffer file.read() outputs,
+  // and multi-chunk Base64 reassembly must reproduce the exact pinned binaries.
+  resetFaceLandmarkerCache();
+  let chunkCalls = 0;
+  let fallbackLoads = 0;
+  const strictPluginStorage = {
+    formats: { binary: "binary" },
+    localFileSystem: {
+      async getPluginFolder() {
+        return {
+          async getEntry(seg1) {
+            assert.equal(seg1.includes("/"), false, "must traverse UXP folders segment by segment");
+            if (seg1 !== "assets") throw new Error("unexpected-root-entry");
+            return {
+              async getEntry(seg2) {
+                assert.equal(seg2, "face-landmarker");
+                return {
+                  async getEntry(fileName) {
+                    const raw = await readFile(new URL("../assets/face-landmarker/" + fileName, import.meta.url));
+                    return {
+                      async read() {
+                        return fileName.endsWith(".wasm")
+                          ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+                          : raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+                      }
+                    };
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
+    }
+  };
+  globalThis.fetch = async () => {
+    throw new Error("plugin-scheme-fetch-disabled");
+  };
+  globalThis.window = {
+    createPixelRunnerFaceDetector(wasm, model) {
+      fallbackLoads += 1;
+      assert.equal(createHash("sha256").update(wasm).digest("hex"), resources["vision_wasm_internal.wasm"]);
+      assert.equal(createHash("sha256").update(model).digest("hex"), resources["face_landmarker.task"]);
+      return {
+        detect() {
+          const face = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.25 }));
+          return { faceLandmarks: [face] };
+        }
+      };
+    }
+  };
+  const fallbackResult = await analyzeFaces(portrait, portrait, async (method, args) => {
+    assert.equal(method, "photoshop.runToolAction");
+    assert.equal(args[0].action, "blendMatchFaceAsset");
+    chunkCalls += 1;
+    return readFaceAssetChunk(args[0], { storage: strictPluginStorage });
+  });
+  assert.equal(fallbackLoads, 1);
+  assert.equal(chunkCalls, 19, "15 WASM chunks + 4 model chunks must stream via host fallback");
+  assert.deepEqual(fallbackResult.reference[0].slice(0, 2), [4, 1]);
 } finally {
+  resetFaceLandmarkerCache();
   globalThis.fetch = savedFetch;
   delete globalThis.window;
   delete globalThis.ImageData;

@@ -2142,6 +2142,16 @@
           <span class="field-label" data-i18n="settings.update.matchedPackage">已为你匹配的安装包</span>
           <div id="updateModalPackageInfo" class="update-package-info"></div>
         </div>
+        <div id="updateProgressBox" class="update-progress-box" hidden>
+          <div class="update-progress-head">
+            <span id="updateProgressLabel" class="update-progress-label">准备下载…</span>
+            <span id="updateProgressPercent" class="update-progress-percent">0%</span>
+          </div>
+          <div id="updateProgressTrack" class="update-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="updateProgressFill" class="update-progress-fill"></div>
+          </div>
+          <div id="updateProgressMeta" class="update-progress-meta"></div>
+        </div>
         <div class="action-row update-modal-actions">
           <button id="btnUpdateDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.downloadPackage">下载安装包</button>
           <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开保存位置</button>

@@ -194,22 +194,26 @@ try{
   }
   console.log("native WebSocket text + binary receive, reject, cancel and shutdown passed");
 }finally{for(const socket of connected)socket.destroy();await new Promise((resolve)=>websocketServer.close(resolve));}
+const packagedHtml=await fs.readFile(path.join(root,"out/plugin/app.html"),"utf8");
+const cspMatch=packagedHtml.match(/<meta http-equiv="Content-Security-Policy"[^>]*>/);
+assert.ok(cspMatch&&cspMatch[0].includes("script-src 'self' 'wasm-unsafe-eval'")&&!cspMatch[0].includes("'unsafe-eval'"),"Desktop CSP must allow WebAssembly without enabling JS eval");
 const fixture=path.join(output,"window-fixture");await fs.mkdir(path.join(fixture,"win/x64"),{recursive:true});
 await fs.writeFile(path.join(fixture,"manifest.json"),"{}");
 await fs.copyFile(path.join(root,".tools/webview2/build/native/x64/WebView2Loader.dll"),path.join(fixture,"win/x64/WebView2Loader.dll"));
 await fs.mkdir(path.join(fixture,"dist"),{recursive:true});await fs.copyFile(path.join(root,"out/plugin/dist/native-bridge.js"),path.join(fixture,"dist/native-bridge.js"));
-await fs.writeFile(path.join(fixture,"app.html"),`<!DOCTYPE html><meta charset="utf-8"><title>PixelRunner native smoke</title><header class="native-header"><button id="nativePin" aria-pressed="true">pin</button><button id="nativeMaximize">maximize</button><button id="nativeMinimize">minimize</button><button id="nativeClose">close</button></header><script src="dist/native-bridge.js"></script><script>
-const host=window.chrome.webview;let state,pong=false;
+await fs.writeFile(path.join(fixture,"dist/smoke.js"),`const host=window.chrome.webview;let state,pong=false;
 host.addEventListener("message",event=>{const message=JSON.parse(event.data);if(message.type==="pixelrunner.window.state")state=message;if(message.result?.runtime==="native-test")pong=true;});
 const waitFor=(check,label)=>new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const timer=setInterval(()=>{if(check()){clearInterval(timer);resolve();}else if(Date.now()>deadline){clearInterval(timer);reject(new Error("Window control state mismatch: "+label+" "+JSON.stringify(state)+" pong="+pong+" pin="+document.getElementById("nativePin").getAttribute("aria-pressed")));}},20);});
 document.addEventListener("DOMContentLoaded",async()=>{try{
+await WebAssembly.instantiate(new Uint8Array([0,97,115,109,1,0,0,0]));
+let evalBlocked=false;try{eval("1+1");}catch(_){evalBlocked=true;}if(!evalBlocked)throw new Error("CSP unexpectedly allowed JS eval");
 host.postMessage(JSON.stringify({type:"pixelrunner.window.state.request"}));host.postMessage(JSON.stringify({id:"smoke-window",method:"test.ping"}));await waitFor(()=>pong&&state?.topmost,"initial");
 document.getElementById("nativePin").click();await waitFor(()=>state.topmost===false&&document.getElementById("nativePin").getAttribute("aria-pressed")==="false","unpin");
 document.getElementById("nativeMaximize").click();await waitFor(()=>state.maximized===true,"maximize");
 document.getElementById("nativeMaximize").click();await waitFor(()=>state.maximized===false,"restore");
 document.getElementById("nativePin").click();await waitFor(()=>state.topmost===true,"pin");
 host.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));
-}catch(error){host.postMessage(JSON.stringify({id:"control-error",method:"test.error",args:[error.message]}));}});
-</script>`);
+}catch(error){host.postMessage(JSON.stringify({id:"control-error",method:"test.error",args:[error.message]}));}});`);
+await fs.writeFile(path.join(fixture,"app.html"),`<!DOCTYPE html><meta charset="utf-8">${cspMatch[0]}<title>PixelRunner native smoke</title><header class="native-header"><button id="nativePin" aria-pressed="true">pin</button><button id="nativeMaximize">maximize</button><button id="nativeMinimize">minimize</button><button id="nativeClose">close</button></header><script src="dist/native-bridge.js"></script><script src="dist/smoke.js"></script>`);
 console.log((await run(["window",fixture])).trim());
 console.log((await run(["workspace",path.join(root,"out/plugin")])).trim());

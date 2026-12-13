@@ -3,6 +3,7 @@ import {
   deleteSelectionSnapshot,
   getActiveDocumentInfo,
   placeImageFromUrl,
+  readFaceAssetChunk,
   runToolAction
 } from "./photoshop/service.js";
 
@@ -12,6 +13,7 @@ import {
     getActiveDocumentInfo,
     captureDocumentPreview,
     deleteSelectionSnapshot,
+    readFaceAssetChunk,
     runToolAction,
     placeImageFromUrl
   };

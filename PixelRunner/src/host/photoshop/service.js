@@ -21,6 +21,7 @@ import {
   runToolActionByName,
   setLayerVisible
 } from "./tool-actions.js";
+import { readFaceAssetChunk } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
 import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
 
@@ -1954,7 +1955,12 @@ export async function captureDocumentPreview(options = {}) {
   }
 }
 
+export { readFaceAssetChunk };
+
 export async function runToolAction(payload = {}) {
+  if (String(payload && payload.action || "").trim() === "blendMatchFaceAsset") {
+    return readFaceAssetChunk(payload);
+  }
   const context = await ensureActiveDocument();
   return runToolActionByName(payload, context);
 }

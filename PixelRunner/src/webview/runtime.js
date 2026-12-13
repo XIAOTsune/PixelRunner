@@ -69,6 +69,10 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
         modules.ui?.logToWorkspace(payload.message, "warn");
         return;
       }
+      if (payload.type === "pixelrunner.updater.progress") {
+        modules.updater?.handleProgressEvent?.(payload);
+        return;
+      }
       if (!("id" in payload) || (!("result" in payload) && !("error" in payload))) return;
 
       const pending = bridgeState.pending.get(payload.id);

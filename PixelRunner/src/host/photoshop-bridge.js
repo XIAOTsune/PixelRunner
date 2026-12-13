@@ -48,6 +48,18 @@ export async function runPhotoshopToolAction(args = []) {
   return photoshopService.runToolAction(payload);
 }
 
+export async function readPhotoshopFaceAssetChunk(args = []) {
+  const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
+  const photoshopService = getPhotoshopService();
+  if (typeof photoshopService.readFaceAssetChunk === "function") {
+    return photoshopService.readFaceAssetChunk(payload);
+  }
+  if (typeof photoshopService.runToolAction !== "function") {
+    throw new Error("Photoshop host service is unavailable");
+  }
+  return photoshopService.runToolAction(payload);
+}
+
 export async function placeResultIntoPhotoshop(args = [], runtime = {}) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const url = String(payload.url || "").trim();
