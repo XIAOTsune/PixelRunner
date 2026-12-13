@@ -545,6 +545,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "comfyui.importWorkflowFile":
         result = await importComfyUiWorkflowFile();
         break;
+      case "file.saveImage":
       case "comfyui.saveImage":
         result = await saveComfyUiImage(message.args);
         break;

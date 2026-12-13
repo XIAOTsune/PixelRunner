@@ -344,7 +344,7 @@ workspace.updateThirdPartyDynamicOptions("AS原生-gemini-3-pro-image-preview");
 assert.equal(appState.formValues.resolution, "1K", "switching away from Banana 3 clamps 8K back to 1K");
 assert.equal(appState.currentApp.inputs.find((i) => i.key === "background"), undefined);
 
-// KZ and Momo use one paid request, without changing the global batch preference.
+// KZ layered generation can be combined with the global batch preference.
 appState.settings.batchDrawCount = 4;
 appState.workspaceMode = "app";
 const quickBar = {};
@@ -354,7 +354,11 @@ assert.equal(appState.formValues.layer, false);
 assert.equal(appState.formValues.layer_max_count, "4");
 appState.formValues.layer = true;
 workspace.renderRunQuickBar();
-assert.match(quickBar.innerHTML, /quick-cycle-batch"\s+disabled.*[\s\S]*×1/);
+const layeredBatchButton = quickBar.innerHTML.match(/<button[^>]*data-action="quick-cycle-batch"[^>]*>/)?.[0] || "";
+assert.ok(layeredBatchButton, "KZ layered generation should keep the batch control visible");
+assert.doesNotMatch(layeredBatchButton, /disabled/, "KZ layered generation can be combined with ×1 to ×4 batches");
+assert.match(quickBar.innerHTML, /<span>×4<\/span>/);
+assert.match(layeredBatchButton, /4 层/);
 const kzEntry = await quickEntries.createFromCurrentApp("KZ 分层");
 assert.equal(kzEntry.thirdParty.layer, true);
 assert.equal(kzEntry.thirdParty.layer_max_count, "4");
@@ -363,6 +367,7 @@ workspace.renderRunQuickBar();
 assert.match(quickBar.innerHTML, /×4/);
 
 const key = modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS;
+appState.settings.apiKey = "";
 const momo = { apiKey: "momo-secret-key", selectedModel: "midjourney", imageModels: ["midjourney"] };
 appState.thirdPartySettings = normalizeThirdPartySettings({
   provider: "gemini", gemini: { channelId: "momo", channels: { momo } }
@@ -379,6 +384,8 @@ assert.equal(appState.settings.batchDrawCount, 4);
 const mjEntry = await quickEntries.createFromCurrentApp("Momo MJ");
 assert.equal(mjEntry.thirdParty.speed, "fast");
 assert.equal(mjEntry.inputValues.seed, 0);
+assert.equal(appState.currentApp.inputs.find(input => input.key === "imageUrls").type, "image");
+assert.deepEqual(mjEntry.imageBindings, [], "text and URL shortcuts must not start capturing the Photoshop selection");
 const legacyMj = quickEntries.normalizeQuickEntryRecord({
   ...mjEntry, thirdParty: { ...mjEntry.thirdParty, model: "mj_imagine" }
 });
@@ -387,6 +394,62 @@ const mjPayload = workspace.buildThirdPartyRunPayload();
 assert.equal(mjPayload.inputs.splitGrid, undefined);
 assert.equal(mjPayload.inputs.mode, undefined);
 assert.equal(mjPayload.inputs.mainImage, undefined);
+assert.equal(mjPayload.inputs.imageWeight, "1");
+assert.equal(mjPayload.inputs.mjUpload, undefined);
+const mjForm = appState.formValues;
+const fromForm = overrides => workspace.buildThirdPartyRunPayload({
+  inputs: { ...mjForm, imageUrls: "", ...overrides }
+}).inputs;
+assert.equal(fromForm({}).imageWeight, undefined);
+assert.equal(fromForm({}).stylize, "100");
+assert.equal(fromForm({}).chaos, "0");
+const flags = fromForm({ prompt: "a palace --v 7 --ar 3:2 --raw --hd", qualityValue: "2" });
+for (const key of ["model_version", "aspectRatio", "style", "quality"]) assert.equal(flags[key], undefined);
+assert.equal(flags.qualityValue, "2");
+assert.equal(fromForm({ model_version: "8.2", qualityValue: "2" }).qualityValue, undefined);
+assert.throws(() => fromForm({ model_version: "8.2", depthReferenceUrl: "https://assets.example/depth.jpg" }), /V9/);
+assert.throws(() => fromForm({ seed: -1 }), /随机种子/);
+assert.throws(() => fromForm({ model_version: "niji_8", imageWeight: "3", imageUrls: "https://assets.example/example.png" }), /构图参考/);
+const capture = { dataUrl: "data:image/png;base64,cHJldmlldw==", uploadDataUrl: "data:image/jpeg;base64,dXBsb2Fk" };
+assert.throws(() => fromForm({ mjStyleImage: capture, mjUpload: true }), /公网图片链接/);
+assert.equal(fromForm({ imageUrls: capture }).imageUrls.dataUrl, capture.uploadDataUrl,
+  "current MJ capture slots keep the image asset for direct Base64 submission");
+assert.throws(() => fromForm({ styleUrls: capture.dataUrl }), /风格.*HTTP/);
+assert.throws(() => fromForm({ imageUrls: "file:///example.jpg" }), /HTTP/);
+assert.throws(() => fromForm({ depthReferenceUrl: "https://example.com/a.png\nhttps://example.com/b.png" }), /只能填写一个/);
+const oldCaptureEntry = quickEntries.normalizeQuickEntryRecord({
+  ...mjEntry, id: "legacy-selection", inputValues: { ...mjEntry.inputValues, mjUpload: true },
+  imageBindings: [{ inputKey: "mjStyleImage", source: "selectionRequired" }]
+});
+assert.equal(oldCaptureEntry.inputValues.mjUpload, undefined);
+appState.quickEntries.push(oldCaptureEntry);
+assert.match(workspace.renderQuickEntriesPanel(), /旧版选区绑定 · 请更新参考图/);
+Date.now = () => realDateNow() + 10000;
+try {
+  await assert.rejects(workspace.runQuickEntry(oldCaptureEntry.id), /旧版 Midjourney 选区参考图/);
+} finally {
+  Date.now = realDateNow;
+}
+appState.formValues = { ...mjForm, styleUrls: "https://assets.example/style.png", stylize: 175, chaos: 0 };
+workspace.updateThirdPartyDynamicOptions();
+assert.equal(appState.formValues.stylize, 175);
+assert.equal(appState.formValues.chaos, 0);
+const linkedEntry = await quickEntries.createFromCurrentApp("MJ style");
+assert.deepEqual(linkedEntry.imageBindings, []);
+assert.equal(linkedEntry.inputValues.styleUrls, "https://assets.example/style.png");
+assert.doesNotMatch(JSON.stringify(linkedEntry), /base64|apiKey|mjUpload/);
+assert.match(workspace.renderQuickEntriesPanel(), /无需选区 · 墨墨 Momo · Midjourney/);
+const linkedPayload = workspace.buildThirdPartyRunPayload();
+assert.equal(linkedPayload.inputs.styleUrls, "https://assets.example/style.png");
+assert.equal(linkedPayload.referenceUpload, undefined);
+workspace.updateThirdPartyDynamicOptions("[yu]gemini-3.1-flash-image-preview");
+assert.equal(appState.formValues.mjStyleImage, undefined);
+assert.equal(appState.formValues.mjUpload, undefined);
+workspace.updateThirdPartyDynamicOptions("midjourney");
+assert.equal(appState.formValues.prompt, mjForm.prompt);
+assert.equal(appState.formValues.mjUpload, undefined);
+assert.equal(appState.formValues.styleUrls, null);
+appState.formValues = mjForm;
 elements.delete("workspaceQuickBar");
 
 // Exercise the workbench with a simulated clock, including backoff and resuming after restart.
@@ -411,6 +474,9 @@ modules.runtime.callHost = async (method, [args]) => {
   if (method.endsWith(".fetchAccountStatus")) return { ok: true };
   if (method === "thirdParty.gemini.submitTask") {
     submitCount += 1;
+    assert.equal(args.referenceUpload, undefined);
+    assert.equal(args.inputs.styleUrls, "https://assets.example/style.png");
+    assert.equal(args.config.apiKey, "momo-secret-key");
     return { taskId: "task_momo" };
   }
   if (method === "thirdParty.gemini.fetchTaskStatus") {
@@ -424,7 +490,7 @@ appState.runningTasks = [];
 appState.settings.maxConcurrentTasks = 4;
 appState.settings.autoReturnToPhotoshop = true;
 const current = () => appState.runningTasks.find(task => task.taskId === "task_momo");
-workspace.enqueueRunTaskFlow(mjPayload);
+workspace.enqueueRunTaskFlow(linkedPayload);
 workspace.flushQueuedTasks();
 await settle();
 assert.equal(current()?.status, "queued", JSON.stringify(logs.slice(-3)));
@@ -434,6 +500,7 @@ assert.doesNotMatch(snapshot, /secret|prompt|imageUrls|apiKey/i);
 appState.thirdPartySettings.gemini.channelId = "aji";
 status = Object.assign(new Error("limited"), { httpStatus: 429 });
 await runTimer(3000);
+assert.doesNotMatch(JSON.stringify(statusCalls), /base64|rh-private-key|referenceUpload/);
 status = { status: "IN_PROGRESS", stillRunning: true, progress: "37%" };
 await runTimer(6000);
 assert.match(current().detail, /37%/);

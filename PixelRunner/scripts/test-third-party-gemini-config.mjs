@@ -264,6 +264,8 @@ const midjourneyVariants = classifyNewApiModels({
 assert.deepEqual(midjourneyVariants.imageModels, ["midjourney", "mj_imagine", "MJ Fast", "proxy-mj_v7"]);
 assert.equal(getMidjourneyProtocol("MJ Fast", "custom", "https://relay.example.com"), "mj-proxy");
 assert.equal(getMidjourneyProtocol("proxy-mj_v7", "custom", "https://relay.example.com"), "mj-proxy");
+assert.equal(getMidjourneyProtocol("midjourney", "custom", "https://relay.example.com", "gemini"), "newapi-gemini-mj");
+assert.equal(getMidjourneyProtocol("midjourney", "custom", "https://relay.example.com"), "newapi-openai-images");
 
 // Cross-channel model classification: keep gpt-image, seedream, Maiguang MJ, non-gemini image endpoints, and exclude video models
 const maiguangClassified = classifyNewApiModels({
@@ -306,6 +308,7 @@ assert.equal(isOpenAiImageProtocolModel("AS原生-gemini-3.1-flash-image-preview
 assert.equal(isOpenAiImageProtocolModel("H原生-nano-banana-2.1", "maiguang", "https://maiguang.top"), false);
 assert.equal(isOpenAiImageProtocolModel("gpt-image-2.6", "maiguang", "https://maiguang.top"), true);
 assert.equal(isMaiguangMidjourneyModel("SM-Midjourney v8.2", "maiguang", "https://maiguang.top"), true);
+assert.equal(isMaiguangMidjourneyModel("TL-Mjdjourney-凯多", "maiguang", "https://maiguang.top"), true);
 assert.equal(isMaiguangMidjourneyModel("SM-Midjourney v8.2", "momo", "https://api.momoapi.icu"), false);
 const mgMjReq = buildOpenAiImageGenerateRequest({
   apiUrl: "https://maiguang.top",
@@ -323,6 +326,11 @@ assert.equal(mgMjReq.body.size, "16:9");
 assert.equal(mgMjReq.body.quality, "1");
 assert.equal(mgMjReq.body.hd, true);
 assert.equal(mgMjReq.body.image, "data:image/png;base64,aGVsbG8=");
+const tlMjReq = buildOpenAiImageGenerateRequest({
+  apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang",
+  model: "TL-Mjdjourney-凯多", prompt: "coast", referenceImages: ["data:image/png;base64,YQ==", "data:image/jpeg;base64,Yg=="]
+});
+assert.deepEqual(tlMjReq.body.image, ["data:image/png;base64,YQ==", "data:image/jpeg;base64,Yg=="]);
 const parsedOpenAi = parseOpenAiImageResponse({
   data: [
     { url: "https://cdn.example.com/1.png" },
@@ -429,6 +437,34 @@ const customImageRequest = buildGeminiGenerateRequest({
 assert.equal(customImageRequest.url, "https://newapi.example.com/proxy/v1beta/models/gemini-image-model:generateContent");
 assert.equal(buildNewApiModelsRequest({ apiUrl: "https://newapi.example.com/proxy", apiKey: "custom-key" }).url,
   "https://newapi.example.com/proxy/v1/models");
+
+const customGeminiMidjourneyRequest = buildGeminiGenerateRequest({
+  channelId: "custom",
+  apiFormat: "gemini",
+  apiUrl: "https://newapi.example.com/proxy",
+  apiKey: "custom-key",
+  model: "midjourney",
+  prompt: "portrait",
+  speed: "fast",
+  aspectRatio: "16:9",
+  modelVersion: "9",
+  quality: "hd",
+  style: "natural",
+  images: [{ mimeType: "image/jpeg", data: "cGhvdG8=" }],
+  imageUrls: ["https://assets.example/image.png"]
+});
+assert.equal(customGeminiMidjourneyRequest.url, "https://newapi.example.com/proxy/v1beta/models/midjourney:generateContent");
+assert.equal(customGeminiMidjourneyRequest.body.generationConfig.speed, "fast");
+assert.equal(customGeminiMidjourneyRequest.body.generationConfig.modelVersion, "9");
+assert.equal(customGeminiMidjourneyRequest.body.generationConfig.imageConfig.aspectRatio, "16:9");
+assert.deepEqual(customGeminiMidjourneyRequest.body.generationConfig.imagePrompts, [
+  { sourceType: "url", sourceUrl: "https://assets.example/image.png" }
+]);
+assert.match(customGeminiMidjourneyRequest.body.contents[0].parts[0].text, /--v 9 --raw --hd/);
+assert.deepEqual(customGeminiMidjourneyRequest.body.contents[0].parts[1].inlineData, {
+  mimeType: "image/jpeg", data: "cGhvdG8="
+});
+assert.equal(customGeminiMidjourneyRequest.options.headers["x-goog-api-key"], "custom-key");
 
 // Build requests use Momo current apiUrl
 const momoGenReq = buildGeminiGenerateRequest({
@@ -783,6 +819,40 @@ try {
   assert.equal(downloadedWithoutKey, true);
   assert.ok(remoteImage.outputs[0].dataUrl.startsWith("data:image/png;base64,"));
 
+  let genericMidjourneyRequestCount = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    genericMidjourneyRequestCount += 1;
+    assert.equal(options.headers.Authorization, "Bearer custom-mj-key");
+    if (String(url) === "https://newapi.example.com/v1/images/generations?async=true") {
+      assert.deepEqual(JSON.parse(options.body), {
+        model: "midjourney", prompt: "portrait", speed: "relax", response_format: "url"
+      });
+      return { ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify({
+        task_id: "custom-mj-task", status: "PENDING"
+      }) };
+    }
+    assert.equal(String(url), "https://newapi.example.com/v1/images/generations");
+    assert.deepEqual(JSON.parse(options.body), { id: "custom-mj-task" });
+    return { ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify({
+      status: "SUCCESS", results: [{ b64_json: "b3V0cHV0" }]
+    }) };
+  };
+  const customNewApiMjSubmitted = await submitThirdPartyGeminiTask([{
+    config: { apiUrl: "https://newapi.example.com", apiKey: "custom-mj-key", selectedModel: "midjourney", channelId: "custom" },
+    inputs: { model: "midjourney", prompt: "portrait", speed: "relax" },
+    timeoutMs: 1000
+  }]);
+  assert.equal(customNewApiMjSubmitted.taskId, "custom-mj-task");
+  const customNewApiMjPolled = await pollThirdPartyGeminiTask([{
+    taskId: customNewApiMjSubmitted.taskId,
+    config: { apiUrl: "https://newapi.example.com", apiKey: "custom-mj-key", selectedModel: "midjourney", channelId: "custom" },
+    inputs: { model: "midjourney" }, timeoutMs: 1000,
+    settings: { pollInterval: 0.01 }
+  }]);
+  assert.equal(customNewApiMjPolled.status, "SUCCESS");
+  assert.ok(customNewApiMjPolled.outputs[0].dataUrl.startsWith("data:image/png;base64,"));
+  assert.equal(genericMidjourneyRequestCount, 2);
+
   globalThis.fetch = async (url, options = {}) => {
     assert.equal(options.headers.Authorization, "Bearer mj-key");
     if (String(url).endsWith("?async=true")) {
@@ -823,6 +893,68 @@ try {
   const momoConfig = { channelId: "momo", apiUrl: "https://api.momoapi.icu", apiKey: "mj-key", selectedModel: "midjourney" };
   const momoArgs = [{ config: momoConfig, taskId: "task-status", inputs: { prompt: "test" } }];
   const mockResponse = body => async () => ({ ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify(body) });
+  // Public image links remain available as a fallback, while current capture slots serialize Base64 references.
+  const captured = { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", mimeType: "image/png" };
+  const withReferences = {
+    config: momoConfig,
+    inputs: {
+      prompt: "forest --s 120", model_version: "9", stylize: "100", chaos: "0",
+      imageWeight: "1.5", imageUrls: "https://cdn.example/1.png?sig=123\nhttps://assets.example/second.png",
+      styleUrls: "https://cdn.example/2.png?sig=123", characterUrls: "https://cdn.example/3.png?sig=123",
+      depthReferenceUrl: "https://cdn.example/4.png?sig=123"
+    }
+  };
+  let generated = 0;
+  globalThis.fetch = async (url, options) => {
+    generated++;
+    assert.equal(String(url), "https://api.momoapi.icu/v1/images/generations?async=true");
+    assert.equal(options.headers.Authorization, "Bearer mj-key");
+    assert.doesNotMatch(options.body, /rh-upload-key|private|base64|mjUpload/);
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.image_prompts.map(ref => ref.source_url), ["https://cdn.example/1.png?sig=123", "https://assets.example/second.png"]);
+    assert.deepEqual(body.style_references, [{ source_type: "url", source_url: "https://cdn.example/2.png?sig=123" }]);
+    assert.deepEqual(body.character_references, [{ source_type: "url", source_url: "https://cdn.example/3.png?sig=123" }]);
+    assert.equal(body.prompt, "forest --s 120 --chaos 0 --iw 1.5 --dref https://cdn.example/4.png?sig=123");
+    return mockResponse({ task_id: "four-roles" })();
+  };
+  for (const key of ["mjImage", "mjStyleImage", "mjCharacterImage", "mjDepthImage"]) {
+    await assert.rejects(submitThirdPartyGeminiTask([{
+      ...withReferences, referenceUpload: { apiKey: "rh-upload-key" },
+      inputs: { ...withReferences.inputs, [key]: captured, mjUpload: true }
+    }]), /公网图片链接/);
+  }
+  for (const url of [captured.dataUrl, "blob:img", "file:///ref.jpg", "http://localhost/test", "http://192.168.0.1/ref.png"]) {
+    await assert.rejects(submitThirdPartyGeminiTask([{
+      ...withReferences, inputs: { ...withReferences.inputs, styleUrls: url }
+    }]), /HTTP/);
+  }
+  await assert.rejects(submitThirdPartyGeminiTask([{
+    ...withReferences, inputs: { ...withReferences.inputs, depthReferenceUrl: "https://example.com/d.png\nhttps://example.com/e.png" }
+  }]), /深度参考/);
+  assert.equal(generated, 0);
+  assert.equal((await submitThirdPartyGeminiTask([withReferences])).taskId, "four-roles");
+  assert.equal(generated, 1);
+  globalThis.fetch = async (url, options) => {
+    generated++;
+    assert.equal(String(url), "https://api.momoapi.icu/v1/images/generations?async=true");
+    assert.equal(options.headers.Authorization, "Bearer mj-key");
+    assert.doesNotMatch(options.body, /mj-key|rh-upload-key/);
+    const body = JSON.parse(options.body);
+    assert.equal(body.model_version, "8.2");
+    assert.deepEqual(body.image_prompts, [{ source_type: "base64", source_url: captured.dataUrl }]);
+    assert.deepEqual(body.style_references, [{ source_type: "base64", source_url: captured.dataUrl }]);
+    assert.deepEqual(body.character_references, [{ source_type: "base64", source_url: captured.dataUrl }]);
+    return mockResponse({ task_id: "momo-base64-v82" })();
+  };
+  const capturedMomo = await submitThirdPartyGeminiTask([{
+    config: momoConfig,
+    inputs: {
+      model: "midjourney", prompt: "umbrella", speed: "relax", model_version: "8.2",
+      imageUrls: captured, styleUrls: captured, characterUrls: captured
+    }
+  }]);
+  assert.equal(capturedMomo.taskId, "momo-base64-v82");
+  assert.equal(generated, 2, "one captured reference request makes one paid generation submission");
   globalThis.fetch = mockResponse({ status: "pending" });
   await assert.rejects(submitThirdPartyGeminiTask(momoArgs), /task_id.*扣费/);
   globalThis.fetch = mockResponse({ error: { message: "Test error" } });
@@ -1083,11 +1215,43 @@ try {
     assert.ok(mgMjPolled.outputs[1].dataUrl.startsWith("data:image/png;base64,"));
     assert.ok(mgMjPolled.dataUrl.startsWith("data:image/png;base64,"));
 
+    let tlCaptureSubmissions = 0;
+    globalThis.fetch = async (url, options = {}) => {
+      assert.equal(String(url), "https://maiguang.top/v1/images/generations");
+      assert.equal(options.headers.Authorization, "Bearer mg-tl-key");
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, "TL-Mjdjourney-凯多");
+      assert.deepEqual(body.image, [
+        "data:image/png;base64,YQ==", "data:image/jpeg;base64,Yg==",
+        "data:image/png;base64,Yw==", "data:image/png;base64,ZA=="
+      ]);
+      tlCaptureSubmissions += 1;
+      return { ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify({
+        data: [{ b64_json: Buffer.from(resultPng).toString("base64") }]
+      }) };
+    };
+    const tlSubmitted = await submitThirdPartyGeminiTask([{
+      config: { apiUrl: "https://maiguang.top", apiKey: "mg-tl-key", channelId: "maiguang", selectedModel: "TL-Mjdjourney-凯多" },
+      inputs: {
+        model: "TL-Mjdjourney-凯多", prompt: "island",
+        mainImage: { mimeType: "image/png", base64: "YQ==" },
+        referenceImage2: { mimeType: "image/jpeg", base64: "Yg==" },
+        referenceImage3: { mimeType: "image/png", base64: "Yw==" },
+        referenceImage4: { mimeType: "image/png", base64: "ZA==" }
+      },
+      timeoutMs: 1000
+    }]);
+    const tlPolled = await pollThirdPartyGeminiTask([{ taskId: tlSubmitted.taskId, timeoutMs: 1000, settings: { pollInterval: 0.01 } }]);
+    assert.equal(tlPolled.status, "SUCCEEDED");
+    assert.equal(tlCaptureSubmissions, 1);
+
     // Midjourney protocol routing & request builder checks (Momo midjourney alias, base64Array, --ar, botType, turbo, Custom NewAPI)
-    assert.equal(getMidjourneyProtocol("midjourney", "momo", "https://api.momoapi.icu"), "momo-openai-images");
-    assert.equal(getMidjourneyProtocol("midjourney", "custom", "https://relay.example.com"), "mj-proxy");
+    assert.equal(getMidjourneyProtocol("midjourney", "momo", "https://api.momoapi.icu"), "newapi-openai-images");
+    assert.equal(getMidjourneyProtocol("midjourney", "custom", "https://relay.example.com"), "newapi-openai-images");
+    assert.equal(getMidjourneyProtocol("MJ Fast", "custom", "https://relay.example.com"), "mj-proxy");
     assert.equal(getMidjourneyProtocol("SM-Midjourney v8.2", "maiguang", "https://maiguang.top"), "maiguang-mj");
     assert.equal(isMidjourneyProxyModel("midjourney", "momo"), false);
+    assert.equal(isMidjourneyProxyModel("midjourney", "custom"), false);
     assert.equal(isMidjourneyModel("SM-Midjourney v8.2", "maiguang"), true);
     assert.equal(isOpenAiImageProtocolModel("midjourney", "momo"), true);
 
@@ -1169,9 +1333,9 @@ try {
       throw new Error(`Unexpected URL: ${requestUrl}`);
     };
     const customProxySubmitted = await submitThirdPartyGeminiTask([{
-      config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "midjourney" },
+      config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "MJ Fast" },
       inputs: {
-        model: "midjourney",
+        model: "MJ Fast",
         prompt: "samurai in neon rain",
         mainImage: { mimeType: "image/png", base64: "aW5wdXQ=" },
         aspectRatio: "9:16",
@@ -1183,8 +1347,8 @@ try {
     assert.equal(customProxySubmitted.taskId, "mj-task-progress");
     const customProxyPolled = await pollThirdPartyGeminiTask([{
       taskId: customProxySubmitted.taskId,
-      config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "midjourney" },
-      inputs: { model: "midjourney", splitGrid: "split" },
+      config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "MJ Fast" },
+      inputs: { model: "MJ Fast", splitGrid: "split" },
       timeoutMs: 2000,
       settings: { pollInterval: 0.01 }
     }]);
@@ -1202,8 +1366,8 @@ try {
     });
     await assert.rejects(
       () => submitThirdPartyGeminiTask([{
-        config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "midjourney" },
-        inputs: { model: "midjourney", prompt: "blocked test" },
+        config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "MJ Fast" },
+        inputs: { model: "MJ Fast", prompt: "blocked test" },
         timeoutMs: 1000
       }]),
       /可能包含敏感词/
@@ -1222,14 +1386,14 @@ try {
         timeoutMs: 1000
       }]), /敏感词/);
 
-    // Custom NewAPI midjourney 404 fallback to OpenAI /v1/images/generations
+    // Custom NewAPI proxy alias falls back to OpenAI /v1/images/generations after a 404
     globalThis.fetch = async (url, options = {}) => {
       const requestUrl = String(url);
       if (requestUrl.endsWith("/mj/submit/imagine")) {
         return { ok: false, status: 404, text: async () => "Not Found" };
       }
       assert.equal(requestUrl, "https://relay.example.com/v1/images/generations");
-      assert.equal(JSON.parse(options.body).model, "midjourney");
+      assert.equal(JSON.parse(options.body).model, "MJ Fast");
       return {
         ok: true,
         status: 200,
@@ -1238,15 +1402,15 @@ try {
       };
     };
     const customMjFallback = await submitThirdPartyGeminiTask([{
-      config: { apiUrl: "https://relay.example.com", apiKey: "custom-key", channelId: "custom", selectedModel: "midjourney" },
-      inputs: { model: "midjourney", prompt: "fallback test" },
+      config: { apiUrl: "https://relay.example.com", apiKey: "custom-key", channelId: "custom", selectedModel: "MJ Fast" },
+      inputs: { model: "MJ Fast", prompt: "fallback test" },
       timeoutMs: 1000
     }]);
     assert.match(customMjFallback.taskId, /^gemini-job-/);
     const customMjFallbackPolled = await pollThirdPartyGeminiTask([{
       taskId: customMjFallback.taskId,
-      config: { apiUrl: "https://relay.example.com", apiKey: "custom-key", channelId: "custom", selectedModel: "midjourney" },
-      inputs: { model: "midjourney" },
+      config: { apiUrl: "https://relay.example.com", apiKey: "custom-key", channelId: "custom", selectedModel: "MJ Fast" },
+      inputs: { model: "MJ Fast" },
       timeoutMs: 2000,
       settings: { pollInterval: 0.01 }
     }]);
@@ -1390,18 +1554,56 @@ stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
   gemini: { channelId: "momo", channels: { momo: { selectedModel: momoMidjourneyModelId, imageModels: ["midjourney"] } } }
 });
 const midjourneyApp = stateModule.getThirdPartyApp();
-assert.deepEqual(midjourneyApp.inputs.map((input) => input.key), [
-  "prompt", "model", "speed", "aspectRatio", "quality", "style", "model_version", "response_format",
-  "imageUrls", "styleUrls", "characterUrls", "stylize", "chaos", "weird",
-  "imageWeight", "qualityValue", "seed", "negativePrompt", "tile", "depthReferenceUrl"
-]);
-assert.equal(midjourneyApp.inputs.find((input) => input.key === "speed").default, "relax");
-assert.equal(midjourneyApp.inputs.find((input) => input.key === "quality").default, "standard");
+const mjDefaults = stateModule.buildDefaultFormValues(midjourneyApp);
+assert.deepEqual(midjourneyApp.inputs.filter(input => input.group === "mj-basic").map(input => input.key),
+  ["model", "model_version", "aspectRatio", "speed"]);
+assert.equal(midjourneyApp.inputs.some(input => input.type === "image"), true);
+assert.deepEqual(midjourneyApp.inputs.filter(input => input.group === "mj-references").map(input => input.key),
+  ["imageUrls", "imageUrlLinks", "styleUrls", "styleUrlLinks", "characterUrls", "characterUrlLinks", "depthReferenceUrl", "imageWeight"]);
+for (const [key, value] of Object.entries({
+  model: "midjourney", speed: "relax", aspectRatio: "1:1", model_version: "9", quality: "standard",
+  style: "vivid", stylize: "100", chaos: "0", weird: "0", imageWeight: "1", qualityValue: ""
+})) {
+  const input = midjourneyApp.inputs.find(input => input.key === key);
+  assert.equal(input.type, "select");
+  assert.ok(input.options.some(option => option.value === value));
+  assert.equal(mjDefaults[key], value);
+}
+assert.equal(mjDefaults.mjUpload, undefined);
+assert.equal(mjDefaults.seed, "");
+assert.ok(midjourneyApp.inputs.every(input => input.key === "prompt" || !input.required || mjDefaults[input.key]));
+assert.equal(midjourneyApp.inputs.find((input) => input.key === "quality").group, "mj-advanced");
+assert.equal(midjourneyApp.inputs.find((input) => input.key === "model").hidden, false);
 assert.equal(midjourneyApp.inputs.find((input) => input.key === "response_format").default, "url");
 assert.deepEqual(midjourneyApp.inputs.filter(stateModule.isPromptLikeInput).map(input => input.key), ["prompt"]);
 
 const momoMidjourneyAliasApp = stateModule.getThirdPartyApp({ model: "midjourney" });
 assert.deepEqual(momoMidjourneyAliasApp.inputs.map((input) => input.key), midjourneyApp.inputs.map((input) => input.key));
+
+stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
+  provider: "gemini",
+  gemini: { channelId: "custom", channels: { custom: {
+    apiUrl: "https://newapi.example.com",
+    apiFormat: "gemini",
+    selectedModel: "midjourney",
+    imageModels: ["midjourney"]
+  } } }
+});
+const customGeminiMidjourneyApp = stateModule.getThirdPartyApp();
+assert.equal(customGeminiMidjourneyApp.inputs.find((input) => input.key === "mainImage").type, "image");
+assert.equal(customGeminiMidjourneyApp.inputs.find((input) => input.key === "speed").default, "relax");
+assert.equal(customGeminiMidjourneyApp.inputs.find((input) => input.key === "imageUrls").group, "mj-references");
+
+stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
+  provider: "gemini",
+  gemini: { channelId: "custom", channels: { custom: {
+    apiUrl: "https://newapi.example.com", apiFormat: "auto", selectedModel: "midjourney", imageModels: ["midjourney"]
+  } } }
+});
+const customOpenAiMidjourneyApp = stateModule.getThirdPartyApp();
+assert.equal(customOpenAiMidjourneyApp.newApiMidjourney, true);
+assert.equal(customOpenAiMidjourneyApp.inputs.find(input => input.key === "imageUrls").type, "image");
+assert.ok(customOpenAiMidjourneyApp.inputs.some(input => input.key === "imageUrlLinks"));
 
 stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
   provider: "gemini",
@@ -1419,6 +1621,11 @@ assert.deepEqual(maiguangMj2kApp.inputs.map((input) => input.key), [
 assert.equal(maiguangMj2kApp.inputs.find((input) => input.key === "quality").default, "1");
 assert.equal(maiguangMj2kApp.inputs.find((input) => input.key === "hd").default, "true");
 assert.equal(stateModule.getThirdPartyApp({ model: "SM-Midjourney v8.2" }).inputs.find((input) => input.key === "hd").default, "false");
+const maiguangV9App = stateModule.getThirdPartyApp({ model: "midjourney V9" });
+assert.match(maiguangV9App.inputs.find(input => input.key === "mainImage").warning, /中转站适配/);
+const maiguangTlApp = stateModule.getThirdPartyApp({ model: "TL-Mjdjourney-凯多" });
+assert.deepEqual(maiguangTlApp.inputs.filter(input => input.type === "image").map(input => input.key),
+  ["mainImage", "referenceImage2", "referenceImage3", "referenceImage4"]);
 
 // Momo with custom apiUrl in descriptor
 const momoCustomState = stateModule.normalizeThirdPartySettings({

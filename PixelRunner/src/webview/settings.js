@@ -768,7 +768,7 @@
         .join("");
     }
     if (resolutionSelect) {
-      resolutionSelect.disabled = capabilities.midjourneyProtocol === "momo-openai-images";
+      resolutionSelect.disabled = capabilities.midjourneyProtocol === "newapi-openai-images";
       if (resolutionSelect.disabled) {
         resolutionSelect.innerHTML = '<option value="">请在工作台选择标准或 HD</option>';
         return;
@@ -833,14 +833,13 @@
     const app = modules.state.getThirdPartyApp();
     const descriptor = modules.state.getThirdPartyProviderDescriptor();
     const config = descriptor.config;
-    modules.state.state.currentApp = app;
     modules.state.state.formValues = {
-      ...modules.state.buildDefaultFormValues(app),
-      ...modules.state.state.formValues,
+      ...modules.state.getThirdPartyFormValues(app),
       model: config.selectedModel || config.imageModels?.[0] || "",
       aspectRatio: config.aspectRatio || "auto",
       resolution: config.resolution || "1K"
     };
+    modules.state.state.currentApp = app;
     if (modules.workspace && typeof modules.workspace.updateThirdPartyDynamicOptions === "function") {
       modules.workspace.updateThirdPartyDynamicOptions(modules.state.state.formValues.model);
     }

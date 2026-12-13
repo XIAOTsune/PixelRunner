@@ -8,7 +8,10 @@ import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
 import { stageBlobForPlacement } from "./placement-transfer.js";
 import { cleanLogText } from "./workspace-log.js";
-import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../shared/gemini-config.js";
+import {
+  getMidjourneyProtocol, getMomoMidjourneyReferenceLinks, getMomoReferenceUrls,
+  isMomoChannel, MOMO_MJ_REFERENCES, normalizeMomoEndpoint
+} from "../shared/gemini-config.js";
 
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -476,7 +479,8 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
   }
 
   function clearImageInputValue(key) {
-    modules.state.state.formValues[key] = null;
+    const values = modules.state.state.formValues;
+    values[key] = null;
     renderWorkspace();
   }
 
@@ -674,6 +678,8 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
           </div>
           <div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>
         </div>
+        ${input.warning ? `<span class="dynamic-field-hint mj-v9-warning" role="status">${runtime.escapeHtml(input.warning)}</span>` : ""}
+        ${input.hint ? `<span class="dynamic-field-hint">${runtime.escapeHtml(input.hint)}</span>` : ""}
       </div>
     `;
   }
@@ -879,7 +885,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     if (["placing", "downloading"].includes(String(task.status || "").trim().toLowerCase())) return false;
     const status = String(task.status || "").trim().toLowerCase();
     if (status === "submitting") {
-      if (isMomoImageTask(task)) return false;
+      if (isNewApiMidjourneyImageTask(task)) return false;
       return String(task.provider || "").trim() === "gemini" && Boolean(String(task.taskId || "").trim());
     }
     return Boolean(String(task.remoteTaskId || task.taskId || "").trim());
@@ -1038,11 +1044,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       return `${errorHint}${codeText ? `（错误码 ${codeText}）` : ""}${buildTaskRawSuffix(platformMessage, errorHint)}`;
     }
     const httpStatus = task?.httpStatus || getTaskMessageHttpStatus(raw);
-    if (isMomoImageTask(task)) {
-      if (raw.startsWith("Momo Midjourney")) return raw;
+    if (isNewApiMidjourneyImageTask(task)) {
+      if (raw.startsWith("NewAPI Midjourney")) return raw;
       const unavailable = raw.match(/No available channel for model ([^\s]+) under group ([^\s]+) \(distributor\)/i);
       if (unavailable) {
-        const hint = `Momo Midjourney 在分组「${unavailable[2]}」中找不到模型「${unavailable[1]}」的可用通道。请刷新模型列表，确认账号可用 midjourney，并核对渠道配置。`;
+        const hint = `NewAPI Midjourney 在分组「${unavailable[2]}」中找不到模型「${unavailable[1]}」的可用通道。请刷新模型列表，确认账号可用 midjourney，并核对渠道配置。`;
         return hint + buildTaskRawSuffix(raw, hint);
       }
       const hint = {
@@ -1052,7 +1058,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         404: "请核对任务编号和提交任务时使用的账号",
         429: "请求频率受限，请稍后再试"
       }[httpStatus];
-      return `Momo Midjourney ${hint ? hint + "。" : ""}${raw.replace(/^Gemini\s*/, "") || "未返回具体原因"}`;
+      return `NewAPI Midjourney ${hint ? hint + "。" : ""}${raw.replace(/^Gemini\s*/, "") || "未返回具体原因"}`;
     }
     const taskStatusErrorCode = getTaskStatusErrorCode(raw);
     if (taskStatusErrorCode) {
@@ -1559,11 +1565,12 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     return Boolean(payload && ["grs", "gemini"].includes(String(payload.provider || "").trim()));
   }
 
-  function isMomoImageTask(task) {
+  function isNewApiMidjourneyImageTask(task) {
     return task?.provider === "gemini" && getMidjourneyProtocol(
       task.model || task.inputs?.model || task.config?.selectedModel,
-      task.channelId || task.config?.channelId, task.apiUrl || task.config?.apiUrl
-    ) === "momo-openai-images";
+      task.channelId || task.config?.channelId, task.apiUrl || task.config?.apiUrl,
+      task.config?.apiFormat || task.apiFormat
+    ) === "newapi-openai-images";
   }
 
   function isComfyRunPayload(payload) {
@@ -1572,7 +1579,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
 
   function getTaskProviderLabel(payload) {
     if (isComfyRunPayload(payload)) return "ComfyUI";
-    if (isMomoImageTask(payload)) return "Momo Midjourney";
+    if (isNewApiMidjourneyImageTask(payload)) return "NewAPI Midjourney";
     if (String(payload && payload.provider || "").trim() === "gemini") {
       return String(payload && payload.providerLabel || "Gemini").trim() || "Gemini";
     }
@@ -1633,12 +1640,13 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         payload && (payload.model || payload.selectedModel) ||
         sourceInputs.model || sourceConfig.selectedModel || ""
       ).trim();
-      if (isMomoImageTask(payload)) {
+      if (isNewApiMidjourneyImageTask(payload)) {
         return {
           method: getThirdPartyHostMethod(payload, "fetchTaskStatus"),
           args: [{ taskId: remoteTaskId, timeoutMs: 30000, config: {
             apiKey: sourceConfig.apiKey || payload.apiKey, apiUrl: sourceConfig.apiUrl || payload.apiUrl,
-            channelId: sourceConfig.channelId || payload.channelId, selectedModel: taskModel
+            channelId: sourceConfig.channelId || payload.channelId, selectedModel: taskModel,
+            apiFormat: sourceConfig.apiFormat || payload.apiFormat
           } }]
         };
       }
@@ -1767,7 +1775,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
   }
 
   function getRunningHubProgressModel(task) {
-    if (isMomoImageTask(task) && task.status === "remote-running" && task.stepProgress) {
+    if (isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress) {
       const percent = task.stepProgress.value;
       return { isIndeterminate: false, percent, label: "", accessibleLabel: `Midjourney ${percent}%` };
     }
@@ -1980,7 +1988,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const statusTone = getTaskStatusTone(task.status || "running");
     const statusStage = normalizeTaskStatusStage(task.status || "running");
     const isRunningHub = !isThirdPartyTaskRecord(task);
-    const progressValue = isRunningHub ? "0" : isMomoImageTask(task) && task.status === "remote-running" && task.stepProgress
+    const progressValue = isRunningHub ? "0" : isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress
       ? (task.stepProgress.value / 100).toFixed(2) : getTaskProgressForStage(statusStage).toFixed(2);
     const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
     const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
@@ -2028,7 +2036,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         : pickLocaleText("将此任务结果贴回原选区（支持对齐校色与细节迁移联动）", "Place this task result to Photoshop")
     );
     const taskCompareTitle = modules.runtime.escapeHtml(pickLocaleText("点击打开大图卷帘对比 / 宫格挑卡 / 设为输入图", "Open full-screen Before/After compare & actions"));
-    const cancelLabel = modules.runtime.escapeHtml(isMomoImageTask(task) && !isLocalQueuedTask(task)
+    const cancelLabel = modules.runtime.escapeHtml(isNewApiMidjourneyImageTask(task) && !isLocalQueuedTask(task)
       ? pickLocaleText("停止查询", "Stop polling") : pickLocaleText("取消", "Cancel"));
     const deleteLabel = modules.runtime.escapeHtml(pickLocaleText("删除", "Delete"));
     const livePreviewSrc = previewItems.length === 0 && isActive && isComfyTaskRecord(task)
@@ -2364,21 +2372,19 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       .join("");
   }
 
-  function getSingleRequestHint() {
+  function getBatchDrawRestrictionHint() {
     const state = modules.state.state;
     if (state.workspaceMode === "comfyui" || !state.currentApp || !modules.state.isThirdPartyApp(state.currentApp)) return "";
     const values = state.formValues || {};
     const caps = modules.state.getThirdPartyModelCapabilities(values.model);
-    if (caps.midjourneyProtocol === "momo-openai-images") {
+    if (caps.midjourneyProtocol === "newapi-openai-images") {
       return pickLocaleText("Midjourney 一次请求生成 4 张图，按次计费。", "Midjourney returns four images per request.");
     }
-    return values.layer === true && caps.supportsLayering
-      ? pickLocaleText("分层生成只提交一次，返回多个图层。", "Layered output uses a single request.")
-      : "";
+    return "";
   }
 
   function getCurrentBatchDrawCount() {
-    if (getSingleRequestHint()) return 1;
+    if (getBatchDrawRestrictionHint()) return 1;
     const raw = Number(modules.state?.state?.settings?.batchDrawCount);
     return Number.isFinite(raw) ? Math.min(4, Math.max(1, Math.floor(raw))) : 1;
   }
@@ -2412,7 +2418,14 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const detailOn = settings.autoDetailTransferEnabled === true;
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
     const batchCount = getCurrentBatchDrawCount();
-    const singleRequestHint = getSingleRequestHint();
+    const batchRestrictionHint = getBatchDrawRestrictionHint();
+    const currentModelCapabilities = modules.state.getThirdPartyModelCapabilities(state.formValues?.model);
+    const layeredBatchHint = state.formValues?.layer === true && currentModelCapabilities.supportsLayering && batchCount > 1
+      ? pickLocaleText(
+          `本次将提交 ${batchCount} 个分层任务，每个任务最多返回 ${state.formValues.layer_max_count || 4} 层。`,
+          `Submits ${batchCount} layered requests, with up to ${state.formValues.layer_max_count || 4} layers per request.`
+        )
+      : "";
     const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
 
     bar.innerHTML = `
@@ -2462,8 +2475,8 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         class="run-quick-pill run-quick-batch-pill ${batchCount > 1 ? "is-active" : ""}"
         type="button"
         data-action="quick-cycle-batch"
-        ${singleRequestHint ? 'disabled aria-disabled="true"' : ""}
-        title="${runtime.escapeHtml(singleRequestHint || pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
+        ${batchRestrictionHint ? 'disabled aria-disabled="true"' : ""}
+        title="${runtime.escapeHtml(batchRestrictionHint || layeredBatchHint || pickLocaleText("点击切换抽卡张数（×1 / ×2 / ×3 / ×4），配合「仅进画廊」可宫格挑卡", "Click to cycle batch draw count (×1 to ×4)"))}"
       >
         <span>×${batchCount}</span>
       </button>
@@ -3137,6 +3150,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const requiredMark = input.required ? '<span class="field-required">*</span>' : "";
     const value = state.formValues[key];
     const escapedKey = runtime.escapeHtml(key);
+    const placeholder = input.placeholder ? ` placeholder="${runtime.escapeHtml(input.placeholder)}"` : "";
+
+    if (input.hidden || input.type === "hidden") {
+      return `<input type="hidden" data-form-key="${escapedKey}" value="${runtime.escapeHtml(String(value ?? input.default ?? ""))}" />`;
+    }
 
     if (isImageInput(input)) return renderImageField(input);
 
@@ -3184,7 +3202,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
           </span>
           ${isPromptField(input) && modules.promptHistory ? modules.promptHistory.renderPanel(key) : ""}
           ${effectDeck.html}
-          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}" ${effectDeck.hideTextarea ? "hidden" : ""}>${runtime.escapeHtml(syncedValue)}</textarea>
+          <textarea id="${runtime.escapeHtml(fieldId)}" class="field-input field-textarea" rows="4" data-form-key="${escapedKey}"${placeholder} ${effectDeck.hideTextarea ? "hidden" : ""}>${runtime.escapeHtml(syncedValue)}</textarea>
           ${isPromptField(input) ? renderPromptHint(syncedValue, { hidden: effectDeck.hideTextarea }) : ""}
           ${renderFieldHint(input)}
         </div>
@@ -3195,7 +3213,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       const numberKind = getNumericInputKind(input, value) || "int";
       const step = getNumericInputStep(input, value);
       const formattedValue = formatNumericInputValue(input, value);
-      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="number" data-form-key="${escapedKey}" data-number-kind="${runtime.escapeHtml(numberKind)}" step="${runtime.escapeHtml(String(step))}" value="${runtime.escapeHtml(formattedValue)}" /></label>`;
+      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="number" data-form-key="${escapedKey}"${placeholder} data-number-kind="${runtime.escapeHtml(numberKind)}" step="${runtime.escapeHtml(String(step))}" value="${runtime.escapeHtml(formattedValue)}" /></label>`;
     }
 
     if (input.type === "boolean" || input.type === "switch" || input.type === "checkbox") {
@@ -3210,7 +3228,8 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       const optionValues = options.map((option) => String((typeof option === "object" ? option.value : option) ?? ""));
       const isCustomSelected = Boolean(input.allowCustom && currentValue && !optionValues.includes(currentValue));
       const selectedValue = isCustomSelected ? "__custom__" : currentValue;
-      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}"><option value="">${runtime.escapeHtml(pickLocaleText("请选择", "Select..."))}</option>${options
+      const emptyOption = state.currentApp?.newApiMidjourney ? "" : `<option value="">${runtime.escapeHtml(pickLocaleText("请选择", "Select..."))}</option>`;
+      return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><select class="field-input" data-form-key="${escapedKey}">${emptyOption}${options
         .map((option) => {
           const optValue = typeof option === "object" ? option.value : option;
           const optLabel = typeof option === "object" ? option.label : option;
@@ -3218,26 +3237,142 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         })
         .join("")}</select>${
         input.allowCustom
-          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="text" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || pickLocaleText("输入自定义值", "Enter custom value"))}" />`
+          ? `<input class="field-input third-party-custom-input ${selectedValue === "__custom__" ? "" : "is-hidden"}" type="${state.currentApp?.newApiMidjourney ? "number" : "text"}" aria-label="${label}" data-form-key="${runtime.escapeHtml(customKey)}" value="${runtime.escapeHtml(isCustomSelected ? currentValue : customValue)}" placeholder="${runtime.escapeHtml(input.customPlaceholder || pickLocaleText("输入自定义值", "Enter custom value"))}" />`
           : ""
       }${renderFieldHint(input)}</label>`;
     }
 
-    return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}" value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
+    return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}"${placeholder} value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
   }
 
-  function renderAppFields(app, values) {
+  function getMomoVersionOptions(values) {
+    const flag = String(values.prompt || "").match(/(?:^|\s)--(v|version|niji)(?:\s+|=)([\d.]+)/i);
+    const version = flag ? (flag[1].toLowerCase() === "niji" ? "niji_" : "") + flag[2] : values.model_version || "9";
+    return {
+      version, fromPrompt: Boolean(flag),
+      hd: ["9", "8.2"].includes(version),
+      detail: version === "7",
+      effects: ["9", "8.2", "7"].includes(version),
+      depth: version === "9"
+    };
+  }
+
+  function syncNewApiMidjourneyVersionFields(container, values) {
+    const form = container.querySelector?.(".mj-form");
+    if (!form) return;
+    const options = getMomoVersionOptions(values);
+    const versionWarning = form.querySelector("[data-mj-v9-warning]");
+    if (versionWarning) versionWarning.hidden = options.version !== "9";
+    for (const [key, visible] of Object.entries({
+      quality: options.hd, qualityValue: options.detail, weird: options.effects, tile: options.effects
+    })) {
+      form.querySelector(`[data-form-key="${key}"]`).closest(".field").hidden = !visible;
+    }
+    const role = form.querySelector("[data-mj-role]");
+    // Let the user clear a depth link after changing versions.
+    const disableDepth = !options.depth && !String(values.depthReferenceUrl || "").trim();
+    if (disableDepth && role.value === "depthReferenceUrl") {
+      role.value = "imageUrls";
+      role.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    role.querySelector('option[value="depthReferenceUrl"]').disabled = disableDepth;
+    form.querySelector('[data-form-key="imageWeightCustom"]').placeholder = options.version === "niji_8" ? "0–2" : "0–3";
+  }
+
+  function syncNewApiMidjourneyReferenceFields(container, values) {
+    const selector = container.querySelector?.("[data-mj-role]");
+    if (!selector) return;
+    let total = 0;
+    let invalid = false;
+    MOMO_MJ_REFERENCES.forEach((ref, index) => {
+      const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
+        : ref.key === "styleUrls" ? "styleUrlLinks"
+          : ref.key === "characterUrls" ? "characterUrlLinks" : ref.key;
+      const field = container.querySelector(`[data-form-key="${linksKey}"]`);
+      const hint = container.querySelector(`#mj-error-${ref.key}`);
+      const label = pickLocaleText(ref.zh, ref.en);
+      try {
+        const urls = getMomoReferenceUrls(ref, values[linksKey]);
+        total += urls.length;
+        const captured = hasImageAsset(values[ref.key]) ? 1 : 0;
+        total += captured;
+        selector.options[index].textContent = label + (urls.length + captured ? ` · ${urls.length + captured}` : "");
+        field.removeAttribute("aria-invalid");
+        field.removeAttribute("aria-describedby");
+        hint.hidden = true;
+      } catch (error) {
+        invalid = true;
+        selector.options[index].textContent = label + " !";
+        field.setAttribute("aria-invalid", "true");
+        field.setAttribute("aria-describedby", hint.id);
+        hint.textContent = pickLocaleText(error.message, ref.key === "depthReferenceUrl"
+          ? "Paste a single public HTTP(S) image URL." : "Paste one public HTTP(S) image URL per line.");
+        hint.hidden = false;
+      }
+    });
+    const count = container.querySelector("[data-mj-count]");
+    count.textContent = invalid ? pickLocaleText(" · 请检查链接", " · Check URLs")
+      : total ? pickLocaleText(` · ${total} 张`, ` · ${total} ${total === 1 ? "image" : "images"}`)
+      : pickLocaleText("（可选）", " (optional)");
+  }
+
+  function renderNewApiMidjourneyFields(app) {
+    const t = pickLocaleText;
+    const values = modules.state.state.formValues;
+    const fields = Object.fromEntries(app.inputs.map(input => [input.key, input]));
+    const render = key => renderField(fields[key]);
+    const grid = group => `<div class="mj-grid">${app.inputs.filter(input => input.group === group).map(renderField).join("")}</div>`;
+    const previous = modules.runtime.getById("dynamicInputContainer")?.querySelector?.(".mj-form");
+    const open = selector => previous?.querySelector(selector)?.open ? "open" : "";
+    const filled = MOMO_MJ_REFERENCES.find(({ key }) => hasImageAsset(values[key]) || String(values[key] || "").trim());
+    const active = previous?.querySelector("[data-mj-role]")?.value || filled?.key || "imageUrls";
+    const roles = MOMO_MJ_REFERENCES.map(ref =>
+      `<option value="${ref.key}" ${active === ref.key ? "selected" : ""}>${t(ref.zh, ref.en)}</option>`
+    ).join("");
+    const slots = MOMO_MJ_REFERENCES.map(({ key }) => `
+      <div class="mj-slot" data-mj-slot="${key}" ${active === key ? "" : "hidden"}>
+        ${render(key)}
+        ${key === "depthReferenceUrl" ? "" : render(key === "imageUrls" ? "imageUrlLinks"
+          : key === "styleUrls" ? "styleUrlLinks" : "characterUrlLinks")}
+        <span class="dynamic-field-hint mj-url-error" id="mj-error-${key}" role="alert" hidden></span>
+        ${key === "imageUrls" ? render("imageWeight") : ""}
+      </div>`).join("");
+    return `<div class="mj-form">
+      ${render("prompt")}
+      <span class="dynamic-field-hint mj-v9-warning" data-mj-v9-warning role="status" hidden>${t("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.")}</span>
+      ${grid("mj-basic")}
+      <span class="dynamic-field-hint">${t("每次生成 4 张，按所选速度计费。", "Four images per request, billed at the selected speed.")}</span>
+      <details class="mj-parameters mj-refs" ${open(".mj-refs")}>
+        <summary>${t("参考图", "References")}<span data-mj-count></span></summary>
+        <label class="field"><span class="field-label">${t("参考用途", "Use image for")}</span>
+          <select class="field-input" data-mj-role>${roles}</select>
+        </label>
+        ${slots}
+        <div class="mj-reference-help">
+          <span class="dynamic-field-hint" role="status">${t("捕获图像会以 Base64 随请求发送。", "Captured images are sent as Base64 with the request.")}</span>
+        </div>
+      </details>
+      <details class="mj-parameters mj-more" ${open(".mj-more")}>
+        <summary>${t("高级参数", "Advanced settings")}</summary>
+        ${grid("mj-advanced")}
+        <span class="dynamic-field-hint">${t("提示词末尾手写的同名参数优先。", "Parameters typed at the end of the prompt take priority.")}</span>
+      </details>
+    </div>`;
+  }
+
+  function renderAppFields(app) {
     if (!modules.state.isThirdPartyApp(app)) return app.inputs.map(renderField).join("");
-    const grouped = app.inputs.filter(input => input.group);
-    const fields = app.inputs.filter(input => !input.group).map(renderField);
+    if (app.newApiMidjourney) return renderNewApiMidjourneyFields(app);
+    const visibleInputs = app.inputs.filter(input => !input.hidden && input.type !== "hidden");
+    const grouped = visibleInputs.filter(input => input.group);
+    const fields = visibleInputs.filter(input => !input.group).map(renderField);
     for (const [group, title] of [
       ["mj-references", pickLocaleText("参考图", "Reference images")],
       ["mj-advanced", pickLocaleText("高级参数", "Advanced parameters")]
     ]) {
       const inputs = grouped.filter(input => input.group === group);
       if (!inputs.length) continue;
-      const hasValue = inputs.some(({ key }) => values[key] === 0 || Boolean(values[key]));
-      fields.push(`<details class="mj-parameters" ${hasValue ? "open" : ""}><summary>${title}</summary>
+      fields.push(`<details class="mj-parameters"><summary>${title}</summary>
         <div class="dynamic-form">${inputs.map(renderField).join("")}</div></details>`);
     }
     return fields.join("");
@@ -3257,9 +3392,15 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       const providerLabel = tp.provider === "gemini" ? "Gemini" : "GRS";
       const channelName = String(tp.channelLabel || tp.channelId || (tp.provider === "grs" ? "GRS" : "")).trim();
       const modelName = String(tp.model || "").trim();
-      return ["第三方", providerLabel, channelName, modelName].filter(Boolean).join(" · ");
+      if (isMomoChannel(tp.channelId) && modelName === "midjourney") {
+        const selection = entry.imageBindings?.length
+          ? pickLocaleText("旧版选区绑定 · 请更新参考图", "Legacy selection binding · update the reference")
+          : pickLocaleText("无需选区", "No selection required");
+        return `${selection} · ${channelName} · Midjourney`;
+      }
+      return ["第三方", providerLabel, channelName, modelName, "需要选区"].filter(Boolean).join(" · ");
     }
-    return String((entry && entry.appRef && entry.appRef.appName) || "未命名应用");
+    return String((entry && entry.appRef && entry.appRef.appName) || "未命名应用") + " · 需要选区";
   }
 
   function renderQuickEntriesPanel() {
@@ -3289,7 +3430,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
                 <article class="quick-entry-card" data-quick-entry-id="${id}">
                   <div class="quick-entry-main">
                     <strong>${title}</strong>
-                    <span>${subtitle} · 需要选区${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
+                    <span>${subtitle}${runCount > 0 ? ` · 已运行 ${runtime.escapeHtml(String(runCount))} 次` : ""}</span>
                   </div>
                   <div class="inline-actions quick-entry-actions">
                     <button class="mini-btn quick-entry-run-btn" type="button" data-action="run-quick-entry" data-quick-entry-id="${id}">运行</button>
@@ -3352,7 +3493,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       } else if (!Array.isArray(state.currentApp.inputs) || state.currentApp.inputs.length === 0) {
         dynamicInputContainer.innerHTML = `<div class="empty-panel"><h4>${runtime.escapeHtml(modules.state.getAppDisplayName(state.currentApp))}</h4><p>当前应用还没有输入结构。你可以先去设置页编辑应用，手动补齐输入 JSON。</p></div>`;
       } else {
-        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${renderAppFields(state.currentApp, state.formValues)}</div>`;
+        dynamicInputContainer.innerHTML = `<div class="dynamic-form">${renderAppFields(state.currentApp)}</div>`;
+        if (state.currentApp.newApiMidjourney) {
+          syncNewApiMidjourneyVersionFields(dynamicInputContainer, state.formValues);
+          syncNewApiMidjourneyReferenceFields(dynamicInputContainer, state.formValues);
+        }
       }
     }
 
@@ -3445,21 +3590,23 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const currentKeys = (state.currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     const nextKeys = (currentApp.inputs || []).map((input) => String(input.key || "")).join(",");
     if (currentKeys !== nextKeys) {
-      state.currentApp = currentApp;
       state.formValues = {
-        ...modules.state.buildDefaultFormValues(currentApp),
-        ...state.formValues,
+        ...modules.state.getThirdPartyFormValues(currentApp),
         model,
         mode: selectedMode,
         ...(capabilities.midjourneyProtocol === "maiguang-mj" ? { hd: capabilities.defaultHd || "false" } : {})
       };
+      state.currentApp = currentApp;
+    } else {
+      state.currentApp = currentApp;
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
-    if (capabilities.midjourneyProtocol === "momo-openai-images" || capabilities.supportsLayering) {
+    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.supportsLayering) {
       for (const input of inputs) {
         if (input.default == null) continue;
         const current = state.formValues[input.key];
-        if (current == null || (input.type === "select" && !input.options.some(option => (option.value ?? option) === current))) {
+        const custom = input.allowCustom && String(current ?? "").trim() && Number.isFinite(Number(current));
+        if (current == null || (input.type === "select" && !custom && !input.options.some(option => String(option.value ?? option) === String(current)))) {
           state.formValues[input.key] = input.default;
         }
       }
@@ -3467,7 +3614,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const ratioInput = inputs.find((input) => String(input.key || "") === "aspectRatio");
     const resolutionInput = inputs.find((input) => String(input.key || "") === "resolution");
     const backgroundInput = inputs.find((input) => String(input.key || "") === "background");
-    if (ratioInput) {
+    if (ratioInput && !state.currentApp.newApiMidjourney) {
       ratioInput.options = capabilities.allowCustomAspectRatio
         ? [...capabilities.aspectRatios, { value: "__custom__", label: "自定义比例" }]
         : capabilities.aspectRatios;
@@ -3592,6 +3739,33 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     return payload;
   }
 
+  function prepareNewApiMidjourneyInputs(inputs) {
+    const prompt = String(inputs.prompt || "");
+    const options = getMomoVersionOptions(inputs);
+    if (options.fromPrompt) delete inputs.model_version;
+    if (/(?:^|\s)--(?:ar|aspect)\b/i.test(prompt)) delete inputs.aspectRatio;
+    if (/(?:^|\s)--(?:raw|style)\b/i.test(prompt)) delete inputs.style;
+    if (!options.hd || /(?:^|\s)--hd\b/i.test(prompt)) delete inputs.quality;
+    const references = getMomoMidjourneyReferenceLinks(inputs);
+    if (!references.imageUrls.length && !hasImageAsset(inputs.imageUrls)) delete inputs.imageWeight;
+    if (!options.depth && references.depthReferenceUrl.length) {
+      throw new Error("深度参考需要 V9，请切换版本或移除深度参考。");
+    }
+    if (!options.detail) delete inputs.qualityValue;
+    if (!options.effects) {
+      delete inputs.tile;
+      delete inputs.weird;
+    }
+    if (Number(inputs.weird) === 0) delete inputs.weird;
+    if (inputs.negativePrompt) inputs.negativePrompt = String(inputs.negativePrompt).replace(/[，、]/g, ", ");
+    const maxWeight = options.version === "niji_8" ? 2 : 3;
+    if (Number(inputs.imageWeight) < 0 || Number(inputs.imageWeight) > maxWeight) {
+      throw new Error(`构图参考强度必须在 0 至 ${maxWeight} 之间。`);
+    }
+    if (Number(inputs.weird) < 0 || Number(inputs.weird) > 3000) throw new Error("奇异度必须在 0 至 3000 之间。");
+    if (Number(inputs.seed) < 0 || Number(inputs.seed) > 4294967295) throw new Error("随机种子必须在 0 至 4294967295 之间。");
+  }
+
   function buildThirdPartyRunPayload(options = {}) {
     const state = modules.state.state;
     const normalized = modules.state.normalizeThirdPartySettings(state.thirdPartySettings);
@@ -3612,10 +3786,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       config.selectedModel ||
       ""
     ).trim();
-    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl) === "momo-openai-images") {
+    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images") {
       if (!config.imageModels?.some(model => /^midjourney$/i.test(model))) {
-        throw new Error("请先在第三方支持刷新 Momo 模型列表，确认当前账号可用 midjourney。");
+        throw new Error("请先在第三方支持刷新模型列表，确认当前 NewAPI 账号可用 midjourney。");
       }
+      if (app.newApiMidjourney) prepareNewApiMidjourneyInputs(normalizedInputs);
       const allowed = new Set(app.inputs.map(input => input.key));
       for (const key of Object.keys(normalizedInputs)) {
         if (!allowed.has(key)) delete normalizedInputs[key];
@@ -3637,7 +3812,8 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         pollInterval: state.settings.pollInterval,
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
-        ratioOffsetCorrectionEnabled: state.settings.ratioOffsetCorrectionEnabled === true
+        // MJ references guide a new composition, not a pixel-aligned edit of a primary image.
+        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && state.settings.ratioOffsetCorrectionEnabled === true
       },
       config: {
         region,
@@ -3967,13 +4143,13 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const snapshot = JSON.stringify([...pendingMomoTasks.values()]);
     pendingMomoWrite = pendingMomoWrite
       .then(() => modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS, snapshot, { requireHost: true }))
-      .catch(() => modules.ui.logToWorkspace("未能保存 Momo 查询记录。关闭插件前请保留任务编号。", "warn"));
+      .catch(() => modules.ui.logToWorkspace("未能保存 NewAPI Midjourney 查询记录。关闭插件前请保留任务编号。", "warn"));
   }
 
   function registerMomoTask(taskId, payload) {
     pendingMomoTasks.set(taskId, {
       taskId, channelId: payload.channelId, model: "midjourney",
-      apiUrl: payload.apiUrl, submittedAt: Date.now()
+      apiUrl: payload.apiUrl, apiFormat: payload.config?.apiFormat || "auto", submittedAt: Date.now()
     });
     savePendingMomoTasks();
   }
@@ -3989,20 +4165,24 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       const records = modules.runtime.readJsonText(raw, []);
       if (!Array.isArray(records)) return;
       for (const item of records) {
-        const { taskId, channelId, apiUrl, model, submittedAt } = item || {};
+        const { taskId, channelId, apiUrl, apiFormat = "auto", model, submittedAt } = item || {};
         if (typeof taskId !== "string" || !taskId.trim() || pendingMomoTasks.has(taskId) ||
-            model !== "midjourney" || !["momo", "custom"].includes(channelId) || !isMomoChannel(channelId, apiUrl)) continue;
+            model !== "midjourney" || !["aji", "momo", "maiguang", "custom"].includes(channelId)) continue;
         if (channelId === "momo" && normalizeMomoEndpoint(apiUrl) !== apiUrl) continue;
-        const record = { taskId, channelId, apiUrl, model, submittedAt: Number(submittedAt) || Date.now() };
+        const descriptor = modules.state.getThirdPartyProviderDescriptor(modules.state.state.thirdPartySettings, {
+          provider: "gemini", channelId
+        });
+        if (!descriptor || descriptor.apiUrl !== apiUrl || (descriptor.config.apiFormat || "auto") !== apiFormat) continue;
+        const record = { taskId, channelId, apiUrl, apiFormat, model, submittedAt: Number(submittedAt) || Date.now() };
         pendingMomoTasks.set(taskId, record);
         upsertRunningTask({
           ...record, remoteTaskId: taskId, createdAt: record.submittedAt, provider: "gemini",
-          status: "query-paused", appName: "Momo Midjourney",
+          status: "query-paused", appName: "NewAPI Midjourney",
           detail: "上次查询未完成。请使用原账号继续查询，结果将保存到画廊。"
         });
       }
     } catch (_) {
-      modules.ui.logToWorkspace("读取 Momo 未完成任务失败，请在渠道任务日志核对记录。", "warn");
+      modules.ui.logToWorkspace("读取 NewAPI Midjourney 未完成任务失败，请在渠道任务日志核对记录。", "warn");
     }
   }
 
@@ -4028,13 +4208,13 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     }
     const apiKey = task.apiKey || descriptor.config.apiKey;
     if (!apiKey) {
-      pauseMomoTask(taskId, "请先配置提交任务时使用的 Momo API Key。");
+      pauseMomoTask(taskId, "请先配置提交任务时使用的 NewAPI Key。");
       return;
     }
     const payload = {
       provider: "gemini", providerLabel: descriptor.label, appName: task.appName,
       channelId, apiUrl, apiKey, inputs: { model }, recoveredMomoTask: true,
-      config: { channelId, apiUrl, apiKey, selectedModel: model }
+      config: { channelId, apiUrl, apiKey, apiFormat: descriptor.config.apiFormat || "auto", selectedModel: model }
     };
     upsertRunningTask({ taskId, status: "tracking", finishedAt: 0, detail: "正在查询原任务，结果将保存到画廊。" });
     startTaskStatusTracking(taskId, payload, null);
@@ -4194,7 +4374,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const remoteTaskId = String(taskId || "").trim();
     if (!remoteTaskId || taskTrackingTimers.has(remoteTaskId) || !modules.runtime.isPluginRuntime()) return;
     const providerLabel = getTaskProviderLabel(payload);
-    const momo = isMomoImageTask(payload);
+    const momo = isNewApiMidjourneyImageTask(payload);
     const tracker = { timer: null, attempts: 0, failures: 0 };
     const isCurrent = () => taskTrackingTimers.get(remoteTaskId) === tracker;
     const trackOnce = async () => {
@@ -4215,7 +4395,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
             if (momo) forgetMomoTask(remoteTaskId);
           } catch (error) {
             if (!momo) throw error;
-            pauseMomoTask(remoteTaskId, "Momo 已完成生成，但未能保存结果。请继续查询原任务。");
+            pauseMomoTask(remoteTaskId, "NewAPI 已完成生成，但未能保存结果。请继续查询原任务。");
           }
           return;
         }
@@ -4319,7 +4499,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
           const queued = ["PENDING", "QUEUE", "QUEUED"].includes(remoteStatus);
           upsertRunningTask({
             taskId: remoteTaskId, status: queued ? "queued" : "remote-running",
-            stepProgress, detail: `Momo Midjourney ${queued ? "排队中" : "生成中"}${stepProgress ? ` · ${stepProgress.value}%` : ""}`
+            stepProgress, detail: `NewAPI Midjourney ${queued ? "排队中" : "生成中"}${stepProgress ? ` · ${stepProgress.value}%` : ""}`
           });
           return;
         }
@@ -4588,6 +4768,31 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     }
   }
 
+  async function saveMomoReferenceFile(button) {
+    if (captureInProgress || button.disabled) return;
+    button.disabled = true;
+    pauseAutoPlacementRetry();
+    try {
+      // Export only. Keep the selected pixels out of form values, capture history and API calls.
+      const captured = await modules.runtime.callHost("photoshop.captureDocumentPreview", [getImageCaptureSettings()], { timeoutMs: 60000 });
+      const image = buildImageInputPayloadValue(captured);
+      const saved = await modules.runtime.callHost("file.saveImage", [{
+        filename: `midjourney-${Date.now()}`,
+        ...(image.dataUrl ? { dataUrl: image.dataUrl } : { base64: image.base64, mimeType: image.mimeType })
+      }], { timeoutMs: 600000 });
+      if (saved?.outcome === "saved") {
+        const message = pickLocaleText("已保存到本机。请上传到墨墨素材库，再粘贴公开链接。", "Saved locally. Upload the file to Momo’s media library, then paste the public URL.");
+        button.parentElement.querySelector('[role="status"]').textContent = message;
+        modules.ui.logToWorkspace(message, "success");
+      }
+    } catch (error) {
+      modules.ui.logToWorkspace(pickLocaleText("参考图另存失败", "Could not save the reference") + " · " + error.message, "error");
+    } finally {
+      button.disabled = false;
+      resumeAutoPlacementRetry();
+    }
+  }
+
   async function handleCaptureFieldClick(actionTarget) {
     const key = actionTarget && actionTarget.getAttribute("data-form-key");
     if (!key) return;
@@ -4683,6 +4888,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
     const imageInputs = findImageInputs(app);
     if (imageInputs.length === 0) return null;
     const bindings = Array.isArray(entry && entry.imageBindings) ? entry.imageBindings : [];
+    if (app.newApiMidjourney) return null;
     for (const binding of bindings) {
       const key = String((binding && binding.inputKey) || "").trim();
       const matched = imageInputs.find((input) => String(input.key || "") === key);
@@ -4756,8 +4962,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       }
 
       const app = modules.state.getThirdPartyApp({ model: tp.model, descriptor });
+      if (app.newApiMidjourney && entry.imageBindings?.length) {
+        throw new Error("此快捷入口保存了旧版 Midjourney 选区参考图，无法自动恢复。请在 MJ 表单重新捕获图片，或更新为公开图片链接后再创建快捷入口。");
+      }
       const imageInput = getQuickEntryImageInput(entry, app);
-      const docInfo = await ensureSelectionForQuickEntry(entry);
+      const docInfo = app.newApiMidjourney ? await captureSourceDocumentInfo() : await ensureSelectionForQuickEntry(entry);
 
       markRunCooldown();
       clearLastResult();
@@ -4782,6 +4991,16 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         ...lockedOverrides,
         ...(imageInput && asset ? { [String(imageInput.key || "")]: cloneCaptureAsset(asset) } : {})
       };
+      if (app.newApiMidjourney) {
+        for (const [key, linksKey] of [
+          ["imageUrls", "imageUrlLinks"], ["styleUrls", "styleUrlLinks"], ["characterUrls", "characterUrlLinks"]
+        ]) {
+          const legacyUrl = entry.inputValues && entry.inputValues[key];
+          if (typeof legacyUrl === "string" && /^https?:\/\//i.test(legacyUrl.trim())) {
+            values[linksKey] = values[linksKey] || legacyUrl;
+          }
+        }
+      }
       const effectiveValues = validateAppValues(app, values);
       const payload = buildThirdPartyRunPayload({
         app,
@@ -4961,7 +5180,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
     }
 
-    const shouldSplitGrid = !isMomoImageTask(payload) && String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split";
+    const shouldSplitGrid = !isNewApiMidjourneyImageTask(payload) && String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split";
     if (shouldSplitGrid && String(result && result.dataUrl || "").trim()) {
       const slices = await splitMidjourneyFourGridDataUrl(result.dataUrl);
       if (slices.length === 4) {
@@ -6187,7 +6406,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       activeRunSubmissions.delete(tempTaskId);
       scheduleRunSubmissionFlush();
 
-      if (isMomoImageTask(payload)) {
+      if (isNewApiMidjourneyImageTask(payload)) {
         registerMomoTask(remoteTaskId, payload);
         startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
         return;
@@ -6777,7 +6996,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
 
       if (action === "quick-cycle-batch") {
         event.preventDefault();
-        if (getSingleRequestHint()) return;
+        if (getBatchDrawRestrictionHint()) return;
         const cur = getCurrentBatchDrawCount();
         const next = cur >= 4 ? 1 : cur + 1;
         const autoSwitchToGallery = next > 1 && modules.state.state.settings.autoReturnToPhotoshop !== false;
@@ -6893,7 +7112,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       }
       if (quickEntryNameSave) quickEntryNameSave.textContent = "保存";
       if (quickEntryNameHint) {
-        modules.runtime.setSummaryStatus(quickEntryNameHint, "将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。", "info");
+        const state = modules.state.state;
+        const hint = state.currentApp?.newApiMidjourney
+          ? "保存描述、参数和图片链接。捕获的图片不会写入快捷入口，请先使用公开图片链接。"
+          : "将保存当前应用和全部非图片参数。运行时会要求先框选 Photoshop 区域。";
+        modules.runtime.setSummaryStatus(quickEntryNameHint, hint, "info");
       }
       setModalOpen("quickEntryNameModal", true);
       window.setTimeout(() => quickEntryNameInput && quickEntryNameInput.focus(), 0);
@@ -6996,6 +7219,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         if (!element || !element.matches("[data-form-key]")) return;
         const key = element.getAttribute("data-form-key");
         if (!key) return;
+        if (modules.state.state.currentApp?.newApiMidjourney) {
+          if (element.matches(".third-party-custom-input")) {
+            modules.state.state.formValues[key.slice(0, -"Custom".length)] = element.value;
+          }
+        }
         if (element.matches('input[type="checkbox"]')) {
           modules.state.state.formValues[key] = Boolean(element.checked);
           if (key === "layer") updateRunButtonState();
@@ -7017,6 +7245,12 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
         } else {
           modules.state.state.formValues[key] = nextValue;
         }
+        if (modules.state.state.currentApp?.newApiMidjourney && ["model_version", "prompt", "depthReferenceUrl"].includes(key)) {
+          syncNewApiMidjourneyVersionFields(dynamicInputContainer, modules.state.state.formValues);
+        }
+        if (modules.state.state.currentApp?.newApiMidjourney && MOMO_MJ_REFERENCES.some(ref => ref.key === key)) {
+          syncNewApiMidjourneyReferenceFields(dynamicInputContainer, modules.state.state.formValues);
+        }
         if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
           modules.aiOptimize.handleWorkspacePromptChange(key, nextValue);
         }
@@ -7032,6 +7266,12 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
 
       dynamicInputContainer.addEventListener("change", (event) => {
         const element = event.target;
+        if (element?.matches("[data-mj-role]")) {
+          dynamicInputContainer.querySelectorAll("[data-mj-slot]").forEach(slot => {
+            slot.hidden = slot.dataset.mjSlot !== element.value;
+          });
+          return;
+        }
         if (element && element.matches("[data-local-image-key]")) {
           void handleLocalImageFile(element);
           return;
@@ -7078,6 +7318,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
           collectFormValuesFromDom();
           updateThirdPartyDynamicOptions(nextValue);
           renderWorkspace();
+        } else if (inputMeta.allowCustom && modules.state.state.currentApp?.newApiMidjourney) {
+          const custom = element.parentElement.querySelector(".third-party-custom-input");
+          const show = element.value === "__custom__";
+          custom.classList.toggle("is-hidden", !show);
+          if (show) custom.focus();
         } else if (inputMeta.allowCustom) {
           renderWorkspace();
         }
@@ -7117,6 +7362,11 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
       });
 
       dynamicInputContainer.addEventListener("click", async (event) => {
+        const saveReference = event.target.closest('[data-action="mj-capture-to-file"]');
+        if (saveReference) {
+          await saveMomoReferenceFile(saveReference);
+          return;
+        }
         // Handle the settings surface before the enclosing card's capture action.
         const toggle = event.target.closest(".image-capture-settings-btn");
         const popover = event.target.closest(".image-capture-settings-popover");
@@ -7435,7 +7685,7 @@ import { getMidjourneyProtocol, isMomoChannel, normalizeMomoEndpoint } from "../
           target.disabled = false;
           return;
         }
-        if (isMomoImageTask(currentTask)) {
+        if (isNewApiMidjourneyImageTask(currentTask)) {
           pauseMomoTask(remoteTaskId);
           void modules.runtime.callHost("thirdParty.gemini.cancelTask", [{
             taskId: remoteTaskId,

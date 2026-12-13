@@ -186,6 +186,13 @@ export const MOMO_SERVICE_ENDPOINTS = Object.freeze([
 
 export const MOMO_DEFAULT_API_URL = "https://api.momoapi.icu";
 
+export const MOMO_MJ_REFERENCES = Object.freeze([
+  { key: "imageUrls", legacyImageKey: "mjImage", zh: "内容与构图", en: "Content & composition" },
+  { key: "styleUrls", legacyImageKey: "mjStyleImage", zh: "风格与色调", en: "Style & colors" },
+  { key: "characterUrls", legacyImageKey: "mjCharacterImage", zh: "角色", en: "Character" },
+  { key: "depthReferenceUrl", legacyImageKey: "mjDepthImage", zh: "空间深度 · V9", en: "Depth · V9" }
+]);
+
 export function normalizeMomoEndpoint(value) {
   const input = String(value || "").trim().replace(/\/+$/, "");
   const match = MOMO_SERVICE_ENDPOINTS.find((ep) => ep.url === input);
@@ -354,11 +361,11 @@ export function resolveBanana3AspectRatio(aspectRatio, sourceImage = null) {
   return "1:1";
 }
 
-export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = "") {
+export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = "", apiFormat = "") {
   const normalizedModel = normalizeGeminiModelId(model);
-  const midjourneyProtocol = getMidjourneyProtocol(normalizedModel, channelId, apiUrl);
+  const midjourneyProtocol = getMidjourneyProtocol(normalizedModel, channelId, apiUrl, apiFormat);
   const midjourney = Boolean(midjourneyProtocol);
-  const momoMidjourney = midjourneyProtocol === "momo-openai-images";
+  const singleRequestMidjourney = midjourneyProtocol === "newapi-openai-images";
   const officialOpenAi = isOfficialOpenAiChannel(channelId, apiUrl);
   const banana3 = !midjourney && !officialOpenAi && isBanana3Model(normalizedModel);
   const supportsLayering = banana3 && isMaiguangLayeredBanana3Model(normalizedModel, channelId, apiUrl);
@@ -368,7 +375,7 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
     isBanana3: banana3,
     midjourney,
     midjourneyProtocol,
-    aspectRatios: momoMidjourney
+    aspectRatios: singleRequestMidjourney
       ? ["1:1", "16:9", "9:16", "3:2", "2:3", "21:9"]
       : banana3 ? [...GEMINI_BANANA3_ASPECT_RATIOS] : [...GEMINI_ASPECT_RATIOS],
     resolutions: midjourney
@@ -377,7 +384,7 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
         ? [...GEMINI_BANANA3_RESOLUTIONS]
         : [...GEMINI_RESOLUTIONS],
     allowCustomAspectRatio: false,
-    defaultAspectRatio: momoMidjourney ? "1:1" : "auto",
+    defaultAspectRatio: singleRequestMidjourney ? "1:1" : "auto",
     defaultResolution: "1K",
     defaultHd: /2k|4k|hd/i.test(normalizedModel) ? "true" : "false",
     supportsImageSize: !midjourney,
@@ -682,11 +689,52 @@ export function buildNewApiChatRequest(config = {}) {
   };
 }
 
+function buildGeminiMidjourneyPrompt(config = {}) {
+  let prompt = String(config.prompt || "").trim();
+  if (!prompt) throw new Error("请输入提示词");
+  const existingFlags = new Set(Array.from(prompt.matchAll(/(?:^|\s)--([\w-]+)(?=\s|=|$)/g), match => match[1].toLowerCase()));
+  const parts = [prompt];
+  const version = String(config.modelVersion || "").trim();
+  if (version && !existingFlags.has("v") && !existingFlags.has("niji")) {
+    parts.push(version === "niji_8" ? "--niji 8" : `--v ${version}`);
+  }
+  if (String(config.style || "").trim() === "natural" && !existingFlags.has("raw")) parts.push("--raw");
+  if (String(config.quality || "").trim() === "hd" && !existingFlags.has("hd")) parts.push("--hd");
+  for (const [key, flag, aliases, bounds] of [
+    ["stylize", "s", ["stylize"], [0, 1000]],
+    ["chaos", "chaos", ["c"], [0, 100]],
+    ["weird", "weird", ["w"]],
+    ["imageWeight", "iw"],
+    ["qualityValue", "q", ["quality"]],
+    ["seed", "seed"]
+  ]) {
+    if (existingFlags.has(flag) || (aliases || []).some(alias => existingFlags.has(alias))) continue;
+    const raw = config[key];
+    if (raw == null || String(raw).trim() === "") continue;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || bounds && (value < bounds[0] || value > bounds[1])) {
+      throw new Error(`--${flag} 参数无效`);
+    }
+    parts.push(`--${flag} ${value}`);
+  }
+  const exclude = String(config.negativePrompt || "").trim();
+  if (exclude && !existingFlags.has("no")) parts.push(`--no ${exclude}`);
+  if (config.tile === true && !existingFlags.has("tile")) parts.push("--tile");
+  const depthUrls = newApiReferenceUrls(config.depthReferenceUrl || "", "深度参考");
+  if (depthUrls.length > 1) throw new Error("只能填写一个深度参考地址");
+  if (depthUrls.length && !existingFlags.has("dref")) parts.push(`--dref ${depthUrls[0]}`);
+  const characterUrls = newApiReferenceUrls(config.characterUrls || [], "角色参考");
+  if (characterUrls.length && !existingFlags.has("cref")) parts.push(`--cref ${characterUrls.join(" ")}`);
+  return parts.join(" ");
+}
+
 export function buildGeminiGenerateRequest(config = {}) {
   const model = normalizeGeminiModelId(config.model);
-  const prompt = String(config.prompt || "").trim();
+  let prompt = String(config.prompt || "").trim();
   const images = Array.isArray(config.images) ? config.images : [];
   const banana3 = isBanana3Model(model);
+  const isMidjourney = getMidjourneyProtocol(model, config.channelId, config.apiUrl, config.apiFormat) === "newapi-gemini-mj";
+  if (isMidjourney) prompt = buildGeminiMidjourneyPrompt(config);
   const parts = [];
   if (prompt) parts.push({ text: prompt });
   images.forEach((image) => {
@@ -704,6 +752,17 @@ export function buildGeminiGenerateRequest(config = {}) {
     ? config.responseModalities.map((item) => String(item || "").trim().toUpperCase()).filter(Boolean)
     : ["TEXT", "IMAGE"];
   const generationConfig = { responseModalities };
+  if (isMidjourney) {
+    const speed = String(config.speed || "relax").trim().toLowerCase();
+    if (!["relax", "fast"].includes(speed)) throw new Error("速度只能是 relax 或 fast");
+    generationConfig.speed = speed;
+    const modelVersion = String(config.modelVersion || "").trim();
+    if (modelVersion) generationConfig.modelVersion = modelVersion;
+    const imageUrls = newApiReferenceUrls(config.imageUrls || [], "垫图");
+    const styleUrls = newApiReferenceUrls(config.styleUrls || [], "风格参考");
+    if (imageUrls.length) generationConfig.imagePrompts = imageUrls.map(sourceUrl => ({ sourceType: "url", sourceUrl }));
+    if (styleUrls.length) generationConfig.styleReferences = styleUrls.map(sourceUrl => ({ sourceType: "url", sourceUrl }));
+  }
   const rawAspectRatio = String(config.aspectRatio || "").trim();
   const effectiveAspectRatio = banana3
     ? resolveBanana3AspectRatio(rawAspectRatio, config.sourceImage || images[0] || null)
@@ -820,7 +879,7 @@ const NON_IMAGE_OR_VIDEO_MODEL_PATTERN = /(?:video|veo|sora|seedance|kling|hailu
 const IMAGE_MODEL_HINT_PATTERN = /(?:image|banana|midjourney|(?:^|[^a-z0-9])mj(?=$|[^a-z0-9]|\d)|flux|seedream|imagen|dall-?e|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|gpt-image|qwen-image|z-image|grok-imagine|生图|绘图|画图|出图|即梦|香蕉)/i;
 const OPENAI_IMAGE_PROTOCOL_PATTERN = /(?:gpt-image|dall-?e|seedream|flux|imagen|ideogram|recraft|kolors|cogview|wanx|hidream|kontext|jimeng|qwen-image|z-image|grok-imagine)/i;
 const GEMINI_NATIVE_IMAGE_PATTERN = /(?:gemini|banana|香蕉)/i;
-const MAIGUANG_MIDJOURNEY_MODEL_PATTERN = /(?:midjourney|\bmj[\s_-]*v?\d)/i;
+const MAIGUANG_MIDJOURNEY_MODEL_PATTERN = /(?:midjourney|mjdjourney|\bmj[\s_-]*v?\d)/i;
 const MIDJOURNEY_PROXY_MODEL_PATTERN = /(?:midjourney|(?:^|[^a-z0-9])mj(?=$|[^a-z0-9]|\d))/i;
 export const MAIGUANG_MJ_QUALITY_OPTIONS = Object.freeze(["0.25", "0.5", "1", "2"]);
 const MAIGUANG_MJ_ASPECT_RATIOS = new Set(["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9"]);
@@ -984,19 +1043,25 @@ export function isMidjourneyProxyModel(model, channelId = "", apiUrl = "") {
   const normalizedModel = normalizeGeminiModelId(model);
   if (!normalizedModel) return false;
   if (isMaiguangMidjourneyModel(normalizedModel, channelId, apiUrl)) return false;
-  if (isMomoChannel(channelId, apiUrl) && (isMomoMidjourneyModel(normalizedModel) || isMomoNonCallableModel(normalizedModel))) return false;
+  if (isMomoMidjourneyModel(normalizedModel)) return false;
+  if (isMomoChannel(channelId, apiUrl) && isMomoNonCallableModel(normalizedModel)) return false;
   return MIDJOURNEY_PROXY_MODEL_PATTERN.test(normalizedModel);
 }
 
-export function getMidjourneyProtocol(model, channelId = "", apiUrl = "") {
-  if (isMomoChannel(channelId, apiUrl) && isMomoMidjourneyModel(model)) return "momo-openai-images";
+export function getMidjourneyProtocol(model, channelId = "", apiUrl = "", apiFormat = "") {
+  if (normalizeCustomApiFormat(apiFormat) === "gemini" &&
+      !isOfficialGoogleGeminiChannel(channelId, apiUrl) &&
+      MIDJOURNEY_PROXY_MODEL_PATTERN.test(normalizeGeminiModelId(model))) {
+    return "newapi-gemini-mj";
+  }
   if (isMaiguangMidjourneyModel(model, channelId, apiUrl)) return "maiguang-mj";
+  if (isMomoMidjourneyModel(model) && !isOfficialGoogleGeminiChannel(channelId, apiUrl)) return "newapi-openai-images";
   if (isMidjourneyProxyModel(model, channelId, apiUrl)) return "mj-proxy";
   return "";
 }
 
-export function isMidjourneyModel(model, channelId = "", apiUrl = "") {
-  return Boolean(getMidjourneyProtocol(model, channelId, apiUrl));
+export function isMidjourneyModel(model, channelId = "", apiUrl = "", apiFormat = "") {
+  return Boolean(getMidjourneyProtocol(model, channelId, apiUrl, apiFormat));
 }
 
 export function isOpenAiImageProtocolModel(model, channelId = "", apiUrl = "", apiFormat = "") {
@@ -1005,7 +1070,7 @@ export function isOpenAiImageProtocolModel(model, channelId = "", apiUrl = "", a
   if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) return false;
   if (isOfficialOpenAiChannel(channelId, apiUrl)) return true;
   if (isMaiguangLayeredBanana3Model(normalizedModel, channelId, apiUrl)) return true;
-  if (isMomoChannel(channelId, apiUrl) && isMomoMidjourneyModel(normalizedModel)) return true;
+  if (getMidjourneyProtocol(normalizedModel, channelId, apiUrl) === "newapi-openai-images") return true;
   if (isMidjourneyProxyModel(normalizedModel, channelId, apiUrl)) return false;
   if (isMaiguangMidjourneyModel(normalizedModel, channelId, apiUrl)) return true;
   if (OPENAI_IMAGE_PROTOCOL_PATTERN.test(normalizedModel)) return true;
@@ -1038,8 +1103,12 @@ export function buildOpenAiImageGenerateRequest(config = {}) {
     } else {
       body.hd = /2k|4k|hd/i.test(model) || resolution === "2K" || resolution === "4K";
     }
+    const refImages = (Array.isArray(config.referenceImages) ? config.referenceImages : [])
+      .map(value => String(value || "").trim()).filter(Boolean);
     const refImage = String(config.referenceImage || "").trim();
-    if (refImage) body.image = refImage;
+    if (/^TL-Mjdjourney-凯多$/i.test(model) && refImages.length) body.image = refImages;
+    else if (refImages.length) body.image = refImages[0];
+    else if (refImage) body.image = refImage;
   } else {
     const isOfficial = isOfficialOpenAiChannel(config.channelId, config.apiUrl);
     const isMaiguang = isMaiguangChannel(config.channelId, config.apiUrl);
@@ -1253,7 +1322,7 @@ export function buildMomoMidjourneyTaskRequest(config = {}) {
   };
 }
 
-function momoMidjourneyNumericValue(config, key, flag, bounds = null) {
+function newApiMidjourneyNumericValue(config, key, flag, bounds = null) {
   const raw = config[key];
   if (raw == null || String(raw).trim() === "") return "";
   const value = Number(raw);
@@ -1286,7 +1355,7 @@ function isNonPublicMomoReferenceHost(hostname) {
   return false;
 }
 
-function momoReferenceUrls(value, label) {
+function newApiReferenceUrls(value, label) {
   const entries = Array.isArray(value) ? value : String(value || "").split(/\r?\n/);
   return entries.map(item => String(item || "").trim()).filter(Boolean).map(url => {
     let parsed;
@@ -1299,7 +1368,7 @@ function momoReferenceUrls(value, label) {
   });
 }
 
-function buildMomoMidjourneyPrompt(config) {
+function buildMomoMidjourneyPrompt(config, depthUrl) {
   const prompt = String(config.prompt || "").trim();
   if (!prompt) throw new Error("请输入提示词");
   const parts = [prompt];
@@ -1313,24 +1382,48 @@ function buildMomoMidjourneyPrompt(config) {
     ["seed", "seed"]
   ]) {
     if (flags.has(flag) || flags.has(alias)) continue;
-    const value = momoMidjourneyNumericValue(config, key, `--${flag}`, bounds);
+    const value = newApiMidjourneyNumericValue(config, key, `--${flag}`, bounds);
     if (value !== "") parts.push(`--${flag} ${value}`);
   }
   const exclude = String(config.negativePrompt || "").trim();
   if (exclude && !flags.has("no")) parts.push(`--no ${exclude}`);
   if (config.tile === true && !flags.has("tile")) parts.push("--tile");
-  if (config.depthReferenceUrl && !flags.has("dref")) {
-    const urls = momoReferenceUrls(config.depthReferenceUrl, "深度参考");
-    if (urls.length > 1) throw new Error("只能填写一个深度参考地址");
-    if (urls.length) parts.push(`--dref ${urls[0]}`);
-  }
+  if (depthUrl && !flags.has("dref")) parts.push(`--dref ${depthUrl}`);
   return parts.join(" ");
 }
 
-export function buildMomoMidjourneyImageGenerationRequest(config = {}) {
+export function getMomoReferenceUrls(ref, value) {
+  const urls = newApiReferenceUrls(value, ref.zh + "参考图");
+  if (ref.key === "depthReferenceUrl" && urls.length > 1) throw new Error("只能填写一个深度参考地址");
+  return urls;
+}
+
+export function getMomoMidjourneyReferenceLinks(config) {
+  const source = config && typeof config === "object" ? config : {};
+  const references = {};
+  for (const ref of MOMO_MJ_REFERENCES) {
+    if (source[ref.legacyImageKey]) {
+      throw new Error("旧参考图字段无法使用。请在当前 MJ 参考图卡片重新捕获或导入图片，也可粘贴公网图片链接。");
+    }
+    const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
+      : ref.key === "styleUrls" ? "styleUrlLinks"
+        : ref.key === "characterUrls" ? "characterUrlLinks" : ref.key;
+    const candidate = source[ref.key];
+    const isCapture = candidate && typeof candidate === "object" &&
+      (candidate.dataUrl || candidate.base64 || candidate.uploadDataUrl || candidate.uploadBase64);
+    const explicitLinks = source[linksKey];
+    const linksValue = explicitLinks != null && String(explicitLinks).trim()
+      ? explicitLinks : isCapture ? "" : candidate;
+    references[ref.key] = getMomoReferenceUrls(ref, linksValue);
+  }
+  return references;
+}
+
+export function buildNewApiMidjourneyImageGenerationRequest(config = {}) {
+  const references = getMomoMidjourneyReferenceLinks(config);
   const speed = String(config.speed || "relax").trim();
   if (!["relax", "fast"].includes(speed)) throw new Error("速度只能是 relax 或 fast");
-  const body = { model: "midjourney", prompt: buildMomoMidjourneyPrompt(config), speed };
+  const body = { model: "midjourney", prompt: buildMomoMidjourneyPrompt(config, references.depthReferenceUrl[0]), speed };
   const size = String(config.aspectRatio || config.size || "").trim();
   if (size && size !== "auto") {
     if (!/^[1-9]\d*[:x][1-9]\d*$/i.test(size)) throw new Error("比例或尺寸格式无效");
@@ -1348,13 +1441,15 @@ export function buildMomoMidjourneyImageGenerationRequest(config = {}) {
     body[key] = value;
   }
 
-  for (const [key, field, label] of [
-    ["imageUrls", "image_prompts", "垫图"],
-    ["styleUrls", "style_references", "风格参考"],
-    ["characterUrls", "character_references", "角色参考"]
+  for (const [key, field, dataKey] of [
+    ["imageUrls", "image_prompts", "imagePromptBase64"],
+    ["styleUrls", "style_references", "styleReferenceBase64"],
+    ["characterUrls", "character_references", "characterReferenceBase64"]
   ]) {
-    const urls = momoReferenceUrls(config[key], label);
-    if (urls.length) body[field] = urls.map(source_url => ({ source_type: "url", source_url }));
+    const base64 = String(config[dataKey] || "").trim();
+    const items = references[key].map(source_url => ({ source_type: "url", source_url }));
+    if (base64) items.unshift({ source_type: "base64", source_url: base64 });
+    if (items.length) body[field] = items;
   }
 
   return {
@@ -1364,7 +1459,9 @@ export function buildMomoMidjourneyImageGenerationRequest(config = {}) {
   };
 }
 
-export function buildMomoMidjourneyImageStatusRequest(config = {}) {
+export const buildMomoMidjourneyImageGenerationRequest = buildNewApiMidjourneyImageGenerationRequest;
+
+export function buildNewApiMidjourneyImageStatusRequest(config = {}) {
   const taskId = String(config.taskId || "").trim();
   if (!taskId) throw new Error("缺少 Midjourney task_id");
   return {
@@ -1376,6 +1473,8 @@ export function buildMomoMidjourneyImageStatusRequest(config = {}) {
     }
   };
 }
+
+export const buildMomoMidjourneyImageStatusRequest = buildNewApiMidjourneyImageStatusRequest;
 
 export function buildMomoMidjourneyImageRequest(config = {}) {
   const taskId = encodeURIComponent(String(config.taskId || "").trim());

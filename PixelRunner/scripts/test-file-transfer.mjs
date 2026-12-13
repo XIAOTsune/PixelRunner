@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { saveComfyUiImageWithStorage } from "../src/host/comfyui.js";
 import {
   chooseImageTileExportFolderWithStorage,
   openImageFileWithStorage,
@@ -81,6 +82,30 @@ const largeBundleText = JSON.stringify({
 }, null, 2);
 
 await assertBundleExportWithoutTextarea();
+
+// file.saveImage and comfyui.saveImage share the local UXP save dialog.
+{
+  const request = { filename: "midjourney-123", dataUrl: "data:image/jpeg;base64,/9j/2Q==" };
+  let written = null;
+  const storage = {
+    formats: { binary: "binary" },
+    localFileSystem: {
+      async getFileForSaving(name, options) {
+        assert.equal(name, "midjourney-123.jpg");
+        assert.deepEqual(options.types, ["jpg"]);
+        return { async write(buffer, { format }) {
+          assert.equal(format, "binary");
+          written = Array.from(new Uint8Array(buffer));
+        } };
+      }
+    }
+  };
+  const result = await saveComfyUiImageWithStorage(request, storage);
+  assert.equal(result.outcome, "saved");
+  assert.deepEqual(written, [255, 216, 255, 217]);
+  storage.localFileSystem.getFileForSaving = async () => null;
+  assert.equal((await saveComfyUiImageWithStorage(request, storage)).outcome, "cancelled");
+}
 
 {
   const { storage } = createStorage();

@@ -5798,6 +5798,122 @@ button.prompt-history-item:focus-visible {
   padding: 0 0 6px;
 }
 
+.mj-form,
+.mj-form .mj-slot:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mj-form .mj-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.mj-form {
+  container-type: inline-size;
+}
+
+@container (min-width: 550px) {
+  .mj-form .mj-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.mj-form .field {
+  min-width: 0;
+}
+
+.mj-form .prompt-field .field-label,
+.mj-form .prompt-action-group {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.mj-form .mj-more .dynamic-field:last-child {
+  grid-column: 1 / -1;
+}
+
+.mj-form select.field-input {
+  appearance: auto;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 340px) {
+  .mj-form select.field-input {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+
+  .workspace-input-card .mj-form .prompt-action-group .mini-btn {
+    padding-inline: 5px;
+    font-size: 11px;
+  }
+}
+
+.mj-form .mj-parameters {
+  border-top: 1px solid var(--border-strong);
+}
+
+.mj-form summary {
+  color: var(--text-strong);
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.mj-form summary:hover,
+.mj-form summary:focus-visible {
+  color: var(--accent);
+}
+
+.mj-form .dynamic-field-hint,
+.mj-form [data-mj-count] {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.mj-form .mj-slot .field-textarea {
+  min-height: 56px;
+  height: 56px;
+}
+
+.mj-form .mj-slot [aria-invalid="true"] {
+  border-color: var(--sun);
+}
+
+.mj-form .mj-url-error {
+  color: var(--sun);
+  margin: 0;
+}
+
+.mj-form .mj-v9-warning,
+.image-field .mj-v9-warning {
+  color: var(--sun);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.mj-form .mj-slot,
+.mj-form .mj-reference-help {
+  margin-top: 8px;
+}
+
+.mj-form .mj-reference-help {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.mj-form .mj-reference-help .dynamic-field-hint {
+  flex: 1 1 145px;
+  line-height: 1.5;
+}
+
 .field-required {
   margin-left: 4px;
   color: #ffb8a7;

@@ -1,3 +1,5 @@
+import { getMomoMidjourneyReferenceLinks, isMomoChannel, MOMO_MJ_REFERENCES } from "../shared/gemini-config.js";
+
 (function initQuickEntriesModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -6,7 +8,13 @@
     return type === "image" || type === "file";
   }
 
+  function hasImageData(value) {
+    return Boolean(value && typeof value === "object" &&
+      (String(value.dataUrl || value.base64 || value.uploadDataUrl || value.uploadBase64 || "").trim()));
+  }
+
   function normalizeImageBindings(bindings, app = null) {
+    if (app?.newApiMidjourney) return [];
     const explicit = (Array.isArray(bindings) ? bindings : [])
       .filter((item) => item && typeof item === "object")
       .map((item) => ({
@@ -41,12 +49,13 @@
     const out = {};
     const imageKeys = new Set((Array.isArray(app && app.inputs) ? app.inputs : []).filter(isImageInput).map((item) => String(item.key || "")));
     Object.keys(source).forEach((key) => {
-      if (!key || imageKeys.has(key)) return;
+      if (!key) return;
       const value = source[key];
       if (value && typeof value === "object") {
         const marker = `${value.dataUrl || ""}${value.base64 || ""}${value.uploadDataUrl || ""}${value.uploadBase64 || ""}`;
         if (marker) return;
       }
+      if (imageKeys.has(key) && !(typeof value === "string" && /^https?:\/\//i.test(value.trim()))) return;
       out[key] = clonePlainValue(value);
     });
     return out;
@@ -94,12 +103,14 @@
     if (provider === "thirdParty") {
       const thirdParty = normalizeThirdPartySnapshot(source.thirdParty);
       if (!thirdParty) return null;
+      const inputValues = normalizeInputValues(source.inputValues || source.values || {});
+      if (isMomoChannel(thirdParty.channelId) && thirdParty.model === "midjourney") delete inputValues.mjUpload;
       return {
         id: String(source.id || "").trim() || runtime.createId("quick"),
         title,
         provider: "thirdParty",
         thirdParty,
-        inputValues: normalizeInputValues(source.inputValues || source.values || {}),
+        inputValues,
         imageBindings: normalizeImageBindings(source.imageBindings),
         meta
       };
@@ -202,6 +213,12 @@
       const formValues = state.formValues && typeof state.formValues === "object" ? state.formValues : {};
       const model = String(formValues.model || config.selectedModel || "").trim();
       if (!model) throw new Error("当前第三方应用未选择模型");
+      if (app.newApiMidjourney) {
+        getMomoMidjourneyReferenceLinks(formValues);
+        if (MOMO_MJ_REFERENCES.some(ref => hasImageData(formValues[ref.key]))) {
+          throw new Error("快捷入口不会保存捕获图片。请先把图片上传到支持的素材库并粘贴公开链接，再创建快捷入口。");
+        }
+      }
       const channelLabel = descriptor.id === "gemini"
         ? String(descriptor.label || descriptor.channelId || "").trim()
         : String(descriptor.shortLabel || descriptor.label || "GRS").replace(/^GRS\s*·\s*/i, "").trim() || "GRS";
