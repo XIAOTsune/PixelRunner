@@ -1,29 +1,29 @@
 {
   "schemaVersion": 1,
-  "version": "3.1.5",
-  "tag": "v3.1.5",
-  "publishedAt": "2026-12-11T12:56:37.886Z",
-  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.5",
-  "notes": "扩展 Midjourney 模型支持，墨墨及其他 NewAPI/自定义接口可识别并调用返回的 MJ 系列模型；修复 ComfyUI 多图空槽自动填充中性灰图，以及效果库原文切换和提示词预设入口。",
+  "version": "3.1.6",
+  "tag": "v3.1.6",
+  "publishedAt": "2026-12-14T03:04:14.933Z",
+  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.6",
+  "notes": "PixelRunner v3.1.6 正式发布\n\n1. 对齐与校色：新增离线人脸对齐与控件分离\n   - 内置离线 MediaPipe Face Landmarker（纯本地 WASM 推理，无需联网），在预览与应用阶段共用人脸关键点形变约束；\n   - 新增独立「人脸对齐」开关，分离像素对齐与校色强度控制范围；\n   - 修复 Windows / macOS 桌面版 CSP 策略拦截本地 WASM 编译导致「模型不可用」的问题，并加固标准 UXP 插件版模型回退分块加载链路与超时自愈能力。\n2. 在线更新：新增实时下载与阶段进度条\n   - 更新弹窗新增实时进度条，支持 HTTP Range 分片与流式下载，实时显示下载百分比、已下载/总大小与当前速率；\n   - 清晰展示连接服务器、下载安装包、SHA-256 完整性校验、写入文件与启动自动更新程序等完整阶段状态。\n3. 第三方图像工作流扩展（Midjourney / Gemini）\n   - 新增 Midjourney（含墨墨 Momo / 麦光等渠道）Base64 参考图直传与多参考图槽位（内容与构图、风格与色调、角色、空间深度），可直接从 Photoshop 捕获画布或导入本地图片；\n   - 扩展 Gemini 图像模型渠道与工作流适配，优化模型列表识别、画布捕获与快捷入口体验。\n4. 工作台运行日志升级\n   - 优化工作台运行日志，新增日志编号追溯、详细错误诊断信息与任务卡片关联，排查问题更直观。",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
-      "name": "PixelRunner-Desktop-3.1.5d-macOS.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-macOS.zip",
-      "size": 2728918,
-      "sha256": "bce4b3f77c4ef4426dde3e8dfb732c78cdbc5656ff1121dfa9386fb529bd7043"
+      "name": "PixelRunner-Desktop-3.1.6d-macOS.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-macOS.zip",
+      "size": 10555292,
+      "sha256": "2f2bada8b2f31756fa80518d6fc184c909c48c052f8ac5c893eb70b03885eb92"
     },
     "desktop-win": {
-      "name": "PixelRunner-Desktop-3.1.5d-Windows.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-Windows.zip",
-      "size": 2998191,
-      "sha256": "a6ae87d71a2bb0c140f6f97aeb73c2e065db8f1512dad5229bd7035a7d28f01d"
+      "name": "PixelRunner-Desktop-3.1.6d-Windows.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-Windows.zip",
+      "size": 10810103,
+      "sha256": "6b202fc6a7cbfdae41b7ab00adb8b40452d839b6d3bb36bfddacdb44b413a548"
     },
     "uxp-standard": {
-      "name": "PixelRunner-UXP-3.1.5.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-UXP-3.1.5.zip",
-      "size": 1973113,
-      "sha256": "6a4c62694ec3cd40ef159cb74b52e5035e205a04c0cc66a9e37f7fdbf9aa371a"
+      "name": "PixelRunner-UXP-3.1.6.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-UXP-3.1.6.zip",
+      "size": 9778301,
+      "sha256": "4d749241fc5b4521e59e3061f7c7490eeda92d5bde9da6336639b4278017679f"
     }
   }
 }
