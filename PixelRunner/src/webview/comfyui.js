@@ -1286,6 +1286,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       totalElapsedMs: Number(snapshot.totalElapsedMs) || 0,
       queueRemaining: snapshot.queueRemaining,
       previewDataUrl: snapshot.previewDataUrl || (prev && prev.previewDataUrl) || "",
+      previewUpdatedAt: snapshot.previewDataUrl ? snapshot.previewUpdatedAt : prev?.previewUpdatedAt,
       uploadReusedCount: (prev && prev.uploadReusedCount) || 0,
       startedAt: (prev && prev.startedAt) || Date.now()
     };
@@ -1319,9 +1320,13 @@ import { pickLocaleText } from "../shared/i18n.js";
   function patchLiveTaskCard() {
     if (!isComfyModeActive()) return;
     const el = document.getElementById("comfyLiveTaskMount");
-    if (el) {
-      el.innerHTML = renderLiveTaskCard();
+    if (!el) return;
+    const lt = getComfyState().liveTask;
+    if (lt && (lt.status === "running" || lt.status === "queued")) {
+      const card = el.querySelector?.(".comfy-live-card");
+      if (card && patchActiveLiveTask(card, lt)) return;
     }
+    el.innerHTML = renderLiveTaskCard();
   }
 
   function renderStatsStripInner() {
@@ -1360,6 +1365,51 @@ import { pickLocaleText } from "../shared/i18n.js";
     `;
   }
 
+  // Preserve the stop button, animation and decoded image while the card structure is stable.
+  function patchActiveLiveTask(card, lt) {
+    const preview = card.querySelector(".comfy-live-preview-box");
+    const stepLabel = card.querySelector(".comfy-live-step");
+    const timings = Array.isArray(lt.nodeTimings) ? lt.nodeTimings.slice(-6) : [];
+    const chips = card.querySelectorAll(".comfy-timing-chip");
+    const step = lt.step?.max > 0 ? lt.step : null;
+    if (card.getAttribute("data-live-task") !== lt.taskId || !card.classList.contains(`is-${lt.status}`) ||
+        Boolean(lt.previewDataUrl) !== Boolean(preview) || Boolean(step) !== Boolean(stepLabel) || chips.length !== timings.length) return false;
+    const title = card.querySelector(".comfy-live-status");
+    const text = activeLiveTaskTitle(lt);
+    if (title.textContent !== text) title.textContent = text;
+    if (step) {
+      const pct = liveStepPercent(step);
+      const label = `${step.value}/${step.max} (${pct}%)`;
+      if (stepLabel.textContent !== label) stepLabel.textContent = label;
+      const bar = card.querySelector(".comfy-live-bar span");
+      if (bar.style.width !== `${pct}%`) bar.style.width = `${pct}%`;
+    }
+    for (let i = 0; i < chips.length; i++) {
+      const row = timings[i];
+      if (chips[i].title !== row.title) return false;
+      chips[i].classList.toggle("is-active", row.status === "running");
+      const duration = chips[i].querySelector("b");
+      const value = formatDurationShort(row.durationMs);
+      if (duration.textContent !== value) duration.textContent = value;
+    }
+    if (preview) {
+      preview.classList.toggle("is-expanded", Boolean(getComfyState().livePreviewExpanded));
+      const img = preview.querySelector("img");
+      if (img.getAttribute("src") !== lt.previewDataUrl) img.src = lt.previewDataUrl;
+    }
+    return true;
+  }
+
+  function activeLiveTaskTitle(lt) {
+    return lt.status === "running"
+      ? lt.currentNodeTitle || pickText("采样执行中", "Executing")
+      : pickText("队列等待中", "Queued");
+  }
+
+  function liveStepPercent(step) {
+    return Math.min(100, Math.max(0, Math.round((step.value / step.max) * 100)));
+  }
+
   function renderLiveTaskCard() {
     const comfy = getComfyState();
     const lt = comfy.liveTask;
@@ -1367,16 +1417,14 @@ import { pickLocaleText } from "../shared/i18n.js";
     const isRunning = lt.status === "running" || lt.status === "queued";
     const isFailed = lt.status === "failed" || lt.status === "cancelled";
     const step = lt.step && lt.step.max > 0 ? lt.step : null;
-    const pct = step ? Math.min(100, Math.max(0, Math.round((step.value / step.max) * 100))) : null;
-    const statusText = lt.status === "running"
-      ? (lt.currentNodeTitle ? `${lt.currentNodeTitle}` : pickText("采样执行中", "Executing"))
-      : lt.status === "queued"
-        ? pickText("队列等待中", "Queued")
-        : lt.status === "succeeded"
-          ? pickText("完成 · 总耗时 {sec}s", "Done · {sec}s", { sec: lt.taskCostTime != null ? lt.taskCostTime : formatDurationShort(lt.totalElapsedMs) })
-          : lt.status === "cancelled"
-            ? pickText("已中止", "Aborted")
-            : pickText("执行失败", "Failed");
+    const pct = step ? liveStepPercent(step) : null;
+    const statusText = isRunning
+      ? activeLiveTaskTitle(lt)
+      : lt.status === "succeeded"
+        ? pickText("完成 · 总耗时 {sec}s", "Done · {sec}s", { sec: lt.taskCostTime != null ? lt.taskCostTime : formatDurationShort(lt.totalElapsedMs) })
+        : lt.status === "cancelled"
+          ? pickText("已中止", "Aborted")
+          : pickText("执行失败", "Failed");
 
     const timings = (Array.isArray(lt.nodeTimings) ? lt.nodeTimings : []).slice(-6);
     const timingsHtml = timings.length > 0
@@ -1393,7 +1441,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       : "";
 
     return `
-      <section class="comfy-live-card is-${esc(lt.status)}">
+      <section class="comfy-live-card is-${esc(lt.status)}" data-live-task="${esc(lt.taskId)}">
         <div class="comfy-live-head">
           <div class="comfy-live-title-group">
             <span class="comfy-live-dot ${isRunning ? "is-pulsing" : ""}"></span>

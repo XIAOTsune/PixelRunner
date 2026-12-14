@@ -95,10 +95,29 @@ export async function cacheResultForPhotoshop(args = []) {
 
   return photoshopService.placeImageFromUrl({
     ...payload,
-    dataUrl: "",
+    dataUrl: String(payload.dataUrl || ""),
     base64: "",
     filePath: "",
     cacheOnly: true
+  });
+}
+
+export async function recoverPhotoshopOriginal(args = []) {
+  const p = args && args[0] && typeof args[0] === "object" ? args[0] : {};
+  const photoshopService = getPhotoshopService();
+  if (typeof photoshopService.placeImageFromUrl !== "function") {
+    throw new Error("Photoshop host service is unavailable");
+  }
+  return photoshopService.placeImageFromUrl({
+    taskId: p.taskId,
+    outputIndex: p.outputIndex,
+    url: p.url,
+    filePath: p.filePath,
+    dataUrl: p.dataUrl,
+    binaryBuffer: p.binaryBuffer,
+    mimeType: p.mimeType,
+    cacheOnly: true,
+    recoverOriginal: true
   });
 }
 
@@ -121,6 +140,7 @@ export async function placeResultAndBlendIntoPhotoshop(args = [], runtime = {}) 
     const runFusion = () => photoshopService.runToolAction({
       ...blendMatch,
       action: "blendMatch",
+      documentId: Number(placement.documentId || payload.targetDocumentId) || 0,
       layerId
     });
     const fusion = runtime && typeof runtime.enqueuePhotoshopOperation === "function"

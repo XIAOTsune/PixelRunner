@@ -14,6 +14,7 @@ import {
   ensureActiveDocument,
   findOpenDocumentById,
   getDocumentInfo,
+  selectBoundsForMask,
   normalizeBounds
 } from "./document.js";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./tool-actions.js";
 import { readFaceAssetChunk } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
+import { recoveryFolder, archivedOriginal, storeOriginal } from "../recovery-original.js";
 import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
 
 const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
@@ -86,20 +88,9 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function concatUint8Arrays(parts) {
-  const totalLength = parts.reduce((sum, part) => sum + part.length, 0);
-  const out = new Uint8Array(totalLength);
-  let offset = 0;
-  parts.forEach((part) => {
-    out.set(part, offset);
-    offset += part.length;
-  });
-  return out;
-}
-
-async function inflatePngData(idatBytes) {
-  if (!idatBytes || !idatBytes.length || typeof DecompressionStream !== "function") return null;
-  const stream = new Blob([idatBytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+async function inflatePngData(idatParts) {
+  if (!idatParts.length || typeof DecompressionStream !== "function") return null;
+  const stream = new Blob(idatParts).stream().pipeThrough(new DecompressionStream("deflate"));
   const buffer = await new Response(stream).arrayBuffer();
   return new Uint8Array(buffer);
 }
@@ -121,33 +112,26 @@ function paethPredictor(left, up, upLeft) {
   return upLeft;
 }
 
-function unfilterPngScanlines(inflated, width, height, bytesPerPixel, bytesPerLine) {
-  const stride = bytesPerLine + 1;
-  if (!inflated || inflated.length < stride * height) return null;
-  const out = new Uint8Array(bytesPerLine * height);
-
-  for (let y = 0; y < height; y += 1) {
-    const filter = inflated[y * stride];
-    const srcOffset = y * stride + 1;
-    const rowOffset = y * bytesPerLine;
-    const prevRowOffset = rowOffset - bytesPerLine;
-
-    for (let x = 0; x < bytesPerLine; x += 1) {
-      const raw = inflated[srcOffset + x];
-      const left = x >= bytesPerPixel ? out[rowOffset + x - bytesPerPixel] : 0;
-      const up = y > 0 ? out[prevRowOffset + x] : 0;
-      const upLeft = y > 0 && x >= bytesPerPixel ? out[prevRowOffset + x - bytesPerPixel] : 0;
-      let value = raw;
-      if (filter === 1) value = raw + left;
-      else if (filter === 2) value = raw + up;
-      else if (filter === 3) value = raw + Math.floor((left + up) / 2);
-      else if (filter === 4) value = raw + paethPredictor(left, up, upLeft);
-      else if (filter !== 0) return null;
-      out[rowOffset + x] = value & 0xff;
+// The inflater owns this buffer. Keep the row prefixes so it can also be
+// compressed directly after anchoring, without a second pixel plane.
+function unfilterPngScanlines(bytes, height, bytesPerPixel, stride) {
+  if (!bytes || bytes.length !== stride * height) return false;
+  for (let row = 0; row < bytes.length; row += stride) {
+    const filter = bytes[row];
+    if (!filter) continue;
+    if (filter > 4) return false;
+    bytes[row] = 0;
+    for (let i = row + 1; i < row + stride; i += 1) {
+      const hasLeft = i > row + bytesPerPixel;
+      const left = hasLeft ? bytes[i - bytesPerPixel] : 0;
+      const up = row ? bytes[i - stride] : 0;
+      if (filter === 1) bytes[i] += left;
+      else if (filter === 2) bytes[i] += up;
+      else if (filter === 3) bytes[i] += (left + up) >>> 1;
+      else bytes[i] += paethPredictor(left, up, row && hasLeft ? bytes[i - stride - bytesPerPixel] : 0);
     }
   }
-
-  return out;
+  return true;
 }
 
 const PNG_CRC_TABLE = (() => {
@@ -170,92 +154,51 @@ function crc32(bytes) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function asciiBytes(value) {
-  return Uint8Array.from(String(value).split("").map((char) => char.charCodeAt(0)));
-}
-
-function uint32Bytes(value) {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, value >>> 0);
-  return out;
-}
-
-function buildPngChunk(type, data = new Uint8Array()) {
-  const typeBytes = asciiBytes(type);
-  const crcInput = concatUint8Arrays([typeBytes, data]);
-  return concatUint8Arrays([uint32Bytes(data.length), typeBytes, data, uint32Bytes(crc32(crcInput))]);
-}
-
-function buildPngRgbaBuffer(width, height, compressedScanlines, colorChunks = []) {
+function buildPngRgbaBuffer(width, height, compressedScanlines, colorChunks) {
   const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width >>> 0);
-  view.setUint32(4, height >>> 0);
+  const header = new DataView(ihdr.buffer);
+  header.setUint32(0, width);
+  header.setUint32(4, height);
   ihdr[8] = 8;
   ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-  const metadataChunks = selectConsistentPngColorChunks(colorChunks)
-    .filter((chunk) => chunk && PNG_COLOR_METADATA_CHUNKS.has(String(chunk.type || "")))
-    .map((chunk) => buildPngChunk(chunk.type, chunk.data));
-  return concatUint8Arrays([
-    Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    buildPngChunk("IHDR", ihdr),
-    ...metadataChunks,
-    buildPngChunk("IDAT", compressedScanlines),
-    buildPngChunk("IEND")
-  ]).buffer;
+  const chunks = [
+    { type: "IHDR", data: ihdr },
+    ...selectConsistentPngColorChunks(colorChunks),
+    { type: "IDAT", data: compressedScanlines },
+    { type: "IEND", data: new Uint8Array() }
+  ];
+  // Write each chunk and compute its CRC in the final file buffer.
+  const bytes = new Uint8Array(chunks.reduce((size, chunk) => size + 12 + chunk.data.length, 8));
+  const view = new DataView(bytes.buffer);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  let offset = 8;
+  for (const { type, data } of chunks) {
+    view.setUint32(offset, data.length);
+    for (let i = 0; i < 4; i++) bytes[offset + 4 + i] = type.charCodeAt(i);
+    bytes.set(data, offset + 8);
+    const end = offset + 8 + data.length;
+    view.setUint32(end, crc32(bytes.subarray(offset + 4, end)));
+    offset = end + 4;
+  }
+  return bytes.buffer;
 }
 
 const PNG_COLOR_METADATA_CHUNKS = new Set(["cHRM", "gAMA", "iCCP", "sBIT", "sRGB", "cICP", "mDCv", "cLLi"]);
 
-async function buildBoundsAnchoredPng(buffer, pngMeta) {
-  if (
-    !pngMeta ||
-    pngMeta.colorType !== 6 ||
-    pngMeta.bitDepth !== 8 ||
-    pngMeta.interlaceMethod !== 0 ||
-    !pngMeta.idatParts ||
-    !pngMeta.idatParts.length
-  ) {
-    return null;
-  }
-  const bytesPerPixel = 4;
-  const bytesPerLine = pngMeta.width * bytesPerPixel;
-  const inflated = await inflatePngData(concatUint8Arrays(pngMeta.idatParts));
-  const rawPixels = unfilterPngScanlines(inflated, pngMeta.width, pngMeta.height, bytesPerPixel, bytesPerLine);
-  if (!rawPixels) return null;
-
-  const anchors = [
-    [0, 0],
-    [pngMeta.width - 1, 0],
-    [0, pngMeta.height - 1],
-    [pngMeta.width - 1, pngMeta.height - 1]
-  ];
-  anchors.forEach(([x, y]) => {
-    const offset = y * bytesPerLine + x * bytesPerPixel;
-    if (rawPixels[offset + 3] === 0) {
-      rawPixels[offset] = 0;
-      rawPixels[offset + 1] = 0;
-      rawPixels[offset + 2] = 0;
-      rawPixels[offset + 3] = 1;
+async function buildBoundsAnchoredPng({ width, height, colorType, _meta }) {
+  const { scanlines, colorChunks } = _meta;
+  if (colorType !== 6 || !scanlines) return null;
+  const stride = width * 4 + 1;
+  for (const row of [0, (height - 1) * stride]) {
+    for (const offset of [row + 1, row + stride - 4]) {
+      if (scanlines[offset + 3] === 0) scanlines.set([0, 0, 0, 1], offset);
     }
-  });
-
-  const scanlines = new Uint8Array((bytesPerLine + 1) * pngMeta.height);
-  for (let y = 0; y < pngMeta.height; y += 1) {
-    const rowOffset = y * (bytesPerLine + 1);
-    scanlines[rowOffset] = 0;
-    scanlines.set(rawPixels.subarray(y * bytesPerLine, (y + 1) * bytesPerLine), rowOffset + 1);
   }
   const compressed = await deflatePngData(scanlines);
-  if (!compressed) return null;
-  return buildPngRgbaBuffer(pngMeta.width, pngMeta.height, compressed, pngMeta.colorChunks);
+  return compressed ? buildPngRgbaBuffer(width, height, compressed, colorChunks) : null;
 }
 
-function getPngAlphaAt(rawPixels, x, y, info) {
-  const offset = y * info.bytesPerLine + x * info.bytesPerPixel;
+function getPngAlphaAt(rawPixels, offset, info) {
   if (info.colorType === 6) return rawPixels[offset + 3];
   if (info.colorType === 4) return rawPixels[offset + 1];
   if (info.colorType === 3) {
@@ -275,45 +218,38 @@ function getPngAlphaAt(rawPixels, x, y, info) {
   return 255;
 }
 
-async function readPngAlphaBounds(buffer, pngMeta) {
-  if (!pngMeta || pngMeta.interlaceMethod !== 0 || pngMeta.bitDepth !== 8 || !pngMeta.idatParts.length) return null;
-  const channelsByColorType = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
-  const bytesPerPixel = channelsByColorType[pngMeta.colorType];
+async function readPngAlphaBounds(pngInfo, idatParts) {
+  const { width, height, colorType, _meta } = pngInfo;
+  if (pngInfo.interlaceMethod !== 0 || pngInfo.bitDepth !== 8 || !idatParts.length) return null;
+  const bytesPerPixel = ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 })[colorType];
   if (!bytesPerPixel) return null;
-
-  const inflated = await inflatePngData(concatUint8Arrays(pngMeta.idatParts));
-  const bytesPerLine = pngMeta.width * bytesPerPixel;
-  const rawPixels = unfilterPngScanlines(inflated, pngMeta.width, pngMeta.height, bytesPerPixel, bytesPerLine);
-  if (!rawPixels) return null;
-
-  const info = {
-    bytesPerPixel,
-    bytesPerLine,
-    colorType: pngMeta.colorType,
-    transparencyTable: pngMeta.transparencyTable,
-    transparentGray: pngMeta.transparentGray,
-    transparentRgb: pngMeta.transparentRgb
-  };
-  let left = pngMeta.width;
-  let top = pngMeta.height;
+  const scanlines = await inflatePngData(idatParts);
+  const stride = width * bytesPerPixel + 1;
+  if (!unfilterPngScanlines(scanlines, height, bytesPerPixel, stride)) return null;
+  if (colorType === 6) _meta.scanlines = scanlines;
+  let left = width;
+  let top = height;
   let right = 0;
   let bottom = 0;
-
-  for (let y = 0; y < pngMeta.height; y += 1) {
-    for (let x = 0; x < pngMeta.width; x += 1) {
-      if (getPngAlphaAt(rawPixels, x, y, info) <= 0) continue;
-      if (x < left) left = x;
-      if (y < top) top = y;
-      if (x + 1 > right) right = x + 1;
-      if (y + 1 > bottom) bottom = y + 1;
-    }
+  // Only the outer two visible pixels of a row can affect the bounds.
+  for (let y = 0; y < height; y += 1) {
+    const start = y * stride + 1;
+    let first = 0;
+    while (first < width && !getPngAlphaAt(scanlines, start + first * bytesPerPixel, _meta)) first++;
+    if (first === width) continue;
+    let last = width - 1;
+    while (last > first && !getPngAlphaAt(scanlines, start + last * bytesPerPixel, _meta)) last--;
+    left = Math.min(left, first);
+    right = Math.max(right, last + 1);
+    top = Math.min(top, y);
+    bottom = y + 1;
   }
 
   if (right <= left || bottom <= top) return null;
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
-async function parsePngInfo(buffer) {
+async function parsePngInfo(buffer, scanAlphaBounds = true) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 33) return null;
   const bytes = new Uint8Array(buffer);
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -338,9 +274,9 @@ async function parsePngInfo(buffer) {
     const dataOffset = offset + 8;
     const type = String.fromCharCode(bytes[typeOffset], bytes[typeOffset + 1], bytes[typeOffset + 2], bytes[typeOffset + 3]);
     if (type === "IDAT") {
-      idatParts.push(bytes.slice(dataOffset, dataOffset + length));
+      if (scanAlphaBounds) idatParts.push(bytes.subarray(dataOffset, dataOffset + length));
     } else if (PNG_COLOR_METADATA_CHUNKS.has(type)) {
-      colorChunks.push({ type, data: bytes.slice(dataOffset, dataOffset + length) });
+      colorChunks.push({ type, data: bytes.subarray(dataOffset, dataOffset + length) });
     } else if (type === "tRNS") {
       hasTransparency = true;
       if (colorType === 3) {
@@ -370,12 +306,8 @@ async function parsePngInfo(buffer) {
     alphaBounds: null,
     boundsAnchored: false,
     _meta: {
-      width: Math.max(1, Number(width) || 1),
-      height: Math.max(1, Number(height) || 1),
-      bitDepth,
       colorType,
-      interlaceMethod,
-      idatParts,
+      scanlines: null,
       colorChunks,
       transparencyTable,
       transparentGray,
@@ -383,19 +315,9 @@ async function parsePngInfo(buffer) {
     }
   };
 
-  if (hasTransparency) {
+  if (hasTransparency && scanAlphaBounds) {
     try {
-      pngInfo.alphaBounds = await readPngAlphaBounds(buffer, {
-        width: pngInfo.width,
-        height: pngInfo.height,
-        bitDepth,
-        colorType,
-        interlaceMethod,
-        idatParts,
-        transparencyTable,
-        transparentGray,
-        transparentRgb
-      });
+      pngInfo.alphaBounds = await readPngAlphaBounds(pngInfo, idatParts);
     } catch (_) {
       pngInfo.alphaBounds = null;
     }
@@ -440,6 +362,40 @@ export function mergeCachedPngInfo(parsedPngInfo, cachedResultImage) {
     alphaBounds,
     boundsAnchored: parsedPngInfo.boundsAnchored === true || cached.boundsAnchored === true
   };
+}
+
+// Keep temporary scanlines scoped to preparation, never to a Photoshop modal or cached result.
+export async function preparePngPlacement(buffer, options = {}) {
+  const preserveCanvasBounds = options.preserveCanvasBounds === true;
+  const anchorTransparentCanvas = options.anchorTransparentCanvas === true;
+  // Canvas-based placement uses the full extent, including transparent margins.
+  // It needs the PNG header but never uses per-pixel alpha bounds.
+  const parsedPngInfo = buffer ? await parsePngInfo(buffer, !preserveCanvasBounds || anchorTransparentCanvas) : null;
+  const pngInfo = mergeCachedPngInfo(parsedPngInfo, options.resultImage);
+  const pngAlphaBounds = pngInfo && pngInfo.alphaBounds ? pngInfo.alphaBounds : null;
+  const pngAlphaUsesPartialCanvas = Boolean(
+    pngInfo &&
+    pngAlphaBounds &&
+    !dimensionsNearlyMatch(
+      Number(pngAlphaBounds.width),
+      Number(pngAlphaBounds.height),
+      Number(pngInfo.width),
+      Number(pngInfo.height)
+    )
+  );
+  let placementBuffer = buffer;
+  if (!options.cacheOnly && pngInfo && pngInfo.hasTransparency && pngAlphaUsesPartialCanvas && (!preserveCanvasBounds || anchorTransparentCanvas)) {
+    try {
+      const anchoredBuffer = await buildBoundsAnchoredPng(pngInfo);
+      if (anchoredBuffer instanceof ArrayBuffer && anchoredBuffer.byteLength > 0) {
+        placementBuffer = anchoredBuffer;
+        pngInfo.boundsAnchored = true;
+      }
+    } catch (_) {
+      pngInfo.boundsAnchored = false;
+    }
+  }
+  return { pngInfo: sanitizePngInfo(pngInfo), pngAlphaUsesPartialCanvas, placementBuffer };
 }
 
 function extractEncodedBase64(encoded) {
@@ -1381,17 +1337,6 @@ async function transformLayerOffset(action, layerId, dx, dy) {
   }], {});
 }
 
-async function createSelectionFromBounds(doc, bounds) {
-  if (!doc || !bounds || !doc.selection || typeof doc.selection.select !== "function") return;
-  const region = [
-    [bounds.left, bounds.top],
-    [bounds.right, bounds.top],
-    [bounds.right, bounds.bottom],
-    [bounds.left, bounds.bottom]
-  ];
-  await doc.selection.select(region);
-}
-
 async function applyLayerMaskFromSelection(action) {
   await action.batchPlay([{
     _obj: "make",
@@ -1566,7 +1511,7 @@ async function alignPlacedLayerToBounds(doc, action, targetBounds, options = {})
       }
 
       if (options.applyMask) {
-        await createSelectionFromBounds(doc, targetBounds);
+        await selectBoundsForMask(doc, action, options.maskBounds || targetBounds);
         await applyLayerMaskFromSelection(action);
       }
     }
@@ -1621,7 +1566,7 @@ async function alignPlacedLayerToBounds(doc, action, targetBounds, options = {})
   }
 
   if (options.applyMask) {
-    await createSelectionFromBounds(doc, targetBounds);
+    await selectBoundsForMask(doc, action, options.maskBounds || targetBounds);
     await applyLayerMaskFromSelection(action);
   }
 }
@@ -1989,19 +1934,25 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     ((binaryBuffer instanceof ArrayBuffer && binaryBuffer.byteLength > 0) ||
       (ArrayBuffer.isView(binaryBuffer) && binaryBuffer.byteLength > 0))
   );
-  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) throw new Error("Result image is missing");
-
   const { photoshop, storage } = await ensureDeps();
+  const archive = options.recoverOriginal === true && options.cacheOnly === true
+    ? await recoveryFolder(storage, options.taskId, options.outputIndex)
+    : null;
+  if (archive) {
+    const existing = await archivedOriginal(archive);
+    if (existing) return { ok: true, filePath: existing.nativePath, folderPath: archive.nativePath };
+  }
+  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) throw new Error("没有找到这张结果的原图或下载地址。");
   const app = photoshop.app;
   const core = photoshop.core;
   const action = photoshop.action;
 
   if (!app) throw new Error("Photoshop application is unavailable");
   const targetDocumentId = Number(options.targetDocumentId || options.sourceDocumentId);
-  if (targetDocumentId > 0 && !findOpenDocumentById(app, targetDocumentId)) {
+  if (!options.cacheOnly && targetDocumentId > 0 && !findOpenDocumentById(app, targetDocumentId)) {
     throw new Error(`Target document is unavailable: #${targetDocumentId}`);
   }
-  if (!app.activeDocument) throw new Error("No active Photoshop document");
+  if (!options.cacheOnly && !app.activeDocument) throw new Error("No active Photoshop document");
 
   let buffer = null;
   let sourceMimeType = "";
@@ -2108,33 +2059,14 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       throw new Error(`图片数据不完整（${integrity.reason}）`);
     }
   }
-  const parsedPngInfo = buffer ? await parsePngInfo(buffer) : null;
-  const pngInfo = mergeCachedPngInfo(parsedPngInfo, options.resultImage);
-  const preserveCanvasBounds = options.preserveCanvasBounds === true;
-  const anchorTransparentCanvas = options.anchorTransparentCanvas === true;
-  const pngAlphaBounds = pngInfo && pngInfo.alphaBounds ? pngInfo.alphaBounds : null;
-  const pngAlphaUsesPartialCanvas = Boolean(
-    pngInfo &&
-    pngAlphaBounds &&
-    !dimensionsNearlyMatch(
-      Number(pngAlphaBounds.width),
-      Number(pngAlphaBounds.height),
-      Number(pngInfo.width),
-      Number(pngInfo.height)
-    )
-  );
-  let placementBuffer = buffer;
-  if (pngInfo && pngInfo.hasTransparency && pngAlphaUsesPartialCanvas && (!preserveCanvasBounds || anchorTransparentCanvas)) {
-    try {
-      const anchoredBuffer = await buildBoundsAnchoredPng(buffer, pngInfo._meta);
-      if (anchoredBuffer instanceof ArrayBuffer && anchoredBuffer.byteLength > 0) {
-        placementBuffer = anchoredBuffer;
-        pngInfo.boundsAnchored = true;
-      }
-    } catch (_) {
-      pngInfo.boundsAnchored = false;
-    }
+  if (archive) {
+    const originalType = detectImageFileType(buffer);
+    if (!originalType) throw Error("返图原始数据缺少图片文件头。");
+    const original = await storeOriginal(archive, buffer, originalType.extension, storage.formats);
+    return { ok: true, filePath: original.nativePath, folderPath: archive.nativePath };
   }
+  const preserveCanvasBounds = options.preserveCanvasBounds === true;
+  const { pngInfo, pngAlphaUsesPartialCanvas, placementBuffer } = await preparePngPlacement(buffer, options);
   const fs = storage.localFileSystem;
   const formats = storage.formats;
   const tempFolder = await fs.getTemporaryFolder();
@@ -2202,7 +2134,8 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       const parsedMask = parseDataUrl(placementMaskDataUrl);
       if (!parsedMask || !parsedMask.base64) throw new Error("Placement mask is not a valid base64 image");
       const maskBuffer = base64ToArrayBuffer(parsedMask.base64);
-      placementMaskInfo = await parsePngInfo(maskBuffer);
+      // A stretched mask uses its canvas extent, never per-pixel alpha bounds.
+      placementMaskInfo = sanitizePngInfo(await parsePngInfo(maskBuffer, false));
       placementMaskFile = await writeBinaryFileVerified(tempFolder, `pixelrunner-result-mask-${placementFileKey}-${placementNonce}.png`, maskBuffer, formats);
       placementMaskSessionToken = await fs.createSessionToken(placementMaskFile);
     } catch (error) {
@@ -2359,7 +2292,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
           } catch (_) {}
           throw new Error(`不规则选区蒙版回贴失败：${error && error.message ? error.message : String(error)}`);
         } else if (maskFallbackBounds) {
-          await createSelectionFromBounds(activeTargetDocument || app.activeDocument, maskFallbackBounds);
+          await selectBoundsForMask(activeTargetDocument || app.activeDocument, action, maskFallbackBounds);
           await applyLayerMaskFromSelection(action);
           appliedMaskMode = "bounds-fallback";
         } else {

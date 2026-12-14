@@ -9,6 +9,7 @@ import {
   STANDARD_PIXEL_COLOR_SPACE
 } from "./document.js";
 import { ensureDeps } from "./deps.js";
+import { decodeBinaryBase64 } from "../../shared/binary-base64.js";
 import { capturePixelsFromTemporaryRgbCopy, getSrgb8Pixels, normalizeFloatComponentToByte } from "./pixel-capture.js";
 import { computeSharedContentReference, estimateTranslationReference } from "../../shared/blend-match-reference.js";
 import {
@@ -622,7 +623,7 @@ function buildPngChunk(type, data = new Uint8Array()) {
   return concatUint8Arrays([uint32Bytes(data.length), typeBytes, data, uint32Bytes(crc32(concatUint8Arrays([typeBytes, data])))]);
 }
 
-async function encodeRgbaPng(width, height, rgba) {
+export async function encodeRgbaPng(width, height, rgba) {
   const safeWidth = Math.max(1, Math.floor(Number(width) || 1));
   const safeHeight = Math.max(1, Math.floor(Number(height) || 1));
   if (!rgba || rgba.length < safeWidth * safeHeight * 4) return null;
@@ -922,6 +923,54 @@ function normalizeImageDataToRgba(imageData, data, width, height) {
   return out;
 }
 
+// Both rectangles are in document pixels. Pixels outside the region supplied
+// by Photoshop are transparent, even when the returned raster has fewer rows.
+export function mapSampleRgba(data, width, height, region, bounds, size) {
+  if (width === size.width && height === size.height && ["left", "top", "right", "bottom"].every((k) => region[k] === bounds[k])) return data;
+  const out = new Uint8Array(size.width * size.height * 4);
+  const sampleAxis = (start, end, count, low, high, length) => Int32Array.from({ length: count }, (_, i) =>
+    Math.floor(((start + (i + 0.5) * (end - start) / count - low) * length) / (high - low)));
+  const xs = sampleAxis(bounds.left, bounds.right, size.width, region.left, region.right, width);
+  const ys = sampleAxis(bounds.top, bounds.bottom, size.height, region.top, region.bottom, height);
+  for (let y = 0; y < ys.length; y++) {
+    if (ys[y] < 0 || ys[y] >= height) continue;
+    for (let x = 0; x < xs.length; x++) {
+      if (xs[x] < 0 || xs[x] >= width) continue;
+      const from = 4 * (ys[y] * width + xs[x]), to = 4 * (y * size.width + x);
+      out[to] = data[from];
+      out[to + 1] = data[from + 1];
+      out[to + 2] = data[from + 2];
+      out[to + 3] = data[from + 3];
+    }
+  }
+  return out;
+}
+
+function readSampleRegion(pixels, data, bounds, targetSize) {
+  const image = pixels.imageData, width = image.width || targetSize.width, height = image.height || targetSize.height;
+  const region = pixels.sourceBounds, scale = 2 ** (pixels.level || 0);
+  const returned = region
+    ? {
+        left: region.left * scale,
+        top: region.top * scale,
+        right: (region.right ?? region.left + region.width) * scale,
+        bottom: (region.bottom ?? region.top + region.height) * scale
+      }
+    : bounds;
+  return mapSampleRgba(normalizeImageDataToRgba(image, data, width, height), width, height, returned, bounds, targetSize);
+}
+
+function referenceFromCapture(reference, bounds, source) {
+  const { width, height } = reference;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 320 || height > 320) {
+    throw Error("本次任务的校色参考图尺寸无效。");
+  }
+  const bytes = decodeBinaryBase64(reference.rgba);
+  if (bytes.length !== width * height * 4) throw Error("本次任务的校色参考图不完整。");
+  const data = mapSampleRgba(bytes, width, height, reference.bounds, bounds, source);
+  return { ...source, data, stats: buildStatsFromRgba(data), captureMethod: "submitted-photoshop-capture" };
+}
+
 async function sampleCompositeStats(imaging, doc, bounds) {
   const targetSize = getSamplingTargetSize(bounds);
   let pixels = null;
@@ -935,7 +984,7 @@ async function sampleCompositeStats(imaging, doc, bounds) {
     });
     const data = await getImageDataBytes(pixels && pixels.imageData);
     if (!data || data.length < 4) throw new Error("Photoshop 未返回可读取的像素数据。");
-    const rgba = normalizeImageDataToRgba(pixels && pixels.imageData, data, targetSize.width, targetSize.height);
+    const rgba = readSampleRegion(pixels, data, bounds, targetSize);
     return buildStatsFromRgba(rgba);
   } finally {
     try {
@@ -944,12 +993,13 @@ async function sampleCompositeStats(imaging, doc, bounds) {
   }
 }
 
-async function captureCompositeSample(imaging, doc, bounds, maxEdge = 512, encode = false, allowEmptyStats = false) {
+async function captureCompositeSample(imaging, doc, bounds, maxEdge = 512, encode = false, allowEmptyStats = false, layerId = 0) {
   const targetSize = getSamplingTargetSize(bounds, maxEdge);
   let pixels = null;
   try {
     pixels = await getPixelsWithFallback(imaging, {
       documentID: Number(doc.id),
+      ...(layerId > 0 ? { layerID: layerId } : {}),
       sourceBounds: bounds,
       targetSize,
       componentSize: 8,
@@ -957,10 +1007,10 @@ async function captureCompositeSample(imaging, doc, bounds, maxEdge = 512, encod
     });
     const data = await getImageDataBytes(pixels && pixels.imageData);
     if (!data || data.length < 4) throw new Error("Photoshop 未返回可读取的像素数据。");
-    const copy = normalizeImageDataToRgba(pixels && pixels.imageData, data, targetSize.width, targetSize.height);
+    const copy = readSampleRegion(pixels, data, bounds, targetSize);
     let base64 = "";
     let mimeType = "image/jpeg";
-    if (encode && typeof imaging.encodeImageData === "function") {
+    if (encode && pixels.imageData.width === targetSize.width && pixels.imageData.height === targetSize.height && typeof imaging.encodeImageData === "function") {
       try {
         const encoded = await imaging.encodeImageData({
           imageData: pixels.imageData,
@@ -1780,12 +1830,13 @@ function resolveBlendMatchColorPlan({ plan, config, sourceSample, referenceSampl
   };
 }
 
-async function captureCompositeRawSample(imaging, doc, bounds, maxEdge = 512) {
+async function captureCompositeRawSample(imaging, doc, bounds, maxEdge = 512, layerId = 0) {
   const targetSize = getSamplingTargetSize(bounds, maxEdge);
   let pixels = null;
   try {
     pixels = await getPixelsWithFallback(imaging, {
       documentID: Number(doc.id),
+      ...(layerId > 0 ? { layerID: layerId } : {}),
       sourceBounds: bounds,
       targetSize,
       componentSize: 8,
@@ -1793,7 +1844,7 @@ async function captureCompositeRawSample(imaging, doc, bounds, maxEdge = 512) {
     });
     const data = await getImageDataBytes(pixels && pixels.imageData);
     if (!data || data.length < 4) throw new Error("Photoshop 未返回可读取的像素数据。");
-    const copy = normalizeImageDataToRgba(pixels && pixels.imageData, data, targetSize.width, targetSize.height);
+    const copy = readSampleRegion(pixels, data, bounds, targetSize);
     return {
       width: targetSize.width,
       height: targetSize.height,
@@ -3311,7 +3362,7 @@ async function alignActiveLayerToBounds(app, action, targetBounds) {
   }
 
   const nextLayer = app && app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-  const nextBounds = parseLayerBounds(nextLayer && nextLayer.bounds);
+  const nextBounds = await getActivePlacedLayerTransformBounds(action) || parseLayerBounds(nextLayer && nextLayer.bounds);
   if (!nextLayer || !nextBounds) return false;
   const currentCenter = getBoundsCenter(nextBounds);
   const targetCenter = getBoundsCenter(targetBounds);
@@ -3328,27 +3379,31 @@ async function placePngBufferAsLayer(app, action, storage, buffer, targetBounds,
   const formats = storage && storage.formats;
   if (!fs || !formats || !(buffer instanceof ArrayBuffer)) return null;
   const tempFolder = await fs.getTemporaryFolder();
-  const tempFile = await tempFolder.createFile("pixelrunner-blend-match-mesh.png", { overwrite: true });
-  await tempFile.write(buffer, { format: formats.binary });
-  const sessionToken = await fs.createSessionToken(tempFile);
-  await action.batchPlay([{
-    _obj: "placeEvent",
-    null: { _path: sessionToken, _kind: "local" },
-    freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
-    offset: {
-      _obj: "offset",
-      horizontal: { _unit: "pixelsUnit", _value: 0 },
-      vertical: { _unit: "pixelsUnit", _value: 0 }
-    },
-    _options: { dialogOptions: "dontDisplay" }
-  }], {});
-  await alignActiveLayerToBounds(app, action, targetBounds);
-  const layer = app && app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-  if (!layer) return null;
+  const tempFile = await tempFolder.createFile("pixelrunner-blend-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + ".png");
   try {
-    layer.name = String(layerName || "像素起子 对齐与校色").slice(0, 240);
-  } catch (_) {}
-  return layer;
+    await tempFile.write(buffer, { format: formats.binary });
+    const sessionToken = await fs.createSessionToken(tempFile);
+    await action.batchPlay([{
+      _obj: "placeEvent",
+      null: { _path: sessionToken, _kind: "local" },
+      freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
+      offset: {
+        _obj: "offset",
+        horizontal: { _unit: "pixelsUnit", _value: 0 },
+        vertical: { _unit: "pixelsUnit", _value: 0 }
+      },
+      _options: { dialogOptions: "dontDisplay" }
+    }], {});
+    await alignActiveLayerToBounds(app, action, targetBounds);
+    const layer = app && app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
+    if (!layer) return null;
+    try {
+      layer.name = String(layerName || "像素起子 对齐与校色").slice(0, 240);
+    } catch (_) {}
+    return layer;
+  } finally {
+    await tempFile.delete().catch(() => {});
+  }
 }
 
 async function deleteLayerByIdBestEffort(action, layerId) {
@@ -3404,8 +3459,7 @@ async function placeAlignedPngResult(app, action, storage, pngBuffer, sourceBoun
     } catch (_) {}
     return { layer: placedLayer, layerId: placedLayerId, rasterized };
   } catch (error) {
-    const activeLayerId = getLayerId(getActiveLayer(app));
-    await deleteLayerByIdBestEffort(action, placedLayerId || activeLayerId);
+    if (placedLayerId) await deleteLayerByIdBestEffort(action, placedLayerId);
     throw error;
   }
 }
@@ -6299,7 +6353,7 @@ async function runPixelAlignmentV2Flow({
 }
 
 export async function blendMatchActiveLayer(payload = {}, context) {
-  const { photoshop, app, document } = context;
+  const { photoshop, app } = context;
   const core = photoshop.core;
   const action = photoshop.action;
   const imaging = photoshop.imaging;
@@ -6314,6 +6368,9 @@ export async function blendMatchActiveLayer(payload = {}, context) {
   const config = getBlendMatchConfig(payload);
 
   return core.executeAsModal(async () => {
+    const document = payload.documentId
+      ? await activateDocument(app, action, Number(payload.documentId))
+      : context.document;
     const logs = [];
     const timing = createTimingRecorder();
     const docInfo = getDocumentInfo(document);
@@ -6329,6 +6386,7 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     }
     const sourceLayer = getActiveLayer(app);
     const sourceLayerId = getLayerId(sourceLayer);
+    if (requestedLayerId && sourceLayerId !== requestedLayerId) throw Error("本次返图图层已不可用。");
     if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
     if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
       throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
@@ -6413,12 +6471,17 @@ export async function blendMatchActiveLayer(payload = {}, context) {
         logs.push("[对齐与校色] Apply 未收到预览 plan；将采样并用 CPU 分析。");
       }
       try {
-        sourceSample = await captureCompositeSample(imaging, document, sourceBounds, 768, false);
+        const saved = payload.referenceSample;
+        const edge = saved ? Math.min(768, Math.max(saved.width, saved.height)) : 768;
+        sourceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false, false, sourceLayerId);
         timing.mark("source 采样", { width: sourceSample.width, height: sourceSample.height });
         await selectLayerById(action, sourceLayerId);
 
-        await setLayerVisible(action, sourceLayerId, false);
-        referenceSample = await captureCompositeSample(imaging, document, sourceBounds, 768, false);
+        if (saved) referenceSample = referenceFromCapture(saved, sourceBounds, sourceSample);
+        else {
+          await setLayerVisible(action, sourceLayerId, false);
+          referenceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false);
+        }
         timing.mark("reference 采样", { width: referenceSample.width, height: referenceSample.height });
 
         await setLayerVisible(action, sourceLayerId, sourceWasVisible);
@@ -6676,7 +6739,7 @@ export async function previewBlendMatchActiveLayer(payload = {}, context) {
     let referenceSample = null;
     let restoredVisibility = false;
     try {
-      sourceSample = await captureCompositeSample(imaging, document, sourceBounds, previewMaxEdge, true);
+      sourceSample = await captureCompositeSample(imaging, document, sourceBounds, previewMaxEdge, true, false, sourceLayerId);
       timing.mark("source 预览采样", { width: sourceSample.width, height: sourceSample.height });
       await setLayerVisible(action, sourceLayerId, false);
       referenceSample = await captureCompositeSample(imaging, document, sourceBounds, previewMaxEdge, true);
@@ -6788,7 +6851,7 @@ export async function previewBlendMatchSamplesActiveLayer(payload = {}, context)
     let referenceSample = null;
     let restoredVisibility = false;
     try {
-      sourceSample = await captureCompositeRawSample(imaging, document, sourceBounds, previewMaxEdge);
+      sourceSample = await captureCompositeRawSample(imaging, document, sourceBounds, previewMaxEdge, sourceLayerId);
       modalTiming.mark("source raw capture", { width: sourceSample.width, height: sourceSample.height });
       await setLayerVisible(action, sourceLayerId, false);
       referenceSample = await captureCompositeRawSample(imaging, document, sourceBounds, previewMaxEdge);

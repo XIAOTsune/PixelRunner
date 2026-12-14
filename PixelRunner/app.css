@@ -1,3 +1,121 @@
+.relight-launcher, .relight-heading, .relight-toolbar, .relight-viewbar, .relight-chips, #relightSelect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.relight-launcher { justify-content: space-between; }
+.relight-launcher > button { flex-shrink: 0; }
+#relightDialog {
+  box-sizing: border-box;
+  width: min(870px, calc(100vw - 12px));
+  max-width: none;
+  height: min(860px, calc(100vh - 16px));
+  max-height: none;
+  margin: auto;
+  padding: clamp(8px, 2vw, 16px);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+#relightDialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 9px; }
+#relightDialog::backdrop { background: rgba(4, 9, 15, .72); }
+#relightDialog [hidden], #relightStatus:empty, .relight-controls > .relight-toolbar:has(label):not(:has(label:not([hidden]))) { display: none; }
+#relightDialog h2 { font-size: 16px; margin: 0 auto 0 0; }
+#relightDialog :is(button, input, select, textarea) { min-width: 0; max-width: 100%; font: inherit; font-size: 12px; }
+#relightDialog :is(.mini-btn, .primary-btn, .field-input) { min-height: 28px; padding: 3px 7px; border-radius: 6px; }
+#relightDialog select { appearance: auto; }
+#relightDialog .mini-btn, #relightDialog [aria-pressed]:not(:where(#relightHandles button)) {
+  color: var(--text); background: var(--panel-soft); box-shadow: none; border: 1px solid var(--border-strong);
+  cursor: pointer; border-radius: 6px;
+}
+#relightDialog .mini-btn::before, #relightDialog .mini-btn::after { display: none; }
+#relightDialog button:disabled { cursor: default; opacity: .52; }
+#relightDialog button:enabled:hover { border-color: var(--accent); }
+#relightDialog button[aria-pressed="true"]:not(:where(#relightHandles button)) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+#relightDialog :is(button,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.relight-body { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(280px,1fr); gap: 12px; min-height: 0; }
+.relight-preview { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr) auto auto; min-height: 0; gap: 6px; }
+#relightView, #relightQuickPresets { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+#relightView { background: var(--bg-bottom); padding: 3px; border-radius: 8px; }
+#relightView button { padding: 4px 0; }
+#relightDialog #relightView button[aria-pressed="false"] { background: transparent; color: var(--muted); border-color: transparent; }
+#relightDialog #relightView button:enabled:hover { color: var(--text-strong); }
+#relightDialog #relightModel { width: auto; max-width: 38%; }
+#relightHome { margin-left: auto; }
+#relightSource { flex: 1; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 12px; }
+#relightDialog .subtle-note { font-size: 12px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+#relightViewHint { text-align: center; }
+.relight-viewport { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: #13191e; overflow: hidden; border-radius: 8px; }
+#relightDirection { position: absolute; left: 8px; top: 6px; pointer-events: none; color: #b7e9df; font-size: 12px; text-shadow: 0 1px 3px #000; }
+#relightRig { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#relightRig:active { cursor: grabbing; }
+#relightStage { position: relative; line-height: 0; }
+#relightCanvas { display: block; width: 100%; height: 100%; }
+#relightHandles { position: absolute; inset: 0; pointer-events: none; }
+#relightHandles button {
+  position: absolute; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; cursor: grab;
+  background: var(--light-color); color: #14212d; text-shadow: 0 0 3px white, 0 0 2px white;
+  width: 24px; height: 24px; border: 2px solid white; border-radius: 50%; padding: 0;
+  box-shadow: 0 1px 5px #000; font: bold 12px/1 sans-serif;
+}
+#relightHandles button[aria-pressed="true"] { outline: 2px solid #141921; outline-offset: 1px; }
+#relightHandles button:focus-visible { outline: 3px solid #51dfff; }
+#relightHandles button:active { cursor: grabbing; }
+
+.relight-controls { overflow-y: auto; min-height: 0; scrollbar-width: thin; padding-right: 4px; }
+.relight-controls, #relightLightFields, .relight-stack, #relightSceneControls, .relight-scene-option {
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 7px;
+}
+.relight-heading, .relight-toolbar, .relight-chips, #relightSelect { flex-wrap: wrap; }
+#relightDialog #relightQuickPresets button { background-image: linear-gradient(#13191e 46px,transparent 46px); padding: 0 0 4px; overflow: hidden; }
+#relightQuickPresets canvas { display: block; width: 100%; max-width: 84px; height: 46px; object-fit: cover; margin: 0 auto 3px; }
+#relightSelect { gap: 4px; }
+#relightSelect button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 2px 7px; }
+#relightSelect button::before { content: ''; width: 10px; height: 10px; background: var(--light-color); border-radius: 50%; border: 1px solid var(--border-strong); }
+#relightSelect .is-off { text-decoration: line-through; color: var(--muted); }
+.relight-lamps label { margin-left: auto; }
+#relightLightFields { min-width: 0; padding: 0; margin: 0; border: none; }
+.relight-controls label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 7px; }
+.relight-toolbar label { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; white-space: nowrap; }
+#relightDialog .relight-toolbar select { width: auto; max-width: 14em; }
+#relightDialog input.relight-number { width: 100%; text-align: right; font-variant-numeric: tabular-nums; padding: 2px 3px; }
+.relight-controls label:has(.relight-number) { grid-template-columns: max-content minmax(0,1fr) 61px; }
+#relightLightFields > label:has(.relight-number) { grid-template-columns: 45px minmax(0,1fr) 61px; }
+#relightDistanceHint { grid-column: 2 / 4; line-height: 28px; font-size: 12px; color: var(--muted); }
+.relight-number { grid-column: 3; grid-row: 1; }
+.relight-controls input[type="range"] { grid-column: 2; grid-row: 1; width: 100%; margin: 0; cursor: pointer; }
+.relight-controls input { accent-color: var(--accent); }
+.relight-controls input[type="color"] { width: 36px; height: 26px; padding: 1px; cursor: pointer; }
+#relightDialog #relightHex { width: 73px; padding: 2px 4px; }
+#relightPresetName { max-width: 140px; }
+.relight-readout { font: 12px/1.6 monospace; color: var(--muted); white-space: pre-line; }
+.relight-scene { padding-top: 6px; border-top: 1px solid var(--border); }
+.relight-scene summary, #relightModelCredits summary { cursor: pointer; padding: 3px 0; }
+.relight-scene summary { font-weight: 600; }
+.relight-scene[open] > summary { margin-bottom: 6px; }
+#relightFixtureName { font-size: 12px; color: var(--muted); margin-left: 6px; font-weight: normal; }
+.relight-scene-option { border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+.relight-scene-option input[type="checkbox"] { justify-self: end; }
+#relightTranscript { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+#relightPrompt { resize: vertical; min-height: 64px; }
+.relight-footer { border-top: 1px solid var(--border); padding-top: 8px; }
+#relightDialog #relightStatus:not(:empty) { margin-bottom: 6px; max-height: 4.2em; overflow-y: auto; }
+#relightDialog .relight-footer button { min-height: 33px; }
+@media (max-width: 650px) {
+  .relight-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0,1fr); gap: 8px; }
+  .relight-preview { grid-template-rows: auto clamp(138px, 31vh, 278px) auto auto; }
+}
+@media (max-height: 540px) {
+  #relightDialog[open] { display: block; overflow: auto; }
+  .relight-body { margin: 8px 0; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto; }
+  .relight-preview { grid-template-rows: auto 190px auto auto; }
+  .relight-controls { overflow: visible; }
+}
+
 :root {
   color-scheme: dark;
   --bg-top: #111822;

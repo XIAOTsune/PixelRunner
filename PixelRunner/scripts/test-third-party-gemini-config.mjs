@@ -1215,6 +1215,106 @@ try {
     assert.ok(mgMjPolled.outputs[1].dataUrl.startsWith("data:image/png;base64,"));
     assert.ok(mgMjPolled.dataUrl.startsWith("data:image/png;base64,"));
 
+    // Maiguang V9 uploads raw files first and only sends validated URLs to the sync generation endpoint.
+    const v9Site = "https://maiguang.top";
+    const v9Config = { apiUrl: `${v9Site}/v1`, apiKey: "mg-v9-key", channelId: "maiguang", selectedModel: "midjourney V9" };
+    const runV9 = async (inputs, config = v9Config) => {
+      const { taskId } = await submitThirdPartyGeminiTask([{ config, inputs: { prompt: "ink", ...inputs }, timeoutMs: 1000 }]);
+      return pollThirdPartyGeminiTask([{ taskId, timeoutMs: 1000, settings: { pollInterval: 0.01 } }]);
+    };
+    const png = Buffer.from(resultPng).toString("base64");
+    const webp = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+    const path1 = `/pg-media/${"a".repeat(32)}.png`;
+    const path2 = `/pg-media/${"b".repeat(32)}.webp`;
+    const v9Response = (body, status = 200) => ({ ok: status === 200, status, text: async () => JSON.stringify(body) });
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith("/references/v9")) return v9Response({ path: calls.length === 1 ? path1 : path2 });
+      return v9Response({ data: [{ b64_json: png }] });
+    };
+    const captured = { mainImage: { uploadBase64: png, mimeType: "image/jpeg" }, referenceImage2: `data:image/webp;base64,${webp}` };
+    const v9Result = await runV9({ ...captured, mainImageRole: "style", aspectRatio: "3:2", hd: "true", speed: "fast", style: "natural" });
+    assert.equal(v9Result.status, "SUCCEEDED", v9Result.message);
+    assert.deepEqual(calls.map(call => call.url), ["references/v9", "references/v9", "generations"].map(path => `${v9Site}/v1/images/${path}`));
+    for (const { options } of calls) {
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers.Authorization, "Bearer mg-v9-key");
+    }
+    for (const [i, data] of [png, webp].entries()) {
+      assert.equal(calls[i].options.headers["Content-Type"], i ? "image/webp" : "image/png");
+      assert.deepEqual(Buffer.from(calls[i].options.body), Buffer.from(data, "base64"));
+    }
+    assert.deepEqual(JSON.parse(calls[2].options.body), {
+      model: "midjourney V9", model_version: "9", n: 4, prompt: "ink", speed: "fast", quality: "hd", style: "natural",
+      size: "3:2", response_format: "url", style_references: [{ source_type: "url", source_url: v9Site + path1 }],
+      image_prompts: [{ source_type: "url", source_url: v9Site + path2 }]
+    });
+    calls.length = 0;
+    assert.equal((await runV9({})).status, "SUCCEEDED");
+    assert.equal(calls.length, 1);
+    assert.equal(JSON.parse(calls[0].options.body).speed, "relax");
+    assert.equal(JSON.parse(calls[0].options.body).image_prompts, undefined);
+    calls.length = 0;
+    assert.equal((await runV9({ mainImageRole: "character", referenceImage3: png })).status, "SUCCEEDED");
+    assert.equal(JSON.parse(calls[1].options.body).image_prompts[0].source_url, v9Site + path1);
+    assert.equal(JSON.parse(calls[1].options.body).character_references, undefined);
+    calls.length = 0;
+    const jpeg = "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==";
+    const jpgPath = `/pg-media/${"c".repeat(32)}.jpg`;
+    const publicUrl = "https://example.org/sky.png";
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url, options });
+      return v9Response(url.endsWith("/references/v9") ? { path: jpgPath } : { data: [{ b64_json: png }] });
+    };
+    assert.equal((await runV9({ mainImage: jpeg, mainImageRole: "character", referenceImage4: { url: publicUrl } })).status, "SUCCEEDED");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].options.headers["Content-Type"], "image/jpeg");
+    assert.deepEqual(Buffer.from(calls[0].options.body), Buffer.from(jpeg, "base64"));
+    const characterRequest = JSON.parse(calls[1].options.body);
+    assert.deepEqual(characterRequest.character_references, [{ source_type: "url", source_url: v9Site + jpgPath }]);
+    assert.deepEqual(characterRequest.image_prompts, [{ source_type: "url", source_url: publicUrl }]);
+    calls.length = 0;
+    const oversized = Buffer.from(resultPng);
+    oversized.writeUInt32BE(8192, 16);
+    oversized.writeUInt32BE(4097, 20);
+    for (const invalid of [{ referenceImage4: oversized.toString("base64") }, { referenceImage3: "broken" }, { speed: "turbo" }]) {
+      assert.equal((await runV9({ ...captured, ...invalid })).status, "FAILED");
+    }
+    assert.equal((await runV9(captured, { ...v9Config, apiUrl: "https://relay.example" })).status, "FAILED");
+    assert.equal(calls.length, 0);
+    for (const failure of [v9Response({ path: path2 + "?extra=1" }), v9Response({ error: { message: "rate limited" } }, 429)]) {
+      calls.length = 0;
+      globalThis.fetch = async url => {
+        calls.push(url);
+        return calls.length === 1 ? v9Response({ path: path1 }) : failure;
+      };
+      assert.equal((await runV9({ ...captured, referenceImage4: png })).status, "FAILED");
+      assert.deepEqual(calls, Array(2).fill(`${v9Site}/v1/images/references/v9`));
+    }
+
+    // Even if the host finishes a pending upload after cancellation, no new request may start.
+    const originalAbortController = globalThis.AbortController;
+    try {
+      for (const controller of [originalAbortController, undefined]) {
+        globalThis.AbortController = controller;
+        calls.length = 0;
+        let finishUpload;
+        globalThis.fetch = url => {
+          calls.push(url);
+          return new Promise(resolve => { finishUpload = resolve; });
+        };
+        const { taskId } = await submitThirdPartyGeminiTask([{ config: v9Config, inputs: { prompt: "ink", ...captured } }]);
+        await cancelThirdPartyGeminiTask([{ taskId }]);
+        finishUpload(v9Response({ path: path1 }));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal((await pollThirdPartyGeminiTask([{ taskId }])).status, "CANCELLED");
+        assert.deepEqual(calls, [`${v9Site}/v1/images/references/v9`]);
+      }
+    } finally {
+      globalThis.AbortController = originalAbortController;
+    }
+
     let tlCaptureSubmissions = 0;
     globalThis.fetch = async (url, options = {}) => {
       assert.equal(String(url), "https://maiguang.top/v1/images/generations");
@@ -1622,7 +1722,12 @@ assert.equal(maiguangMj2kApp.inputs.find((input) => input.key === "quality").def
 assert.equal(maiguangMj2kApp.inputs.find((input) => input.key === "hd").default, "true");
 assert.equal(stateModule.getThirdPartyApp({ model: "SM-Midjourney v8.2" }).inputs.find((input) => input.key === "hd").default, "false");
 const maiguangV9App = stateModule.getThirdPartyApp({ model: "midjourney V9" });
-assert.match(maiguangV9App.inputs.find(input => input.key === "mainImage").warning, /中转站适配/);
+assert.match(maiguangV9App.inputs.find(input => input.key === "mainImage").warning, /6 小时|6 hours/);
+assert.deepEqual(maiguangV9App.inputs.filter(input => input.type === "image").map(input => input.key),
+  ["mainImage", "referenceImage2", "referenceImage3", "referenceImage4"]);
+assert.equal(maiguangV9App.inputs.find(input => input.key === "mainImageRole").default, "content");
+assert.equal(maiguangV9App.inputs.find(input => input.key === "speed").default, "relax");
+assert.ok(getGeminiChannelModelDefaults("maiguang").imageModels.includes("midjourney V9"));
 const maiguangTlApp = stateModule.getThirdPartyApp({ model: "TL-Mjdjourney-凯多" });
 assert.deepEqual(maiguangTlApp.inputs.filter(input => input.type === "image").map(input => input.key),
   ["mainImage", "referenceImage2", "referenceImage3", "referenceImage4"]);

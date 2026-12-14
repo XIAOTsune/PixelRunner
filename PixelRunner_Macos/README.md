@@ -105,4 +105,4 @@ npm run package:source
 
 ## 许可与参考
 
-代码遵循仓库 GPL-3.0-only，nlohmann/json 的 MIT 许可随构建产物保存。参考了用户提供的 TT AI macOS 包的架构及安装目录，未复制其代码、资源或二进制。参考检查记录见 `../plans/tt-ai-macos-reference-analysis.md`。
+代码遵循仓库 GPL-3.0-only，nlohmann/json 的 MIT 许可随构建产物保存。参考了用户提供的 TT AI macOS 包的架构及安装目录，未复制其代码、资源或二进制。参考检查记录见 [TT AI macOS 实现参考](../docs/tt-ai-macos-reference-analysis.md)。

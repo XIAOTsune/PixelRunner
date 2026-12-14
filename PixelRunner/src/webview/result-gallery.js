@@ -24,6 +24,8 @@ import { pickLocaleText } from "../shared/i18n.js";
   let panOriginX = 0;
   let panOriginY = 0;
   let actionsBound = false;
+  let clearConfirmTimer = 0;
+  const galleryImageSources = new WeakMap();
 
   function pickText(zh, en, params) {
     return pickLocaleText(zh, en, params);
@@ -206,13 +208,14 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function findItemByTaskId(taskId, outputIndex = 0) {
+  function findItemByTaskId(taskId, outputIndex) {
     const key = String(taskId || "").trim();
     if (!key) return null;
     const matches = galleryState.items.filter((item) => item.taskId === key);
     if (!matches.length) return null;
-    const idx = Math.max(0, Math.min(matches.length - 1, Number(outputIndex) || 0));
-    return matches[idx] || matches[0];
+    return outputIndex === undefined
+      ? matches[0]
+      : matches.find((item) => item.outputIndex === Number(outputIndex)) || null;
   }
 
   function updateItemPreview(taskId, outputIndex = 0, previewSrc = "") {
@@ -245,6 +248,9 @@ import { pickLocaleText } from "../shared/i18n.js";
   }
 
   function clearAll() {
+    if (clearConfirmTimer) window.clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = 0;
+    galleryState.clearConfirmPending = false;
     galleryState.items = [];
     galleryState.selectedId = "";
     resetTransform();
@@ -277,6 +283,11 @@ import { pickLocaleText } from "../shared/i18n.js";
     galleryState.holdOriginal = false;
     draggingSplit = false;
     draggingPan = false;
+    // Release the hidden image elements without deleting any gallery entries.
+    for (const id of ["resultGalleryModalStage", "resultGalleryModalThumbs"]) {
+      const container = modules.runtime?.getById(id);
+      if (container) container.textContent = "";
+    }
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
       modules.workspace.setModalOpen("resultGalleryModal", false);
     } else {
@@ -328,11 +339,73 @@ import { pickLocaleText } from "../shared/i18n.js";
     const splitPct = Math.max(0, Math.min(100, galleryState.compareSplit));
     stage.style.setProperty("--gallery-split", `${splitPct}%`);
     stage.classList.toggle("is-hold-original", galleryState.holdOriginal);
+    const label = stage.querySelector("[data-gallery-original-label]");
+    if (label) label.hidden = !galleryState.holdOriginal;
+    modal.querySelector('[data-action="gallery-hold-original"]')?.classList.toggle("is-active", galleryState.holdOriginal);
+  }
+
+  function syncGalleryLayout(container, layout) {
+    if (container.firstElementChild && container.__galleryLayout === layout) return;
+    container.innerHTML = layout;
+    container.__galleryLayout = layout;
+  }
+
+  function syncGalleryImage(image, src) {
+    // Avoid reading large data URLs back out of the DOM on every selection.
+    if (galleryImageSources.get(image) === src) return;
+    if (src) image.setAttribute("src", src);
+    else image.removeAttribute("src");
+    galleryImageSources.set(image, src);
+  }
+
+  function syncGalleryThumbs(container, selectedId) {
+    container.hidden = galleryState.items.length <= 1;
+    if (container.hidden) {
+      container.textContent = "";
+      return;
+    }
+    const ids = new Set(galleryState.items.map(entry => entry.id));
+    const existing = new Map();
+    for (const button of Array.from(container.children)) {
+      const id = button.dataset.galleryId;
+      if (ids.has(id) && !existing.has(id)) existing.set(id, button);
+      else button.remove();
+    }
+    galleryState.items.forEach((entry, index) => {
+      let button = existing.get(entry.id);
+      if (!button) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.className = "result-gallery-modal-thumb";
+        button.dataset.action = "gallery-select-item";
+        button.dataset.galleryId = entry.id;
+        const image = document.createElement("img");
+        image.loading = "lazy";
+        image.decoding = "async";
+        button.appendChild(image);
+      }
+      existing.delete(entry.id);
+      const title = entry.label || entry.appName;
+      if (button.title !== title) button.title = title;
+      const image = button.firstElementChild;
+      syncGalleryImage(image, entry.src);
+      const alt = `#${index + 1}`;
+      if (image.alt !== alt) image.alt = alt;
+      button.classList.toggle("is-selected", entry.id === selectedId);
+      const badge = image.nextElementSibling;
+      if (entry.returned && !badge) {
+        const marker = document.createElement("span");
+        marker.className = "result-gallery-thumb-placed";
+        marker.textContent = "✓";
+        button.appendChild(marker);
+      } else if (!entry.returned && badge) badge.remove();
+      if (container.children[index] !== button) container.insertBefore(button, container.children[index] || null);
+    });
   }
 
   function renderModal() {
     const runtime = modules.runtime;
-    if (!runtime) return;
+    if (!runtime || !galleryState.modalOpen) return;
     const item = getSelectedItem();
     if (!item) return;
 
@@ -354,21 +427,18 @@ import { pickLocaleText } from "../shared/i18n.js";
       titleEl.textContent = `${idx + 1} / ${galleryState.items.length} · ${item.appName}${labelPart}`;
     }
 
-    const transformStyle = `transform: translate(${galleryState.panX}px, ${galleryState.panY}px) scale(${galleryState.zoom});`;
-
     if (stageEl) {
       const showSplit = hasOriginal && galleryState.compareSplitEnabled;
-      stageEl.innerHTML = `
+      syncGalleryLayout(stageEl, `
         <div
-          class="result-gallery-single-viewport ${showSplit ? "has-split" : ""} ${galleryState.holdOriginal ? "is-hold-original" : ""}"
-          style="--gallery-split:${galleryState.compareSplit}%"
+          class="result-gallery-single-viewport ${showSplit ? "has-split" : ""}"
           data-gallery-pan-surface="1"
         >
-          <div class="result-gallery-zoom-layer" style="${transformStyle}">
-            <img class="result-gallery-img-after" src="${esc(item.src)}" alt="${esc(item.appName)}" draggable="false" />
+          <div class="result-gallery-zoom-layer">
+            <img class="result-gallery-img-after" decoding="async" draggable="false" />
             ${
               hasOriginal
-                ? `<img class="result-gallery-img-before" src="${esc(item.originalPreviewSrc)}" alt="${esc(pickText("原图", "Original"))}" draggable="false" />`
+                ? `<img class="result-gallery-img-before" decoding="async" alt="${esc(pickText("原图", "Original"))}" draggable="false" />`
                 : ""
             }
           </div>
@@ -381,50 +451,42 @@ import { pickLocaleText } from "../shared/i18n.js";
                   <span class="result-gallery-split-knob">⇆</span>
                 </div>
               `
-              : hasOriginal && galleryState.holdOriginal
-                ? `<span class="result-gallery-compare-tag is-before">${esc(pickText("正在查看原图", "Viewing Original"))}</span>`
+              : hasOriginal
+                ? `<span class="result-gallery-compare-tag is-before" data-gallery-original-label hidden>${esc(pickText("正在查看原图", "Viewing Original"))}</span>`
                 : ""
           }
         </div>
-      `;
+      `);
+      const after = stageEl.querySelector(".result-gallery-img-after");
+      if (after.alt !== item.appName) after.alt = item.appName;
+      syncGalleryImage(after, item.src);
+      if (hasOriginal) syncGalleryImage(stageEl.querySelector(".result-gallery-img-before"), item.originalPreviewSrc);
     }
 
     if (controlsEl) {
-      controlsEl.innerHTML = `
+      syncGalleryLayout(controlsEl, `
         <div class="result-gallery-controls-left">
           ${
             hasOriginal
               ? `
-                <button class="mini-btn ${galleryState.compareSplitEnabled ? "is-active" : ""}" type="button" data-action="gallery-toggle-split">${esc(pickText("卷帘对比", "Split Compare"))}</button>
-                <button class="mini-btn ${galleryState.holdOriginal ? "is-active" : ""}" type="button" data-action="gallery-hold-original" title="${esc(pickText("按住此按钮或空格键对比原图", "Hold or press Space to view original"))}">${esc(pickText("按住看原图", "Hold Original"))}</button>
+                <button class="mini-btn" type="button" data-action="gallery-toggle-split">${esc(pickText("卷帘对比", "Split Compare"))}</button>
+                <button class="mini-btn" type="button" data-action="gallery-hold-original" title="${esc(pickText("按住此按钮或空格键对比原图", "Hold or press Space to view original"))}">${esc(pickText("按住看原图", "Hold Original"))}</button>
               `
               : ""
           }
         </div>
         <div class="result-gallery-controls-right">
           <button class="mini-btn" type="button" data-action="gallery-zoom-out" title="${esc(pickText("缩小", "Zoom out"))}">−</button>
-          <button class="mini-btn" type="button" data-action="gallery-zoom-reset" data-gallery-zoom-readout="1" title="${esc(pickText("重置缩放与位置", "Reset zoom"))}">${Math.round(galleryState.zoom * 100)}%</button>
+          <button class="mini-btn" type="button" data-action="gallery-zoom-reset" data-gallery-zoom-readout="1" title="${esc(pickText("重置缩放与位置", "Reset zoom"))}">100%</button>
           <button class="mini-btn" type="button" data-action="gallery-zoom-in" title="${esc(pickText("放大", "Zoom in"))}">+</button>
         </div>
-      `;
+      `);
+      controlsEl.querySelector('[data-action="gallery-toggle-split"]')?.classList.toggle("is-active", galleryState.compareSplitEnabled);
     }
+    applyStageTransformInPlace();
+    applyCompareSplitInPlace();
 
-    if (thumbsEl) {
-      thumbsEl.hidden = galleryState.items.length <= 1;
-      thumbsEl.innerHTML = galleryState.items.length > 1
-        ? galleryState.items
-            .map((entry, i) => {
-              const active = entry.id === item.id;
-              return `
-                <button class="result-gallery-modal-thumb ${active ? "is-selected" : ""}" type="button" data-action="gallery-select-item" data-gallery-id="${esc(entry.id)}" title="${esc(entry.label || entry.appName)}">
-                  <img src="${esc(entry.src)}" alt="#${i + 1}" />
-                  ${entry.returned ? `<span class="result-gallery-thumb-placed">✓</span>` : ""}
-                </button>
-              `;
-            })
-            .join("")
-        : "";
-    }
+    if (thumbsEl) syncGalleryThumbs(thumbsEl, item.id);
 
     if (footerEl) {
       const busy = galleryState.placingId === item.id;
@@ -442,6 +504,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         ${postHint ? `<div class="result-gallery-footer-meta">${postHint}</div>` : ""}
         <div class="result-gallery-footer-actions">
           <button class="primary-btn result-gallery-primary-btn" type="button" data-action="gallery-place-source" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : pickText("贴回原选区", "Place to Source"))}</button>
+          ${!window.pixelRunnerDesktop && modules.runtime.isPluginRuntime() ? `<button class="mini-btn" type="button" data-action="gallery-reveal-original" data-gallery-id="${esc(item.id)}">${esc(pickText("打开原图文件夹", "Open Originals Folder"))}</button>` : ""}
           <button class="mini-btn result-gallery-delete-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
         </div>
       `;
@@ -788,6 +851,25 @@ import { pickLocaleText } from "../shared/i18n.js";
       if (action === "gallery-place-source") {
         event.preventDefault();
         void placeItem(target.getAttribute("data-gallery-id") || "", "source");
+        return;
+      }
+      if (action === "gallery-reveal-original") {
+        event.preventDefault();
+        const item = galleryState.items.find((entry) => entry.id === target.getAttribute("data-gallery-id"));
+        if (!item || !modules.workspace || typeof modules.workspace.showLocalOriginal !== "function") return;
+        target.disabled = true;
+        void modules.workspace
+          .showLocalOriginal(item)
+          .catch((error) => {
+            const notice = document.createElement("div");
+            notice.className = "subtle-note";
+            notice.textContent = error.message;
+            target.parentElement?.after(notice);
+            modules.ui.logToWorkspace(error.message, "error");
+          })
+          .finally(() => {
+            target.disabled = false;
+          });
         return;
       }
       if (action === "gallery-place-current") {

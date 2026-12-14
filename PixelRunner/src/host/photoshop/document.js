@@ -153,6 +153,25 @@ export function getSelectionBounds(doc) {
   }
 }
 
+export async function selectBoundsForMask(doc, action, bounds) {
+  if (typeof doc?.selection?.selectRectangle === "function") {
+    await doc.selection.selectRectangle(bounds);
+    return;
+  }
+  // The Action Manager rectangle is in document pixels regardless of ruler units.
+  const rectangle = { _obj: "rectangle" };
+  for (const side of ["left", "top", "right", "bottom"]) {
+    rectangle[side] = { _unit: "pixelsUnit", _value: bounds[side] };
+  }
+  const [reply] = await action.batchPlay([{
+    _obj: "set",
+    _target: [{ _ref: "channel", _property: "selection" }],
+    to: rectangle,
+    _options: { dialogOptions: "dontDisplay" }
+  }], {});
+  if (reply?._obj === "error") throw Error(reply.message || "PS 无法恢复回贴选区。");
+}
+
 export function listOpenDocuments(app) {
   const docs = app && app.documents;
   if (!docs) return [];

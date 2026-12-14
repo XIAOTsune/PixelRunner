@@ -14,6 +14,7 @@ import {
   classifyNewApiModels,
   extractGeminiErrorText,
   getNewApiEndpoint,
+  getMaiguangV9Options,
   getMidjourneyProtocol,
   getOpenAiImageQuality,
   getOpenAiImageSize,
@@ -22,6 +23,7 @@ import {
   isMaiguangLayeredBanana3Model,
   isBanana3Model,
   isMaiguangMidjourneyModel,
+  isMaiguangV9Model,
   isMidjourneyProxyModel,
   isOfficialGoogleGeminiChannel,
   isOfficialOpenAiChannel,
@@ -212,6 +214,80 @@ async function imageValueToInlineData(value) {
   if (data) return attachImageDimensions({ mimeType: String(value.mimeType || value.uploadMimeType || "image/png"), data }, value);
   const url = String(value.url || "").trim();
   return /^https?:\/\//i.test(url) ? attachImageDimensions(await fetchImageAsInlineData(url), value) : null;
+}
+
+function readMaiguangV9Reference(value, index) {
+  if (!value) return null;
+  const label = `麦光 V9 参考图 ${index + 1}`;
+  const source = typeof value === "string" ? value :
+    value.uploadDataUrl || value.uploadBase64 || value.dataUrl || value.base64 || value.url;
+  const text = String(source || "").trim();
+  if (!text) throw new Error(`${label}缺少图片数据，请重新捕获或导入`);
+  if (/^https?:\/\/[^\s/]+(?:\/\S*)?$/i.test(text)) return { url: text };
+  const data = normalizeBase64Text(text.replace(/^data:[^,]*;base64,/i, ""));
+  if (data.length > 4 * 30 * 1024 * 1024 / 3) throw new Error(`${label}超过 30 MiB`);
+  let buffer;
+  try {
+    buffer = base64ToArrayBuffer(data);
+  } catch (_) {
+    throw new Error(`${label}的 Base64 数据无效`);
+  }
+  const type = detectImageFileType(buffer);
+  if (!type || !["png", "jpg", "webp"].includes(type.extension)) {
+    throw new Error(`${label}仅支持 PNG、JPEG 或 WebP`);
+  }
+  const dimensions = extractImageDimensionsFromBytes(new Uint8Array(buffer));
+  if (!dimensions || !validateImageCompleteness(buffer, type).valid) throw new Error(`${label}数据不完整或已损坏`);
+  const { width, height } = dimensions;
+  if (width > 16384 || height > 16384 || width * height > 33554432) {
+    throw new Error(`${label}尺寸超限，宽高各不能超过 16384 像素，总像素不能超过 33554432`);
+  }
+  return { buffer, mimeType: type.mimeType };
+}
+
+async function prepareMaiguangV9Request(params, inputs, options) {
+  // Some UXP hosts cannot abort an in-flight fetch. Still stop before any subsequent request.
+  const checkCancelled = () => {
+    if (options.controller?.signal.aborted || geminiTaskResults.get(options.taskId)?.status === "CANCELLED") {
+      const error = new Error("任务已取消");
+      error.code = "cancelled";
+      throw error;
+    }
+  };
+  const config = {
+    ...params, speed: inputs.speed, style: inputs.style, hd: inputs.hd,
+    mainImageRole: inputs.mainImageRole, responseFormat: inputs.response_format
+  };
+  getMaiguangV9Options(config); // Validate all choices and images before sharing any bytes.
+  const references = [inputs.mainImage, inputs.referenceImage2 || inputs.referenceImage,
+    inputs.referenceImage3, inputs.referenceImage4].map(readMaiguangV9Reference);
+  const uploadUrl = getNewApiEndpoint(params.apiUrl, "/v1/images/references/v9");
+  const referenceImages = [];
+  // Keep empty slots so a missing main image cannot change the role of the next image.
+  for (const [index, image] of references.entries()) {
+    if (!image?.buffer) {
+      referenceImages.push(image?.url || "");
+      continue;
+    }
+    if (uploadUrl !== "https://maiguang.top/v1/images/references/v9") {
+      throw new Error("麦光 V9 临时传图仅支持 https://maiguang.top，请检查站点地址");
+    }
+    checkCancelled();
+    const { json } = await fetchGeminiJson({
+      url: uploadUrl,
+      options: {
+        method: "POST", redirect: "error",
+        headers: { Authorization: `Bearer ${params.apiKey}`, "Content-Type": image.mimeType },
+        body: image.buffer
+      }
+    }, options);
+    checkCancelled();
+    if (typeof json.path !== "string" || !/^\/pg-media\/[\da-fA-F]{32}\.(?:png|jpg|webp)$/.test(json.path)) {
+      throw new Error(`麦光 V9 参考图 ${index + 1} 上传未返回有效的临时图片路径`);
+    }
+    referenceImages.push(`https://maiguang.top${json.path}`);
+  }
+  return buildOpenAiImageGenerateRequest({ ...config, referenceImages });
 }
 
 async function fetchImageAsInlineData(url) {
@@ -1131,10 +1207,11 @@ export async function submitThirdPartyGeminiTask(args = []) {
   void (async () => {
     try {
       const isMaiguangMj = isMaiguangMidjourneyModel(model, channelId, apiUrl);
+      const isMaiguangV9 = isMaiguangV9Model(model, channelId, apiUrl) && !isPureGeminiProtocol(channelId, apiUrl, apiFormat);
       const isMaiguangTlMj = isMaiguangMj && /^TL-Mjdjourney-凯多$/i.test(model);
       const isKzBanana3 = isMaiguangLayeredBanana3Model(model, channelId, apiUrl);
       const images = [];
-      const imageValues = isMaiguangTlMj
+      const imageValues = isMaiguangV9 ? [] : isMaiguangTlMj
         ? [inputs.mainImage, inputs.referenceImage2, inputs.referenceImage3, inputs.referenceImage4]
         : [inputs.mainImage, inputs.referenceImage];
       for (const value of imageValues) {
@@ -1162,6 +1239,9 @@ export async function submitThirdPartyGeminiTask(args = []) {
             responseFormat: inputs.response_format,
             thinkingLevel: inputs.thinking_level
           });
+        } else if (isMaiguangV9) {
+          request = await prepareMaiguangV9Request(params, inputs, { taskId, controller, timeoutMs });
+          if (geminiTaskResults.get(taskId)?.status === "CANCELLED") return;
         } else if (isMaiguangMj) {
           request = buildOpenAiImageGenerateRequest({
             ...params,
@@ -1546,7 +1626,9 @@ export async function runThirdPartyGeminiPromptOptimize(args = []) {
   if (!apiKey) throw new Error("请先在第三方支持中配置当前渠道的 API Key");
   if (!model) throw new Error("请先选择 AI 优化文本模型");
   if (!prompt) throw new Error("请先填写要优化的提示词");
-  const systemInstruction = "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。";
+  const systemInstruction = payload.purpose === "lightingChat"
+    ? "你是摄影布光助手。依据灯光参数和会话回答最新问题。若用户要求改写布光方案，请输出可直接用于图生图的完整提示词。"
+    : "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。";
   if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) {
     const request = buildGeminiGenerateRequest({
       apiUrl,

@@ -1,4 +1,5 @@
 import { NATIVE_CLOUD_ERROR_MESSAGES } from "../../../PixelRunner/src/shared/runninghub-error-hints.js";
+import { decodeBinaryBase64 } from "../../../PixelRunner/src/shared/binary-base64.js";
 
 function encodeUtf8(value) {
   const output=[];
@@ -24,7 +25,8 @@ function decodeUtf8(bytes) {
 function encodeBase64(bytes) {
   let text="";for(let i=0;i<bytes.length;i+=32768)text+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(text);
 }
-function decodeBase64(text) {const binary=atob(text);const bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes;}
+// Decode bytes directly. UXP hosts differ in how they represent binary
+// strings containing non-ASCII values in atob().
 function join(parts) {const result=new Uint8Array(parts.reduce((size,part)=>size+part.byteLength,0));let at=0;for(const part of parts){result.set(part,at);at+=part.byteLength;}return result;}
 function bytesFrom(value) {
   if(value instanceof ArrayBuffer)return new Uint8Array(value);
@@ -171,7 +173,7 @@ export function createNativeFetch(addon,{defaultTimeoutMs=120000,onHelperUsed,pr
         if(result.status===303||[301,302].includes(result.status)&&String(current.method).toUpperCase()==="POST"){current.method="GET";delete current.body;current.headers.delete("content-type");}
         url=next.href;redirected=true;continue;
       }
-      const bytes=decodeBase64(result.bodyBase64||"");
+      const bytes=decodeBinaryBase64(result.bodyBase64||"");
       return {ok:result.status>=200&&result.status<300,status:result.status,statusText:"",url,redirected,headers,
         async arrayBuffer(){return bytes.slice().buffer;},async text(){return decodeUtf8(bytes);},async json(){return JSON.parse(decodeUtf8(bytes));},async blob(){return new TransportBlob([bytes],{type:headers.get("content-type")||""});}};
     }

@@ -1,4 +1,6 @@
+import { createSubmissionQueue, isLocalQueuedTask, isTaskRemoteCompleteStatus, isTaskTerminalStatus, retainTaskHistory, sortRunningTasks } from "./task-scheduler.js";
 import { encodeLocalImageAsJpeg } from "./local-image.js";
+import { samplePlacementReference } from "./placement-reference.js";
 import { CAPTURE_PREVIEW_MAX_DIMENSION, CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
 import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
@@ -6,7 +8,9 @@ import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runnin
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
-import { stageBlobForPlacement } from "./placement-transfer.js";
+import { stageBlobForPlacement, cachePanelResult } from "./placement-transfer.js";
+import { saveLocalOriginal } from "./recover-original.js";
+import { grayInstruction } from "./relight-scene.js";
 import { cleanLogText } from "./workspace-log.js";
 import {
   getMidjourneyProtocol, getMomoMidjourneyReferenceLinks, getMomoReferenceUrls,
@@ -16,7 +20,7 @@ import {
 (function initWorkspaceModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const RUN_BUTTON_COOLDOWN_MS = 600;
-  const TASK_CARD_LIMIT = 24;
+  const COMPLETED_TASK_LIMIT = 24;
   const TASK_TRACKING_INTERVAL_MS = 15000;
   const TASK_TRACKING_MAX_TEMP_FAILURES = 6;
   const AUTO_PLACEMENT_MAX_TEMP_FAILURES = 8;
@@ -48,8 +52,8 @@ import {
   let pendingMomoWrite = Promise.resolve();
   const pendingAutoPlacements = new Map();
   const pendingResultDownloads = new Map();
-  const pendingRunSubmissions = new Map();
-  const activeRunSubmissions = new Set();
+  const submissions = createSubmissionQueue();
+  let preparingSubmission = false;
   let runSubmissionFlushScheduled = false;
   let quickMorePopoverOpen = false;
 
@@ -240,9 +244,9 @@ import {
     return (Array.isArray(app && app.inputs) ? app.inputs : []).filter(isImageInput);
   }
 
-  function getResultDefaultLayerName() {
+  function getResultDefaultLayerName(result) {
     const state = modules.state.state;
-    const appName = String((state.lastResult && state.lastResult.appName) || (state.currentApp && state.currentApp.name) || "Result").trim();
+    const appName = String((result && result.appName) || (state.lastResult && state.lastResult.appName) || (state.currentApp && state.currentApp.name) || "Result").trim();
     return `像素起子 - ${appName}`;
   }
 
@@ -855,7 +859,7 @@ import {
 
   function renderQuickModeMeta() {
     const count = Array.isArray(modules.state.state.quickEntries) ? modules.state.state.quickEntries.length : 0;
-    const concurrencyLabel = formatConcurrencyLabel(getActiveRunningTasks().length, getMaxConcurrentTasks());
+    const concurrencyLabel = formatConcurrencyLabel();
     return `<div class="workspace-app-summary workspace-quick-summary"><div class="workspace-app-name">快捷入口</div><span class="workspace-quick-count">已保存 ${modules.runtime.escapeHtml(String(count))} 个 · 并行 ${modules.runtime.escapeHtml(concurrencyLabel)}</span></div>`;
   }
 
@@ -863,19 +867,6 @@ import {
     return Array.isArray(modules.state.state.runningTasks)
       ? modules.state.state.runningTasks.filter((item) => item && item.taskId)
       : [];
-  }
-
-  function isTaskTerminalStatus(status) {
-    const normalized = String(status || "").trim().toLowerCase();
-    return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized);
-  }
-
-  function isTaskRemoteCompleteStatus(status) {
-    return ["downloading", "placing"].includes(String(status || "").trim().toLowerCase());
-  }
-
-  function isLocalQueuedTask(task) {
-    return Boolean(task && String(task.queueMode || "").trim() === "local" && String(task.status || "").trim().toLowerCase() === "queued");
   }
 
   function isTaskCancellable(task) {
@@ -1167,7 +1158,7 @@ import {
     return isLocalQueueEnabled() || getActiveRunningTasks().length < getMaxConcurrentTasks();
   }
 
-  function formatConcurrencyLabel(activeCount = getActiveRunningTasks().length, maxConcurrentTasks = getMaxConcurrentTasks()) {
+  function formatConcurrencyLabel(activeCount = getActiveRunningTasks().length, maxConcurrentTasks = getRunnableTaskLimit()) {
     return `${Math.max(0, Number(activeCount) || 0)}/${Math.max(1, Number(maxConcurrentTasks) || 1)}`;
   }
 
@@ -1270,7 +1261,7 @@ import {
     if (normalized === "remote-running") return "云端仍在运行，本地已切换为后台追踪。";
     if (normalized === "downloading") return "任务已完成，正在下载结果图。";
     if (normalized === "placing") return "任务已完成，正在等待或执行 Photoshop 回贴。";
-    if (normalized === "placement-failed") return String(task.detail || "任务已完成，但自动贴回失败。请点击重试。");
+    if (normalized === "placement-failed") return String(task.detail || "任务已完成，自动贴回失败。可打开原图文件夹手动置入。");
     if (normalized === "timeout") return "本地等待超时，尚未确认云端最终状态。";
     if (normalized === "succeeded" || normalized === "success" || normalized === "done") return "任务已完成。";
     if (normalized === "failed" || normalized === "error") return normalizeTaskFailureMessage(task.errorMessage || "任务执行失败", task);
@@ -1686,15 +1677,41 @@ import {
     }, Math.max(0, Number(delayMs) || 0));
   }
 
-  function sortRunningTasks(tasks) {
-    return tasks
-      .slice()
-      .sort((left, right) => {
-        const leftActive = isTaskTerminalStatus(left.status) ? 1 : 0;
-        const rightActive = isTaskTerminalStatus(right.status) ? 1 : 0;
-        if (leftActive !== rightActive) return leftActive - rightActive;
-        return Number(right.updatedAt || right.createdAt || 0) - Number(left.updatedAt || left.createdAt || 0);
-      });
+  function normalizeProgressChannel(channel) {
+    return ["missing-url", "invalid-url", "unsupported", "connecting", "connected", "timeout", "error", "closed"].includes(channel)
+      ? channel : "unavailable";
+  }
+
+  // Display-only progress cannot complete a task, change queue capacity or reorder cards.
+  function applyTaskProgress(updates) {
+    if (!updates.size) return;
+    const changed = new Map();
+    const tasks = getRunningTasks().map(task => {
+      const update = updates.get(task.taskId);
+      if (!update || isTaskTerminalStatus(task.status) || isTaskRemoteCompleteStatus(task.status)) return task;
+      const status = update.status || task.status;
+      const detail = update.detail ?? task.detail;
+      const stepProgress = normalizeRunningHubStep(update.stepProgress?.value, update.stepProgress?.max);
+      const progressChannel = normalizeProgressChannel(update.progressChannel);
+      if (status === task.status && detail === task.detail && progressChannel === task.progressChannel &&
+          stepProgress?.value === task.stepProgress?.value && stepProgress?.max === task.stepProgress?.max) return task;
+      const next = { ...task, status, detail, stepProgress, progressChannel };
+      changed.set(task.taskId, next);
+      return next;
+    });
+    if (!changed.size) return;
+    modules.state.state.runningTasks = tasks;
+    syncPrimaryRunningTask();
+    const list = modules.runtime.getById("runningTaskList");
+    if (!list) return;
+    if (!list.children || typeof list.insertBefore !== "function") {
+      syncRunningTaskListDom(list, tasks);
+      return;
+    }
+    Array.from(list.children).forEach((card, index) => {
+      const task = changed.get(card.getAttribute("data-task-id"));
+      if (task) patchRunningTaskCardElement(card, buildRunningTaskViewModel(task, index));
+    });
   }
 
   async function refreshRunningHubProgress() {
@@ -1707,6 +1724,7 @@ import {
     progressReadPending = true;
     try {
       if (rhTasks.length) {
+        const updates = new Map();
         try {
           const snapshots = await modules.runtime.callHost("runninghub.readProgress", [rhTasks.map(task => ({
             taskId: String(task.remoteTaskId || task.taskId), region: task.region || "cn"
@@ -1717,7 +1735,7 @@ import {
             const current = getRunningTasks().find(item => item.taskId === task?.taskId);
             if (!current || isTaskTerminalStatus(current.status) || isTaskRemoteCompleteStatus(current.status)) continue;
             const phase = snapshot.phase === "queued" ? "queued" : snapshot.phase === "running" ? "remote-running" : current.status;
-            upsertRunningTask({ taskId: current.taskId, status: phase,
+            updates.set(current.taskId, { status: phase,
               detail: phase === "queued" ? "云端排队中，等待平台安排执行。" : phase === "remote-running" ? "云端运行中，最终状态由平台查询确认。" : current.detail,
               stepProgress: phase === "remote-running" ? snapshot.step : null,
               progressChannel: snapshot.channel });
@@ -1727,17 +1745,24 @@ import {
           for (const task of rhTasks) {
             const current = getRunningTasks().find(item => item.taskId === task.taskId);
             if (current && !isTaskTerminalStatus(current.status) && !isTaskRemoteCompleteStatus(current.status)) {
-              upsertRunningTask({ taskId: task.taskId, stepProgress: null, progressChannel: "unavailable" });
+              updates.set(task.taskId, { stepProgress: null, progressChannel: "unavailable" });
             }
           }
         }
+        applyTaskProgress(updates);
       }
 
       if (comfyTasks.length) {
+        const updates = new Map();
         try {
-          const comfySnapshots = await modules.runtime.callHost("comfyui.readProgress", [comfyTasks.map(task => ({
-            taskId: String(task.remoteTaskId || task.taskId)
-          }))], { timeoutMs: 2500 });
+          const live = modules.state.state.comfyui?.liveTask;
+          const requests = comfyTasks.map(task => {
+            const taskId = String(task.remoteTaskId || task.taskId);
+            return live?.taskId === taskId && live.previewDataUrl && live.previewUpdatedAt
+              ? { taskId, knownPreviewUpdatedAt: live.previewUpdatedAt } : { taskId };
+          });
+          const comfySnapshots = await modules.runtime.callHost("comfyui.readProgress", [requests], { timeoutMs: 2500 });
+          let liveSnapshot = null;
           for (const snapshot of Array.isArray(comfySnapshots) ? comfySnapshots : []) {
             const task = comfyTasks.find(item => String(item.remoteTaskId || item.taskId) === snapshot.taskId);
             const current = getRunningTasks().find(item => item.taskId === task?.taskId);
@@ -1755,21 +1780,18 @@ import {
                 ? `ComfyUI 执行中：${nodeTitle}${stepText ? ` (${stepText})` : ""}${nodeElapsedSec}`
                 : `ComfyUI 执行中${stepText ? ` (${stepText})` : ""}...`
               : "ComfyUI 队列等待中...";
-            upsertRunningTask({
-              taskId: current.taskId,
+            updates.set(current.taskId, {
               status: phase,
               detail: comfyDetail,
               stepProgress: phase === "remote-running" ? snapshot.step : null,
-              currentNodeTitle: nodeTitle,
-              nodeTimings: Array.isArray(snapshot.nodeTimings) ? snapshot.nodeTimings : current.nodeTimings,
-              livePreviewDataUrl: snapshot.previewDataUrl || current.livePreviewDataUrl || "",
               progressChannel: snapshot.channel
             });
-            if (modules.comfyui && typeof modules.comfyui.updateLiveTaskSnapshot === "function") {
-              modules.comfyui.updateLiveTaskSnapshot(snapshot);
-            }
+            liveSnapshot = snapshot;
           }
+          // Only the last active snapshot is visible in the single live preview panel.
+          if (liveSnapshot) modules.comfyui?.updateLiveTaskSnapshot?.(liveSnapshot);
         } catch (_) {}
+        applyTaskProgress(updates);
       }
     } finally { progressReadPending = false; }
   }
@@ -1824,7 +1846,7 @@ import {
     const hasActiveTask = getRunningTasks().some(task => !isTaskTerminalStatus(task.status));
     if (hasActiveTask && !taskTickerHandle) {
       taskTickerHandle = window.setInterval(() => {
-        updateRunButtonState();
+        refreshTaskElapsedTimes();
         void refreshRunningHubProgress();
       }, 1000);
       return;
@@ -1978,12 +2000,30 @@ import {
     return synced;
   }
 
+  function getTaskMetaText(task) {
+    const taskId = String(task.remoteTaskId || task.taskId || "").trim();
+    const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickLocaleText("等待分配任务 ID", "Assigning ID...");
+    const duration = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
+    return [shortTaskId, duration, getTaskCostLabel(task)].filter(Boolean).join(" · ");
+  }
+
+  function refreshTaskElapsedTimes() {
+    const list = modules.runtime.getById("runningTaskList");
+    if (!list) return;
+    const tasks = new Map(getRunningTasks().map(task => [task.taskId, task]));
+    for (const card of Array.from(list.children || [])) {
+      const task = tasks.get(card.getAttribute("data-task-id"));
+      if (!task || isTaskTerminalStatus(task.status)) continue;
+      const meta = card.querySelector(".running-task-meta");
+      const text = getTaskMetaText(task);
+      if (meta && meta.textContent !== text) meta.textContent = text;
+    }
+  }
+
   function buildRunningTaskViewModel(task, index = 0) {
     const rawAppName = getTaskFallbackTitle(task, index);
     const appName = modules.runtime.escapeHtml(rawAppName);
-    const taskId = String(task.remoteTaskId || task.taskId || "").trim();
     const taskKey = String(task.taskId || "").trim() || `task-${index}`;
-    const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickLocaleText("等待分配任务 ID", "Assigning ID...");
     const statusLabel = getTaskStatusLabel(task.status || "running");
     const statusTone = getTaskStatusTone(task.status || "running");
     const statusStage = normalizeTaskStatusStage(task.status || "running");
@@ -1991,13 +2031,10 @@ import {
     const progressValue = isRunningHub ? "0" : isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress
       ? (task.stepProgress.value / 100).toFixed(2) : getTaskProgressForStage(statusStage).toFixed(2);
     const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
-    const durationLabel = `${getTaskDurationLabel(task)} ${formatTaskDuration(getTaskElapsedMs(task))}`;
     const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
     const platformErrorDetails = getTaskPlatformErrorDetails(task);
-    const chargeDisplay = getTaskCostLabel(task);
-    const metaParts = [shortTaskId, durationLabel, chargeDisplay].filter(Boolean);
-    const metaText = metaParts.join(" · ");
-    const meta = metaParts.map(modules.runtime.escapeHtml).join(" · ");
+    const metaText = getTaskMetaText(task);
+    const meta = modules.runtime.escapeHtml(metaText);
     const failureLabel = getTaskFailureLabel(task);
     const detailPrefix =
       failureLabel && ["failed", "error", "cancelled", "canceled", "timeout"].includes(String(task.status || "").trim().toLowerCase())
@@ -2101,6 +2138,8 @@ import {
       `
       : "";
     const actionsHtml = `
+                  ${task.status === "placement-failed" && !window.pixelRunnerDesktop ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="recover-task-original" data-task-id="${actionTaskId}">${hasTaskOutputs && task.outputs.length > 1 ? "选择本地原图" : "打开原图文件夹"}</button>` : ""}
+                  ${(task.placementErrorType === "result-download" || /下载失败|failed to download/i.test(task.detail || "")) && /^https?:\/\//i.test(task.outputUrl || (getValidTaskOutputs(task)[0] && getValidTaskOutputs(task)[0].outputUrl) || "") ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="open-result-original" data-task-id="${actionTaskId}">打开原图</button>` : ""}
                   ${
                     canReassignPlacement
                       ? `<button class="mini-btn running-task-inline-btn running-task-reassign-btn" type="button" data-action="place-in-current-document" data-task-id="${actionTaskId}" title="${placeHereTitle}" aria-label="${placeHereTitle}">${placeHereLabel}</button>`
@@ -2398,7 +2437,8 @@ import {
     const quickMode = state.workspaceMode === "quick";
     if (quickMode) {
       bar.hidden = true;
-      bar.innerHTML = "";
+      if (bar.__quickMarkup) bar.innerHTML = "";
+      bar.__quickMarkup = "";
       const pop = runtime.getById("workspaceQuickMorePopover");
       if (pop) pop.hidden = true;
       return;
@@ -2406,7 +2446,7 @@ import {
     bar.hidden = false;
 
     const irregularOn = settings.irregularSelectionEnabled === true;
-    const featherPx = Number(settings.generativeFillFeather) || 36;
+    const featherPx = Number(settings.generativeFillFeather ?? 36);
     const autoReturnOn = settings.autoReturnToPhotoshop !== false;
     const blendUnlocked = !modules.license || typeof modules.license.isFeatureUnlocked !== "function" || modules.license.isFeatureUnlocked("blendMatch");
     const blendOn = Boolean(
@@ -2428,7 +2468,7 @@ import {
       : "";
     const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
 
-    bar.innerHTML = `
+    const markup = `
       <button
         class="run-quick-pill ${irregularOn ? "is-active" : ""}"
         type="button"
@@ -2505,6 +2545,10 @@ import {
       }
     `;
 
+    if (bar.__quickMarkup !== markup) {
+      bar.innerHTML = markup;
+      bar.__quickMarkup = markup;
+    }
     renderQuickMorePopover();
   }
 
@@ -2517,13 +2561,34 @@ import {
       return;
     }
     const settings = modules.state.state.settings || {};
-    const featherPx = Number(settings.generativeFillFeather) || 36;
+    const featherPx = Number(settings.generativeFillFeather ?? 36);
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
     const detailMode = settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
     const ratioOn = settings.ratioOffsetCorrectionEnabled === true;
     const queueOn = settings.localQueueEnabled === true;
 
     pop.hidden = false;
+    const layoutKey = [isEnglish(), detailMode, ratioOn, queueOn].join("|");
+    if (pop.__quickLayout === layoutKey) {
+      if (pop.__feather === featherPx && pop.__radius === detailRadius) return;
+      // Keep the native range elements alive for keyboard focus and pointer capture.
+      pop.querySelectorAll?.("[data-quick-setting]").forEach(input => {
+        const val = input.getAttribute("data-quick-setting") === "generativeFillFeather" ? featherPx : detailRadius;
+        input.value = String(val);
+        input.parentElement.querySelector(".quick-pop-val").textContent = `${val}px`;
+      });
+      pop.querySelectorAll?.("[data-feather-px]").forEach(button => {
+        const active = Number(button.getAttribute("data-feather-px")) === featherPx;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      pop.__feather = featherPx;
+      pop.__radius = detailRadius;
+      return;
+    }
+    pop.__quickLayout = layoutKey;
+    pop.__feather = featherPx;
+    pop.__radius = detailRadius;
     pop.innerHTML = `
       <div class="workspace-quick-popover-head">
         <strong>${runtime.escapeHtml(pickLocaleText("运行快捷参数", "Quick Run Options"))}</strong>
@@ -2572,9 +2637,10 @@ import {
   }
 
   function collectPrimaryInputPreviewSrc(payload) {
+    if (typeof (payload && payload._originalPreviewSrc) === "string") return payload._originalPreviewSrc;
     const state = modules.state && modules.state.state;
-    const formValues = (state && state.formValues) || {};
-    const app = state && state.currentApp;
+    const formValues = (payload && payload.inputs) || (state && state.formValues) || {};
+    const app = (payload && payload.app) || (state && state.currentApp);
     if (app && Array.isArray(app.inputs)) {
       const firstImageInput = app.inputs.find((inp) => inp && (inp.type === "image" || inp.type === "file"));
       if (firstImageInput) {
@@ -2699,7 +2765,7 @@ import {
     }
 
     const sourceDoc = targetMode === "active"
-      ? (item.sourceDocument ? { ...item.sourceDocument, documentId: null } : null)
+      ? await captureSourceDocumentInfo()
       : item.sourceDocument || null;
 
     if (taskIdToSync) {
@@ -3012,7 +3078,7 @@ import {
     const hasRunningTask = runningTasks.length > 0;
     const activeCount = activeRunningTasks.length;
     const queuedCount = queuedTasks.length;
-    const maxConcurrentTasks = getMaxConcurrentTasks();
+    const maxConcurrentTasks = getRunnableTaskLimit();
     const concurrencyReached = activeCount >= maxConcurrentTasks;
     const localQueueEnabled = isLocalQueueEnabled();
     const cooldownActive = isRunCooldownActive();
@@ -3024,9 +3090,11 @@ import {
 
     if (runButton) {
       runButton.hidden = false;
-      runButton.disabled = quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runButton.disabled = preparingSubmission || quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
         runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
+      } else if (preparingSubmission && !captureInProgress) {
+        runButton.textContent = pickLocaleText("正在准备任务…", "Preparing task…");
       } else if (comfyMode) {
         if (!hasComfyWorkflow) {
           runButton.textContent = pickLocaleText("请先选择 ComfyUI 工作流", "Select a ComfyUI Workflow");
@@ -3068,7 +3136,7 @@ import {
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
       const plusModeEnabled = state.settings && state.settings.plusModeEnabled === true;
       runPlusButton.hidden = !plusModeEnabled || comfyMode;
-      runPlusButton.disabled = quickMode || comfyMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runPlusButton.disabled = preparingSubmission || quickMode || comfyMode || !hasCurrentApp || captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       runPlusButton.title = isThirdPartyApp ? "Plus 模式仅适用于 RunningHub 应用" : "使用 Plus 模式运行（48G 显存）";
       runPlusButton.setAttribute(
         "aria-label",
@@ -3120,7 +3188,7 @@ import {
     document.querySelectorAll(".quick-entry-run-btn").forEach((button) => {
       const isSubmitting = button.dataset.submitting === "true";
       const concurrencyLabel = formatConcurrencyLabel(activeCount, maxConcurrentTasks);
-      button.disabled = isSubmitting || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      button.disabled = preparingSubmission || isSubmitting || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (isSubmitting) {
         button.textContent = `提交中 ${concurrencyLabel}`;
       } else if (concurrencyReached && localQueueEnabled) {
@@ -3601,7 +3669,7 @@ import {
       state.currentApp = currentApp;
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
-    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.supportsLayering) {
+    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.maiguangV9 || capabilities.supportsLayering) {
       for (const input of inputs) {
         if (input.default == null) continue;
         const current = state.formValues[input.key];
@@ -3786,11 +3854,14 @@ import {
       config.selectedModel ||
       ""
     ).trim();
-    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images") {
+    const isNewApiMidjourney = isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images";
+    if (isNewApiMidjourney) {
       if (!config.imageModels?.some(model => /^midjourney$/i.test(model))) {
         throw new Error("请先在第三方支持刷新模型列表，确认当前 NewAPI 账号可用 midjourney。");
       }
       if (app.newApiMidjourney) prepareNewApiMidjourneyInputs(normalizedInputs);
+    }
+    if (isNewApiMidjourney || app.maiguangV9) {
       const allowed = new Set(app.inputs.map(input => input.key));
       for (const key of Object.keys(normalizedInputs)) {
         if (!allowed.has(key)) delete normalizedInputs[key];
@@ -3813,7 +3884,7 @@ import {
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
         // MJ references guide a new composition, not a pixel-aligned edit of a primary image.
-        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && state.settings.ratioOffsetCorrectionEnabled === true
+        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && !app.maiguangV9 && state.settings.ratioOffsetCorrectionEnabled === true
       },
       config: {
         region,
@@ -3912,11 +3983,7 @@ import {
       errorCode: hasOwn("errorCode") ? (patch.errorCode == null || patch.errorCode === "" ? null : patch.errorCode) : undefined,
       platformErrorRaw: hasOwn("platformErrorRaw") ? (patch.platformErrorRaw == null ? null : patch.platformErrorRaw) : undefined,
       stepProgress: hasOwn("stepProgress") ? normalizeRunningHubStep(patch.stepProgress?.value, patch.stepProgress?.max) : undefined,
-      progressChannel: hasOwn("progressChannel")
-        ? (["unavailable", "missing-url", "invalid-url", "unsupported", "connecting", "connected", "timeout", "error", "closed"].includes(patch.progressChannel)
-          ? patch.progressChannel
-          : "unavailable")
-        : undefined,
+      progressChannel: hasOwn("progressChannel") ? normalizeProgressChannel(patch.progressChannel) : undefined,
       taskCostTime: hasOwn("taskCostTime") ? parseRunningHubNumber(patch.taskCostTime) : undefined,
       charge: hasOwn("charge") ? normalizeTaskChargeValue(patch.charge) : undefined,
       balanceCharge: hasOwn("balanceCharge") ? normalizeTaskChargeValue(patch.balanceCharge) : undefined,
@@ -4022,7 +4089,7 @@ import {
       });
     }
 
-    state.runningTasks = sortRunningTasks(list).slice(0, TASK_CARD_LIMIT);
+    state.runningTasks = retainTaskHistory(list, COMPLETED_TASK_LIMIT, isTaskPlacementRetryable);
     const storedTask = state.runningTasks.find((item) => String(item.taskId || "") === normalizedTaskId) || null;
     const cleanupStatus = String(storedTask && storedTask.status || "").trim().toLowerCase();
     if (storedTask && ["failed", "error", "cancelled", "canceled", "timeout"].includes(cleanupStatus)) {
@@ -4059,7 +4126,7 @@ import {
       finishedAt: Number(nextTaskPatch.finishedAt) > 0 ? Number(nextTaskPatch.finishedAt) : Number(current.finishedAt) || 0,
       updatedAt: Date.now()
     };
-    state.runningTasks = sortRunningTasks(list).slice(0, TASK_CARD_LIMIT);
+    state.runningTasks = retainTaskHistory(list, COMPLETED_TASK_LIMIT, isTaskPlacementRetryable);
     syncPrimaryRunningTask();
     updateRunButtonState();
     return state.runningTasks.find((item) => String(item.taskId || "") === normalizedNextTaskId) || null;
@@ -4076,8 +4143,7 @@ import {
     forgetMomoTask(remoteTaskId);
     stopTaskStatusTracking(normalizedTaskId);
     if (remoteTaskId && remoteTaskId !== normalizedTaskId) stopTaskStatusTracking(remoteTaskId);
-    pendingRunSubmissions.delete(normalizedTaskId);
-    activeRunSubmissions.delete(normalizedTaskId);
+    submissions.remove(normalizedTaskId);
     pendingAutoPlacements.delete(normalizedTaskId);
     if (remoteTaskId) pendingAutoPlacements.delete(remoteTaskId);
     pendingResultDownloads.delete(normalizedTaskId);
@@ -4109,8 +4175,7 @@ import {
         const remoteTaskId = String(task.remoteTaskId || taskId).trim();
         if (taskId) {
           stopTaskStatusTracking(taskId);
-          pendingRunSubmissions.delete(taskId);
-          activeRunSubmissions.delete(taskId);
+          submissions.remove(taskId);
           if (modules.resultGallery && typeof modules.resultGallery.removeItemsByTaskId === "function") {
             modules.resultGallery.removeItemsByTaskId(taskId);
           }
@@ -4230,7 +4295,7 @@ import {
     }
   }
 
-  async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult) {
+  async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult, willAutoPlace) {
     const remoteTaskId = String(taskId || "").trim();
     const outputUrl = String((statusResult && statusResult.outputUrl) || "").trim();
     const dataUrl = String((statusResult && statusResult.dataUrl) || "").trim();
@@ -4283,7 +4348,7 @@ import {
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
 
-    const autoReturnEnabled = !payload.recoveredMomoTask && modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    const autoReturnEnabled = !payload.recoveredMomoTask && willAutoPlace;
     recordResultToGallery({
       appName: payload.appName,
       sourceDocument,
@@ -4370,7 +4435,7 @@ import {
     }
   }
 
-  function startTaskStatusTracking(taskId, payload, sourceDocument) {
+  function startTaskStatusTracking(taskId, payload, sourceDocument, willAutoPlace = false) {
     const remoteTaskId = String(taskId || "").trim();
     if (!remoteTaskId || taskTrackingTimers.has(remoteTaskId) || !modules.runtime.isPluginRuntime()) return;
     const providerLabel = getTaskProviderLabel(payload);
@@ -4391,7 +4456,7 @@ import {
 
         if (statusResult && !statusResult.failed && hasResultReference(statusResult)) {
           try {
-            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult, willAutoPlace);
             if (momo) forgetMomoTask(remoteTaskId);
           } catch (error) {
             if (!momo) throw error;
@@ -4600,6 +4665,33 @@ import {
   function clearLastResult() {
     modules.state.state.lastResult = { appName: "", sourceDocument: null, outputUrl: "", dataUrl: "", filePath: "", resultImage: null, cachedResult: false, taskId: "", placedAt: 0 };
     updateRunButtonState();
+  }
+
+  function markLastResultPlaced(result) {
+    const last = modules.state.state.lastResult;
+    if (!last || !result || !result.taskId || last.taskId !== result.taskId) return;
+    if (last.filePath && result.filePath && last.filePath !== result.filePath) return;
+    if (last.outputUrl && result.outputUrl && last.outputUrl !== result.outputUrl) return;
+    last.placedAt = Date.now();
+    if (result.cachedResult && last.filePath === result.filePath) {
+      last.filePath = "";
+      last.cachedResult = false;
+    }
+  }
+
+  async function showLocalOriginal(item, openFolder = true) {
+    const source = item;
+    let saved;
+    try {
+      saved = await saveLocalOriginal(modules.runtime, source, openFolder);
+    } catch (error) {
+      if (!openFolder || !source.outputUrl || !/下载|download|fetch|HTTP|过期|截断/i.test(error.message)) throw error;
+      const refreshed = await refreshAutoPlacementResultReference(source);
+      if (refreshed === source || (!refreshed.dataUrl && !refreshed.filePath && refreshed.outputUrl === source.outputUrl)) throw error;
+      saved = await saveLocalOriginal(modules.runtime, refreshed, true);
+    }
+    if (openFolder) modules.ui.logToWorkspace(`本地原图：${saved.filePath}`, "success");
+    return saved;
   }
 
   function setLastResult(payload) {
@@ -4936,6 +5028,10 @@ import {
   }
 
   async function runQuickEntry(entryId) {
+    return prepareSubmission(() => prepareQuickEntry(entryId));
+  }
+
+  async function prepareQuickEntry(entryId) {
     const entry = modules.state.state.quickEntries.find((item) => String(item.id || "") === String(entryId || ""));
     if (!entry) throw new Error("未找到快捷入口");
     if (!modules.runtime.isPluginRuntime()) throw new Error("浏览器预览模式下无法运行快捷入口");
@@ -5008,7 +5104,7 @@ import {
         descriptorOverride: descriptor,
         appName: entry.title
       });
-      const sourceDocument = resolveSourceDocumentFromImageInputs(app, effectiveValues, (asset && asset.document) || docInfo || null);
+      const sourceDocument = await captureSubmissionDestination(payload, app, effectiveValues, (asset && asset.document) || docInfo || null);
       await modules.quickEntries.markQuickEntryRan(entry.id);
       enqueueRunTaskFlow(payload, sourceDocument);
       return { payload, sourceDocument };
@@ -5071,15 +5167,16 @@ import {
       targetDocumentId: sourceDocument && sourceDocument.hasActiveDocument ? sourceDocument.documentId : null,
       targetBounds,
       applyMask: Boolean(selectionBounds),
-      fitMode: ratioOffsetCorrection ? "cover" : generativeFill || useFullDocumentBounds ? "stretch" : "contain",
-      preserveCanvasBounds: Boolean(generativeFill),
+      fitMode: ratioOffsetCorrection ? "cover" : sourceDocument && sourceDocument.thirdPartyPlacement ? "contain" : generativeFill || useFullDocumentBounds ? "stretch" : "contain",
+      preserveCanvasBounds: Boolean(generativeFill || (sourceDocument && sourceDocument.thirdPartyPlacement)),
+      preferTransformBounds: sourceDocument && sourceDocument.thirdPartyPlacement ? true : undefined,
       placementMaskDataUrl: generativeFill ? String(generativeFill.placementMaskDataUrl || "") : "",
       selectionSnapshotChannelName: generativeFill ? String(generativeFill.selectionSnapshotChannelName || "") : "",
       selectionMaskExpansion: generativeFill ? Number(generativeFill.maskExpansion) || 0 : 0,
       selectionMaskFeather: generativeFill ? Number(generativeFill.feather) || 0 : 0,
       requirePlacementMask: Boolean(generativeFill),
       maskFallbackBounds: generativeFill ? null : selectionBounds,
-      layerName: `${getResultDefaultLayerName()}${result && result.layerNameSuffix ? ` ${String(result.layerNameSuffix).trim()}` : ""}`
+      layerName: `${getResultDefaultLayerName(result)}${result && result.layerNameSuffix ? ` ${String(result.layerNameSuffix).trim()}` : ""}`
     };
   }
 
@@ -5143,35 +5240,59 @@ import {
   }
 
   async function autoPlaceTaskOutputs(result, payload, options = {}) {
-    const multiOutputs = Array.isArray(result && result.outputs)
-      ? result.outputs.filter(hasResultReference)
-      : [];
+    const multiOutputs = Array.isArray(result && result.outputs) ? result.outputs : [];
     const allowDuplicatePlacement = options.allowDuplicatePlacement === true || (result && result.allowDuplicatePlacement === true);
     if (multiOutputs.length > 1) {
       let lastResponse = null;
       let placedCount = 0;
       const placedIndices = [];
+      const failures = [];
       const baseTaskId = String((result && result.taskId) || "").trim();
       for (let index = 0; index < multiOutputs.length; index += 1) {
         const item = multiOutputs[index];
-        const response = await autoPlaceResult({
-          ...result,
-          outputUrl: String(item.outputUrl || "").trim(),
-          dataUrl: String(item.dataUrl || "").trim(),
-          filePath: String(item.filePath || "").trim(),
-          previewDataUrl: getLocalResultPreview(item),
-          outputIndex: index,
-          resultImage: item.resultImage || null,
-          placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
-          allowDuplicatePlacement,
-          layerNameSuffix: `#${index + 1}`
-        });
+        if (!hasResultReference(item)) {
+          failures.push(`第${index + 1}张缺少原图`);
+          continue;
+        }
+        let response;
+        try {
+          response = await autoPlaceResult({
+            ...result,
+            outputUrl: String(item.outputUrl || "").trim(),
+            dataUrl: String(item.dataUrl || "").trim(),
+            filePath: String(item.filePath || "").trim(),
+            previewDataUrl: getLocalResultPreview(item),
+            outputIndex: index,
+            resultImage: item.resultImage || null,
+            placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
+            allowDuplicatePlacement,
+            layerNameSuffix: `#${index + 1}`
+          });
+        } catch (error) {
+          if (isAutoPlacementBlockedError(error) || isAutoPlacementTargetDocumentError(error)) throw error;
+          failures.push(`第${index + 1}张：${getAutoPlacementErrorMessage(error)}`);
+          continue;
+        }
         if (response && response.queued) return response;
         if (response && response.placed) {
           placedCount += 1;
           placedIndices.push(index);
+          const current = findAutoPlacementTask(result);
+          if (current && current.outputs && current.outputs[index]) {
+            upsertRunningTask({
+              taskId: current.taskId,
+              outputs: current.outputs.map((out, i) => (i === index ? { ...out, placed: true } : out))
+            });
+            const galleryItem = modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function"
+              ? modules.resultGallery.findItemByTaskId(baseTaskId, index)
+              : null;
+            if (galleryItem) modules.resultGallery.markItemReturned(galleryItem.id, true);
+          }
         }
         lastResponse = response;
+      }
+      if (failures.length) {
+        throw new Error(`已贴回 ${placedCount}/${multiOutputs.length} 张。${failures.join("；")}`);
       }
       if (placedCount > 1) {
         const sourceName = resolveMultiOutputSourceName(payload);
@@ -5215,6 +5336,18 @@ import {
 
   function buildAutoPlacementHostRequest(result) {
     const payload = buildAutoPlacementPayload(result);
+    if (result && result.sourceDocument && result.sourceDocument.relightGrayLayer) {
+      return {
+        method: "photoshop.placeResultFromUrl",
+        payload: {
+          ...payload,
+          blendMode: "linearLight",
+          opacity: 100,
+          layerName: "AI 3D 打光 · 光影"
+        },
+        timeoutMs: 180000
+      };
+    }
     const isIrregularPlacement = Boolean(
       result &&
       result.sourceDocument &&
@@ -5224,10 +5357,11 @@ import {
     const blendMatchUnlocked = !modules.license ||
       typeof modules.license.isFeatureUnlocked !== "function" ||
       modules.license.isFeatureUnlocked("blendMatch");
-    const blendMatchSettings = blendMatchUnlocked &&
-      modules.blendMatch &&
-      typeof modules.blendMatch.getSettings === "function"
-      ? modules.blendMatch.getSettings()
+    const binding = result && result.sourceDocument && result.sourceDocument.thirdPartyPlacement;
+    const blendMatchSettings = blendMatchUnlocked
+      ? (binding && binding.blendMatch
+        ? binding.blendMatch
+        : (modules.blendMatch && typeof modules.blendMatch.getSettings === "function" ? modules.blendMatch.getSettings() : null))
       : null;
     // Face landmarks run inside the WebView between placement and fusion.
     if (!blendMatchSettings || !blendMatchSettings.autoEnabled ||
@@ -5245,7 +5379,7 @@ import {
       method: "photoshop.placeResultWithBlendMatch",
       payload: {
         ...payload,
-        blendMatch: effectiveBlendMatch
+        blendMatch: { ...effectiveBlendMatch, referenceSample: (binding && binding.reference) || null }
       },
       timeoutMs: 300000
     };
@@ -5419,6 +5553,24 @@ import {
     pendingAutoPlacements.delete(normalizedTaskId);
     pendingResultDownloads.delete(normalizedTaskId);
     const currentTask = getRunningTasks().find((task) => String(task.taskId || "") === normalizedTaskId);
+    if (currentTask && !window.pixelRunnerDesktop && modules.runtime.isPluginRuntime()) {
+      const outputs = Array.isArray(currentTask.outputs) && currentTask.outputs.length ? currentTask.outputs : [currentTask];
+      void (async () => {
+        for (const [index, item] of outputs.entries()) {
+          if (!item || item.placed || !(item.filePath || item.dataUrl)) continue;
+          try {
+            await showLocalOriginal({
+              taskId: currentTask.remoteTaskId || normalizedTaskId,
+              outputIndex: index,
+              filePath: item.filePath,
+              dataUrl: item.dataUrl
+            }, false);
+          } catch (archiveError) {
+            modules.ui.logToWorkspace(`暂未保存第 ${index + 1} 张原图：${archiveError.message}`, "warn");
+          }
+        }
+      })();
+    }
     const message = (getAutoPlacementErrorMessage(error) || "自动贴回 Photoshop 失败")
       .trim()
       .replace(/[。.!]+$/g, "");
@@ -5436,7 +5588,7 @@ import {
         ? "请点击“重试”重新获取结果并贴回"
         : errorType === "result-download"
           ? "结果地址已失效或返回内容不是图片，请到任务详情确认结果"
-          : "当前错误无法自动恢复，请检查 Photoshop 后重新运行任务";
+          : "可打开原图文件夹，将此张结果手动置入 Photoshop";
     return upsertRunningTask({
       taskId: normalizedTaskId,
       remoteTaskId: String((currentTask && (currentTask.remoteTaskId || currentTask.taskId)) || normalizedTaskId),
@@ -5471,20 +5623,23 @@ import {
     if (statusResult && statusResult.failed) {
       throw new Error(String(statusResult.message || "云端任务未返回可用结果"));
     }
-    if (!statusResult || !hasResultReference(statusResult)) {
+    const index = Number(result.outputIndex) || 0;
+    const fresh = Array.isArray(statusResult && statusResult.outputs) && statusResult.outputs.length
+      ? statusResult.outputs[index]
+      : index === 0 ? statusResult : null;
+    if (!fresh || !hasResultReference(fresh)) {
       throw new Error("重新查询任务后仍未取得可用结果地址");
     }
 
     const refreshed = {
       ...result,
-      outputUrl: String(statusResult.outputUrl || "").trim(),
-      dataUrl: String(statusResult.dataUrl || "").trim(),
-      filePath: String(statusResult.filePath || "").trim(),
-      resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
+      outputUrl: String(fresh.outputUrl || fresh.url || "").trim(),
+      dataUrl: String(fresh.dataUrl || "").trim(),
+      filePath: String(fresh.filePath || "").trim(),
+      resultImage: fresh.resultImage && typeof fresh.resultImage === "object" ? fresh.resultImage : null,
       cachedResult: false
     };
-    upsertRunningTask({
-      taskId: String(task.taskId || remoteTaskId),
+    storeOutputReference(task, index, {
       outputUrl: refreshed.outputUrl,
       dataUrl: refreshed.dataUrl,
       filePath: refreshed.filePath,
@@ -5492,6 +5647,15 @@ import {
       cachedResult: false
     });
     return refreshed;
+  }
+
+  function storeOutputReference(task, index, changes) {
+    const current = findAutoPlacementTask(task) || task;
+    const patch = { taskId: current.taskId, ...(index === 0 ? changes : {}) };
+    if (current.outputs && current.outputs[index]) {
+      patch.outputs = current.outputs.map((out, i) => (i === index ? { ...out, ...changes } : out));
+    }
+    upsertRunningTask(patch);
   }
 
   async function cacheAutoPlacementResult(result) {
@@ -5502,14 +5666,20 @@ import {
     const payload = buildAutoPlacementPayload(result);
     const downloadingTask = findAutoPlacementTask(result);
     if (downloadingTask) upsertRunningTask({ taskId: downloadingTask.taskId, status: "downloading", detail: "生成完成，正在下载结果图。" });
-    const response = await modules.runtime.callHost("photoshop.cacheResultFromUrl", [{
-      url: outputUrl,
-      taskId: String(result.taskId || "").trim(),
-      targetDocumentId: payload.targetDocumentId,
-      downloadTimeoutMs: payload.downloadTimeoutMs,
-      preserveCanvasBounds: payload.preserveCanvasBounds,
-      anchorTransparentCanvas: payload.anchorTransparentCanvas
-    }], { timeoutMs: Math.max(135000, Number(payload.downloadTimeoutMs) + 15000) });
+    const response = await cachePanelResult(
+      modules.runtime.callHost,
+      {
+        url: outputUrl,
+        taskId: String(result.taskId || "").trim(),
+        targetDocumentId: payload.targetDocumentId,
+        downloadTimeoutMs: payload.downloadTimeoutMs,
+        preserveCanvasBounds: payload.preserveCanvasBounds,
+        anchorTransparentCanvas: payload.anchorTransparentCanvas
+      },
+      Math.max(135000, Number(payload.downloadTimeoutMs) + 15000),
+      global.uxpHost && typeof global.fetch === "function" ? global.fetch.bind(global) : null,
+      "photoshop.cacheResultFromUrl"
+    );
     const filePath = String(response && response.filePath || "").trim();
     if (!response || response.cached !== true || !filePath) {
       throw new Error("宿主未返回有效的结果缓存文件");
@@ -5519,8 +5689,7 @@ import {
     const prepared = { ...result, filePath, dataUrl: "", resultImage, cachedResult: true };
     const task = findAutoPlacementTask(result);
     if (task) {
-      upsertRunningTask({
-        taskId: String(task.taskId || result.taskId || ""),
+      storeOutputReference(task, Number(result.outputIndex) || 0, {
         outputUrl,
         dataUrl: "",
         filePath,
@@ -5731,15 +5900,12 @@ import {
           if (!response || response.placed !== true) {
             throw new Error("Photoshop 未返回有效的贴回确认");
           }
-          const fusionResponse = modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
+          const keepGrayLayer = Boolean(queued && queued.sourceDocument && queued.sourceDocument.relightGrayLayer === true);
+          const fusionResponse = !keepGrayLayer && modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
             ? await modules.blendMatch.applyAutoPlacementFusion(response, queued)
             : null;
           pendingAutoPlacements.delete(taskId);
-          modules.state.state.lastResult.placedAt = Date.now();
-          if (queued.cachedResult === true) {
-            modules.state.state.lastResult.filePath = "";
-            modules.state.state.lastResult.cachedResult = false;
-          }
+          markLastResultPlaced(queued);
           if (response && response.document) modules.state.state.currentDocumentInfo = response.document;
           upsertRunningTask({
             taskId,
@@ -5957,14 +6123,11 @@ import {
     if (!response || response.placed !== true) {
       throw new Error("Photoshop 未返回有效的贴回确认");
     }
-    modules.state.state.lastResult.placedAt = Date.now();
+    markLastResultPlaced(preparedResult);
     if (preparedResult.cachedResult === true) {
-      modules.state.state.lastResult.filePath = "";
-      modules.state.state.lastResult.cachedResult = false;
       const task = findAutoPlacementTask(preparedResult);
       if (task) {
-        upsertRunningTask({
-          taskId: String(task.taskId || preparedResult.taskId || ""),
+        storeOutputReference(task, Number(preparedResult.outputIndex) || 0, {
           filePath: "",
           resultImage: null,
           cachedResult: false,
@@ -5975,14 +6138,15 @@ import {
       }
     }
     if (response && response.document) modules.state.state.currentDocumentInfo = response.document;
-    const fusionResponse = modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
+    const keepGrayLayer = Boolean(preparedResult && preparedResult.sourceDocument && preparedResult.sourceDocument.relightGrayLayer === true);
+    const fusionResponse = !keepGrayLayer && modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
       ? await modules.blendMatch.applyAutoPlacementFusion(response, preparedResult)
       : null;
     if (fusionResponse && fusionResponse.document) modules.state.state.currentDocumentInfo = fusionResponse.document;
 
     let detailTransferResponse = null;
     const autoDetailEnabled = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
-    if (autoDetailEnabled && modules.runtime.isPluginRuntime()) {
+    if (!keepGrayLayer && autoDetailEnabled && modules.runtime.isPluginRuntime()) {
       const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
       const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
       const detailTargetLayerId =
@@ -5994,6 +6158,8 @@ import {
           "photoshop.runToolAction",
           [{
             action: "detailTransfer",
+            documentId: Number(response.documentId || (preparedResult.sourceDocument && preparedResult.sourceDocument.documentId)) || undefined,
+            targetBounds: (preparedResult.sourceDocument && preparedResult.sourceDocument.selectionBounds) || null,
             blurRadius,
             detailStrength: 100,
             outputMode,
@@ -6187,21 +6353,6 @@ import {
     return Math.max(1, isLocalQueueEnabled() ? 1 : getMaxConcurrentTasks());
   }
 
-  function getPendingSubmissionAge(taskId) {
-    const pending = pendingRunSubmissions.get(String(taskId || ""));
-    return Number(pending && pending.queuedAt) || 0;
-  }
-
-  function getQueuedSubmissionTasks() {
-    return getLocalQueuedTasks()
-      .filter((task) => pendingRunSubmissions.has(String(task.taskId || "")))
-      .sort((left, right) => {
-        const leftQueuedAt = getPendingSubmissionAge(left.taskId) || Number(left.createdAt || 0);
-        const rightQueuedAt = getPendingSubmissionAge(right.taskId) || Number(right.createdAt || 0);
-        return leftQueuedAt - rightQueuedAt;
-      });
-  }
-
   function scheduleRunSubmissionFlush() {
     if (runSubmissionFlushScheduled) return;
     runSubmissionFlushScheduled = true;
@@ -6212,13 +6363,17 @@ import {
   }
 
   function enqueueRunTaskFlow(payload, sourceDocument) {
+    if (
+      sourceDocument &&
+      payload &&
+      payload.app &&
+      Array.isArray(payload.app.inputs) &&
+      payload.app.inputs.some((field) => isPromptField(field) && String((payload.inputs && payload.inputs[field.key]) || "").includes(`${grayInstruction}。`))
+    ) {
+      sourceDocument = { ...sourceDocument, relightGrayLayer: true };
+    }
     const localTaskId = createLocalTaskId();
     const providerLabel = getTaskProviderLabel(payload);
-    pendingRunSubmissions.set(localTaskId, {
-      payload,
-      sourceDocument,
-      queuedAt: Date.now()
-    });
     upsertRunningTask({
       taskId: localTaskId,
       logContext: {
@@ -6245,47 +6400,35 @@ import {
       createdAt: Date.now(),
       submittedAt: 0
     });
+    // Later batch-mode switches must not change where an already queued result goes.
+    const willAutoPlace = modules.state.state.settings?.autoReturnToPhotoshop !== false &&
+      !(isComfyRunPayload(payload) && payload.autoReturnToPhotoshop === false);
+    submissions.enqueue(localTaskId, { payload, sourceDocument, willAutoPlace });
     logTask(localTaskId, "queue", `任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
     scheduleRunSubmissionFlush();
     return localTaskId;
   }
 
   function flushQueuedTasks() {
-    const limit = getRunnableTaskLimit();
-    const activeTasks = getActiveRunningTasks();
-    const activeTaskIds = new Set(activeTasks.map((task) => String(task.taskId || "")));
-    const launchingCount = Array.from(activeRunSubmissions).filter((taskId) => !activeTaskIds.has(String(taskId || ""))).length;
-    const activeCount = activeTasks.length + launchingCount;
-    const available = Math.max(0, limit - activeCount);
-    if (available <= 0) {
-      updateRunButtonState();
-      return;
-    }
-
-    const queued = getQueuedSubmissionTasks().slice(0, available);
-    queued.forEach((task) => {
-      const localTaskId = String(task.taskId || "");
-      const pending = pendingRunSubmissions.get(localTaskId);
-      if (!pending) return;
-      pendingRunSubmissions.delete(localTaskId);
-      activeRunSubmissions.add(localTaskId);
-      void startRunTaskFlow(pending.payload, pending.sourceDocument, { localTaskId })
+    const queued = submissions.takeAvailable(getRunnableTaskLimit(), getActiveRunningTasks(), getLocalQueuedTasks());
+    queued.forEach(({ localTaskId, payload, sourceDocument, willAutoPlace }) => {
+      void startRunTaskFlow(payload, sourceDocument, { localTaskId, willAutoPlace })
         .catch((error) => {
           logTask(localTaskId, "queue", `本地队列任务执行异常：${error.message || error}`, "error", error);
         })
         .finally(() => {
-          activeRunSubmissions.delete(localTaskId);
+          submissions.remove(localTaskId);
           scheduleRunSubmissionFlush();
         });
     });
     updateRunButtonState();
   }
 
-  async function startRunTaskFlow(payload, sourceDocument, options = {}) {
+  async function startRunTaskFlow(payload, sourceDocument, { localTaskId, willAutoPlace }) {
     const isThirdPartyTask = isThirdPartyRunPayload(payload);
     const isComfyTask = isComfyRunPayload(payload);
     const statusLabel = getTaskProviderLabel(payload);
-    const tempTaskId = String(options.localTaskId || "").trim() || createLocalTaskId();
+    const tempTaskId = localTaskId;
     let activeTaskId = tempTaskId;
     let activeRemoteTaskId = "";
     let stage = "prepare";
@@ -6403,12 +6546,12 @@ import {
           : `任务已提交：${remoteTaskId}`,
         "success"
       );
-      activeRunSubmissions.delete(tempTaskId);
+      submissions.remove(tempTaskId);
       scheduleRunSubmissionFlush();
 
       if (isNewApiMidjourneyImageTask(payload)) {
         registerMomoTask(remoteTaskId, payload);
-        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
 
@@ -6494,13 +6637,11 @@ import {
           sourceDocument
         });
         logTask(remoteTaskId, "tracking", timeoutDetail, "warn", pollResult, "tracking");
-        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
 
       const completedAt = Date.now();
-      const globalAutoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
-      const willAutoPlace = globalAutoReturn && !(isComfyTask && payload.autoReturnToPhotoshop === false);
       const taskOutputs = Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [];
       const taskOrigPreview = String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || "");
       const taskPromptSummary = extractPromptSummaryFromPayload(payload);
@@ -6688,7 +6829,7 @@ import {
           sourceDocument
         });
         logTask(activeTaskId, "tracking", retryDetail, "warn", error, "tracking");
-        startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
       const failureLabel = getTaskFailureLabel({
@@ -6733,7 +6874,41 @@ import {
     }
   }
 
-  async function runCurrentWorkspaceTask(options = {}) {
+  async function captureSubmissionDestination(payload, app, values, fallback = null) {
+    const thirdParty = isThirdPartyRunPayload(payload);
+    const main = values && values.mainImage;
+    const captured = resolveSourceDocumentFromImageInputs(app, thirdParty ? { mainImage: main } : values);
+    const target = captured || fallback || captureSourceDocumentInfo();
+    const ratio = String((payload && payload.inputs && payload.inputs.aspectRatio) || "");
+    const blendMatch = thirdParty && modules.blendMatch && typeof modules.blendMatch.getSettings === "function"
+      ? { ...modules.blendMatch.getSettings() }
+      : null;
+    const bounds = (captured && captured.generativeFill && captured.generativeFill.contextBounds) || (captured && captured.selectionBounds) || getDocumentCanvasBounds(captured);
+    const preview = captured && blendMatch && blendMatch.autoEnabled ? getImageAssetPreviewSrc(main) : "";
+    const [doc, reference] = await Promise.all([target, samplePlacementReference(preview, bounds).catch(() => null)]);
+    return thirdParty && doc && doc.hasActiveDocument
+      ? { ...doc, thirdPartyPlacement: { ratio, blendMatch, reference } }
+      : doc;
+  }
+
+  // Cover the entire asynchronous capture, including the period before cooldown starts.
+  async function prepareSubmission(prepare) {
+    if (preparingSubmission) return;
+    preparingSubmission = true;
+    try {
+      updateRunButtonState();
+      return await prepare();
+    } finally {
+      preparingSubmission = false;
+      updateRunButtonState();
+    }
+  }
+
+  function runCurrentWorkspaceTask(options = {}) {
+    return prepareSubmission(() => prepareWorkspaceTask(options));
+  }
+
+  async function prepareWorkspaceTask(options) {
     if (captureInProgress) throw new Error("正在捕获图像，请等待图像完成后再运行。");
     if (modules.state.state.workspaceMode === "comfyui") {
       if (!modules.comfyui || typeof modules.comfyui.buildComfyRunPayload !== "function") {
@@ -6833,13 +7008,10 @@ import {
     }
 
     markRunCooldown();
-    await persistThirdPartyLastSelection();
-    const fallbackSourceDocument = await captureSourceDocumentInfo();
-    const sourceDocument = resolveSourceDocumentFromImageInputs(
-      modules.state.state.currentApp,
-      modules.state.state.formValues,
-      fallbackSourceDocument
-    );
+    const [sourceDocument] = await Promise.all([
+      captureSubmissionDestination(payload, modules.state.state.currentApp, modules.state.state.formValues),
+      persistThirdPartyLastSelection()
+    ]);
     const batchGroupId = batchCount > 1 ? modules.runtime.createId("batch") : "";
     for (let i = 0; i < batchCount; i += 1) {
       const taskPayload = {
@@ -7023,7 +7195,7 @@ import {
 
       if (action === "quick-set-feather") {
         event.preventDefault();
-        const nextPx = Math.min(256, Math.max(0, Number(target.getAttribute("data-feather-px")) || 36));
+        const nextPx = Math.min(256, Math.max(0, Number(target.getAttribute("data-feather-px") ?? 36)));
         if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
           await modules.settings.patchQuickSettings(
             { generativeFillFeather: nextPx },
@@ -7068,18 +7240,33 @@ import {
       if (!Number.isFinite(val)) return;
       const valEl = el.parentElement && el.parentElement.querySelector(".quick-pop-val");
       if (valEl) valEl.textContent = `${val}px`;
-      if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
-        void modules.settings.patchQuickSettings({ [settingKey]: val }, { quiet: true });
-      }
     });
 
-    document.addEventListener("change", (event) => {
+    document.addEventListener("change", async (event) => {
       const el = event.target;
       if (!el || !el.getAttribute) return;
+      const settingKey = el.getAttribute("data-quick-setting");
+      if (settingKey === "generativeFillFeather" || settingKey === "autoDetailTransferRadius") {
+        const val = Number(el.value);
+        if (!Number.isFinite(val) || !modules.settings?.patchQuickSettings) return;
+        try {
+          const saved = modules.settings.patchQuickSettings({ [settingKey]: val }, { quiet: true, rerender: false });
+          if (settingKey === "generativeFillFeather") {
+            const field = modules.runtime.getById("settingsGenerativeFillFeatherInput");
+            if (field) field.value = String(val);
+          }
+          renderRunQuickBar();
+          await saved;
+        } catch (error) {
+          modules.ui.logToWorkspace(`快捷参数保存失败：${error.message}`, "warn");
+        }
+        return;
+      }
       const toggleKey = el.getAttribute("data-quick-toggle");
       if (!toggleKey) return;
       if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
         void modules.settings.patchQuickSettings({ [toggleKey]: Boolean(el.checked) }, { quiet: true });
+        if (toggleKey === "localQueueEnabled") scheduleRunSubmissionFlush();
       }
     });
 
@@ -7629,6 +7816,48 @@ import {
         return;
       }
 
+      if (action === "open-result-original") {
+        const task = getRunningTasks().find((t) => String(t.taskId) === String(target.getAttribute("data-task-id")));
+        if (!task) return;
+        try {
+          let url = (getValidTaskOutputs(task)[0] && getValidTaskOutputs(task)[0].outputUrl) || task.outputUrl;
+          try {
+            const fresh = await refreshAutoPlacementResultReference({ taskId: task.taskId, outputUrl: url });
+            url = fresh.outputUrl || url;
+          } catch (_) {}
+          const parsed = new URL(url);
+          if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+            throw new Error("此任务没有有效原图地址。");
+          }
+          const opened = await modules.runtime.callHost("shell.openExternal", [parsed.href, "在浏览器打开已生成的原图"]);
+          if (opened && opened.ok === false) throw new Error("系统浏览器未能打开原图。");
+        } catch (error) {
+          modules.ui.logToWorkspace(error.message, "error");
+        }
+        return;
+      }
+
+      if (action === "recover-task-original") {
+        const task = getRunningTasks().find((t) => String(t.taskId) === String(target.getAttribute("data-task-id")));
+        if (!task) return;
+        target.disabled = true;
+        try {
+          const items = Array.isArray(task.outputs) ? task.outputs : [];
+          if (items.length > 1) {
+            const item = restoreTaskIntoGallery(task);
+            if (!item) throw new Error("没有找到这批任务的原图。");
+            modules.resultGallery.openModal(item.id);
+          } else {
+            await showLocalOriginal({ ...task, ...(items[0] || {}), taskId: task.remoteTaskId || task.taskId, outputIndex: 0 });
+          }
+        } catch (error) {
+          modules.ui.logToWorkspace(`查看本地原图失败：${error.message}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
       if (action === "retry-auto-placement") {
         const taskId = String(target.getAttribute("data-task-id") || "").trim();
         if (!taskId) return;
@@ -7670,7 +7899,7 @@ import {
         if (!remoteTaskId) return;
         if (isLocalQueuedTask(currentTask)) {
           target.disabled = true;
-          pendingRunSubmissions.delete(taskId);
+          submissions.remove(taskId);
           upsertRunningTask({
             taskId,
             remoteTaskId: "",
@@ -7808,6 +8037,7 @@ import {
     placeSucceededTaskById,
     restoreTaskIntoGallery,
     applyGalleryItemAsInput,
+    showLocalOriginal,
     formatPromptLengthHint,
     flushQueuedTasks,
     updateThirdPartyDynamicOptions,
@@ -7815,8 +8045,13 @@ import {
     renderQuickEntriesPanel,
     cloneCaptureAsset,
     getImageAssetPreviewSrc,
+    buildLocalImageAsset,
+    isImageInput,
+    isPromptField,
+    isPrimaryPromptField,
     buildImageInputPayloadValue,
     resolveSourceDocumentFromImageInputs,
+    captureSubmissionDestination,
     captureCurrentDocumentImage,
     buildAutoPlacementPayload,
     buildAutoPlacementHostRequest,
