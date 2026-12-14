@@ -22,7 +22,7 @@ import {
   runToolActionByName,
   setLayerVisible
 } from "./tool-actions.js";
-import { readFaceAssetChunk } from "./blend-match.js";
+import { encodeRgbaPng, readFaceAssetChunk, readSampleRegion } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
 import { recoveryFolder, archivedOriginal, storeOriginal } from "../recovery-original.js";
 import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
@@ -1779,12 +1779,13 @@ async function captureDocumentPreviewInternal(options = {}) {
           previewHeight = Math.max(1, Number(uploadAsset.height) || targetSize.height);
           previewQuality = uploadAsset.quality;
         } else {
+          const preserveAlpha = options.preservePreviewAlpha === true && captureFormat === "png";
           pixels = await getPixelsWithFallback(imaging, {
             documentID: Number(doc.id),
             sourceBounds: captureBounds,
             targetSize,
             componentSize: 8,
-            applyAlpha: true
+            applyAlpha: !preserveAlpha
           });
           const actualWidth = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.width) || 0);
           const actualHeight = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.height) || 0);
@@ -1792,16 +1793,20 @@ async function captureDocumentPreviewInternal(options = {}) {
             throw new Error(`Photoshop 返回的原始像素不完整：${actualWidth}×${actualHeight}，期望 ${targetSize.width}×${targetSize.height}`);
           }
 
-          const encodeOptions = {
-            imageData: pixels.imageData,
-            base64: true
-          };
-          if (captureFormat === "png") encodeOptions.format = "png";
-          const encoded = await imaging.encodeImageData(encodeOptions);
-          base64 = extractEncodedBase64(encoded);
+          if (preserveAlpha) {
+            // Preserve both transparency and the position of a cropped composite on the canvas.
+            const bytes = await pixels.imageData.getData({ chunky: true });
+            const rgba = readSampleRegion(pixels, bytes, captureBounds, targetSize);
+            base64 = arrayBufferToBase64(await encodeRgbaPng(previewWidth, previewHeight, rgba));
+          } else {
+            const encodeOptions = { imageData: pixels.imageData, base64: true };
+            if (captureFormat === "png") encodeOptions.format = "png";
+            const encoded = await imaging.encodeImageData(encodeOptions);
+            base64 = extractEncodedBase64(encoded);
+            previewWidth = actualWidth;
+            previewHeight = actualHeight;
+          }
           if (captureFormat === "png") previewQuality = 0;
-          previewWidth = actualWidth;
-          previewHeight = actualHeight;
         }
         if (!base64) throw new Error("Photoshop returned an empty capture payload");
         const omitDuplicatePayload = options.omitDuplicatePayload === true;

@@ -1,4 +1,5 @@
 import { activateDocument, ensureSelectionExists, getDocumentInfo, getSelectionBounds, selectBoundsForMask } from "./document.js";
+import { applyColorGlaze } from "./color-glaze.js";
 import { copyDetailTiles, detailRegion } from "./detail-region.js";
 import { readFaceAssetChunk, blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer, previewBlendMatchSamplesActiveLayer } from "./blend-match.js";
 import {
@@ -3505,6 +3506,12 @@ export async function runToolActionByName(payload, context) {
   if (!actionName) throw new Error("Tool action is missing");
 
   if (actionName === "blendMatchFaceAsset") return readFaceAssetChunk(payload);
+
+  if (actionName === "colorGlaze") {
+    return applyColorGlaze(payload, context, {
+      findVisibleTopObservationLayers, isObservationLayerName, moveLayerRelative, addBlackHideAllMask, resetDefaultColors
+    });
+  }
 
   if (actionName === "blendMatch") {
     return blendMatchActiveLayer(payload, context);

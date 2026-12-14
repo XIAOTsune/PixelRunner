@@ -45,7 +45,7 @@
   },
   "groups": {
     "layerAssist": "Layer Helpers",
-    "layerAssistCount": "9 presets",
+    "layerAssistCount": "10 presets",
     "filters": "Filters & Repair",
     "filtersCount": "4 presets",
     "merge": "Selection & Merge",
@@ -75,6 +75,10 @@
     "dodgeBurnCurves": {
       "title": "D&B Curves",
       "desc": "Dodge & Burn Luminosity curves with black masks and white brush ready."
+    },
+    "colorGlaze": {
+      "title": "Color Glaze",
+      "desc": "Glaze shadows and highlights with paint or pearl. Apply directly or brush through a black mask."
     },
     "freqSep": {
       "title": "Freq Separation",
@@ -112,6 +116,49 @@
       "title": "Stamp Visible",
       "desc": "Merge all visible layers into a new top layer."
     }
+  },
+  "colorGlaze": {
+    "compare": "Hold original",
+    "reseed": "Reseed",
+    "paint": "Paint",
+    "pearl": "Pearl",
+    "palette": "Palette",
+    "texture": "Texture",
+    "manual": "Brush mode · Black mask",
+    "apply": "Create glaze group",
+    "shadow": "Shadows",
+    "light": "Highlights",
+    "soft": "Soft",
+    "block": "Blocks",
+    "stroke": "Strokes",
+    "grain": "Grain",
+    "dusk": "Dusk",
+    "skin": "Skin",
+    "pleinAir": "Plein air",
+    "shell": "Abalone",
+    "champagne": "Champagne",
+    "midnight": "Midnight",
+    "custom": "Custom",
+    "pearlWhite": "Pearl white",
+    "strength": "Strength",
+    "richness": "Richness",
+    "size": "Scale",
+    "softness": "Softness",
+    "protect": "Preserve tone",
+    "sparkle": "Shimmer",
+    "locked": "Shimmer is off at 100% tone protection.",
+    "swatch": "Color {n}",
+    "add": "Add color",
+    "remove": "Remove last color",
+    "hint": "Uses the whole visible canvas. Check a range to include it and click its name to edit.",
+    "brushHint": "Preview shows the full effect. Paint white on the group mask to reveal the glaze.",
+    "none": "Enable a range and raise its strength.",
+    "waiting": "Reading canvas…",
+    "busy": "Rendering full-size layers…",
+    "done": "Color glaze group created.",
+    "brushDone": "Paint white on the black mask to reveal the glaze.",
+    "browser": "Open an RGB document in Photoshop to preview.",
+    "format": "Use an 8-bit or 16-bit RGB document."
   },
   "preview": {
     "zoomControls": "Preview zoom controls",

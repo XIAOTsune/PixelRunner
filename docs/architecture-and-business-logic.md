@@ -214,7 +214,7 @@ flowchart LR
 | :--- | :--- | :--- | :---: |
 | **高级实时特效面板** | 实时辉光（Glow Lab）、空间特效（热浪/气流/刀光）、镜头与后期（胶片/CRT/像素/风切/破碎）、对齐与校色（Blend Match） | WebView（WebGL2/WebGL + Canvas/CPU 降级实时预览，确认后回写 PS 图层；Blend Match 结合 Host 统计采样） | **本机离线授权** |
 | **免费独立工具** | 社交平台切图（[`image-splitter.js`](../PixelRunner/src/webview/image-splitter.js)） | WebView 切片计算 + Host 目录句柄批量写盘 | 免费 |
-| **免费图层辅助（9 项）** | 瑕疵/明暗观察、饱和度观察、偏色观察、溢出观察（支持再次点击显隐切换）、中性灰、双曲线 D&B、高低频（高斯/中间值/表面模糊）、细节迁移、局部高反差锐化 | Host `batchPlay`（[`tool-actions.js`](../PixelRunner/src/host/photoshop/tool-actions.js)） | 免费 |
+| **免费图层辅助（10 项）** | 瑕疵/明暗观察、饱和度观察、偏色观察、溢出观察（支持再次点击显隐切换）、中性灰、双曲线 D&B、绘画藏色（暗部/亮部、珠光、手绘蒙版）、高低频（高斯/中间值/表面模糊）、细节迁移、局部高反差锐化 | Host `batchPlay`（[`tool-actions.js`](../PixelRunner/src/host/photoshop/tool-actions.js)） | 免费 |
 | **免费滤镜与合并（6 项）** | 高斯模糊、锐化、高反差保留、内容识别填充、选择并遮住、盖印图层 | Host `batchPlay` / 系统滤镜对话框 | 免费 |
 
 #### 5. 离线密码学授权体系（无硬件指纹、无联网校验）

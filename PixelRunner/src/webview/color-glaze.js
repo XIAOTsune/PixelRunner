@@ -1,0 +1,265 @@
+import { compositeGlaze, glazeDefaults, glazeLayers, palettes, renderGlazeTile, textures, tones } from "../shared/color-glaze.js";
+import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
+
+export function bindColorGlaze(modules) {
+  const { runtime, ui, workspace, i18n } = modules;
+  const modal = runtime.getById("colorGlazeModal");
+  if (!modal) return;
+  const get = suffix => runtime.getById(`glaze${suffix}`);
+  const t = (key, params) => i18n.t(`tools.colorGlaze.${key}`, params);
+  const canvas = get("Canvas");
+  const sliders = {};
+  const defaults = glazeDefaults();
+  let settings = glazeDefaults(), current = "shadow";
+  let source = null, target = null, rendered = null, request = 0, timer;
+  let applying = false, comparing = false, capturing = false;
+
+  function draw() {
+    if (source) canvas.getContext("2d").putImageData(comparing ? source : rendered || source, 0, 0);
+  }
+
+  function updateActions() {
+    const empty = !glazeLayers(settings).length;
+    get("Apply").disabled = applying || !source || empty;
+    get("Compare").disabled = !source || applying;
+    get("Refresh").disabled = applying || capturing;
+    get("Hint").textContent = t(empty ? "none" : settings.manual ? "brushHint" : "hint");
+  }
+
+  function schedulePreview() {
+    clearTimeout(timer);
+    updateActions();
+    if (!source || applying) return;
+    timer = setTimeout(() => {
+      const layers = renderGlazeTile(source, settings);
+      rendered = new ImageData(compositeGlaze(source.data, layers), source.width, source.height);
+      draw();
+    }, 40);
+  }
+
+  function syncSliders() {
+    const tone = settings[current];
+    for (const [key, input] of Object.entries(sliders)) {
+      input.value = tone[key];
+      input.dataset.default = defaults[current][key];
+      input.nextElementSibling.textContent = `${tone[key]}%`;
+      ui.syncSliderFill(input);
+    }
+    sliders.sparkle.parentElement.hidden = tone.mode !== "pearl";
+    sliders.sparkle.disabled = tone.protect === 100;
+    sliders.sparkle.nextElementSibling.textContent = sliders.sparkle.disabled ? "—" : `${tone.sparkle}%`;
+    sliders.sparkle.parentElement.title = sliders.sparkle.disabled ? t("locked") : "";
+  }
+
+  function syncControls() {
+    const tone = settings[current];
+    for (const key of tones) {
+      const checkbox = get(key === "shadow" ? "ShadowOn" : "LightOn");
+      checkbox.checked = settings[key].enabled;
+      checkbox.setAttribute("aria-label", t(key));
+      const button = modal.querySelector(`[data-tone="${key}"]`);
+      button.textContent = `${t(key)} · ${t(settings[key].mode)}`;
+      button.setAttribute("aria-pressed", String(key === current));
+      button.parentElement.classList.toggle("is-current", key === current);
+    }
+    for (const button of modal.querySelectorAll("[data-glaze-mode]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.glazeMode === tone.mode));
+    }
+    get("Palette").value = tone.preset;
+    get("Texture").value = tone.texture;
+    get("Manual").checked = settings.manual;
+    get("Minus").disabled = tone.colors.length <= 2;
+    get("Plus").disabled = tone.colors.length >= 6;
+    get("Swatches").replaceChildren(...tone.colors.map((color, index) => {
+      const input = document.createElement("input");
+      input.type = "color";
+      input.value = color;
+      input.setAttribute("aria-label", t("swatch", { n: index + 1 }));
+      input.addEventListener("input", () => {
+        tone.colors[index] = input.value;
+        tone.preset = get("Palette").value = "custom";
+        schedulePreview();
+      });
+      return input;
+    }));
+    syncSliders();
+    updateActions();
+  }
+
+  function translate() {
+    get("Palette").replaceChildren(...Object.keys(palettes).map(key => new Option(t(key === "pearl" ? "pearlWhite" : key), key)));
+    const custom = new Option(t("custom"), "custom");
+    custom.disabled = true;
+    get("Palette").add(custom);
+    get("Texture").replaceChildren(...textures.map(key => new Option(t(key), key)));
+    for (const [key, input] of Object.entries(sliders)) input.previousElementSibling.textContent = t(key);
+    get("Minus").title = t("remove");
+    get("Plus").title = t("add");
+    canvas.setAttribute("aria-label", i18n.t("tools.items.colorGlaze.title"));
+    syncControls();
+  }
+
+  async function capture() {
+    const id = ++request;
+    clearTimeout(timer);
+    capturing = true;
+    comparing = false;
+    source = rendered = target = null;
+    canvas.width = canvas.height = 1;
+    updateActions();
+    get("Status").textContent = t("waiting");
+    try {
+      if (!runtime.isPluginRuntime()) throw Error(t("browser"));
+      const asset = await runtime.callHost("photoshop.captureColorGlazePreview", [], { timeoutMs: 60000 });
+      const image = await resolveCapturedImageSource(runtime.callHost, asset);
+      try {
+        if (id !== request) return;
+        if (asset.document.mode !== "RGB" || !["EIGHT", "SIXTEEN"].includes(asset.document.bitsPerChannel)) throw Error(t("format"));
+        const bitmap = await loadImage(image.url);
+        if (id !== request) return;
+        source = imageToImageData(bitmap);
+        target = { documentId: asset.documentId, width: asset.originalWidth, height: asset.originalHeight };
+        canvas.width = source.width;
+        canvas.height = source.height;
+        get("Status").textContent = "";
+        draw();
+        schedulePreview();
+      } finally {
+        image.revoke();
+      }
+    } catch (error) {
+      if (id === request) get("Status").textContent = error.message;
+    } finally {
+      if (id === request) {
+        capturing = false;
+        updateActions();
+      }
+    }
+  }
+
+  function close() {
+    if (applying) return;
+    ++request;
+    clearTimeout(timer);
+    comparing = false;
+    source = target = rendered = null;
+    workspace.setModalOpen(modal.id, false);
+    runtime.getById("btnColorGlaze")?.focus();
+  }
+
+  async function apply() {
+    if (get("Apply").disabled || !target) return;
+    applying = true;
+    clearTimeout(timer);
+    get("Controls").inert = true;
+    for (const key of ["Reset", "Reseed", "Close"]) get(key).disabled = true;
+    updateActions();
+    get("Status").textContent = t("busy");
+    let success = false;
+    try {
+      await runtime.callHost("photoshop.runToolAction", [{ action: "colorGlaze", ...target, settings }], { timeoutMs: 600000 });
+      success = true;
+      ui.logToWorkspace(t(settings.manual ? "brushDone" : "done"), "success");
+    } catch (error) {
+      get("Status").textContent = error.message;
+      ui.logToWorkspace(error.message, "error");
+    } finally {
+      applying = false;
+      get("Controls").inert = false;
+      for (const key of ["Reset", "Reseed", "Close"]) get(key).disabled = false;
+      if (success) close();
+      else schedulePreview();
+    }
+  }
+
+  for (const key of ["strength", "richness", "size", "softness", "protect", "sparkle"]) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = 0;
+    input.max = 100;
+    sliders[key] = input;
+    label.append(document.createElement("span"), input, document.createElement("output"));
+    get("Sliders").append(label);
+    input.oninput = () => {
+      settings[current][key] = input.valueAsNumber;
+      syncSliders();
+      schedulePreview();
+    };
+  }
+  for (const key of tones) {
+    get(key === "shadow" ? "ShadowOn" : "LightOn").onchange = event => {
+      settings[key].enabled = event.target.checked;
+      if (event.target.checked) current = key;
+      else current = tones.find(range => settings[range].enabled) || current;
+      syncControls();
+      schedulePreview();
+    };
+    modal.querySelector(`[data-tone="${key}"]`).onclick = () => {
+      current = key;
+      syncControls();
+    };
+  }
+  for (const button of modal.querySelectorAll("[data-glaze-mode]")) {
+    button.onclick = () => {
+      settings[current].mode = button.dataset.glazeMode;
+      syncControls();
+      schedulePreview();
+    };
+  }
+  get("Palette").onchange = event => {
+    const tone = settings[current];
+    tone.preset = event.target.value;
+    tone.colors = [...palettes[tone.preset]];
+    syncControls();
+    schedulePreview();
+  };
+  get("Texture").onchange = event => {
+    settings[current].texture = event.target.value;
+    schedulePreview();
+  };
+  for (const key of ["Minus", "Plus"]) {
+    get(key).onclick = () => {
+      const tone = settings[current];
+      if (key === "Minus") tone.colors.pop();
+      else tone.colors.push("#e3968d");
+      tone.preset = "custom";
+      syncControls();
+      schedulePreview();
+    };
+  }
+  get("Manual").onchange = event => {
+    settings.manual = event.target.checked;
+    updateActions();
+  };
+  get("Reseed").onclick = () => {
+    settings.seed = (Math.random() * 0x100000000) | 0;
+    schedulePreview();
+  };
+  get("Reset").onclick = () => {
+    settings = glazeDefaults();
+    current = "shadow";
+    syncControls();
+    schedulePreview();
+  };
+  function compare(active) {
+    comparing = active;
+    draw();
+  }
+  ui.bindHoldCompareButton(get("Compare"), compare);
+  get("Compare").onkeydown = event => { if (event.key === " ") compare(true); };
+  get("Compare").onkeyup = event => { if (event.key === " ") compare(false); };
+  get("Compare").onblur = () => compare(false);
+  get("Refresh").onclick = capture;
+  get("Apply").onclick = apply;
+  get("Close").onclick = get("Backdrop").onclick = close;
+  modal.onkeydown = event => { if (event.key === "Escape") close(); };
+  window.addEventListener("pixelrunner:locale-change", translate);
+  translate();
+  ui.bindStudioSliderUX(modal);
+  return () => {
+    workspace.setModalOpen(modal.id, true);
+    get("Close").focus();
+    void capture();
+  };
+}

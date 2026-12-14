@@ -278,7 +278,7 @@
           <section class="surface-card layer-assist-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
-              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">9 项预置</span>
+              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">10 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
@@ -322,6 +322,13 @@
                   <p data-i18n="tools.items.dodgeBurnCurves.desc">提亮 + 压暗明度曲线组（反相黑蒙版），就绪白色画笔无损塑形。</p>
                 </div>
                 <button id="btnDodgeBurnCurves" class="mini-btn" type="button" title="创建双曲线 D&amp;B 提亮/压暗组。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.colorGlaze.title">绘画藏色</h4>
+                  <p data-i18n="tools.items.colorGlaze.desc">分别为暗部和亮部添加绘画色彩或珠光，可自动铺色或用黑蒙版手绘。</p>
+                </div>
+                <button id="btnColorGlaze" class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
@@ -1891,6 +1898,55 @@
       </div>
 
       <div id="glowHint" class="summary-strip" data-i18n="tools.glow.hint">打开面板后会捕获当前图像，在插件内生成 CPU 辉光预览。</div>
+    </section>
+  </div>
+
+  <div id="colorGlazeModal" class="overlay-modal">
+    <div id="glazeBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card glaze-card" role="dialog" aria-modal="true" aria-labelledby="glazeTitle">
+      <div class="card-head">
+        <h3 id="glazeTitle" class="card-title" data-i18n="tools.items.colorGlaze.title">绘画藏色</h3>
+        <button id="glazeClose" type="button" class="mini-btn" data-i18n="common.actions.close">关闭</button>
+      </div>
+      <div class="glaze-layout">
+        <div class="glaze-preview">
+          <div class="glaze-frame">
+            <canvas id="glazeCanvas" width="1" height="1"></canvas>
+            <span id="glazeStatus" role="status"></span>
+          </div>
+          <div class="glaze-row">
+            <button class="mini-btn" type="button" id="glazeRefresh" data-i18n="tools.preview.refreshPreview">刷新预览</button>
+            <button class="mini-btn" type="button" id="glazeCompare" data-i18n="tools.colorGlaze.compare">按住看原图</button>
+            <button class="mini-btn" type="button" id="glazeReseed" data-i18n="tools.colorGlaze.reseed">重新生成</button>
+          </div>
+        </div>
+        <div id="glazeControls" class="glaze-controls">
+          <div class="glaze-row glaze-tones">
+            <div><input type="checkbox" id="glazeShadowOn" checked /><button type="button" data-tone="shadow"></button></div>
+            <div><input type="checkbox" id="glazeLightOn" checked /><button type="button" data-tone="light"></button></div>
+          </div>
+          <div class="glaze-row glaze-modes">
+            <button type="button" class="mini-btn" data-glaze-mode="paint" data-i18n="tools.colorGlaze.paint">绘画</button>
+            <button type="button" class="mini-btn" data-glaze-mode="pearl" data-i18n="tools.colorGlaze.pearl">珠光</button>
+          </div>
+          <div class="glaze-row glaze-selects">
+            <label><span data-i18n="tools.colorGlaze.palette">配色</span><select class="field-input" id="glazePalette"></select></label>
+            <label><span data-i18n="tools.colorGlaze.texture">质感</span><select class="field-input" id="glazeTexture"></select></label>
+          </div>
+          <div class="glaze-row glaze-palette">
+            <div id="glazeSwatches"></div>
+            <button type="button" id="glazeMinus" class="mini-btn">−</button>
+            <button type="button" id="glazePlus" class="mini-btn">+</button>
+          </div>
+          <div id="glazeSliders"></div>
+          <label class="freq-sep-check-field compact"><input id="glazeManual" type="checkbox" /><span data-i18n="tools.colorGlaze.manual">手绘模式 · 添加黑蒙版</span></label>
+          <p id="glazeHint" class="subtle-note"></p>
+        </div>
+      </div>
+      <div class="action-row glaze-actions">
+        <button id="glazeReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+        <button id="glazeApply" class="primary-btn" type="button" disabled data-i18n="tools.colorGlaze.apply">创建藏色图层组</button>
+      </div>
     </section>
   </div>
 
