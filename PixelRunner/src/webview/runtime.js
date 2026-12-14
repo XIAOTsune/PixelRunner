@@ -1,3 +1,4 @@
+import { supportsCompactCapture, unpackCapture } from "../shared/capture-transfer.js";
 import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-contract.js";
 
 (function initRuntimeModule(global) {
@@ -91,7 +92,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
         return;
       }
 
-      pending.resolve(payload.result);
+      pending.resolve(pending.compact ? unpackCapture(payload.result) : payload.result);
     });
 
     bridgeState.listenerBound = true;
@@ -113,9 +114,12 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
         reject(new Error(`宿主通信超时：${method}`));
       }, timeoutMs);
 
-      bridgeState.pending.set(id, { resolve, reject, timer });
+      const compact = supportsCompactCapture(method);
+      bridgeState.pending.set(id, { resolve, reject, timer, compact });
 
-      const posted = postHostMessage({ id, method, args });
+      const message = { id, method, args };
+      if (compact) message.captureTransfer = 1;
+      const posted = postHostMessage(message);
       if (!posted) {
         clearTimeout(timer);
         bridgeState.pending.delete(id);

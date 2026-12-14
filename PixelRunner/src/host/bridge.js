@@ -1,3 +1,4 @@
+import { packCapture } from "../shared/capture-transfer.js";
 import { getRunningHubSafeError } from "../shared/runninghub-error-hints.js";
 
 export function getById(id) {
@@ -36,7 +37,7 @@ export function createBridgeResponse(message, result, error) {
   }
   return {
     id: message && message.id,
-    result: error ? null : result,
+    result: error ? null : packCapture(message, result),
     error: error
       ? {
           message: String(error && error.message ? error.message : error || "Unknown bridge error"),
