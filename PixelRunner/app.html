@@ -2202,91 +2202,113 @@
   <dialog id="relightDialog" aria-labelledby="relightTitle">
     <header class="relight-heading">
       <h2 id="relightTitle" class="card-title">3D 打光</h2>
-      <button id="relightClose" class="mini-btn" type="button">关闭</button>
+      <button id="relightLocal" class="mini-btn" type="button">打开图片</button>
+      <button id="relightCapture" class="mini-btn" type="button" title="读取 PS 画布或选区">读取 PS</button>
+      <input id="relightFile" type="file" accept="image/*" hidden>
+      <button id="relightClose" class="mini-btn" type="button" aria-label="关闭布光台">关闭</button>
     </header>
     <div class="relight-body">
       <section class="relight-preview" aria-label="布光预览">
-        <div class="relight-toolbar">
-          <button id="relightLocal" class="mini-btn" type="button">打开图片</button>
-          <button id="relightCapture" class="mini-btn" type="button">读取 PS 画布 / 选区</button>
-          <button id="relightSphere" class="mini-btn" type="button">白模布光</button>
-          <input id="relightFile" type="file" accept="image/*" hidden>
+        <div id="relightView" role="group" aria-label="预览视图">
+          <button type="button" data-view="rig">3D 灯位</button>
+          <button type="button" data-view="photo">光照效果</button>
+          <button type="button" data-view="original">原图</button>
+          <button type="button" data-view="map">光影层</button>
         </div>
-        <div class="relight-toolbar relight-viewbar">
-          <label>视图 <select id="relightView" class="field-input"><option value="rig">3D 灯架</option><option value="photo">光照效果</option><option value="map">中性灰光影层</option><option value="original">原图对照</option></select></label>
-          <label id="relightModelField">白模 <select id="relightModel" class="field-input" aria-label="打光预览模型"></select></label>
+        <div class="relight-viewport">
+          <canvas id="relightRig" aria-label="三维灯架，拖动编号调灯位，也可在精细调节中输入角度"></canvas>
+          <div id="relightStage" hidden>
+            <canvas id="relightCanvas" aria-label="随灯光位置变化的光照模拟"></canvas>
+            <div id="relightHandles"></div>
+          </div>
+          <span id="relightDirection"></span>
+        </div>
+        <div class="relight-viewbar">
+          <select id="relightModel" class="field-input" aria-label="打光预览模型"></select>
+          <span id="relightSource"></span>
+          <button id="relightSphere" class="mini-btn" type="button" title="移除当前原图，仅使用白模">仅白模</button>
           <button id="relightHome" class="mini-btn" type="button">复位视角</button>
         </div>
-        <div class="relight-viewport"><canvas id="relightRig" aria-label="三维灯架，可旋转视角和拖动灯光"></canvas><div id="relightStage" hidden>
-          <canvas id="relightCanvas" aria-label="随灯光位置变化的光照模拟"></canvas>
-          <div id="relightHandles"></div>
-        </div></div>
-        <p class="subtle-note"><strong id="relightSource">扫描头像白模</strong> · <span id="relightViewHint"></span></p>
-        <details id="relightModelCredits" class="subtle-note"><summary>模型来源</summary>
-          <p>扫描头像取自 Lee Perry-Smith / Infinite-Realities 的 Infinite, 3D Head Scan，经 three.js r169 示例分发。本插件重编码网格并使用白色材质。<a href="https://github.com/mrdoob/three.js/tree/r169/examples/models/gltf/LeePerrySmith" target="_blank" rel="noopener">原始模型</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></p>
-          <p>人形素体取自 MakeHuman HM08（CC0），保留人体和眼部网格。基础几何体取自 three.js r169 的标准几何体。<a href="https://github.com/makehumancommunity/makehuman/blob/v1.3.0/LICENSE.md" target="_blank" rel="noopener">MakeHuman 许可</a></p>
-        </details>
-        <div id="relightReadout" class="relight-readout"></div>
-        <div class="relight-toolbar">
-          <button id="relightPlace" class="mini-btn" type="button" hidden>写入 PS 光影层</button>
-          <button id="relightExport" class="mini-btn" type="button">导出光影层 PNG</button>
-        </div>
+        <p id="relightViewHint" class="subtle-note"></p>
       </section>
       <section class="relight-controls" aria-label="灯光设置">
-        <div class="relight-toolbar">
-          <label>当前灯光 <select id="relightSelect" class="field-input"></select></label>
-          <button id="relightAdd" class="mini-btn" type="button">＋ 添加灯</button>
-          <button id="relightRemove" class="mini-btn" type="button">移除灯</button>
-          <button id="relightReset" class="mini-btn" type="button">重置此灯</button>
+        <div id="relightQuickPresets" role="group" aria-label="常用灯组"></div>
+        <div class="relight-toolbar relight-lamps">
+          <div id="relightSelect" role="group" aria-label="当前灯光"></div>
+          <button id="relightAdd" class="mini-btn" type="button">＋ 加灯</button>
+          <label>启用 <input id="relightEnabled" type="checkbox" checked></label>
         </div>
         <fieldset id="relightLightFields">
-          <label>启用此灯 <input id="relightEnabled" type="checkbox" checked></label>
-          <label>光源类型 <select id="relightFixture" class="field-input"></select></label>
-          <label>配光方式 <select id="relightType" class="field-input"><option value="point">点光源</option><option value="directional">平行光</option><option value="spot">聚光灯</option></select></label>
-          <label>灯光颜色 <select id="relightColorMode" class="field-input"><option value="color">自选颜色</option><option value="temperature">色温 K</option></select></label>
-          <div class="relight-color-row"><input aria-label="灯光颜色" id="relightColor" type="color"><input aria-label="十六进制灯光颜色" id="relightHex" class="field-input" maxlength="7" spellcheck="false"></div>
-          <label id="relightTempRow" hidden>色温 K <output for="relightKelvin"></output><input id="relightKelvin" type="range" min="1000" max="20000" step="50"></label>
-          <div class="relight-full"><span>灯光纹理</span><div id="relightTextures" class="relight-chips"></div></div>
           <label>亮度 % <output for="relightPower"></output><input id="relightPower" type="range" min="0" max="200"></label>
-          <label>水平角 <output for="relightAzimuth"></output><input id="relightAzimuth" type="range" min="0" max="360"></label>
-          <label>垂直角 <output for="relightElevation"></output><input id="relightElevation" type="range" min="0" max="180"></label>
-          <div class="relight-full"><span>快捷角度</span><div id="relightAngles" class="relight-chips"></div></div>
-          <label>距离 <output for="relightDistance"></output><input id="relightDistance" type="range" min="0.5" max="25" step="0.1"></label>
-          <label id="relightConeRow" hidden>光束角 <output for="relightCone"></output><input id="relightCone" type="range" min="8" max="120"></label>
-          <label>光源柔和度 <output for="relightSoft"></output><input id="relightSoft" type="range" min="0" max="100"></label>
+          <label>柔和度 <output for="relightSoft"></output><input id="relightSoft" type="range" min="0" max="100"></label>
+          <label>距离 <output for="relightDistance"></output><input id="relightDistance" type="range" min="0.5" max="25" step="0.1"><span id="relightDistanceHint" hidden>平行光不受距离影响</span></label>
+          <div class="relight-toolbar relight-color-row">
+            <label>灯光颜色 <input id="relightColor" type="color"></label>
+            <input aria-label="十六进制灯光颜色" id="relightHex" class="field-input" maxlength="7" spellcheck="false">
+            <button id="relightReset" class="mini-btn" type="button">重置此灯</button>
+            <button id="relightRemove" class="mini-btn" type="button">移除灯</button>
+          </div>
+          <details class="relight-scene">
+            <summary>精细调节 <span id="relightFixtureName"></span></summary>
+            <div class="relight-stack">
+              <label>光源类型 <select id="relightFixture" class="field-input"></select></label>
+              <label>配光方式 <select id="relightType" class="field-input"><option value="point">点光源</option><option value="directional">平行光</option><option value="spot">聚光灯</option></select></label>
+              <label>颜色模式 <select id="relightColorMode" class="field-input"><option value="color">自选颜色</option><option value="temperature">色温 K</option></select></label>
+              <label id="relightTempRow" hidden>色温 K <output for="relightKelvin"></output><input id="relightKelvin" type="range" min="1000" max="20000" step="50"></label>
+              <div class="relight-full"><span>灯光纹理</span><div id="relightTextures" class="relight-chips"></div></div>
+              <label>水平角 <output for="relightAzimuth"></output><input id="relightAzimuth" type="range" min="0" max="360"></label>
+              <label>垂直角 <output for="relightElevation"></output><input id="relightElevation" type="range" min="0" max="180"></label>
+              <div class="relight-full"><span>快捷角度</span><div id="relightAngles" class="relight-chips"></div></div>
+              <label id="relightConeRow" hidden>光束角 <output for="relightCone"></output><input id="relightCone" type="range" min="8" max="120"></label>
+              <div id="relightReadout" class="relight-readout"></div>
+            </div>
+          </details>
         </fieldset>
         <details class="relight-scene"><summary>环境与渲染</summary><div id="relightSceneControls"></div>
           <label>环境光强度 % <output for="relightAmbient"></output><input id="relightAmbient" type="range" min="0" max="100" value="32"></label>
         </details>
-        <div class="relight-toolbar"><label>灯组 <select id="relightPreset" class="field-input"><option value="portrait">三点人像</option><option value="split">冷暖分区</option><option value="rim">逆光轮廓</option></select></label>
-          <button id="relightLoadPreset" class="mini-btn" type="button">载入灯组</button>
-          <button id="relightSavePreset" class="mini-btn" type="button">保存当前灯组</button>
-          <input id="relightPresetName" class="field-input" placeholder="配置名称" aria-label="配置名称" maxlength="50">
-          <button id="relightRename" class="mini-btn" type="button" disabled>重命名</button>
-          <button id="relightDeletePreset" class="mini-btn" type="button" disabled>删除配置</button>
+        <details class="relight-scene"><summary>灯组管理</summary>
+          <div class="relight-toolbar"><label>灯组 <select id="relightPreset" class="field-input"><option value="soft">柔光人像</option><option value="portrait">三点人像</option><option value="split">冷暖分区</option><option value="rim">逆光轮廓</option></select></label>
+            <button id="relightLoadPreset" class="mini-btn" type="button">载入灯组</button>
+            <button id="relightSavePreset" class="mini-btn" type="button">保存当前灯组</button>
+            <input id="relightPresetName" class="field-input" placeholder="配置名称" aria-label="配置名称" maxlength="50">
+            <button id="relightRename" class="mini-btn" type="button" disabled>重命名</button>
+            <button id="relightDeletePreset" class="mini-btn" type="button" disabled>删除配置</button>
+          </div>
+        </details>
+        <details class="relight-scene" id="relightTransfer">
+          <summary>重打光提示词</summary>
+          <textarea id="relightPrompt" class="field-input" rows="4" spellcheck="false" aria-label="重打光提示词"></textarea>
+          <div class="relight-toolbar">
+            <button id="relightCompile" class="mini-btn" type="button">按灯位重新生成</button>
+            <button id="relightChat" class="mini-btn" type="button">导入 AI 会话</button>
+            <button id="relightCopy" class="mini-btn" type="button">复制提示词</button>
+          </div>
+          <section id="relightConversation" class="relight-scene" hidden aria-label="布光 AI 会话">
+            <div id="relightTranscript" role="log"></div>
+            <label>对话模型 <input id="relightChatModel" class="field-input" placeholder="使用已配置的文本模型" aria-label="对话模型"></label>
+            <textarea id="relightQuestion" class="field-input" rows="2" placeholder="例如：保留月光，如何让人物面部更亮？" aria-label="给 AI 的布光要求"></textarea>
+            <div class="relight-toolbar"><button id="relightSend" class="mini-btn" type="button">发送</button><button id="relightUseReply" class="mini-btn" type="button" disabled>用回复更新提示词</button></div>
+          </section>
+        </details>
+        <div class="relight-toolbar">
+          <label id="relightImageSlotLabel" hidden>原图写入 <select id="relightImageSlot" class="field-input"></select></label>
+          <label id="relightPromptSlotLabel" hidden>提示词写入 <select id="relightPromptSlot" class="field-input"></select></label>
         </div>
+        <details id="relightModelCredits" class="subtle-note"><summary>模型来源</summary>
+          <p>扫描头像取自 Lee Perry-Smith / Infinite-Realities 的 Infinite, 3D Head Scan，经 three.js r169 示例分发。本插件重编码网格并使用白色材质。<a href="https://github.com/mrdoob/three.js/tree/r169/examples/models/gltf/LeePerrySmith" target="_blank" rel="noopener">原始模型</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></p>
+          <p>人形素体取自 MakeHuman HM08（CC0），保留人体和眼部网格。基础几何体取自 three.js r169 的标准几何体。<a href="https://github.com/makehumancommunity/makehuman/blob/v1.3.0/LICENSE.md" target="_blank" rel="noopener">MakeHuman 许可</a></p>
+        </details>
       </section>
     </div>
-    <section class="relight-transfer" aria-label="重打光提示词">
-      <div class="relight-heading"><label for="relightPrompt">重打光提示词</label><button id="relightCompile" class="mini-btn" type="button">根据灯位重新生成</button></div>
-      <textarea id="relightPrompt" class="field-input" rows="3" spellcheck="false"></textarea>
-      <div class="relight-toolbar">
-        <label id="relightImageSlotLabel" hidden>原图写入 <select id="relightImageSlot" class="field-input"></select></label>
-        <label id="relightPromptSlotLabel" hidden>提示词写入 <select id="relightPromptSlot" class="field-input"></select></label>
-      </div>
-      <div class="relight-toolbar">
-        <button id="relightApply" class="primary-btn" type="button">填入工作台</button>
-        <button id="relightChat" class="mini-btn" type="button">导入 AI 会话</button>
-        <button id="relightCopy" class="mini-btn" type="button">复制提示词</button>
-      </div>
-      <section id="relightConversation" class="relight-scene" hidden aria-label="布光 AI 会话">
-        <div id="relightTranscript" role="log"></div>
-        <label>对话模型 <input id="relightChatModel" class="field-input" placeholder="使用已配置的文本模型" aria-label="对话模型"></label>
-        <textarea id="relightQuestion" class="field-input" rows="2" placeholder="例如：保留月光，如何让人物面部更亮？" aria-label="给 AI 的布光要求"></textarea>
-        <div class="relight-toolbar"><button id="relightSend" class="mini-btn" type="button">发送</button><button id="relightUseReply" class="mini-btn" type="button" disabled>用回复更新提示词</button></div>
-      </section>
+    <footer class="relight-footer">
       <p id="relightStatus" class="subtle-note" role="status"></p>
-    </section>
+      <div class="relight-toolbar">
+        <button id="relightPlace" class="mini-btn" type="button">写入 PS 光影层</button>
+        <button id="relightExport" class="mini-btn" type="button" title="将中性灰光影层导出为 PNG">导出 PNG</button>
+        <button id="relightApply" class="primary-btn" type="button">填入工作台</button>
+      </div>
+    </footer>
   </dialog>
 
   <iframe

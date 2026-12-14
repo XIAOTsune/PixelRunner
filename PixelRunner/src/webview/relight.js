@@ -1,6 +1,6 @@
 import {prepareSurface, renderLights, compileLighting, toLightMap} from "./relight-render.js";
 import {modelNames} from "./relight-model-preview.js";
-import {createRig, coordinates, setCoordinates} from "./relight-rig.js";
+import {createRig, coordinates, setCoordinates, drawPresetThumbnails} from "./relight-rig.js";
 import {stageBlobForPlacement} from "./placement-transfer.js";
 import {fixtures, textures, sceneDefaults, weatherNames, renderNames, kelvinColor} from "./relight-scene.js";
 
@@ -17,7 +17,7 @@ function bind() {
   const lastApplied = new Map();
   const lights = [];
   let scene={...sceneDefaults};
-  let modelId="head", modelEdited=false;
+  let view="rig", modelId="head", modelEdited=false;
   let sourceImage = null, writing = false;
   const rig = createRig($("Rig"), {getLights:()=>lights, getSurface:()=>surface, getModel:()=>modelId,
     getSelected:()=>selected, getAmbient:()=>ambient,getScene:()=>scene,
@@ -40,7 +40,6 @@ function bind() {
     drawRequest = requestAnimationFrame(() => {
       drawRequest = 0;
       if (!dialog.open || !surface) return;
-      const view=$("View").value;
       if(view==="rig") {rig.draw();return;}
       if(view==="original") frame.data.set(surface.base);
       else {
@@ -54,10 +53,11 @@ function bind() {
     $("Prompt").value = compileLighting(lights, ambient, surface,scene);
     manual = false;
   }
-  function refresh() {
+  function refresh({keepPreset=false}={}) {
+    if(!keepPreset) $("QuickPresets").querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed","false");
     if (!surface) return;
     if (!manual) compile();
-    else status("已保留手动修改的提示词。点击「根据灯位重新生成」可更新灯光描述。");
+    else status("已保留手动修改的提示词。点击「按灯位重新生成」可更新灯光描述。");
     scheduleDraw();
   }
   function useSurface(image, asset, name, kind) {
@@ -71,22 +71,26 @@ function bind() {
     frame = ctx.createImageData(surface.w, surface.h);
     sourceAsset = asset;
     sourceKind = kind;
-    $("Source").textContent = name;
+    $("Source").title = $("Source").textContent = name;
     $("Export").disabled = !asset;
     $("Place").disabled = !(asset?.documentId || asset?.document?.documentId);
-    $("View").value = !image || kind==="workspace" && $("View").value==="rig" ? "rig" : "photo";
+    view = !image || kind==="workspace" && view==="rig" ? "rig" : "photo";
     showView();
     syncControls();
     updateHandles();
     sizeStage();
-    refresh();
+    refresh({keepPreset:true});
   }
   function drawHandles() {
     $("Handles").replaceChildren();
     $("Select").replaceChildren();
     for (const light of lights) {
       const label = "灯 " + light.id;
-      $("Select").add(new Option(label, light.id));
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = () => { selected=light; syncControls(); scheduleDraw(); };
+      $("Select").append(button);
       const handle = document.createElement("button");
       handle.type = "button";
       handle.textContent = light.id;
@@ -110,22 +114,34 @@ function bind() {
     }
   }
   function showView() {
-    const view=$("View").value;
+    for(const button of $("View").children) {
+      button.setAttribute("aria-pressed",String(button.dataset.view===view));
+      button.disabled=!sourceImage && button.dataset.view!=="rig";
+      button.title=button.disabled ? "请先打开图片或读取画布" : "";
+    }
     $("Rig").hidden = view!=="rig";
     $("Stage").hidden = view==="rig";
     $("Handles").hidden = view!=="photo";
     $("Home").hidden = view!=="rig";
-    $("ModelField").hidden = view!=="rig";
-    $("ModelCredits").hidden = view!=="rig";
-    $("ViewHint").textContent = {rig:"拖蓝色手柄调水平角，青色调垂直角，↔ 调距离。拖空白转动视角，滚轮缩放。",photo:"拖动编号调整灯位。照片表面起伏由明暗估算。",map:"中性灰保持原色；用线性光叠加可单独调节光影。",original:"输入原图，可切换到光照效果比较。"}[view];
+    $("Model").hidden = $("Direction").hidden = view!=="rig";
+    $("Sphere").hidden = !sourceAsset;
+    $("Source").hidden = !sourceAsset;
+    $("ViewHint").textContent = {
+      rig:"拖编号调灯位 · 拖空白转视角 · 滚轮缩放",
+      photo:"拖编号调灯位 · 表面起伏由照片明暗估算",
+      map:"中性灰保持原色，用线性光叠加可调整光影。",
+      original:"当前显示原图，切换到光照效果可对比。"
+    }[view];
+    $("Apply").textContent = canApply() ? "填入工作台" : "复制提示词";
     sizeStage();scheduleDraw();
   }
-  $("View").onchange=showView;
+  for(const button of $("View").children) {
+    button.onclick=()=>{view=button.dataset.view;showView();};
+  }
   $("Home").onclick=()=>rig.reset();
   function selectModel(id) {
     if(!Object.hasOwn(modelNames,id))return;
     modelId=id;$("Model").value=id;
-    if(surface && !sourceAsset)$("Source").textContent=modelNames[id]+"白模";
     scheduleDraw();
   }
   for(const [id,label] of Object.entries(modelNames))$("Model").add(new Option(label,id));
@@ -208,7 +224,7 @@ function bind() {
     }
     input.onchange=()=>{
       scene[key]=input.checked;syncScene();
-      if(key==="nondestructive" && sourceImage){$("View").value=input.checked?"map":"photo";showView();}
+      if(key==="nondestructive" && sourceImage){view=input.checked?"map":"photo";showView();}
       refresh();
     };
     $("SceneControls").append(row);
@@ -231,8 +247,13 @@ function bind() {
   }
   syncScene();
   function syncControls() {
-    $("Select").disabled = !selected;
-    $("Select").value = selected?.id ?? "";
+    lights.forEach((light,i)=>{
+      const button=$("Select").children[i];
+      button.setAttribute("aria-pressed",String(light===selected));
+      button.style.setProperty("--light-color",light.color);
+      button.classList.toggle("is-off",light.enabled===false);
+    });
+    $("Enabled").disabled = !selected;
     $("Remove").disabled = $("LightFields").disabled = !selected;
     $("Add").disabled = lights.length >= 8;
     $("Reset").disabled=!selected;
@@ -248,8 +269,14 @@ function bind() {
       $("Enabled").checked = selected.enabled !== false;
       $("Type").value = selected.type || "point";
       $("ConeRow").hidden = selected.type !== "spot";
+      $("Distance").hidden = $("DistanceNumber").hidden = selected.type === "directional";
+      $("DistanceHint").hidden = selected.type !== "directional";
       const pos=coordinates(selected,surface || {sx:1,sy:1});
       const az=(Math.round(pos.azimuth)+360)%360, polar=90-Math.round(pos.elevation);
+      const side=["正前","右前","正右","右后","正后","左后","正左","左前"][Math.round(az/45)%8];
+      const position=polar<10?"正上方":polar>170?"正下方":side+(polar<80?"上方":polar>100?"下方":"方");
+      $("Direction").textContent=`灯 ${selected.id} · ${position}${selected.enabled===false?" · 已关闭":""}`;
+      $("FixtureName").textContent=`${fixtures[selected.fixture || "daylight"][1]} · 水平 ${az}° · 垂直 ${polar}°`;
       for (const [id, value] of [["Azimuth",az],["Elevation",polar],["Distance",(pos.distance*7).toFixed(1)],["Soft",selected.soft],["Power",selected.power],["Cone",selected.cone || 55]]) {
         uiRange(id,value);
       }
@@ -257,7 +284,10 @@ function bind() {
       const direction=(Math.abs(z)<.04?"":z>0?"前":"后")+(Math.abs(x)<.04?"":x>0?"右":"左")+(Math.abs(y-2)<.04?"":y>2?"上":"下");
       $("Readout").textContent="光源 "+selected.id+" · "+fixtures[selected.fixture || "daylight"][1]+" · "+direction+" · "+selected.color.toUpperCase()+" · "+selected.power+"%\nX "+x.toFixed(2)+"   Y "+y.toFixed(2)+"   Z "+z.toFixed(2)+"   距离 "+(7*pos.distance).toFixed(2)+"   水平 "+az+"°   垂直 "+polar+"°";
     } else {
-      $("Readout").textContent="当前没有启用的灯位。";
+      $("Enabled").checked=false;
+      $("Direction").textContent="点击「加灯」开始布光";
+      $("FixtureName").textContent="";
+      $("Readout").textContent="当前没有灯位。";
     }
     dialog.querySelector('output[for="relightAmbient"]').value = ambient + "%";
   }
@@ -265,7 +295,7 @@ function bind() {
     if (lights.length >= 8) return;
     const id = nextLight++;
     selected = {id,enabled:true,texture:"none"};
-    setFixture(selected,"daylight");
+    setFixture(selected,"softbox");
     const startingAngles=[45,315,145,225,90,270,0,180];
     setCoordinates(selected,surface || {sx:1,sy:320/420},startingAngles[(id-1)%startingAngles.length],45,1);
     lights.push(selected);
@@ -278,6 +308,9 @@ function bind() {
     el.replaceChildren(...fields.map(field => new Option(field.label || field.name || field.key, field.key)));
     if (preferred) el.value = preferred.key;
     $(id + "Label").hidden = fields.length < 2;
+  }
+  function canApply() {
+    return promptInputs.length>0 && (!sourceAsset || imageInputs.length>0);
   }
   function loadTargets() {
     const state = modules.state.state;
@@ -337,14 +370,17 @@ function bind() {
   function open() {
     loadTargets();
     if (!dialog.open) dialog.showModal();
-    if (!surface) chooseSphere("default");
+    if (!surface) {
+      chooseSphere("default");
+      createQuickPresets();
+      loadPreset();
+    } else showView();
     status("");
     $("Capture").hidden = !modules.runtime.isPluginRuntime();
     $("Place").hidden = Boolean(window.pixelRunnerDesktop) || $("Capture").hidden;
     useWorkspaceImage(false);
     sizeStage();
     scheduleDraw();
-    if (!promptInputs.length) status("可先布光并复制提示词。要填入工作台，请先选择带正向提示词的图生图应用。");
   }
   for (const el of document.querySelectorAll("[data-open-relight]")) el.addEventListener("click", open);
   $("Close").onclick = () => dialog.close();
@@ -379,11 +415,6 @@ function bind() {
     if (file) void changeSource(() => local(file));
   };
 
-  $("Select").onchange = () => {
-    selected = lights.find(l => l.id === Number($("Select").value));
-    syncControls();
-    scheduleDraw();
-  };
   $("Add").onclick = addLight;
   $("Remove").onclick = () => {
     lights.splice(lights.indexOf(selected), 1);
@@ -428,7 +459,7 @@ function bind() {
     light.x = clamp(x + (event.clientX - startX) / w);
     light.y = clamp(y + (event.clientY - startY) / h);
     positionHandle(el, light);
-      syncControls();
+    syncControls();
     refresh();
   };
   handles.addEventListener("lostpointercapture", () => { dragging = null; });
@@ -448,6 +479,7 @@ function bind() {
   };
 
   const presets = {
+    soft:{ambient:18, fixture:"softbox", lamps:[[41,30,108,"#ffebd6",1.27]]},
     portrait:{ambient:28, lamps:[[-38,32,100,"#ffdfbf"],[50,10,43,"#d6e7ff"],[152,24,80,"#fff3e7"]]},
     split:{ambient:18, lamps:[[-63,12,120,"#ff934d"],[69,20,94,"#819cff"]]},
     rim:{ambient:20, lamps:[[-132,22,145,"#ffd5a7"],[143,15,118,"#a2dbff"],[0,9,27,"#ffffff"]]}
@@ -509,23 +541,40 @@ function bind() {
     } catch(error){status("保存灯组失败："+error.message);}
     finally{$("SavePreset").disabled=false;}
   };
-  $("LoadPreset").onclick=()=>{
-    const value=$("Preset").value, builtin=presets[value];
-    const preset=builtin || savedRigs[Number(value.replace("saved-",""))];
+  function presetLights(preset,target) {
+    const lamps=preset.lamps?.map(([azimuth,elevation,power,color,distance=1])=>({azimuth,elevation,power,color,distance})) || preset.lights;
+    return lamps.map((lamp,index)=>{
+      const light={enabled:true,texture:preset.texture || "none"};
+      setFixture(light,preset.fixture || lamp.fixture || "daylight");
+      Object.assign(light,lamp,{id:index+1});
+      setCoordinates(light,target,lamp.azimuth,lamp.elevation,lamp.distance);
+      return light;
+    });
+  }
+  function createQuickPresets() {
+    const entries=["soft","split","rim","portrait"].map(id=>{
+      const button=document.createElement("button"), thumbnail=document.createElement("canvas");
+      button.type="button";
+      button.dataset.preset=id;
+      thumbnail.setAttribute("aria-hidden","true");
+      button.append(thumbnail,$("Preset").querySelector(`[value="${id}"]`).textContent);
+      button.onclick=()=>{$("Preset").value=id;loadPreset();};
+      $("QuickPresets").append(button);
+      return {canvas:thumbnail,lights:presetLights(presets[id],{sx:1,sy:1}),ambient:presets[id].ambient};
+    });
+    drawPresetThumbnails(entries);
+  }
+  function loadPreset() {
+    const value=$("Preset").value, preset=presets[value] || savedRigs[selectedPreset()];
     if(!preset || !surface)return;
     if(preset.modelId){modelEdited=true;selectModel(preset.modelId);}
-    const definitions=builtin ? preset.lamps.map(([azimuth,elevation,power,color])=>({azimuth,elevation,power,color,distance:1,soft:55,type:"point"})) : preset.lights;
-    lights.length=0;nextLight=1;
-    for(const lamp of definitions){
-      const light={id:nextLight++,enabled:true,texture:preset.texture || "none"};
-      setFixture(light,preset.fixture || lamp.fixture || "daylight");
-      if(builtin){Object.assign(light,{color:lamp.color,power:lamp.power});}else Object.assign(light,lamp,{id:light.id});
-      setCoordinates(light,surface,lamp.azimuth,lamp.elevation,lamp.distance);
-      lights.push(light);
-    }
+    lights.splice(0,lights.length,...presetLights(preset,surface));
+    nextLight=lights.length+1;
     selected=lights[0];ambient=preset.ambient;scene={...sceneDefaults,...preset.scene};syncScene();presetControls();
-    drawHandles();refresh();
-  };
+    for(const button of $("QuickPresets").children)button.setAttribute("aria-pressed",String(button.dataset.preset===value));
+    drawHandles();refresh({keepPreset:true});
+  }
+  $("LoadPreset").onclick=loadPreset;
 
   async function outputMap(place) {
     if(!sourceImage || !sourceAsset || writing)return;
@@ -624,12 +673,14 @@ function bind() {
       await navigator.clipboard.writeText($("Prompt").value);
       status("提示词已复制。");
     } catch {
+      $("Transfer").open=true;
       $("Prompt").focus();
       $("Prompt").select();
       status(document.execCommand("copy") ? "提示词已复制。" : "已选中提示词，按 Ctrl+C 复制。");
     }
   };
   $("Apply").onclick = () => {
+    if (!canApply()) return $("Copy").onclick();
     const state = modules.state.state;
     const app = state.currentApp;
     const key = $("PromptSlot").value, imageKey = $("ImageSlot").value;
@@ -661,7 +712,6 @@ function bind() {
     modules.ui.setActiveView("tabWorkspace");
     modules.ui.logToWorkspace(sourceAsset ? "已填入重打光原图和提示词，可点击「开始运行」。" : "已填入布光提示词。可在工作台选择原图后开始运行。", "info");
   };
-  addLight();
 }
 
 window.PixelRunnerModules.relight = {bind};

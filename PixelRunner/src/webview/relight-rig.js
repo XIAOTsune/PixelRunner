@@ -18,13 +18,32 @@ export function setCoordinates(light, surface, azimuth, elevation, distance) {
   light.height = Math.cos(a)*Math.cos(e)*distance*100;
 }
 
+function previewLights(lights,surface) {
+  return lights.map(light=>{
+    const v=lampVector(light,surface), len=Math.max(.001,Math.hypot(...v));
+    const rgb=light.color.match(/[a-f\d]{2}/gi).map(c=>(parseInt(c,16)/255)**2);
+    return {light,dir:v.map(n=>n/len),rgb,len};
+  });
+}
+const homeYaw=-.18, homePitch=.11;
+export function drawPresetThumbnails(entries) {
+  const render=createModelPreview();
+  for(const {canvas,lights,ambient} of entries) {
+    const size=144, ctx=canvas.getContext("2d");
+    canvas.width=canvas.height=size;
+    const image=ctx.createImageData(size,size);
+    render("head",homeYaw,homePitch,size,previewLights(lights,{sx:1,sy:1}),Array(3).fill(ambient/100),image.data);
+    ctx.putImageData(image,0,0);
+  }
+}
+
 export function createRig(canvas, {getLights,getSurface,getModel,getSelected,getAmbient,getScene,onSelect,onMove}) {
   const ctx=canvas.getContext("2d");
   const renderModel=createModelPreview();
   const overlay=document.createElement("canvas");
   const paint=overlay.getContext("2d");
   let frame;
-  let yaw=-.32, pitch=.21, zoom=1, hit=[], tools=[], drag;
+  let yaw=homeYaw, pitch=homePitch, zoom=1, hit=[], drag;
   function project([x,y,z]) {
     const dx=x*Math.cos(yaw)-z*Math.sin(yaw), dz=x*Math.sin(yaw)+z*Math.cos(yaw);
     return [dx,y*Math.cos(pitch)+dz*Math.sin(pitch),dz*Math.cos(pitch)-y*Math.sin(pitch)];
@@ -40,12 +59,8 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
     ctx.setTransform(ratio,0,0,ratio,0,0);
     const w=rect.width,h=rect.height,cx=w/2,cy=h/2,scale=Math.min(w*.43,h*.43)*zoom;
     const screen=v=>{const p=project(v);return [cx+p[0]*scale,cy+p[1]*scale,p[2]];};
-    ctx.fillStyle="#151b24";ctx.fillRect(0,0,w,h);
-    const lamps=getLights().map(light=>{
-      const v=lampVector(light,surface),len=Math.max(.001,Math.hypot(...v));
-      const rgb=light.color.match(/[a-f\d]{2}/gi).map(c=>(parseInt(c,16)/255)**2);
-      return {light,dir:v.map(n=>n/len),rgb,len};
-    });
+    ctx.fillStyle="#13191e";ctx.fillRect(0,0,w,h);
+    const lamps=previewLights(getLights(),surface);
     function line(points,color,width=1) {
       ctx.beginPath(); points.forEach((v,i)=>{const [x,y]=screen(v);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
       ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
@@ -56,20 +71,19 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
     for(const plane of ["xz","vertical"]) {
       const points=[];
       for(let i=0;i<=96;i++) {const a=i*Math.PI/48,c=r*Math.cos(a),s=r*Math.sin(a);points.push(plane==="xz"?[c,0,s]:[Math.sin(angle)*c,s,Math.cos(angle)*c]);}
-      line(points,plane==="xz"?"#758fb9":"#79b7b9",1.5);
+      line(points,plane==="xz"?"#8197aa70":"#8bd2c254",1);
     }
-    const nodes=lamps.map(({light,dir,len})=>{const v=dir.map(n=>n*radius(len));return {light,dir:v,p:screen(v)};});
+    const nodes=lamps.map(({light,dir,len})=>{const v=dir.map(n=>n*radius(len));return {light,dir:v,p:screen(v),radiusPx:scale*radius(len)};});
     function lamp({light,p,dir}) {
       const selected=light===getSelected();
       line([[0,0,0],dir],light.color+"66");
-      ctx.beginPath();ctx.arc(p[0],p[1],selected?9:7,0,2*Math.PI);
+      ctx.beginPath();ctx.arc(p[0],p[1],selected?12:10,0,2*Math.PI);
       ctx.fillStyle=light.enabled===false?"#56606b":light.color;ctx.fill();
       ctx.strokeStyle=selected?"white":"#17202a";ctx.lineWidth=selected?2.5:1;ctx.stroke();
-      ctx.font="bold 10px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-      ctx.fillStyle=parseInt(light.color.slice(1,3),16)+parseInt(light.color.slice(3,5),16)>220?"#151920":"#fff";
+      ctx.font="bold 12px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.fillStyle=light.enabled!==false && parseInt(light.color.slice(1,3),16)+parseInt(light.color.slice(3,5),16)>220?"#151920":"#fff";
       ctx.fillText(String(light.id),p[0],p[1]);
     }
-    nodes.filter(n=>n.p[2]<0).forEach(lamp);
     const scene=getScene();
     const env=scene.ambientColor.match(/[a-f\d]{2}/gi).map(v=>(parseInt(v,16)/255)**2*(scene.environment?getAmbient()/100:0));
     const extent=2.55*scale;
@@ -82,19 +96,10 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
       const pixels=ctx.getImageData(0,0,rw,rh);
       applyScene(pixels,new Uint8ClampedArray(pixels.data.length),rw,rh,scene);ctx.putImageData(pixels,0,0);
     }
-    nodes.filter(n=>n.p[2]>=0).forEach(lamp);
-    hit=nodes.sort((a,b)=>b.p[2]-a.p[2]);
-    tools=[];
-    if(active){
-      const ringPoint=screen([r*Math.sin(angle),0,r*Math.cos(angle)]);
-      const vertical=screen([-r*Math.sin(angle)*.68,-r*.733,-r*Math.cos(angle)*.68]);
-      tools=[{kind:"azimuth",p:ringPoint,label:"H",color:"#76aaff"},{kind:"elevation",p:vertical,label:"V",color:"#82e0d7"},{kind:"distance",p:[w-19,h*.53],label:"↔",color:"#d4dfed"}];
-      for(const t of tools){ctx.fillStyle=t.color;ctx.beginPath();ctx.arc(t.p[0],t.p[1],8,0,2*Math.PI);ctx.fill();ctx.fillStyle="#13202c";ctx.font="bold 11px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(t.label,t.p[0],t.p[1]);}
-    }
-    ctx.fillStyle="#b1c2d0";ctx.font="11px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-    for (const [word,axis] of [["前",[0,.13,1.07]],["后",[0,.13,-1.07]],["左",[-1.07,.13,0]],["右",[1.07,.13,0]]]){
-      const [x,y]=screen(axis);ctx.fillText(word,x,y);
-    }
+    // Keep back lights selectable even when the model would occlude their markers.
+    nodes.sort((a,b)=>Number(a.light===active)-Number(b.light===active) || a.p[2]-b.p[2]);
+    nodes.forEach(lamp);
+    hit=nodes.reverse();
   }
   let pending=0;
   function requestDraw(){
@@ -104,26 +109,28 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
     if(drag || e.button!==0)return;
     const box=canvas.getBoundingClientRect(), x=e.clientX-box.left,y=e.clientY-box.top;
     const picked=hit.find(n=>Math.hypot(n.p[0]-x,n.p[1]-y)<16);
-    const handle=tools.find(n=>Math.hypot(n.p[0]-x,n.p[1]-y)<9);
-    if(picked && !handle)onSelect(picked.light);
-    drag={id:e.pointerId,tool:handle?.kind,light:handle?getSelected():picked?.light,x:e.clientX,y:e.clientY};
+    if(picked)onSelect(picked.light);
+    drag={id:e.pointerId,light:picked?.light,x:e.clientX,y:e.clientY};
+    if(picked) {
+      drag.radius=picked.radiusPx;
+      drag.zSign=picked.p[2]<0?-1:1;
+      drag.u=(picked.p[0]-box.width/2)/drag.radius;
+      drag.v=(picked.p[1]-box.height/2)/drag.radius;
+      drag.distance=coordinates(picked.light,getSurface()).distance;
+    }
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove=e=>{
     if(!drag || drag.id!==e.pointerId)return;
     const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
-    if(drag.tool){
-      const surface=getSurface(),v=coordinates(drag.light,surface);
-      if(drag.tool==="azimuth")v.azimuth+=dx*.85;
-      if(drag.tool==="elevation")v.elevation=clamp(v.elevation-dy*.75,-90,90);
-      if(drag.tool==="distance")v.distance=clamp(v.distance+dx*.012,.5/7,25/7);
-      setCoordinates(drag.light,surface,v.azimuth,v.elevation,v.distance);onMove();
-    } else if(drag.light) {
-      // Rotate about the camera's horizontal and vertical axes. This also works on the rear hemisphere.
-      const surface=getSurface(),v=lampVector(drag.light,surface),angX=-dy*.013,angY=dx*.013;
-      const [x,y,z]=project(v);
-      const nx=x*Math.cos(angY)+z*Math.sin(angY),nz=-x*Math.sin(angY)+z*Math.cos(angY);
-      const ny=y*Math.cos(angX)-nz*Math.sin(angX),zz=y*Math.sin(angX)+nz*Math.cos(angX);
+    if(drag.light) {
+      // Unproject the pointer onto the picked hemisphere, preserving the lamp distance.
+      const surface=getSurface();
+      drag.u+=dx/drag.radius;drag.v+=dy/drag.radius;
+      const d=Math.max(1,Math.hypot(drag.u,drag.v));
+      const x=drag.u/d,y=drag.v/d;
+      const nx=x*drag.distance,ny=y*drag.distance;
+      const zz=drag.zSign*Math.sqrt(Math.max(0,1-x*x-y*y))*drag.distance;
       const wy=ny*Math.cos(pitch)-zz*Math.sin(pitch),wz=ny*Math.sin(pitch)+zz*Math.cos(pitch);
       drag.light.x=((nx*Math.cos(yaw)+wz*Math.sin(yaw))/surface.sx+1)/2;
       drag.light.y=(wy/surface.sy+1)/2;
@@ -134,5 +141,5 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
   canvas.onlostpointercapture=()=>{drag=null;requestDraw();};
   canvas.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001) ,.55,1.9);requestDraw();};
   new ResizeObserver(requestDraw).observe(canvas);
-  return {draw,reset(){yaw=-.32;pitch=.21;zoom=1;draw();}};
+  return {draw,reset(){yaw=homeYaw;pitch=homePitch;zoom=1;draw();}};
 }
