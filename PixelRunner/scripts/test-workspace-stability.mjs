@@ -236,3 +236,36 @@ test("slow settings writes keep the latest snapshot and recover after failure", 
   pending.shift().resolve(true);
   await Promise.all([second, last]);
 });
+
+test("queued work keeps the placement choice made at enqueue, including workflow overrides", async () => {
+  const { ws, modules, state } = await setup();
+  const placements = [];
+  modules.runtime.isPluginRuntime = () => true;
+  modules.runtime.callHost = async (method, [args]) => {
+    if (method === "comfyui.submitTask") return { taskId: args.appName };
+    if (method === "comfyui.pollTask" && args.taskId.startsWith("tracked")) return { timedOut: true };
+    if (["comfyui.pollTask", "comfyui.fetchTaskStatus"].includes(method)) return { dataUrl: "data:image/png;base64,AQID" };
+    if (method === "photoshop.getActiveDocumentInfo") return { documentId: 1 };
+    if (method === "photoshop.placeResultFromUrl") {
+      placements.push(args.taskId);
+      return { placed: true, documentId: 1 };
+    }
+    throw Error(`Unexpected call ${method}`);
+  };
+  state.settings.autoReturnToPhotoshop = false;
+  ws.enqueueRunTaskFlow(payload("gallery"), null);
+  state.settings.autoReturnToPhotoshop = true;
+  ws.enqueueRunTaskFlow(payload("place"), null);
+  ws.enqueueRunTaskFlow({ ...payload("workflow"), autoReturnToPhotoshop: false }, null);
+  ws.enqueueRunTaskFlow(payload("tracked-place"), null);
+  state.settings.autoReturnToPhotoshop = false;
+  ws.enqueueRunTaskFlow(payload("tracked-gallery"), null);
+  for (const enabled of [true, false, true, false, true]) {
+    state.settings.autoReturnToPhotoshop = enabled;
+    ws.flushQueuedTasks();
+    await nextTurn();
+  }
+  assert.deepEqual(placements, ["place", "tracked-place"]);
+  assert.equal(state.runningTasks.length, 5);
+  assert.ok(state.runningTasks.every(task => task.status === "succeeded"));
+});

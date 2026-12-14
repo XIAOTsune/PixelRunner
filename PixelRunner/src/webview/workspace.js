@@ -4295,7 +4295,7 @@ import {
     }
   }
 
-  async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult) {
+  async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult, willAutoPlace) {
     const remoteTaskId = String(taskId || "").trim();
     const outputUrl = String((statusResult && statusResult.outputUrl) || "").trim();
     const dataUrl = String((statusResult && statusResult.dataUrl) || "").trim();
@@ -4348,7 +4348,7 @@ import {
       await modules.promptHistory.recordSuccessfulRun(payload);
     }
 
-    const autoReturnEnabled = !payload.recoveredMomoTask && modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
+    const autoReturnEnabled = !payload.recoveredMomoTask && willAutoPlace;
     recordResultToGallery({
       appName: payload.appName,
       sourceDocument,
@@ -4435,7 +4435,7 @@ import {
     }
   }
 
-  function startTaskStatusTracking(taskId, payload, sourceDocument) {
+  function startTaskStatusTracking(taskId, payload, sourceDocument, willAutoPlace = false) {
     const remoteTaskId = String(taskId || "").trim();
     if (!remoteTaskId || taskTrackingTimers.has(remoteTaskId) || !modules.runtime.isPluginRuntime()) return;
     const providerLabel = getTaskProviderLabel(payload);
@@ -4456,7 +4456,7 @@ import {
 
         if (statusResult && !statusResult.failed && hasResultReference(statusResult)) {
           try {
-            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult);
+            await finalizeTrackedTaskSuccess(remoteTaskId, payload, sourceDocument, statusResult, willAutoPlace);
             if (momo) forgetMomoTask(remoteTaskId);
           } catch (error) {
             if (!momo) throw error;
@@ -6400,7 +6400,10 @@ import {
       createdAt: Date.now(),
       submittedAt: 0
     });
-    submissions.enqueue(localTaskId, payload, sourceDocument);
+    // Later batch-mode switches must not change where an already queued result goes.
+    const willAutoPlace = modules.state.state.settings?.autoReturnToPhotoshop !== false &&
+      !(isComfyRunPayload(payload) && payload.autoReturnToPhotoshop === false);
+    submissions.enqueue(localTaskId, { payload, sourceDocument, willAutoPlace });
     logTask(localTaskId, "queue", `任务已加入本地队列：${payload.appName || payload.appId || "未命名任务"}`, "info");
     scheduleRunSubmissionFlush();
     return localTaskId;
@@ -6408,8 +6411,8 @@ import {
 
   function flushQueuedTasks() {
     const queued = submissions.takeAvailable(getRunnableTaskLimit(), getActiveRunningTasks(), getLocalQueuedTasks());
-    queued.forEach(({ localTaskId, payload, sourceDocument }) => {
-      void startRunTaskFlow(payload, sourceDocument, { localTaskId })
+    queued.forEach(({ localTaskId, payload, sourceDocument, willAutoPlace }) => {
+      void startRunTaskFlow(payload, sourceDocument, { localTaskId, willAutoPlace })
         .catch((error) => {
           logTask(localTaskId, "queue", `本地队列任务执行异常：${error.message || error}`, "error", error);
         })
@@ -6421,11 +6424,11 @@ import {
     updateRunButtonState();
   }
 
-  async function startRunTaskFlow(payload, sourceDocument, options = {}) {
+  async function startRunTaskFlow(payload, sourceDocument, { localTaskId, willAutoPlace }) {
     const isThirdPartyTask = isThirdPartyRunPayload(payload);
     const isComfyTask = isComfyRunPayload(payload);
     const statusLabel = getTaskProviderLabel(payload);
-    const tempTaskId = String(options.localTaskId || "").trim() || createLocalTaskId();
+    const tempTaskId = localTaskId;
     let activeTaskId = tempTaskId;
     let activeRemoteTaskId = "";
     let stage = "prepare";
@@ -6548,7 +6551,7 @@ import {
 
       if (isNewApiMidjourneyImageTask(payload)) {
         registerMomoTask(remoteTaskId, payload);
-        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
 
@@ -6634,13 +6637,11 @@ import {
           sourceDocument
         });
         logTask(remoteTaskId, "tracking", timeoutDetail, "warn", pollResult, "tracking");
-        startTaskStatusTracking(remoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(remoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
 
       const completedAt = Date.now();
-      const globalAutoReturn = modules.state?.state?.settings?.autoReturnToPhotoshop !== false;
-      const willAutoPlace = globalAutoReturn && !(isComfyTask && payload.autoReturnToPhotoshop === false);
       const taskOutputs = Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [];
       const taskOrigPreview = String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || "");
       const taskPromptSummary = extractPromptSummaryFromPayload(payload);
@@ -6828,7 +6829,7 @@ import {
           sourceDocument
         });
         logTask(activeTaskId, "tracking", retryDetail, "warn", error, "tracking");
-        startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument);
+        startTaskStatusTracking(activeRemoteTaskId, payload, sourceDocument, willAutoPlace);
         return;
       }
       const failureLabel = getTaskFailureLabel({

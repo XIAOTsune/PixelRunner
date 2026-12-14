@@ -35,8 +35,8 @@ export function createSubmissionQueue() {
   const pending = new Map();
   const launching = new Set();
   return {
-    enqueue(id, payload, sourceDocument) {
-      pending.set(id, { payload, sourceDocument });
+    enqueue(id, submission) {
+      pending.set(id, submission);
     },
     remove(id) {
       pending.delete(id);
