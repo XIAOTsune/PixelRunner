@@ -219,6 +219,17 @@ async function buildGuide(sample, width, height, due, pause) {
   };
 }
 
+// Break contours in patches spanning several dabs. Keep small lights on dark
+// ground and junctions, where several edges compete for the brush direction.
+function lostEdge(target, x, y, light, scale, broad) {
+  const lamp = unit((light - 90) / 85) * unit((75 - broad) / 45);
+  const corner = target.focus * (1 - target.coherence) * (1 - target.density);
+  const u = x / scale, v = y / scale;
+  const patch = 0.52 + 0.44 * Math.sin(0.068 * u + 0.037 * v) +
+    0.38 * Math.sin(0.085 * v - 0.029 * u) + 0.22 * Math.cos(0.14 * u - 0.1 * v);
+  return unit(patch + 0.64 * target.density) * (1 - lamp) * (1 - corner);
+}
+
 // Rasterize a curved ribbon in brush-local coordinates. A bristle carries its
 // pigment along the entire stroke. Only the canvas tooth varies per pixel.
 function paintStroke(target, x, y, r, angle, color, opacity) {
@@ -300,10 +311,10 @@ function pigmentDistance(night, rgb, buffer, p) {
 
 // The blade slides across existing relief. Its flat face levels the paint,
 // pushing a bead up one side. As the load runs out only high spots take colour.
-function dragKnife(target, x, y, angle, radius, length, rgb, opacity) {
+function dragKnife(target, x, y, angle, radius, length, rgb, opacity, broken = false) {
   const { width, height, pixels, relief, random, hairs, style } = target;
   const cos = Math.cos(angle), sin = Math.sin(angle);
-  const bend = (random() - 0.5) * 1.3, skew = (random() - 0.5) * 0.24;
+  const bend = (random() - 0.5) * (broken ? 2.1 : 1.3), skew = (random() - 0.5) * 0.24;
   const side = random() < 0.5 ? -1 : 1;
   const load = 0.82 + random() * 0.22;
   const night = style === OIL_STYLES.nocturne;
@@ -330,12 +341,13 @@ function dragKnife(target, x, y, angle, radius, length, rgb, opacity) {
       const ripple = Math.sin(21 * u + 4 * v) * 0.06 + Math.sin(39 * u - 3 * v) * 0.035;
       const edge = 0.96 - Math.abs(v) - u * 0.16 + grain * 0.17 + ripple;
       const heel = u - 0.13 + skew * v - 0.06 * v * v;
-      const contact = load - 1.24 * u + groove * 0.55 + grain * 0.3 + ripple + (relief[i] - 82) / 185;
+      let contact = load - 1.24 * u + groove * 0.55 + grain * 0.3 + ripple + (relief[i] - 82) / 185;
+      if (broken) contact += 0.21 + groove * 0.38 + grain * 0.22 - 0.36 * Math.abs(v) - 0.25 * u;
       const mask = unit(edge * 8) * unit(heel * 24) * unit(contact * 5 + 0.45);
       if (!mask) continue;
       const p = i * 4;
-      const match = unit(1 - pigmentDistance(night, rgb, pixels, p) / 148);
-      const cover = opacity * mask * (0.30 + 0.70 * match);
+      const transfer = broken ? 0.93 - u * 0.72 : 0.30 + 0.70 * unit(1 - pigmentDistance(night, rgb, pixels, p) / 148);
+      const cover = opacity * mask * transfer;
       const bead = unit(1 - Math.abs(edge - 0.16) * 5) * (0.7 + 0.3 * side * v);
       const light = lift + groove * 24 + grain * 7 + bead * 20 - 22 * u;
       pixels[p] += (rgb[0] + light + warmth - pixels[p]) * cover;
@@ -345,6 +357,42 @@ function dragKnife(target, x, y, angle, radius, length, rgb, opacity) {
       relief[i] += (face + bead * 188 - relief[i] * 0.86) * opacity * mask;
     }
   }
+}
+
+// Pull loose strands of pigment off a broad light mass. Neighbouring pulls
+// share a sweep, turned slightly by the local tangent. Check both sides so
+// a single lamp or a fine line never supplies a long blade of white paint.
+function pullLight(target, sample, x, y, angle, detail, rgb, probe) {
+  const { random, texture, brushScale: scale } = target;
+  if (!sample(x, y, scale * 12, probe) || probe[1] < 72) return;
+  const loss = lostEdge(target, x, y, rgb[1], scale, probe[1]);
+  const sweep = 0.26 * Math.sin((x + 2 * y) / (scale * 136)) + 0.32 * Math.sin(2 * angle) + (random() - 0.5) * 0.18;
+  const dx = Math.cos(sweep), dy = Math.sin(sweep);
+  const distance = scale * 14;
+  if (!sample(x - dx * distance, y - dy * distance, scale * 7, probe)) return;
+  const left = probe[1];
+  if (!sample(x + dx * distance, y + dy * distance, scale * 7, probe)) return;
+  const right = probe[1];
+  const bright = Math.max(left, right);
+  const support = unit((bright - 105) / 100);
+  const contrast = unit((Math.min(rgb[1], bright) - Math.min(left, right) - 35) / 90);
+  // Straight edges keep most of their tangential knife marks.
+  const chance = 0.08 + 0.32 * unit((1 - target.coherence) * 8);
+  if (random() >= contrast * support * chance) return;
+  // Look beyond both sides to reject sky behind a dark silhouette, then
+  // check the path for another bright shape before dragging across it.
+  const sign = left > right ? 1 : -1;
+  const back = sign * scale * 98, front = sign * scale * 42;
+  if (!sample(x - dx * back, y - dy * back, scale * 32, probe) || probe[1] > 94) return;
+  if (!sample(x + dx * front, y + dy * front, scale * 36, probe) || probe[1] > 100) return;
+  const radius = scale * (6 + random() * 11);
+  const length = scale * (70 + 85 * random()) * (0.5 + 0.5 * support);
+  for (const t of [0.35, 0.68]) {
+    const d = sign * t * length;
+    if (!sample(x + dx * d, y + dy * d, radius, probe) || probe[1] > rgb[1] * 0.76) return;
+  }
+  const opacity = unit(texture * (1 - detail) * 1.4) * (0.22 + 0.78 * loss);
+  dragKnife(target, x, y, left > right ? sweep : sweep + Math.PI, radius, length, rgb, opacity, true);
 }
 
 // Sample on the light side of a contour. Long pulls need a consistent tangent,
@@ -376,6 +424,10 @@ async function knifePass(target, sample, tangent, size, detail, due, pause) {
       const opacity = unit(texture * (0.62 + 0.36 * random())) * Math.sqrt(intensity);
       dragKnife(target, x, y, direction, radius * (0.65 + 0.35 * support),
         length * (0.5 + 0.5 * support), rgb, opacity);
+      if (night && detail < 1 && light > 130) {
+        random(seed ^ 0x85ebca6b);
+        pullLight(target, sample, x, y, angle, detail, rgb, ahead);
+      }
     }
   }
 }
@@ -430,18 +482,19 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
   }
   const sample = await colorSampler(source, style, pixels, due, pause);
   const tangent = await buildGuide(sample, width, height, due, pause);
+  const size = limit(params.size, 0.5);
+  const pixelScale = Math.max(width, height) / 1100;
+  const scale = pixelScale * style.size * (0.55 + size * 0.9);
   const target = {
     width, height, pixels, style, random, impasto, coherence: 0, structure: 0, focus: 0, density: 0,
     tufts: new Float32Array(32), hairs: new Float32Array(512),
     relief: new Uint8ClampedArray(width * height),
-    pixelScale: Math.max(width, height) / 1100,
+    pixelScale, brushScale: scale,
     texture: limit(params.texture, 0.65) * 1.5
   };
-  const size = limit(params.size, 0.5);
-  const scale = target.pixelScale * style.size * (0.55 + size * 0.9);
   const detail = limit(params.detail, 0.5);
   const radii = [38, 18, 8.5, 4, 1.85, 0.92];
-  const rgb = [];
+  const rgb = [], broad = [];
   for (let pass = 0; pass < radii.length; pass++) {
     const radius = Math.max(0.92, radii[pass] * scale);
     const spacing = Math.max(1, radius * (pass < 2 ? 1.18 : 1.05));
@@ -478,7 +531,12 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
       if (pass >= 2 && error < threshold + (1 - focus) * (pass - 1) * (9 - 6 * detail)) continue;
       const accent = pass < 3 ? 1 : (0.32 + 0.68 * unit(focus + detail * 0.3)) *
         (1 - simplify * unit((pass - 2) * 0.4));
-      const opacity = pass < 2 ? 0.87 : accent * (0.52 + 0.41 * unit(error / 45 + focus * 0.5));
+      let opacity = pass < 2 ? 0.87 : accent * (0.52 + 0.41 * unit(error / 45 + focus * 0.5));
+      if (night && pass >= 3 && detail < 1 && sample(x, y, scale * 12, broad)) {
+        const loss = lostEdge(target, x, y, rgb[1], scale, broad[1]);
+        opacity *= 1 - unit(loss * (1 - detail) * (pass - 2) * 1.75);
+        if (opacity < 0.04) continue;
+      }
       paintStroke(target, x, y, radius * (0.74 + random() * 0.52), angle, rgb, opacity);
     }
     if (radius <= 0.92) break;

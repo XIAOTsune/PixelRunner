@@ -135,6 +135,44 @@ for (const style of ["nocturne", "gold"]) {
   }
 }
 
+// A rippled light mass, a thin light and a dark silhouette against bright sky.
+// Measure whole strips of paint so a single bristle cannot satisfy the test.
+async function edgeProfile(detail) {
+  const width = 600, height = 384, data = new Uint8ClampedArray(width * height * 4);
+  const edge = y => 135 + Math.round(5 * Math.sin(y * 0.11) + 3 * Math.cos(y * 0.37));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const bright = (x >= 90 && x < edge(y)) || (x >= 250 && x < 253) || (x >= 350 && (x < 445 || x > 480));
+      const value = bright ? 245 : 20;
+      data.set([value, value, value, 255], (y * width + x) * 4);
+    }
+  }
+  const image = await renderOilPainting({ width, height, data }, { style: "nocturne", detail });
+  const light = (x, y) => image.data[(y * width + x) * 4 + 1];
+  let loose = 0, sharp = 0, trails = 0, stray = 0, line = 0, silhouette = 0;
+  for (let y = 20; y < height - 20; y++) {
+    const boundary = edge(y);
+    const contrast = light(boundary - 2, y) - light(boundary + 1, y);
+    if (contrast < 120) loose++;
+    if (contrast > 170) sharp++;
+    line += light(251, y);
+    silhouette += light(462, y);
+    for (let dx = 10; dx < 34; dx++) {
+      if (light(boundary + dx, y) > 65) trails++;
+      if (light(253 + dx, y) > 65) stray++;
+    }
+  }
+  const rows = height - 40;
+  assert.ok(line / rows > 210 && silhouette / rows < 40, "keep isolated light and dark silhouette intact");
+  assert.ok(stray < rows * 0.1, "thin lights cannot supply long trails");
+  return { loose: loose / rows, sharp: sharp / rows, coverage: trails / (rows * 24) };
+}
+const broken = await edgeProfile(50);
+const precise = await edgeProfile(100);
+assert.ok(broken.loose > 0.25 && broken.sharp > 0.1, "mix lost and sharp edges along the same contour");
+assert.ok(broken.coverage > 0.02 && broken.coverage < 0.25, "broad highlights leave sparse trails");
+assert.ok(precise.sharp > broken.sharp + 0.25 && precise.coverage < broken.coverage / 4, "detail restores the edge");
+
 await assert.rejects(renderOilPainting({ width: 3, height: 5, data }), /RGBA/);
 const single = { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 15, 0]) };
 assert.deepEqual(await renderOilPainting(single), single);
