@@ -684,6 +684,14 @@ try {
   assert.equal(snaps[0].nodeTimings.length, 2, "tracks step-by-step node timings");
   assert.match(snaps[0].previewDataUrl, /^data:image\/jpeg;base64,/, "decodes live K-Sampler preview frame");
 
+  const previewTimestamp = snaps[0].previewUpdatedAt;
+  assert.ok(previewTimestamp > 0);
+  const [delta] = readComfyUiProgress([[{ taskId: sub1.taskId, knownPreviewUpdatedAt: previewTimestamp }]]);
+  assert.equal(delta.previewDataUrl, "", "no duplicate preview bytes across the host bridge");
+  assert.deepEqual(delta.step, snaps[0].step);
+  const [stale] = readComfyUiProgress([[{ taskId: sub1.taskId, knownPreviewUpdatedAt: previewTimestamp - 1 }]]);
+  assert.equal(stale.previewDataUrl, snaps[0].previewDataUrl, "stale viewers receive a full frame");
+
   historyMode = "saveImage";
   const polled1 = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: sub1.taskId, pollIntervalMs: 500 }]);
   assert.equal(polled1.ok, true);

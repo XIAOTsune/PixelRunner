@@ -1755,9 +1755,14 @@ import {
       if (comfyTasks.length) {
         const updates = new Map();
         try {
-          const comfySnapshots = await modules.runtime.callHost("comfyui.readProgress", [comfyTasks.map(task => ({
-            taskId: String(task.remoteTaskId || task.taskId)
-          }))], { timeoutMs: 2500 });
+          const live = modules.state.state.comfyui?.liveTask;
+          const requests = comfyTasks.map(task => {
+            const taskId = String(task.remoteTaskId || task.taskId);
+            return live?.taskId === taskId && live.previewDataUrl && live.previewUpdatedAt
+              ? { taskId, knownPreviewUpdatedAt: live.previewUpdatedAt } : { taskId };
+          });
+          const comfySnapshots = await modules.runtime.callHost("comfyui.readProgress", [requests], { timeoutMs: 2500 });
+          let liveSnapshot = null;
           for (const snapshot of Array.isArray(comfySnapshots) ? comfySnapshots : []) {
             const task = comfyTasks.find(item => String(item.remoteTaskId || item.taskId) === snapshot.taskId);
             const current = getRunningTasks().find(item => item.taskId === task?.taskId);
@@ -1781,10 +1786,10 @@ import {
               stepProgress: phase === "remote-running" ? snapshot.step : null,
               progressChannel: snapshot.channel
             });
-            if (modules.comfyui && typeof modules.comfyui.updateLiveTaskSnapshot === "function") {
-              modules.comfyui.updateLiveTaskSnapshot(snapshot);
-            }
+            liveSnapshot = snapshot;
           }
+          // Only the last active snapshot is visible in the single live preview panel.
+          if (liveSnapshot) modules.comfyui?.updateLiveTaskSnapshot?.(liveSnapshot);
         } catch (_) {}
         applyTaskProgress(updates);
       }

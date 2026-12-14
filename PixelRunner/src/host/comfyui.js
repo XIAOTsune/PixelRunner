@@ -289,10 +289,12 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeCl
       }
     },
     handleBinaryFrame(rawBuffer) {
-      const parsed = parseComfyBinaryPreview(rawBuffer);
-      if (!parsed || !parsed.bytes || parsed.bytes.byteLength < 8) return;
       const now = Date.now();
       const isWebsocketSave = monitor.currentNodeClass === "SaveImageWebsocket";
+      // Throttle before copying and encoding preview bytes. Every output frame must be kept.
+      if (!isWebsocketSave && now - monitor.lastPreviewEncodeAt < PREVIEW_THROTTLE_MS) return;
+      const parsed = parseComfyBinaryPreview(rawBuffer);
+      if (!parsed || !parsed.bytes || parsed.bytes.byteLength < 8) return;
       const base64 = arrayBufferToBase64(parsed.bytes);
       const dataUrl = `data:${parsed.mimeType};base64,${base64}`;
 
@@ -309,13 +311,11 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeCl
         });
       }
 
-      if (isWebsocketSave || now - monitor.lastPreviewEncodeAt >= PREVIEW_THROTTLE_MS) {
-        monitor.previewDataUrl = dataUrl;
-        monitor.previewUpdatedAt = now;
-        monitor.lastPreviewEncodeAt = now;
-        monitor.updatedAt = now;
-        monitor.touch();
-      }
+      monitor.previewDataUrl = dataUrl;
+      monitor.previewUpdatedAt = Math.max(now, monitor.previewUpdatedAt + 1);
+      monitor.lastPreviewEncodeAt = now;
+      monitor.updatedAt = now;
+      monitor.touch();
     },
     touch() {
       clearTimeout(monitor.idleTimer);
@@ -1239,7 +1239,7 @@ export function readComfyUiProgress(args = []) {
       executedNodeCount: m.executedNodeCount || 0,
       totalElapsedMs: Math.max(0, now - (entry.startedAt || m.startedAt || now)),
       queueRemaining: m.queueRemaining,
-      previewDataUrl: m.previewDataUrl || "",
+      previewDataUrl: item.knownPreviewUpdatedAt === m.previewUpdatedAt ? "" : m.previewDataUrl || "",
       previewUpdatedAt: m.previewUpdatedAt || 0,
       channel: m.channel || "unavailable"
     });

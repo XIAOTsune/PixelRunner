@@ -182,3 +182,31 @@ test("progress snapshots update once per batch, skip unchanged steps and leave e
   assert.match(meta.textContent, /00:05/);
   assert.equal(renders, 1);
 });
+
+test("ComfyUI reuses only the visible task's frame, then releases it on completion", async () => {
+  const { ws, modules, state } = await setup();
+  document.getElementById = () => null;
+  await import(`../src/webview/comfyui.js?test=${instance}`);
+  const requests = [];
+  let updates = 0;
+  const update = modules.comfyui.updateLiveTaskSnapshot;
+  modules.comfyui.updateLiveTaskSnapshot = snapshot => { updates++; update(snapshot); };
+  modules.runtime.isPluginRuntime = () => true;
+  modules.runtime.callHost = async (method, [tasks]) => {
+    assert.equal(method, "comfyui.readProgress");
+    requests.push(tasks);
+    return tasks.map(({ taskId, knownPreviewUpdatedAt }) => ({
+      taskId, phase: "running", previewUpdatedAt: 20, previewDataUrl: knownPreviewUpdatedAt === 20 ? "" : `preview-${taskId}`
+    }));
+  };
+  for (const taskId of ["a", "b"]) ws.upsertRunningTask({ taskId, status: "running", provider: "comfyui" });
+  await ws.refreshRunningHubProgress();
+  const { taskId } = state.comfyui.liveTask;
+  await ws.refreshRunningHubProgress();
+  assert.equal(updates, 2);
+  assert.equal(requests[1].find(t => t.taskId === taskId).knownPreviewUpdatedAt, 20);
+  assert.equal(requests[1].find(t => t.taskId !== taskId).knownPreviewUpdatedAt, undefined);
+  assert.equal(state.comfyui.liveTask.previewDataUrl, `preview-${taskId}`);
+  modules.comfyui.onTaskEnded({ taskId });
+  assert.equal(state.comfyui.liveTask.previewDataUrl, "");
+});
