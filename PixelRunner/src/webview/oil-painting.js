@@ -54,8 +54,10 @@ function bindActions() {
   const canvas = el("oilCanvas"), status = el("oilStatus");
   const compare = el("oilCompare"), apply = el("oilApply"), recapture = el("oilRecapture");
   const styles = [...modal.querySelectorAll("[data-oil-style]")];
+  const colors = [...modal.querySelectorAll("[data-oil-color]")];
   const sliders = [...modal.querySelectorAll("[data-oil-param]")];
-  let style = "veil", preview = null, painting = null, original = false;
+  let style = "veil", colorMode = "original";
+  let preview = null, painting = null, original = false;
   let generation = 0, timer = 0, open = false, applying = false;
 
   function message(text, error = false) {
@@ -73,17 +75,21 @@ function bindActions() {
 
   function sync() {
     for (const button of styles) button.setAttribute("aria-pressed", String(button.dataset.oilStyle === style));
+    for (const button of colors) button.setAttribute("aria-pressed", String(button.dataset.oilColor === colorMode));
     for (const slider of sliders) {
+      const key = slider.dataset.oilParam;
+      slider.parentElement.hidden = (key === "colorStrength" && colorMode === "original") ||
+        (key === "thickness" && style !== "nocturne");
       slider.parentElement.querySelector("output").value = `${slider.value}%`;
       slider.style.setProperty("--slider-pct", `${slider.value}%`);
     }
-    for (const control of [...styles, ...sliders, el("oilReset"), el("oilClose")]) control.disabled = applying;
+    for (const control of [...styles, ...colors, ...sliders, el("oilReset"), el("oilClose")]) control.disabled = applying;
     compare.disabled = !painting;
     apply.disabled = !painting || applying;
   }
 
   async function render(source, job) {
-    const params = { style };
+    const params = { style, colorMode };
     for (const slider of sliders) params[slider.dataset.oilParam] = Number(slider.value);
     const result = await renderOilPainting(source, params, async progress => {
       message(t("painting", { percent: Math.floor(progress * 100) }));
@@ -170,8 +176,13 @@ function bindActions() {
     style = button.dataset.oilStyle;
     schedule(0);
   });
+  for (const button of colors) button.addEventListener("click", () => {
+    colorMode = button.dataset.oilColor;
+    schedule(0);
+  });
   for (const slider of sliders) slider.addEventListener("input", () => schedule());
   el("oilReset").addEventListener("click", () => {
+    colorMode = "original";
     for (const slider of sliders) slider.value = slider.defaultValue;
     schedule(0);
   });

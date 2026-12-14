@@ -24,6 +24,13 @@ for (const style of Object.keys(OIL_STYLES)) {
   assert.notDeepEqual(image.data, data);
   for (const prior of results) assert.notDeepEqual(image.data, prior);
   results.push(image.data);
+  const ungraded = await renderOilPainting(source, { style, colorMode: "original" });
+  assert.notDeepEqual(ungraded.data, data, "original colours still receive brush strokes");
+  for (const colorMode of ["natural", "style"]) {
+    assert.deepEqual(await renderOilPainting(source, { style, colorMode, colorStrength: 0 }), ungraded);
+  }
+  assert.deepEqual(await renderOilPainting(source, { style, colorMode: "style", colorStrength: 100, thickness: 0 }), image);
+  if (style !== "nocturne") assert.deepEqual(await renderOilPainting(source, { style, thickness: 100 }), image);
 }
 assert.deepEqual(data, untouched, "input stays intact");
 const transparent = data.slice();
@@ -92,6 +99,31 @@ const nocturne = await renderOilPainting(bands, { style: "nocturne" });
 assert.ok(column(nocturne, 40) < 32 && column(nocturne, 280) > 230, "retain night and bright whites");
 assert.ok(column(nocturne, 120, 2) > column(nocturne, 120, 0) + 5, "cool midtones");
 assert.ok(column(nocturne, 200, 0) > column(nocturne, 200, 2) + 32, "golden highlights");
+// Warm skin, a saturated red and a neutral dress should survive the brush
+// even though the full nocturne palette intentionally suppresses their hue.
+const swatches = { ...bands, data: bands.data.slice() };
+const colors = [[225, 36, 55], [190, 136, 105], [232, 232, 232], [30, 85, 190]];
+for (let p = 0; p < swatches.data.length; p += 4) {
+  swatches.data.set(colors[Math.floor((p / 4 % swatches.width) / 80)], p);
+}
+async function colorError(colorMode, colorStrength) {
+  const image = await renderOilPainting(swatches, { style: "nocturne", colorMode, colorStrength });
+  let total = 0;
+  for (const [index, rgb] of colors.entries()) {
+    for (const [channel, value] of rgb.entries()) {
+      const delta = Math.abs(column(image, index * 80 + 40, channel) - value);
+      if (colorMode === "original") assert.ok(delta < 5, "retain the source palette");
+      total += delta;
+    }
+  }
+  return total;
+}
+const neutral = await colorError("original", 100);
+const natural = await colorError("natural", 100);
+const subtle = await colorError("style", 30);
+const graded = await colorError("style", 100);
+assert.ok(neutral < natural && natural < subtle && subtle < graded * 0.5, "independent pigment grading");
+
 for (let p = 0; p < bands.data.length; p += 4) {
   if ((p / 4) % bands.width < 100) bands.data[p + 3] = 0;
 }
@@ -134,6 +166,42 @@ for (const style of ["nocturne", "gold"]) {
     assert.ok(thick > smooth * 1.3, "texture builds relief at bright edges");
   }
 }
+
+// Compare a white ribbon against an equally bright, flat background. Read
+// well inside the ribbon so blurring its outline cannot stand in for relief.
+async function whiteRelief(texture, thickness = 100) {
+  const width = 720, height = 420, data = new Uint8ClampedArray(width * height * 4);
+  const centre = y => 180 + 28 * Math.sin(y / 120);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const v = Math.abs(x - centre(y)) < 30 || x >= 410 ? 250 : 18;
+      data.set([v, v, v, 255], (y * width + x) * 4);
+    }
+  }
+  const image = await renderOilPainting({ width, height, data }, { style: "nocturne", texture, thickness });
+  const green = (x, y) => image.data[(y * width + x) * 4 + 1];
+  let total = 0, shaded = 0, background = 0, count = 0;
+  for (let y = 24; y < height - 24; y++) {
+    for (let dx = -12; dx <= 12; dx++) {
+      const value = green(Math.round(centre(y)) + dx, y);
+      total += value;
+      if (value < 230) shaded++;
+      if (green(580 + dx, y) < 230) background++;
+      count++;
+    }
+  }
+  assert.ok(total / count > 240, "white paint stays luminous");
+  assert.ok(background / count < 0.005, "no heavy knife marks on flat backgrounds");
+  return shaded / count;
+}
+const smoothWhite = await whiteRelief(0);
+const baseWhite = await whiteRelief(65, 0);
+const mediumWhite = await whiteRelief(65, 50);
+const raisedWhite = await whiteRelief(65);
+assert.ok(baseWhite < mediumWhite && mediumWhite < raisedWhite, "thickness builds relief independently of texture");
+const heavyWhite = await whiteRelief(100);
+assert.ok(raisedWhite > smoothWhite + 0.01, "short shadows inside bright paint");
+assert.ok(heavyWhite > raisedWhite * 1.4 && heavyWhite < 0.18, "texture adds sparse, deeper ridges");
 
 // A rippled light mass, a thin light and a dark silhouette against bright sky.
 // Measure whole strips of paint so a single bristle cannot satisfy the test.
@@ -180,4 +248,6 @@ const app = await readFile(new URL("../app.html", import.meta.url), "utf8");
 assert.match(app, /data-license-feature="oilPainting"/);
 assert.match(app, /data-license-status-for="oilPainting"/);
 for (const id of Object.keys(OIL_STYLES)) assert.ok(app.includes(`data-oil-style="${id}"`));
+for (const id of ["original", "natural", "style"]) assert.ok(app.includes(`data-oil-color="${id}"`));
+for (const id of ["thickness", "colorStrength"]) assert.ok(app.includes(`data-oil-param="${id}"`));
 console.log("Oil painting tests passed.");

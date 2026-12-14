@@ -1560,6 +1560,14 @@
             </div>
           </div>
           <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.oil.colorMode">色彩风格</div>
+            <div class="oil-colors">
+              <button class="secondary-btn" type="button" data-oil-color="original" aria-pressed="true" data-i18n="tools.oil.original">原片色彩</button>
+              <button class="secondary-btn" type="button" data-oil-color="natural" aria-pressed="false" data-i18n="tools.oil.natural">自然油彩</button>
+              <button class="secondary-btn" type="button" data-oil-color="style" aria-pressed="false" data-i18n="tools.oil.graded">风格调色</button>
+            </div>
+          </div>
+          <div class="studio-param-group oil-parameters">
             <label class="field">
               <span><span data-i18n="tools.oil.size">笔刷大小</span><output class="studio-param-value">50%</output></span>
               <input class="field-input glow-strength-slider" data-oil-param="size" type="range" min="0" max="100" value="50" />
@@ -1571,6 +1579,14 @@
             <label class="field">
               <span><span data-i18n="tools.oil.texture">颜料肌理</span><output class="studio-param-value">65%</output></span>
               <input class="field-input glow-strength-slider" data-oil-param="texture" type="range" min="0" max="100" value="65" />
+            </label>
+            <label class="field" hidden>
+              <span><span data-i18n="tools.oil.thickness">厚涂程度</span><output class="studio-param-value">0%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="thickness" type="range" min="0" max="100" value="0" />
+            </label>
+            <label class="field" hidden>
+              <span><span data-i18n="tools.oil.colorStrength">色彩强度</span><output class="studio-param-value">100%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="colorStrength" type="range" min="0" max="100" value="100" />
             </label>
             <label class="field">
               <span><span data-i18n="tools.oil.amount">效果强度</span><output class="studio-param-value">100%</output></span>
