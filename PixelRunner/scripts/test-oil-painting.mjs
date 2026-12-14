@@ -65,6 +65,76 @@ for (const vertical of [false, true]) {
   assert.ok(lineContrast(crisp, vertical) > lineContrast(soft, vertical), "detail strengthens fine contours");
 }
 
+// Compare identical highlights in isolation and in a dense woven pattern.
+const bands = { width: 320, height: 224, data: new Uint8ClampedArray(320 * 224 * 4) };
+function fillBands(valueAt) {
+  for (let y = 0; y < bands.height; y++) {
+    for (let x = 0; x < bands.width; x++) {
+      const value = valueAt(x);
+      bands.data.set([value, value, value, 255], (y * bands.width + x) * 4);
+    }
+  }
+}
+function column(image, x, channel = 1) {
+  let sum = 0;
+  for (let y = 10; y < 210; y++) sum += image.data[(y * image.width + x) * 4 + channel];
+  return sum / 200;
+}
+fillBands(x => (x === 80 || (x >= 160 && x % 5 === 0)) ? 234 : 32);
+const fabric = await renderOilPainting(bands);
+const fullDetail = await renderOilPainting(bands, { detail: 100 });
+const contrast = (image, x) => column(image, x) - Math.max(column(image, x - 1), column(image, x + 1));
+assert.ok(contrast(fabric, 80) > contrast(fabric, 240) + 32, "isolated highlights take priority");
+assert.ok(contrast(fullDetail, 240) > contrast(fabric, 240) + 32, "detail can restore fabric contours");
+
+fillBands(x => [20, 110, 205, 255][Math.floor(x / 80)]);
+const nocturne = await renderOilPainting(bands, { style: "nocturne" });
+assert.ok(column(nocturne, 40) < 32 && column(nocturne, 280) > 230, "retain night and bright whites");
+assert.ok(column(nocturne, 120, 2) > column(nocturne, 120, 0) + 5, "cool midtones");
+assert.ok(column(nocturne, 200, 0) > column(nocturne, 200, 2) + 32, "golden highlights");
+for (let p = 0; p < bands.data.length; p += 4) {
+  if ((p / 4) % bands.width < 100) bands.data[p + 3] = 0;
+}
+const masked = await renderOilPainting(bands, { style: "nocturne" });
+for (let p = 0; p < bands.data.length; p += 4) {
+  if (!bands.data[p + 3]) bands.data.fill(255, p, p + 3);
+}
+const maskedWhite = await renderOilPainting(bands, { style: "nocturne" });
+for (let p = 0; p < bands.data.length; p++) {
+  if (bands.data[p | 3]) assert.equal(masked.data[p], maskedWhite.data[p], "hidden colours cannot change exposure");
+}
+
+// Rotate the same strip of light. The thick paint should have stronger
+// variation across the contour than along it, with no glints far into shadow.
+async function stripTexture(style, vertical, texture) {
+  const side = 360, data = new Uint8ClampedArray(side * side * 4);
+  const index = (a, b) => (vertical ? b * side + a : a * side + b) * 4;
+  for (let a = 0; a < side; a++) {
+    const value = a >= 155 && a < 205 ? 190 : 22;
+    for (let b = 0; b < side; b++) data.set([value, value, value, 255], index(a, b));
+  }
+  const image = await renderOilPainting({ width: side, height: side, data }, { style, texture });
+  const light = (a, b) => image.data[index(a, b) + 1];
+  let across = 0, along = 0, shadowPeak = 0;
+  for (let b = 10; b < side - 10; b++) {
+    for (let a = 0; a < 88; a++) shadowPeak = Math.max(shadowPeak, light(a, b));
+    for (let a = 149; a < 160; a++) {
+      across += Math.abs(light(a, b) - light(a + 1, b));
+      along += Math.abs(light(a, b) - light(a, b + 1));
+    }
+  }
+  assert.ok(shadowPeak < 65, "flat shadows stay dark");
+  assert.ok(across > along * 1.5, "paint follows the contour");
+  return across;
+}
+for (const style of ["nocturne", "gold"]) {
+  for (const vertical of [true, false]) {
+    const smooth = await stripTexture(style, vertical, 0);
+    const thick = await stripTexture(style, vertical, 100);
+    assert.ok(thick > smooth * 1.3, "texture builds relief at bright edges");
+  }
+}
+
 await assert.rejects(renderOilPainting({ width: 3, height: 5, data }), /RGBA/);
 const single = { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 15, 0]) };
 assert.deepEqual(await renderOilPainting(single), single);

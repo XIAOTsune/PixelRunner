@@ -14715,10 +14715,15 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
 [data-oil-style="gold"] { --palette: #433027, #ab3f27 36%, #ecab3f 70%, #fff0c5; }
 [data-oil-style="linen"] { --palette: #465743, #aab6a5 40%, #e8dbba 74%, #c48e88; }
 [data-oil-style="veil"] { --palette: #594440, #9e726a 35%, #e2b799 72%, #eddbdc; }
+[data-oil-style="nocturne"] { grid-column: 1 / -1; --palette: #151210, #354554 44%, #d6a550 78%, #fffaec; }
 #oilStatus[data-error="true"] { color: var(--danger); }
 @media (max-width: 710px) {
   .oil-workbench { grid-template-columns: minmax(0, 1fr); }
-  .oil-preview { min-height: 31vh; }
+  .oil-preview { min-height: 29vh; }
   .oil-controls { gap: 6px; }
+  .oil-controls .studio-param-group + .studio-param-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+  .oil-controls input[type="range"] { min-width: 0; }
+  .oil-styles button { padding: 4px 7px; }
+  .oil-styles button > span::before { height: 6px; margin-bottom: 3px; }
   .oil-controls .studio-param-group { gap: 3px; padding: 6px; }
 }
