@@ -26,8 +26,11 @@ const METHOD_FEATURES = Object.freeze({
   "photoshop.captureLicensedSpaceFxPreview": "spaceFx",
   "photoshop.captureLicensedSpaceFxSource": "spaceFx",
   "photoshop.placeLicensedSpaceFxResult": "spaceFx",
+  "photoshop.captureLicensedOilPaintingPreview": "oilPainting",
   "photoshop.captureLicensedPostFxPreview": "postFx",
+  "photoshop.captureLicensedOilPaintingSource": "oilPainting",
   "photoshop.captureLicensedPostFxSource": "postFx",
+  "photoshop.placeLicensedOilPaintingResult": "oilPainting",
   "photoshop.placeLicensedPostFxResult": "postFx",
   "photoshop.placeResultWithBlendMatch": "blendMatch"
 });

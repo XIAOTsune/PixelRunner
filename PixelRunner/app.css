@@ -14681,3 +14681,44 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
     transform: translateX(300%);
   }
 }
+
+/* Local oil painting studio */
+.overlay-card.oil-card { width: min(96vw, 1160px); }
+.oil-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(268px, 31%); gap: 12px; }
+.oil-preview {
+  position: relative;
+  min-height: min(68vh, 780px);
+  background: rgba(0, 0, 0, 0.32);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.oil-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#oilCompare { position: absolute; bottom: 10px; left: 10px; }
+.oil-controls { display: flex; flex-direction: column; gap: 10px; }
+.oil-controls .field > span { display: flex; justify-content: space-between; }
+.oil-controls .field { gap: 5px; font-size: 12px; }
+.oil-controls input[type="range"] { min-height: 7px; margin: 5px 0; }
+#oilApply { flex: none; height: 38px; }
+.oil-styles, .oil-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.oil-styles button { display: grid; padding: 7px; height: auto; }
+.oil-styles [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--text); }
+.oil-styles button > span::before {
+  content: "";
+  display: block;
+  margin-bottom: 5px;
+  width: 100%;
+  height: 10px;
+  border-radius: 4px;
+  background: linear-gradient(105deg, var(--palette));
+}
+[data-oil-style="frost"] { --palette: #102940, #528da0 32%, #dddcd2 65%, #ae8585; }
+[data-oil-style="gold"] { --palette: #433027, #ab3f27 36%, #ecab3f 70%, #fff0c5; }
+[data-oil-style="linen"] { --palette: #465743, #aab6a5 40%, #e8dbba 74%, #c48e88; }
+[data-oil-style="veil"] { --palette: #594440, #9e726a 35%, #e2b799 72%, #eddbdc; }
+#oilStatus[data-error="true"] { color: var(--danger); }
+@media (max-width: 710px) {
+  .oil-workbench { grid-template-columns: minmax(0, 1fr); }
+  .oil-preview { min-height: 31vh; }
+  .oil-controls { gap: 6px; }
+  .oil-controls .studio-param-group { gap: 3px; padding: 6px; }
+}

@@ -11,6 +11,7 @@ export const LICENSE_FEATURES = Object.freeze({
   glow: "实时辉光",
   spaceFx: "空间特效",
   postFx: "镜头与后期",
+  oilPainting: "油画工坊",
   blendMatch: "对齐与校色"
 });
 

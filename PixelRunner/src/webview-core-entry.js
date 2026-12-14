@@ -14,6 +14,7 @@ import "./webview/glow-cpu.js";
 import "./webview/blend-match/gpu/webgl-blend-preview.js";
 import "./webview/blend-match/gpu/webgl-alignment.js";
 import "./webview/space-fx.js";
+import "./webview/oil-painting.js";
 import "./webview/post-fx.js";
 import "./webview/post-fx/webgl-renderer.js";
 import "./webview/blend-match.js";

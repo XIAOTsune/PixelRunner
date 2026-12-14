@@ -16,6 +16,12 @@
       "open": "打开空间特效",
       "hint": "点击预览图放置特效中心，滚轮缩放，拖动查看局部。"
     },
+    "oilPainting": {
+      "title": "油画工坊",
+      "desc": "用多层笔触重绘照片，调节干刷、厚涂和细节。",
+      "open": "打开油画工坊",
+      "hint": "本地处理整张画面，按原尺寸输出到新图层。"
+    },
     "postFx": {
       "title": "镜头与后期",
       "defaultBadge": "自然胶片",
@@ -151,6 +157,27 @@
     "exportMap": "生成置换图",
     "apply": "应用特效",
     "hint": "本地实时位移计算，无需依赖 AI 模型或原生置换对话框。"
+  },
+  "oil": {
+    "frost": "冷霜干刷",
+    "gold": "鎏金厚彩",
+    "linen": "亚麻花房",
+    "veil": "柔纱肖像",
+    "size": "笔刷大小",
+    "detail": "细节保留",
+    "texture": "颜料肌理",
+    "amount": "效果强度",
+    "compare": "查看原图",
+    "effect": "查看效果",
+    "apply": "生成油画图层",
+    "capture": "正在读取画面…",
+    "painting": "正在绘制 {percent}%",
+    "ready": "预览 {size} · 输出 {full}",
+    "changed": "文档或尺寸已变化，请重新捕获。",
+    "placing": "正在写入新图层…",
+    "done": "已生成油画图层 · {full}",
+    "style": "笔触风格",
+    "unavailable": "请在 Photoshop 中打开文档。"
   },
   "postFx": {
     "stampedBadge": "盖印当前可见内容",

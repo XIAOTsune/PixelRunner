@@ -16,6 +16,12 @@
       "open": "Open Space FX",
       "hint": "Click canvas to set center, scroll to zoom, drag to inspect."
     },
+    "oilPainting": {
+      "title": "Oil Painting",
+      "desc": "Repaint photos with layered strokes, dry brush and impasto.",
+      "open": "Open Oil Painting",
+      "hint": "Process the entire canvas locally and create a full-resolution layer."
+    },
     "postFx": {
       "title": "Lens & Post FX",
       "defaultBadge": "Natural Film",
@@ -151,6 +157,27 @@
     "exportMap": "Export Map",
     "apply": "Apply FX",
     "hint": "Rendered locally on Canvas with no AI model or native Displace dialog needed."
+  },
+  "oil": {
+    "frost": "Frost · Dry brush",
+    "gold": "Gold · Impasto",
+    "linen": "Linen · Flowers",
+    "veil": "Veil · Portrait",
+    "size": "Brush size",
+    "detail": "Detail",
+    "texture": "Paint texture",
+    "amount": "Strength",
+    "compare": "Show original",
+    "effect": "Show painting",
+    "apply": "Create painting layer",
+    "capture": "Reading the document…",
+    "painting": "Painting {percent}%",
+    "ready": "Preview {size} · Output {full}",
+    "changed": "Document or dimensions changed. Recapture to continue.",
+    "placing": "Placing new layer…",
+    "done": "Created painting layer · {full}",
+    "style": "Brush style",
+    "unavailable": "Open a document in Photoshop."
   },
   "postFx": {
     "stampedBadge": "Stamp Visible",

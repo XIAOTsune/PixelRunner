@@ -211,6 +211,23 @@
           <div id="postFxQuickHint" class="summary-strip" data-i18n="tools.cards.postFx.hint">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
         </section>
 
+        <section class="surface-card tool-studio-card tool-post-fx-card">
+          <div class="tool-post-fx-launcher">
+            <span class="tool-studio-icon tool-studio-icon-post" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M9 13 18 3a2 2 0 0 1 3 3l-10 9M9 13c-6-1-3 6-7 7 7 2 12-2 7-7Z"></path></svg>
+            </span>
+            <div class="tool-post-fx-summary-main">
+              <div class="tool-post-fx-header-line">
+                <h3 class="card-title" data-i18n="tools.cards.oilPainting.title">油画工坊</h3>
+                <span class="status-chip license-tool-status" data-license-status-for="oilPainting" data-i18n="common.status.locked">已锁定</span>
+              </div>
+              <p class="subtle-note" data-i18n="tools.cards.oilPainting.desc">用多层笔触重绘照片，调节干刷、厚涂和细节。</p>
+            </div>
+            <button id="btnOpenOilPainting" class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开油画工坊</button>
+          </div>
+          <div class="summary-strip" data-i18n="tools.cards.oilPainting.hint">本地处理整张画面，按原尺寸输出到新图层。</div>
+        </section>
+
         <section class="surface-card tool-studio-card tool-blend-match-card">
           <div class="tool-blend-match-launcher">
             <span class="tool-studio-icon tool-studio-icon-blend" aria-hidden="true">
@@ -1516,6 +1533,57 @@
       </div>
 
       <div id="spaceFxHint" class="summary-strip" data-i18n="tools.spaceFx.hint">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
+    </section>
+  </div>
+
+  <div id="oilPaintingModal" class="overlay-modal">
+    <div id="oilBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card oil-card" role="dialog" aria-modal="true" aria-labelledby="oilTitle">
+      <div class="card-head">
+        <h3 id="oilTitle" class="card-title" data-i18n="tools.cards.oilPainting.title">油画工坊</h3>
+        <button id="oilClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+      <div class="oil-workbench">
+        <div class="oil-preview">
+          <canvas id="oilCanvas" width="1" height="1"></canvas>
+          <button id="oilCompare" type="button" class="mini-btn" data-i18n="tools.oil.compare" disabled>查看原图</button>
+        </div>
+        <div class="oil-controls">
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.oil.style">笔触风格</div>
+            <div class="oil-styles">
+              <button class="secondary-btn" type="button" data-oil-style="frost" aria-pressed="false"><span data-i18n="tools.oil.frost">冷霜干刷</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="gold" aria-pressed="false"><span data-i18n="tools.oil.gold">鎏金厚彩</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="linen" aria-pressed="false"><span data-i18n="tools.oil.linen">亚麻花房</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="veil" aria-pressed="true"><span data-i18n="tools.oil.veil">柔纱肖像</span></button>
+            </div>
+          </div>
+          <div class="studio-param-group">
+            <label class="field">
+              <span><span data-i18n="tools.oil.size">笔刷大小</span><output class="studio-param-value">50%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="size" type="range" min="0" max="100" value="50" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.detail">细节保留</span><output class="studio-param-value">50%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="detail" type="range" min="0" max="100" value="50" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.texture">颜料肌理</span><output class="studio-param-value">65%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="texture" type="range" min="0" max="100" value="65" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.amount">效果强度</span><output class="studio-param-value">100%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="amount" type="range" min="0" max="100" value="100" />
+            </label>
+          </div>
+          <div class="oil-actions">
+            <button id="oilRecapture" type="button" class="secondary-btn" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="oilReset" type="button" class="secondary-btn" data-i18n="common.actions.reset">重置</button>
+          </div>
+          <button id="oilApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.oil.apply">生成油画图层</button>
+          <div class="subtle-note" id="oilStatus" role="status"></div>
+        </div>
+      </div>
     </section>
   </div>
 

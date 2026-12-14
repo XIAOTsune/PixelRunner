@@ -601,13 +601,14 @@ async function handleBridgeRequest(message, responseTarget) {
       case "bridge.releaseTransfer":
         result = releaseBridgeTransfer(message.args && message.args[0]);
         break;
+      case "photoshop.captureLicensedOilPaintingPreview":
       case "photoshop.captureLicensedPostFxPreview": {
         const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
         const allowChunkedTransfer = req.allowChunkedTransfer === true;
         const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxPreview([{
           ...req,
           fullResolution: false,
-          skipUploadAsset: false,
+          skipUploadAsset: message.method === "photoshop.captureLicensedOilPaintingPreview",
           useImagingUpload: true,
           omitDuplicatePayload: true,
           rawBase64Only: allowChunkedTransfer
@@ -617,6 +618,7 @@ async function handleBridgeRequest(message, responseTarget) {
         result = finalizeCapturedImageTransfer(captured, allowChunkedTransfer);
         break;
       }
+      case "photoshop.captureLicensedOilPaintingSource":
       case "photoshop.captureLicensedPostFxSource": {
         const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
         const allowChunkedTransfer = req.allowChunkedTransfer === true;
@@ -672,6 +674,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "photoshop.placeResultFromUrl":
       case "photoshop.placeLicensedGlowResult":
       case "photoshop.placeLicensedSpaceFxResult":
+      case "photoshop.placeLicensedOilPaintingResult":
       case "photoshop.placeLicensedPostFxResult":
         result = await runDeduplicatedPhotoshopPlacement(
           message,
