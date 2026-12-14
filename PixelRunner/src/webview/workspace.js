@@ -3607,7 +3607,7 @@ import {
       state.currentApp = currentApp;
     }
     const inputs = Array.isArray(state.currentApp.inputs) ? state.currentApp.inputs : [];
-    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.supportsLayering) {
+    if (capabilities.midjourneyProtocol === "newapi-openai-images" || capabilities.maiguangV9 || capabilities.supportsLayering) {
       for (const input of inputs) {
         if (input.default == null) continue;
         const current = state.formValues[input.key];
@@ -3792,11 +3792,14 @@ import {
       config.selectedModel ||
       ""
     ).trim();
-    if (isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images") {
+    const isNewApiMidjourney = isGemini && getMidjourneyProtocol(selectedModel, descriptor.channelId, apiUrl, config.apiFormat) === "newapi-openai-images";
+    if (isNewApiMidjourney) {
       if (!config.imageModels?.some(model => /^midjourney$/i.test(model))) {
         throw new Error("请先在第三方支持刷新模型列表，确认当前 NewAPI 账号可用 midjourney。");
       }
       if (app.newApiMidjourney) prepareNewApiMidjourneyInputs(normalizedInputs);
+    }
+    if (isNewApiMidjourney || app.maiguangV9) {
       const allowed = new Set(app.inputs.map(input => input.key));
       for (const key of Object.keys(normalizedInputs)) {
         if (!allowed.has(key)) delete normalizedInputs[key];
@@ -3819,7 +3822,7 @@ import {
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
         // MJ references guide a new composition, not a pixel-aligned edit of a primary image.
-        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && state.settings.ratioOffsetCorrectionEnabled === true
+        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && !app.maiguangV9 && state.settings.ratioOffsetCorrectionEnabled === true
       },
       config: {
         region,

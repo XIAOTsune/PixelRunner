@@ -797,6 +797,7 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
     const mjProtocol = descriptor.id === "gemini" ? String(capabilities.midjourneyProtocol || "") : "";
     const isMjProxy = mjProtocol === "mj-proxy";
     const isMaiguangMj = mjProtocol === "maiguang-mj";
+    const isMaiguangV9 = capabilities.maiguangV9 === true;
     const isMaiguangTlMj = isMaiguangMj && /^TL-Mjdjourney-凯多$/i.test(selectedModel);
     const isSingleRequestMj = mjProtocol === "newapi-openai-images";
     const momoMidjourney = isSingleRequestMj && isMomoChannel(descriptor.channelId, descriptor.apiUrl || config.apiUrl);
@@ -807,6 +808,8 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
         ? pickLocaleText("可直接捕获 Photoshop 画布或导入图片作为垫图。V9 的 Base64 参考图可能需要中转站适配。", "Capture the Photoshop canvas or import an image as a prompt. V9 Base64 references may require relay support.")
       : isMjProxy
         ? "支持直接捕获画布/参考图垫图；下方选择比例后自动附带 --ar，也可在提示词末尾附带 --v、--stylize、--chaos、--cref 等 MJ 原生参数。若使用 V9，Base64 参考图可能需要中转站适配。"
+      : isMaiguangV9
+        ? pickLocaleText("V9 每次生成 4 张图。主图可选用途，其余参考图用于内容和构图。", "V9 generates four images. Choose a role for the main image. Other references guide content and composition.")
       : isMaiguangMj
         ? "单次提交最多返回 4 张独立成图并全部自动贴回；比例、画质与 2K 高清可在下方直接选择。"
         : "";
@@ -830,9 +833,13 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
       const referenceFields = [
         { key: "mainImage", label: "参考图 1", name: "参考图 1", type: "image", required: false,
           ...(isMaiguangTlMj ? { hint: pickLocaleText("凯多型号最多可添加 4 张参考图。", "The TL model accepts up to four reference images.") } : {}),
-          ...( /midjourney\s*v9/i.test(selectedModel) ? { warning: pickLocaleText("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.") } : {}) }
+          ...(isMaiguangV9 ? {
+            label: pickLocaleText("主图", "Main image"),
+            warning: pickLocaleText("开始后，参考图将自动上传到麦光。临时链接最长有效 6 小时，持有链接的人无需登录即可查看。",
+              "References upload to Maiguang when you start. Anyone with a temporary link can view the image for up to 6 hours.")
+          } : {}) }
       ];
-      if (isMaiguangTlMj) {
+      if (isMaiguangTlMj || isMaiguangV9) {
         for (let index = 2; index <= 4; index += 1) {
           referenceFields.push({ key: `referenceImage${index}`, label: `参考图 ${index}`, name: `参考图 ${index}`, type: "image", required: false });
         }
@@ -987,6 +994,26 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
           ]
         }
       );
+    } else if (isMaiguangV9) {
+      const select = (key, label, value, options) => ({
+        key, label, name: label, type: "select", required: true, default: value,
+        options: options.map(([value, label]) => ({ value, label }))
+      });
+      inputs.push(
+        select("mainImageRole", pickLocaleText("主图用途", "Main image role"), "content", [
+          ["content", pickLocaleText("内容", "Content")], ["style", pickLocaleText("风格", "Style")],
+          ["character", pickLocaleText("角色", "Character")]
+        ]),
+        select("aspectRatio", pickLocaleText("比例", "Aspect ratio"), capabilities.defaultAspectRatio,
+          capabilities.aspectRatios.map(ratio => [ratio, ratio])),
+        select("speed", pickLocaleText("速度", "Speed"), "relax", [["relax", "Relax"], ["fast", "Fast"]]),
+        select("hd", pickLocaleText("画质", "Quality"), "false", [
+          ["false", pickLocaleText("标准", "Standard")], ["true", pickLocaleText("高清", "HD")]
+        ]),
+        select("style", pickLocaleText("风格", "Style"), "vivid", [
+          ["vivid", pickLocaleText("标准", "Vivid")], ["natural", pickLocaleText("自然", "Natural")]
+        ])
+      );
     } else if (isMaiguangMj) {
       inputs.push(
         {
@@ -1099,6 +1126,7 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
       thirdParty: true,
       momoMidjourney,
       newApiMidjourney: isSingleRequestMj,
+      maiguangV9: isMaiguangV9,
       inputs
     };
   }

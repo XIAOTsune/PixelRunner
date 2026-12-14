@@ -98,6 +98,8 @@ const MOMO_CHAT_MODEL_IDS = Object.freeze([
   "tsc1-gpt-5.6-terra"
 ]);
 
+const MAIGUANG_V9_MODEL = "midjourney V9";
+const MAIGUANG_V9_RATIOS = ["1:1", "16:9", "9:16", "3:2", "2:3", "21:9"];
 const MAIGUANG_IMAGE_MODEL_IDS = Object.freeze([
   "H原生-nano-banana-3",
   "KZ-gemini-nano-banana-3",
@@ -121,6 +123,7 @@ const MAIGUANG_IMAGE_MODEL_IDS = Object.freeze([
   "gpt-image-2",
   "原生-gpt-image-2.6",
   "原生-gpt-image-2.5",
+  MAIGUANG_V9_MODEL,
   "SM-Midjourney v8.2",
   "SM-Midjourney v8.2-2K"
 ]);
@@ -365,6 +368,7 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
   const normalizedModel = normalizeGeminiModelId(model);
   const midjourneyProtocol = getMidjourneyProtocol(normalizedModel, channelId, apiUrl, apiFormat);
   const midjourney = Boolean(midjourneyProtocol);
+  const maiguangV9 = midjourneyProtocol === "maiguang-mj" && isMaiguangV9Model(model, channelId, apiUrl);
   const singleRequestMidjourney = midjourneyProtocol === "newapi-openai-images";
   const officialOpenAi = isOfficialOpenAiChannel(channelId, apiUrl);
   const banana3 = !midjourney && !officialOpenAi && isBanana3Model(normalizedModel);
@@ -375,7 +379,8 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
     isBanana3: banana3,
     midjourney,
     midjourneyProtocol,
-    aspectRatios: singleRequestMidjourney
+    maiguangV9,
+    aspectRatios: maiguangV9 ? [...MAIGUANG_V9_RATIOS] : singleRequestMidjourney
       ? ["1:1", "16:9", "9:16", "3:2", "2:3", "21:9"]
       : banana3 ? [...GEMINI_BANANA3_ASPECT_RATIOS] : [...GEMINI_ASPECT_RATIOS],
     resolutions: midjourney
@@ -384,7 +389,7 @@ export function getGeminiImageModelCapabilities(model, channelId = "", apiUrl = 
         ? [...GEMINI_BANANA3_RESOLUTIONS]
         : [...GEMINI_RESOLUTIONS],
     allowCustomAspectRatio: false,
-    defaultAspectRatio: singleRequestMidjourney ? "1:1" : "auto",
+    defaultAspectRatio: singleRequestMidjourney || maiguangV9 ? "1:1" : "auto",
     defaultResolution: "1K",
     defaultHd: /2k|4k|hd/i.test(normalizedModel) ? "true" : "false",
     supportsImageSize: !midjourney,
@@ -1039,6 +1044,10 @@ export function isMaiguangMidjourneyModel(model, channelId = "", apiUrl = "") {
   return isMaiguangChannel(channelId, apiUrl) && MAIGUANG_MIDJOURNEY_MODEL_PATTERN.test(normalizedModel);
 }
 
+export function isMaiguangV9Model(model, channelId = "", apiUrl = "") {
+  return isMaiguangChannel(channelId, apiUrl) && normalizeGeminiModelId(model).toLowerCase() === MAIGUANG_V9_MODEL.toLowerCase();
+}
+
 export function isMidjourneyProxyModel(model, channelId = "", apiUrl = "") {
   const normalizedModel = normalizeGeminiModelId(model);
   if (!normalizedModel) return false;
@@ -1078,6 +1087,21 @@ export function isOpenAiImageProtocolModel(model, channelId = "", apiUrl = "", a
   return !GEMINI_NATIVE_IMAGE_PATTERN.test(normalizedModel);
 }
 
+export function getMaiguangV9Options(config) {
+  const size = !config.aspectRatio || config.aspectRatio === "auto" ? "1:1" : config.aspectRatio;
+  const speed = config.speed || "relax";
+  const style = config.style || "vivid";
+  if (!MAIGUANG_V9_RATIOS.includes(size)) throw new Error("麦光 V9 不支持该画幅，请重新选择比例");
+  if (!["relax", "fast"].includes(speed)) throw new Error("麦光 V9 仅支持 Relax 或 Fast 速度");
+  if (!["vivid", "natural"].includes(style)) throw new Error("请重新选择麦光 V9 风格");
+  if (!["content", "style", "character"].includes(config.mainImageRole || "content")) throw new Error("请重新选择麦光 V9 主图用途");
+  return {
+    model: MAIGUANG_V9_MODEL, model_version: "9", n: 4, size, speed, style,
+    quality: String(config.hd) === "true" || config.quality === "hd" ? "hd" : "standard",
+    response_format: config.responseFormat === "b64_json" ? "b64_json" : "url"
+  };
+}
+
 export function buildOpenAiImageGenerateRequest(config = {}) {
   const model = normalizeGeminiModelId(config.model);
   const prompt = String(config.prompt || "").trim();
@@ -1091,7 +1115,18 @@ export function buildOpenAiImageGenerateRequest(config = {}) {
     n: 1
   };
 
-  if (isMaiguangMj) {
+  if (isMaiguangV9Model(model, config.channelId, config.apiUrl)) {
+    Object.assign(body, getMaiguangV9Options(config));
+    const references = config.referenceImages || [config.referenceImage];
+    references.forEach((url, index) => {
+      if (!url) return;
+      if (!/^https?:\/\/[^\s/]+(?:\/\S*)?$/i.test(url)) throw new Error("麦光 V9 参考图必须使用图片网址");
+      const role = index === 0 ? config.mainImageRole : "content";
+      const key = role === "style" ? "style_references" : role === "character" ? "character_references" : "image_prompts";
+      if (!body[key]) body[key] = [];
+      body[key].push({ source_type: "url", source_url: url });
+    });
+  } else if (isMaiguangMj) {
     if (MAIGUANG_MJ_ASPECT_RATIOS.has(aspectRatio)) body.size = aspectRatio;
     const rawQuality = String(config.quality || "").trim();
     body.quality = MAIGUANG_MJ_QUALITY_OPTIONS.includes(rawQuality) ? rawQuality : "1";

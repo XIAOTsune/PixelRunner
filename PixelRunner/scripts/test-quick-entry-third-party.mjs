@@ -366,6 +366,18 @@ appState.formValues.layer = false;
 workspace.renderRunQuickBar();
 assert.match(quickBar.innerHTML, /×4/);
 
+// Switching into Maiguang V9 must never upload a hidden reference from another model.
+appState.formValues.referenceImage = { base64: "stale" };
+workspace.updateThirdPartyDynamicOptions("midjourney V9");
+appState.formValues.mainImageRole = "character";
+appState.formValues.mainImage = { dataUrl: "preview", uploadDataUrl: "data:image/jpeg;base64,YQ==" };
+const mgV9Payload = workspace.buildThirdPartyRunPayload();
+assert.equal(mgV9Payload.inputs.mainImage.dataUrl, "data:image/jpeg;base64,YQ==");
+assert.equal(mgV9Payload.inputs.mainImageRole, "character");
+assert.equal(mgV9Payload.inputs.referenceImage, undefined);
+assert.equal(mgV9Payload.inputs.aspectRatio, "1:1");
+assert.equal(mgV9Payload.settings.ratioOffsetCorrectionEnabled, false);
+
 const key = modules.state.STORAGE_KEYS.MOMO_PENDING_TASKS;
 appState.settings.apiKey = "";
 const momo = { apiKey: "momo-secret-key", selectedModel: "midjourney", imageModels: ["midjourney"] };
