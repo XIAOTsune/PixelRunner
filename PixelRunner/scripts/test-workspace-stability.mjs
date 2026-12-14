@@ -210,3 +210,29 @@ test("ComfyUI reuses only the visible task's frame, then releases it on completi
   modules.comfyui.onTaskEnded({ taskId });
   assert.equal(state.comfyui.liveTask.previewDataUrl, "");
 });
+
+test("slow settings writes keep the latest snapshot and recover after failure", async () => {
+  const { modules, state } = await setup();
+  await import(`../src/webview/settings.js?test=${instance}`);
+  const pending = [];
+  modules.runtime.storageSetItem = (key, value) => new Promise((resolve, reject) => {
+    pending.push({ key, saved: JSON.parse(value), resolve, reject });
+  });
+  const change = value => modules.settings.patchQuickSettings({ generativeFillFeather: value }, { rerender: false });
+  const first = change(12);
+  await nextTurn();
+  const second = change(48);
+  const last = change(0);
+  assert.equal(state.settings.generativeFillFeather, 0);
+  await nextTurn();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].saved.generativeFillFeather, 12);
+  pending.shift().reject(Error("storage unavailable"));
+  await assert.rejects(first, /storage unavailable/);
+  await nextTurn();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].key, modules.state.STORAGE_KEYS.SETTINGS);
+  assert.equal(pending[0].saved.generativeFillFeather, 0);
+  pending.shift().resolve(true);
+  await Promise.all([second, last]);
+});

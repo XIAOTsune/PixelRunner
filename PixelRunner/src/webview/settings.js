@@ -1764,35 +1764,49 @@
     });
   }
 
+  // Serialize full snapshots. While storage is busy only the latest pending value is needed.
+  let settingsWriteTail = Promise.resolve();
+  let pendingSettingsWrite = null;
+
   async function writeSettingsStorage(nextSettings, thirdParty) {
-    await modules.runtime.storageSetItem(
-      modules.state.STORAGE_KEYS.SETTINGS,
-      JSON.stringify({
-        pollInterval: nextSettings.pollInterval,
-        timeout: nextSettings.timeout,
-        maxConcurrentTasks: nextSettings.maxConcurrentTasks,
-        localQueueEnabled: nextSettings.localQueueEnabled,
-        ratioOffsetCorrectionEnabled: nextSettings.ratioOffsetCorrectionEnabled,
-        aiOptimizeAppId: nextSettings.aiOptimizeAppId,
-        aiOptimizeAppIds: nextSettings.aiOptimizeAppIds,
-        irregularSelectionEnabled: nextSettings.irregularSelectionEnabled,
-        generativeFillContextExpansion: nextSettings.generativeFillContextExpansion,
-        generativeFillMaskExpansion: nextSettings.generativeFillMaskExpansion,
-        generativeFillFeather: nextSettings.generativeFillFeather,
-        autoReturnToPhotoshop: nextSettings.autoReturnToPhotoshop,
-        autoDetailTransferEnabled: nextSettings.autoDetailTransferEnabled,
-        autoDetailTransferRadius: nextSettings.autoDetailTransferRadius,
-        autoDetailTransferOutputMode: nextSettings.autoDetailTransferOutputMode,
-        batchDrawCount: nextSettings.batchDrawCount,
-        appPickerLayout: nextSettings.appPickerLayout,
-        plusModeEnabled: nextSettings.plusModeEnabled,
-        locale: nextSettings.locale,
-        runningHubRegion: nextSettings.runningHubRegion,
-        activeApiProfileId: nextSettings.activeApiProfileId,
-        captureResolution: nextSettings.captureResolution,
-        thirdParty
-      })
-    );
+    const value = JSON.stringify({
+      pollInterval: nextSettings.pollInterval,
+      timeout: nextSettings.timeout,
+      maxConcurrentTasks: nextSettings.maxConcurrentTasks,
+      localQueueEnabled: nextSettings.localQueueEnabled,
+      ratioOffsetCorrectionEnabled: nextSettings.ratioOffsetCorrectionEnabled,
+      aiOptimizeAppId: nextSettings.aiOptimizeAppId,
+      aiOptimizeAppIds: nextSettings.aiOptimizeAppIds,
+      irregularSelectionEnabled: nextSettings.irregularSelectionEnabled,
+      generativeFillContextExpansion: nextSettings.generativeFillContextExpansion,
+      generativeFillMaskExpansion: nextSettings.generativeFillMaskExpansion,
+      generativeFillFeather: nextSettings.generativeFillFeather,
+      autoReturnToPhotoshop: nextSettings.autoReturnToPhotoshop,
+      autoDetailTransferEnabled: nextSettings.autoDetailTransferEnabled,
+      autoDetailTransferRadius: nextSettings.autoDetailTransferRadius,
+      autoDetailTransferOutputMode: nextSettings.autoDetailTransferOutputMode,
+      batchDrawCount: nextSettings.batchDrawCount,
+      appPickerLayout: nextSettings.appPickerLayout,
+      plusModeEnabled: nextSettings.plusModeEnabled,
+      locale: nextSettings.locale,
+      runningHubRegion: nextSettings.runningHubRegion,
+      activeApiProfileId: nextSettings.activeApiProfileId,
+      captureResolution: nextSettings.captureResolution,
+      thirdParty
+    });
+    if (pendingSettingsWrite) {
+      pendingSettingsWrite.value = value;
+      return pendingSettingsWrite.done;
+    }
+    const pending = { value };
+    pendingSettingsWrite = pending;
+    pending.done = settingsWriteTail.then(() => {
+      pendingSettingsWrite = null;
+      return modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.SETTINGS, pending.value);
+    });
+    // Propagate the failure to this batch without blocking the next save.
+    settingsWriteTail = pending.done.catch(() => {});
+    return pending.done;
   }
 
   function applySettingsSnapshot(nextSettings, thirdParty, options = {}) {
