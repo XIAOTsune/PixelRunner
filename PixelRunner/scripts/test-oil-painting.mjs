@@ -37,6 +37,34 @@ for (const control of ["size", "texture", "detail"]) {
   const result = await renderOilPainting(source, { [control]: 0 });
   assert.notDeepEqual(result.data, original.data, `${control} affects painting`);
 }
+// A one-pixel catchlight should stay centred in both directions. Averaging
+// against the top-left neighbour used to double it towards the bottom-right.
+const cross = { width: 224, height: 288, data: new Uint8ClampedArray(224 * 288 * 4) };
+for (let y = 0; y < cross.height; y++) {
+  for (let x = 0; x < cross.width; x++) {
+    const value = x === 110 || y === 140 ? 234 : 32;
+    cross.data.set([value, value, value, 255], (y * cross.width + x) * 4);
+  }
+}
+function lineContrast(image, vertical) {
+  function brightness(offset) {
+    let sum = 0;
+    for (let i = 10; i < 210; i++) {
+      const x = vertical ? 110 + offset : i;
+      const y = vertical ? i : 140 + offset;
+      sum += image.data[(y * image.width + x) * 4 + 1];
+    }
+    return sum / 200;
+  }
+  return brightness(0) - Math.max(brightness(-1), brightness(1));
+}
+const soft = await renderOilPainting(cross, { detail: 0 });
+const crisp = await renderOilPainting(cross, { detail: 100 });
+for (const vertical of [false, true]) {
+  assert.ok(lineContrast(crisp, vertical) > 65, "the brightest line remains at the source coordinate");
+  assert.ok(lineContrast(crisp, vertical) > lineContrast(soft, vertical), "detail strengthens fine contours");
+}
+
 await assert.rejects(renderOilPainting({ width: 3, height: 5, data }), /RGBA/);
 const single = { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 15, 0]) };
 assert.deepEqual(await renderOilPainting(single), single);
