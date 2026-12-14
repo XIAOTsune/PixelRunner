@@ -14,6 +14,7 @@ import {
   ensureActiveDocument,
   findOpenDocumentById,
   getDocumentInfo,
+  selectBoundsForMask,
   normalizeBounds
 } from "./document.js";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./tool-actions.js";
 import { readFaceAssetChunk } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
+import { recoveryFolder, archivedOriginal, storeOriginal } from "../recovery-original.js";
 import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
 
 const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
@@ -313,7 +315,7 @@ async function readPngAlphaBounds(buffer, pngMeta) {
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
-async function parsePngInfo(buffer) {
+async function parsePngInfo(buffer, scanAlphaBounds = true) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 33) return null;
   const bytes = new Uint8Array(buffer);
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -338,7 +340,7 @@ async function parsePngInfo(buffer) {
     const dataOffset = offset + 8;
     const type = String.fromCharCode(bytes[typeOffset], bytes[typeOffset + 1], bytes[typeOffset + 2], bytes[typeOffset + 3]);
     if (type === "IDAT") {
-      idatParts.push(bytes.slice(dataOffset, dataOffset + length));
+      if (scanAlphaBounds) idatParts.push(bytes.subarray(dataOffset, dataOffset + length));
     } else if (PNG_COLOR_METADATA_CHUNKS.has(type)) {
       colorChunks.push({ type, data: bytes.slice(dataOffset, dataOffset + length) });
     } else if (type === "tRNS") {
@@ -383,7 +385,7 @@ async function parsePngInfo(buffer) {
     }
   };
 
-  if (hasTransparency) {
+  if (hasTransparency && scanAlphaBounds) {
     try {
       pngInfo.alphaBounds = await readPngAlphaBounds(buffer, {
         width: pngInfo.width,
@@ -1381,17 +1383,6 @@ async function transformLayerOffset(action, layerId, dx, dy) {
   }], {});
 }
 
-async function createSelectionFromBounds(doc, bounds) {
-  if (!doc || !bounds || !doc.selection || typeof doc.selection.select !== "function") return;
-  const region = [
-    [bounds.left, bounds.top],
-    [bounds.right, bounds.top],
-    [bounds.right, bounds.bottom],
-    [bounds.left, bounds.bottom]
-  ];
-  await doc.selection.select(region);
-}
-
 async function applyLayerMaskFromSelection(action) {
   await action.batchPlay([{
     _obj: "make",
@@ -1566,7 +1557,7 @@ async function alignPlacedLayerToBounds(doc, action, targetBounds, options = {})
       }
 
       if (options.applyMask) {
-        await createSelectionFromBounds(doc, targetBounds);
+        await selectBoundsForMask(doc, action, options.maskBounds || targetBounds);
         await applyLayerMaskFromSelection(action);
       }
     }
@@ -1621,7 +1612,7 @@ async function alignPlacedLayerToBounds(doc, action, targetBounds, options = {})
   }
 
   if (options.applyMask) {
-    await createSelectionFromBounds(doc, targetBounds);
+    await selectBoundsForMask(doc, action, options.maskBounds || targetBounds);
     await applyLayerMaskFromSelection(action);
   }
 }
@@ -1989,19 +1980,25 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     ((binaryBuffer instanceof ArrayBuffer && binaryBuffer.byteLength > 0) ||
       (ArrayBuffer.isView(binaryBuffer) && binaryBuffer.byteLength > 0))
   );
-  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) throw new Error("Result image is missing");
-
   const { photoshop, storage } = await ensureDeps();
+  const archive = options.recoverOriginal === true && options.cacheOnly === true
+    ? await recoveryFolder(storage, options.taskId, options.outputIndex)
+    : null;
+  if (archive) {
+    const existing = await archivedOriginal(archive);
+    if (existing) return { ok: true, filePath: existing.nativePath, folderPath: archive.nativePath };
+  }
+  if (!url && !dataUrl && !base64 && !filePath && !hasBinaryBuffer) throw new Error("没有找到这张结果的原图或下载地址。");
   const app = photoshop.app;
   const core = photoshop.core;
   const action = photoshop.action;
 
   if (!app) throw new Error("Photoshop application is unavailable");
   const targetDocumentId = Number(options.targetDocumentId || options.sourceDocumentId);
-  if (targetDocumentId > 0 && !findOpenDocumentById(app, targetDocumentId)) {
+  if (!options.cacheOnly && targetDocumentId > 0 && !findOpenDocumentById(app, targetDocumentId)) {
     throw new Error(`Target document is unavailable: #${targetDocumentId}`);
   }
-  if (!app.activeDocument) throw new Error("No active Photoshop document");
+  if (!options.cacheOnly && !app.activeDocument) throw new Error("No active Photoshop document");
 
   let buffer = null;
   let sourceMimeType = "";
@@ -2108,10 +2105,18 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       throw new Error(`图片数据不完整（${integrity.reason}）`);
     }
   }
-  const parsedPngInfo = buffer ? await parsePngInfo(buffer) : null;
-  const pngInfo = mergeCachedPngInfo(parsedPngInfo, options.resultImage);
+  if (archive) {
+    const originalType = detectImageFileType(buffer);
+    if (!originalType) throw Error("返图原始数据缺少图片文件头。");
+    const original = await storeOriginal(archive, buffer, originalType.extension, storage.formats);
+    return { ok: true, filePath: original.nativePath, folderPath: archive.nativePath };
+  }
   const preserveCanvasBounds = options.preserveCanvasBounds === true;
   const anchorTransparentCanvas = options.anchorTransparentCanvas === true;
+  // Canvas-based placement uses the full extent, including transparent margins.
+  // It needs the PNG header but never uses per-pixel alpha bounds.
+  const parsedPngInfo = buffer ? await parsePngInfo(buffer, !preserveCanvasBounds || anchorTransparentCanvas) : null;
+  const pngInfo = mergeCachedPngInfo(parsedPngInfo, options.resultImage);
   const pngAlphaBounds = pngInfo && pngInfo.alphaBounds ? pngInfo.alphaBounds : null;
   const pngAlphaUsesPartialCanvas = Boolean(
     pngInfo &&
@@ -2124,7 +2129,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     )
   );
   let placementBuffer = buffer;
-  if (pngInfo && pngInfo.hasTransparency && pngAlphaUsesPartialCanvas && (!preserveCanvasBounds || anchorTransparentCanvas)) {
+  if (!options.cacheOnly && pngInfo && pngInfo.hasTransparency && pngAlphaUsesPartialCanvas && (!preserveCanvasBounds || anchorTransparentCanvas)) {
     try {
       const anchoredBuffer = await buildBoundsAnchoredPng(buffer, pngInfo._meta);
       if (anchoredBuffer instanceof ArrayBuffer && anchoredBuffer.byteLength > 0) {
@@ -2359,7 +2364,7 @@ export async function placeImageFromUrl(payload, runtime = {}) {
           } catch (_) {}
           throw new Error(`不规则选区蒙版回贴失败：${error && error.message ? error.message : String(error)}`);
         } else if (maskFallbackBounds) {
-          await createSelectionFromBounds(activeTargetDocument || app.activeDocument, maskFallbackBounds);
+          await selectBoundsForMask(activeTargetDocument || app.activeDocument, action, maskFallbackBounds);
           await applyLayerMaskFromSelection(action);
           appliedMaskMode = "bounds-fallback";
         } else {

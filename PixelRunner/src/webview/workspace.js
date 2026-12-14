@@ -1,4 +1,5 @@
 import { encodeLocalImageAsJpeg } from "./local-image.js";
+import { samplePlacementReference } from "./placement-reference.js";
 import { CAPTURE_PREVIEW_MAX_DIMENSION, CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
 import { formatImageAssetMeta } from "./image-asset-meta.js";
 import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./runninghub-charge.js";
@@ -6,7 +7,9 @@ import { normalizeRunningHubStep, parseRunningHubNumber } from "../shared/runnin
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../shared/third-party-timeout.js";
-import { stageBlobForPlacement } from "./placement-transfer.js";
+import { stageBlobForPlacement, cachePanelResult } from "./placement-transfer.js";
+import { saveLocalOriginal } from "./recover-original.js";
+import { grayInstruction } from "./relight-scene.js";
 import { cleanLogText } from "./workspace-log.js";
 import {
   getMidjourneyProtocol, getMomoMidjourneyReferenceLinks, getMomoReferenceUrls,
@@ -240,9 +243,9 @@ import {
     return (Array.isArray(app && app.inputs) ? app.inputs : []).filter(isImageInput);
   }
 
-  function getResultDefaultLayerName() {
+  function getResultDefaultLayerName(result) {
     const state = modules.state.state;
-    const appName = String((state.lastResult && state.lastResult.appName) || (state.currentApp && state.currentApp.name) || "Result").trim();
+    const appName = String((result && result.appName) || (state.lastResult && state.lastResult.appName) || (state.currentApp && state.currentApp.name) || "Result").trim();
     return `像素起子 - ${appName}`;
   }
 
@@ -1270,7 +1273,7 @@ import {
     if (normalized === "remote-running") return "云端仍在运行，本地已切换为后台追踪。";
     if (normalized === "downloading") return "任务已完成，正在下载结果图。";
     if (normalized === "placing") return "任务已完成，正在等待或执行 Photoshop 回贴。";
-    if (normalized === "placement-failed") return String(task.detail || "任务已完成，但自动贴回失败。请点击重试。");
+    if (normalized === "placement-failed") return String(task.detail || "任务已完成，自动贴回失败。可打开原图文件夹手动置入。");
     if (normalized === "timeout") return "本地等待超时，尚未确认云端最终状态。";
     if (normalized === "succeeded" || normalized === "success" || normalized === "done") return "任务已完成。";
     if (normalized === "failed" || normalized === "error") return normalizeTaskFailureMessage(task.errorMessage || "任务执行失败", task);
@@ -2101,6 +2104,8 @@ import {
       `
       : "";
     const actionsHtml = `
+                  ${task.status === "placement-failed" && !window.pixelRunnerDesktop ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="recover-task-original" data-task-id="${actionTaskId}">${hasTaskOutputs && task.outputs.length > 1 ? "选择本地原图" : "打开原图文件夹"}</button>` : ""}
+                  ${(task.placementErrorType === "result-download" || /下载失败|failed to download/i.test(task.detail || "")) && /^https?:\/\//i.test(task.outputUrl || (getValidTaskOutputs(task)[0] && getValidTaskOutputs(task)[0].outputUrl) || "") ? `<button class="mini-btn running-task-inline-btn" type="button" data-action="open-result-original" data-task-id="${actionTaskId}">打开原图</button>` : ""}
                   ${
                     canReassignPlacement
                       ? `<button class="mini-btn running-task-inline-btn running-task-reassign-btn" type="button" data-action="place-in-current-document" data-task-id="${actionTaskId}" title="${placeHereTitle}" aria-label="${placeHereTitle}">${placeHereLabel}</button>`
@@ -2572,9 +2577,10 @@ import {
   }
 
   function collectPrimaryInputPreviewSrc(payload) {
+    if (typeof (payload && payload._originalPreviewSrc) === "string") return payload._originalPreviewSrc;
     const state = modules.state && modules.state.state;
-    const formValues = (state && state.formValues) || {};
-    const app = state && state.currentApp;
+    const formValues = (payload && payload.inputs) || (state && state.formValues) || {};
+    const app = (payload && payload.app) || (state && state.currentApp);
     if (app && Array.isArray(app.inputs)) {
       const firstImageInput = app.inputs.find((inp) => inp && (inp.type === "image" || inp.type === "file"));
       if (firstImageInput) {
@@ -2699,7 +2705,7 @@ import {
     }
 
     const sourceDoc = targetMode === "active"
-      ? (item.sourceDocument ? { ...item.sourceDocument, documentId: null } : null)
+      ? await captureSourceDocumentInfo()
       : item.sourceDocument || null;
 
     if (taskIdToSync) {
@@ -4602,6 +4608,33 @@ import {
     updateRunButtonState();
   }
 
+  function markLastResultPlaced(result) {
+    const last = modules.state.state.lastResult;
+    if (!last || !result || !result.taskId || last.taskId !== result.taskId) return;
+    if (last.filePath && result.filePath && last.filePath !== result.filePath) return;
+    if (last.outputUrl && result.outputUrl && last.outputUrl !== result.outputUrl) return;
+    last.placedAt = Date.now();
+    if (result.cachedResult && last.filePath === result.filePath) {
+      last.filePath = "";
+      last.cachedResult = false;
+    }
+  }
+
+  async function showLocalOriginal(item, openFolder = true) {
+    const source = item;
+    let saved;
+    try {
+      saved = await saveLocalOriginal(modules.runtime, source, openFolder);
+    } catch (error) {
+      if (!openFolder || !source.outputUrl || !/下载|download|fetch|HTTP|过期|截断/i.test(error.message)) throw error;
+      const refreshed = await refreshAutoPlacementResultReference(source);
+      if (refreshed === source || (!refreshed.dataUrl && !refreshed.filePath && refreshed.outputUrl === source.outputUrl)) throw error;
+      saved = await saveLocalOriginal(modules.runtime, refreshed, true);
+    }
+    if (openFolder) modules.ui.logToWorkspace(`本地原图：${saved.filePath}`, "success");
+    return saved;
+  }
+
   function setLastResult(payload) {
     const data = payload && typeof payload === "object" ? payload : {};
     modules.state.state.lastResult = {
@@ -5008,7 +5041,7 @@ import {
         descriptorOverride: descriptor,
         appName: entry.title
       });
-      const sourceDocument = resolveSourceDocumentFromImageInputs(app, effectiveValues, (asset && asset.document) || docInfo || null);
+      const sourceDocument = await captureSubmissionDestination(payload, app, effectiveValues, (asset && asset.document) || docInfo || null);
       await modules.quickEntries.markQuickEntryRan(entry.id);
       enqueueRunTaskFlow(payload, sourceDocument);
       return { payload, sourceDocument };
@@ -5071,15 +5104,16 @@ import {
       targetDocumentId: sourceDocument && sourceDocument.hasActiveDocument ? sourceDocument.documentId : null,
       targetBounds,
       applyMask: Boolean(selectionBounds),
-      fitMode: ratioOffsetCorrection ? "cover" : generativeFill || useFullDocumentBounds ? "stretch" : "contain",
-      preserveCanvasBounds: Boolean(generativeFill),
+      fitMode: ratioOffsetCorrection ? "cover" : sourceDocument && sourceDocument.thirdPartyPlacement ? "contain" : generativeFill || useFullDocumentBounds ? "stretch" : "contain",
+      preserveCanvasBounds: Boolean(generativeFill || (sourceDocument && sourceDocument.thirdPartyPlacement)),
+      preferTransformBounds: sourceDocument && sourceDocument.thirdPartyPlacement ? true : undefined,
       placementMaskDataUrl: generativeFill ? String(generativeFill.placementMaskDataUrl || "") : "",
       selectionSnapshotChannelName: generativeFill ? String(generativeFill.selectionSnapshotChannelName || "") : "",
       selectionMaskExpansion: generativeFill ? Number(generativeFill.maskExpansion) || 0 : 0,
       selectionMaskFeather: generativeFill ? Number(generativeFill.feather) || 0 : 0,
       requirePlacementMask: Boolean(generativeFill),
       maskFallbackBounds: generativeFill ? null : selectionBounds,
-      layerName: `${getResultDefaultLayerName()}${result && result.layerNameSuffix ? ` ${String(result.layerNameSuffix).trim()}` : ""}`
+      layerName: `${getResultDefaultLayerName(result)}${result && result.layerNameSuffix ? ` ${String(result.layerNameSuffix).trim()}` : ""}`
     };
   }
 
@@ -5143,35 +5177,59 @@ import {
   }
 
   async function autoPlaceTaskOutputs(result, payload, options = {}) {
-    const multiOutputs = Array.isArray(result && result.outputs)
-      ? result.outputs.filter(hasResultReference)
-      : [];
+    const multiOutputs = Array.isArray(result && result.outputs) ? result.outputs : [];
     const allowDuplicatePlacement = options.allowDuplicatePlacement === true || (result && result.allowDuplicatePlacement === true);
     if (multiOutputs.length > 1) {
       let lastResponse = null;
       let placedCount = 0;
       const placedIndices = [];
+      const failures = [];
       const baseTaskId = String((result && result.taskId) || "").trim();
       for (let index = 0; index < multiOutputs.length; index += 1) {
         const item = multiOutputs[index];
-        const response = await autoPlaceResult({
-          ...result,
-          outputUrl: String(item.outputUrl || "").trim(),
-          dataUrl: String(item.dataUrl || "").trim(),
-          filePath: String(item.filePath || "").trim(),
-          previewDataUrl: getLocalResultPreview(item),
-          outputIndex: index,
-          resultImage: item.resultImage || null,
-          placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
-          allowDuplicatePlacement,
-          layerNameSuffix: `#${index + 1}`
-        });
+        if (!hasResultReference(item)) {
+          failures.push(`第${index + 1}张缺少原图`);
+          continue;
+        }
+        let response;
+        try {
+          response = await autoPlaceResult({
+            ...result,
+            outputUrl: String(item.outputUrl || "").trim(),
+            dataUrl: String(item.dataUrl || "").trim(),
+            filePath: String(item.filePath || "").trim(),
+            previewDataUrl: getLocalResultPreview(item),
+            outputIndex: index,
+            resultImage: item.resultImage || null,
+            placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
+            allowDuplicatePlacement,
+            layerNameSuffix: `#${index + 1}`
+          });
+        } catch (error) {
+          if (isAutoPlacementBlockedError(error) || isAutoPlacementTargetDocumentError(error)) throw error;
+          failures.push(`第${index + 1}张：${getAutoPlacementErrorMessage(error)}`);
+          continue;
+        }
         if (response && response.queued) return response;
         if (response && response.placed) {
           placedCount += 1;
           placedIndices.push(index);
+          const current = findAutoPlacementTask(result);
+          if (current && current.outputs && current.outputs[index]) {
+            upsertRunningTask({
+              taskId: current.taskId,
+              outputs: current.outputs.map((out, i) => (i === index ? { ...out, placed: true } : out))
+            });
+            const galleryItem = modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function"
+              ? modules.resultGallery.findItemByTaskId(baseTaskId, index)
+              : null;
+            if (galleryItem) modules.resultGallery.markItemReturned(galleryItem.id, true);
+          }
         }
         lastResponse = response;
+      }
+      if (failures.length) {
+        throw new Error(`已贴回 ${placedCount}/${multiOutputs.length} 张。${failures.join("；")}`);
       }
       if (placedCount > 1) {
         const sourceName = resolveMultiOutputSourceName(payload);
@@ -5215,6 +5273,18 @@ import {
 
   function buildAutoPlacementHostRequest(result) {
     const payload = buildAutoPlacementPayload(result);
+    if (result && result.sourceDocument && result.sourceDocument.relightGrayLayer) {
+      return {
+        method: "photoshop.placeResultFromUrl",
+        payload: {
+          ...payload,
+          blendMode: "linearLight",
+          opacity: 100,
+          layerName: "AI 3D 打光 · 光影"
+        },
+        timeoutMs: 180000
+      };
+    }
     const isIrregularPlacement = Boolean(
       result &&
       result.sourceDocument &&
@@ -5224,10 +5294,11 @@ import {
     const blendMatchUnlocked = !modules.license ||
       typeof modules.license.isFeatureUnlocked !== "function" ||
       modules.license.isFeatureUnlocked("blendMatch");
-    const blendMatchSettings = blendMatchUnlocked &&
-      modules.blendMatch &&
-      typeof modules.blendMatch.getSettings === "function"
-      ? modules.blendMatch.getSettings()
+    const binding = result && result.sourceDocument && result.sourceDocument.thirdPartyPlacement;
+    const blendMatchSettings = blendMatchUnlocked
+      ? (binding && binding.blendMatch
+        ? binding.blendMatch
+        : (modules.blendMatch && typeof modules.blendMatch.getSettings === "function" ? modules.blendMatch.getSettings() : null))
       : null;
     // Face landmarks run inside the WebView between placement and fusion.
     if (!blendMatchSettings || !blendMatchSettings.autoEnabled ||
@@ -5245,7 +5316,7 @@ import {
       method: "photoshop.placeResultWithBlendMatch",
       payload: {
         ...payload,
-        blendMatch: effectiveBlendMatch
+        blendMatch: { ...effectiveBlendMatch, referenceSample: (binding && binding.reference) || null }
       },
       timeoutMs: 300000
     };
@@ -5419,6 +5490,24 @@ import {
     pendingAutoPlacements.delete(normalizedTaskId);
     pendingResultDownloads.delete(normalizedTaskId);
     const currentTask = getRunningTasks().find((task) => String(task.taskId || "") === normalizedTaskId);
+    if (currentTask && !window.pixelRunnerDesktop && modules.runtime.isPluginRuntime()) {
+      const outputs = Array.isArray(currentTask.outputs) && currentTask.outputs.length ? currentTask.outputs : [currentTask];
+      void (async () => {
+        for (const [index, item] of outputs.entries()) {
+          if (!item || item.placed || !(item.filePath || item.dataUrl)) continue;
+          try {
+            await showLocalOriginal({
+              taskId: currentTask.remoteTaskId || normalizedTaskId,
+              outputIndex: index,
+              filePath: item.filePath,
+              dataUrl: item.dataUrl
+            }, false);
+          } catch (archiveError) {
+            modules.ui.logToWorkspace(`暂未保存第 ${index + 1} 张原图：${archiveError.message}`, "warn");
+          }
+        }
+      })();
+    }
     const message = (getAutoPlacementErrorMessage(error) || "自动贴回 Photoshop 失败")
       .trim()
       .replace(/[。.!]+$/g, "");
@@ -5436,7 +5525,7 @@ import {
         ? "请点击“重试”重新获取结果并贴回"
         : errorType === "result-download"
           ? "结果地址已失效或返回内容不是图片，请到任务详情确认结果"
-          : "当前错误无法自动恢复，请检查 Photoshop 后重新运行任务";
+          : "可打开原图文件夹，将此张结果手动置入 Photoshop";
     return upsertRunningTask({
       taskId: normalizedTaskId,
       remoteTaskId: String((currentTask && (currentTask.remoteTaskId || currentTask.taskId)) || normalizedTaskId),
@@ -5471,20 +5560,23 @@ import {
     if (statusResult && statusResult.failed) {
       throw new Error(String(statusResult.message || "云端任务未返回可用结果"));
     }
-    if (!statusResult || !hasResultReference(statusResult)) {
+    const index = Number(result.outputIndex) || 0;
+    const fresh = Array.isArray(statusResult && statusResult.outputs) && statusResult.outputs.length
+      ? statusResult.outputs[index]
+      : index === 0 ? statusResult : null;
+    if (!fresh || !hasResultReference(fresh)) {
       throw new Error("重新查询任务后仍未取得可用结果地址");
     }
 
     const refreshed = {
       ...result,
-      outputUrl: String(statusResult.outputUrl || "").trim(),
-      dataUrl: String(statusResult.dataUrl || "").trim(),
-      filePath: String(statusResult.filePath || "").trim(),
-      resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
+      outputUrl: String(fresh.outputUrl || fresh.url || "").trim(),
+      dataUrl: String(fresh.dataUrl || "").trim(),
+      filePath: String(fresh.filePath || "").trim(),
+      resultImage: fresh.resultImage && typeof fresh.resultImage === "object" ? fresh.resultImage : null,
       cachedResult: false
     };
-    upsertRunningTask({
-      taskId: String(task.taskId || remoteTaskId),
+    storeOutputReference(task, index, {
       outputUrl: refreshed.outputUrl,
       dataUrl: refreshed.dataUrl,
       filePath: refreshed.filePath,
@@ -5492,6 +5584,15 @@ import {
       cachedResult: false
     });
     return refreshed;
+  }
+
+  function storeOutputReference(task, index, changes) {
+    const current = findAutoPlacementTask(task) || task;
+    const patch = { taskId: current.taskId, ...(index === 0 ? changes : {}) };
+    if (current.outputs && current.outputs[index]) {
+      patch.outputs = current.outputs.map((out, i) => (i === index ? { ...out, ...changes } : out));
+    }
+    upsertRunningTask(patch);
   }
 
   async function cacheAutoPlacementResult(result) {
@@ -5502,14 +5603,20 @@ import {
     const payload = buildAutoPlacementPayload(result);
     const downloadingTask = findAutoPlacementTask(result);
     if (downloadingTask) upsertRunningTask({ taskId: downloadingTask.taskId, status: "downloading", detail: "生成完成，正在下载结果图。" });
-    const response = await modules.runtime.callHost("photoshop.cacheResultFromUrl", [{
-      url: outputUrl,
-      taskId: String(result.taskId || "").trim(),
-      targetDocumentId: payload.targetDocumentId,
-      downloadTimeoutMs: payload.downloadTimeoutMs,
-      preserveCanvasBounds: payload.preserveCanvasBounds,
-      anchorTransparentCanvas: payload.anchorTransparentCanvas
-    }], { timeoutMs: Math.max(135000, Number(payload.downloadTimeoutMs) + 15000) });
+    const response = await cachePanelResult(
+      modules.runtime.callHost,
+      {
+        url: outputUrl,
+        taskId: String(result.taskId || "").trim(),
+        targetDocumentId: payload.targetDocumentId,
+        downloadTimeoutMs: payload.downloadTimeoutMs,
+        preserveCanvasBounds: payload.preserveCanvasBounds,
+        anchorTransparentCanvas: payload.anchorTransparentCanvas
+      },
+      Math.max(135000, Number(payload.downloadTimeoutMs) + 15000),
+      global.uxpHost && typeof global.fetch === "function" ? global.fetch.bind(global) : null,
+      "photoshop.cacheResultFromUrl"
+    );
     const filePath = String(response && response.filePath || "").trim();
     if (!response || response.cached !== true || !filePath) {
       throw new Error("宿主未返回有效的结果缓存文件");
@@ -5519,8 +5626,7 @@ import {
     const prepared = { ...result, filePath, dataUrl: "", resultImage, cachedResult: true };
     const task = findAutoPlacementTask(result);
     if (task) {
-      upsertRunningTask({
-        taskId: String(task.taskId || result.taskId || ""),
+      storeOutputReference(task, Number(result.outputIndex) || 0, {
         outputUrl,
         dataUrl: "",
         filePath,
@@ -5731,15 +5837,12 @@ import {
           if (!response || response.placed !== true) {
             throw new Error("Photoshop 未返回有效的贴回确认");
           }
-          const fusionResponse = modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
+          const keepGrayLayer = Boolean(queued && queued.sourceDocument && queued.sourceDocument.relightGrayLayer === true);
+          const fusionResponse = !keepGrayLayer && modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
             ? await modules.blendMatch.applyAutoPlacementFusion(response, queued)
             : null;
           pendingAutoPlacements.delete(taskId);
-          modules.state.state.lastResult.placedAt = Date.now();
-          if (queued.cachedResult === true) {
-            modules.state.state.lastResult.filePath = "";
-            modules.state.state.lastResult.cachedResult = false;
-          }
+          markLastResultPlaced(queued);
           if (response && response.document) modules.state.state.currentDocumentInfo = response.document;
           upsertRunningTask({
             taskId,
@@ -5957,14 +6060,11 @@ import {
     if (!response || response.placed !== true) {
       throw new Error("Photoshop 未返回有效的贴回确认");
     }
-    modules.state.state.lastResult.placedAt = Date.now();
+    markLastResultPlaced(preparedResult);
     if (preparedResult.cachedResult === true) {
-      modules.state.state.lastResult.filePath = "";
-      modules.state.state.lastResult.cachedResult = false;
       const task = findAutoPlacementTask(preparedResult);
       if (task) {
-        upsertRunningTask({
-          taskId: String(task.taskId || preparedResult.taskId || ""),
+        storeOutputReference(task, Number(preparedResult.outputIndex) || 0, {
           filePath: "",
           resultImage: null,
           cachedResult: false,
@@ -5975,14 +6075,15 @@ import {
       }
     }
     if (response && response.document) modules.state.state.currentDocumentInfo = response.document;
-    const fusionResponse = modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
+    const keepGrayLayer = Boolean(preparedResult && preparedResult.sourceDocument && preparedResult.sourceDocument.relightGrayLayer === true);
+    const fusionResponse = !keepGrayLayer && modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
       ? await modules.blendMatch.applyAutoPlacementFusion(response, preparedResult)
       : null;
     if (fusionResponse && fusionResponse.document) modules.state.state.currentDocumentInfo = fusionResponse.document;
 
     let detailTransferResponse = null;
     const autoDetailEnabled = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
-    if (autoDetailEnabled && modules.runtime.isPluginRuntime()) {
+    if (!keepGrayLayer && autoDetailEnabled && modules.runtime.isPluginRuntime()) {
       const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
       const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
       const detailTargetLayerId =
@@ -5994,6 +6095,8 @@ import {
           "photoshop.runToolAction",
           [{
             action: "detailTransfer",
+            documentId: Number(response.documentId || (preparedResult.sourceDocument && preparedResult.sourceDocument.documentId)) || undefined,
+            targetBounds: (preparedResult.sourceDocument && preparedResult.sourceDocument.selectionBounds) || null,
             blurRadius,
             detailStrength: 100,
             outputMode,
@@ -6212,6 +6315,15 @@ import {
   }
 
   function enqueueRunTaskFlow(payload, sourceDocument) {
+    if (
+      sourceDocument &&
+      payload &&
+      payload.app &&
+      Array.isArray(payload.app.inputs) &&
+      payload.app.inputs.some((field) => isPromptField(field) && String((payload.inputs && payload.inputs[field.key]) || "").includes(`${grayInstruction}。`))
+    ) {
+      sourceDocument = { ...sourceDocument, relightGrayLayer: true };
+    }
     const localTaskId = createLocalTaskId();
     const providerLabel = getTaskProviderLabel(payload);
     pendingRunSubmissions.set(localTaskId, {
@@ -6733,6 +6845,23 @@ import {
     }
   }
 
+  async function captureSubmissionDestination(payload, app, values, fallback = null) {
+    const thirdParty = isThirdPartyRunPayload(payload);
+    const main = values && values.mainImage;
+    const captured = resolveSourceDocumentFromImageInputs(app, thirdParty ? { mainImage: main } : values);
+    const target = captured || fallback || captureSourceDocumentInfo();
+    const ratio = String((payload && payload.inputs && payload.inputs.aspectRatio) || "");
+    const blendMatch = thirdParty && modules.blendMatch && typeof modules.blendMatch.getSettings === "function"
+      ? { ...modules.blendMatch.getSettings() }
+      : null;
+    const bounds = (captured && captured.generativeFill && captured.generativeFill.contextBounds) || (captured && captured.selectionBounds) || getDocumentCanvasBounds(captured);
+    const preview = captured && blendMatch && blendMatch.autoEnabled ? getImageAssetPreviewSrc(main) : "";
+    const [doc, reference] = await Promise.all([target, samplePlacementReference(preview, bounds).catch(() => null)]);
+    return thirdParty && doc && doc.hasActiveDocument
+      ? { ...doc, thirdPartyPlacement: { ratio, blendMatch, reference } }
+      : doc;
+  }
+
   async function runCurrentWorkspaceTask(options = {}) {
     if (captureInProgress) throw new Error("正在捕获图像，请等待图像完成后再运行。");
     if (modules.state.state.workspaceMode === "comfyui") {
@@ -6833,13 +6962,10 @@ import {
     }
 
     markRunCooldown();
-    await persistThirdPartyLastSelection();
-    const fallbackSourceDocument = await captureSourceDocumentInfo();
-    const sourceDocument = resolveSourceDocumentFromImageInputs(
-      modules.state.state.currentApp,
-      modules.state.state.formValues,
-      fallbackSourceDocument
-    );
+    const [sourceDocument] = await Promise.all([
+      captureSubmissionDestination(payload, modules.state.state.currentApp, modules.state.state.formValues),
+      persistThirdPartyLastSelection()
+    ]);
     const batchGroupId = batchCount > 1 ? modules.runtime.createId("batch") : "";
     for (let i = 0; i < batchCount; i += 1) {
       const taskPayload = {
@@ -7629,6 +7755,48 @@ import {
         return;
       }
 
+      if (action === "open-result-original") {
+        const task = getRunningTasks().find((t) => String(t.taskId) === String(target.getAttribute("data-task-id")));
+        if (!task) return;
+        try {
+          let url = (getValidTaskOutputs(task)[0] && getValidTaskOutputs(task)[0].outputUrl) || task.outputUrl;
+          try {
+            const fresh = await refreshAutoPlacementResultReference({ taskId: task.taskId, outputUrl: url });
+            url = fresh.outputUrl || url;
+          } catch (_) {}
+          const parsed = new URL(url);
+          if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+            throw new Error("此任务没有有效原图地址。");
+          }
+          const opened = await modules.runtime.callHost("shell.openExternal", [parsed.href, "在浏览器打开已生成的原图"]);
+          if (opened && opened.ok === false) throw new Error("系统浏览器未能打开原图。");
+        } catch (error) {
+          modules.ui.logToWorkspace(error.message, "error");
+        }
+        return;
+      }
+
+      if (action === "recover-task-original") {
+        const task = getRunningTasks().find((t) => String(t.taskId) === String(target.getAttribute("data-task-id")));
+        if (!task) return;
+        target.disabled = true;
+        try {
+          const items = Array.isArray(task.outputs) ? task.outputs : [];
+          if (items.length > 1) {
+            const item = restoreTaskIntoGallery(task);
+            if (!item) throw new Error("没有找到这批任务的原图。");
+            modules.resultGallery.openModal(item.id);
+          } else {
+            await showLocalOriginal({ ...task, ...(items[0] || {}), taskId: task.remoteTaskId || task.taskId, outputIndex: 0 });
+          }
+        } catch (error) {
+          modules.ui.logToWorkspace(`查看本地原图失败：${error.message}`, "error");
+        } finally {
+          target.disabled = false;
+        }
+        return;
+      }
+
       if (action === "retry-auto-placement") {
         const taskId = String(target.getAttribute("data-task-id") || "").trim();
         if (!taskId) return;
@@ -7808,6 +7976,7 @@ import {
     placeSucceededTaskById,
     restoreTaskIntoGallery,
     applyGalleryItemAsInput,
+    showLocalOriginal,
     formatPromptLengthHint,
     flushQueuedTasks,
     updateThirdPartyDynamicOptions,
@@ -7815,8 +7984,13 @@ import {
     renderQuickEntriesPanel,
     cloneCaptureAsset,
     getImageAssetPreviewSrc,
+    buildLocalImageAsset,
+    isImageInput,
+    isPromptField,
+    isPrimaryPromptField,
     buildImageInputPayloadValue,
     resolveSourceDocumentFromImageInputs,
+    captureSubmissionDestination,
     captureCurrentDocumentImage,
     buildAutoPlacementPayload,
     buildAutoPlacementHostRequest,

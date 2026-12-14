@@ -1,6 +1,21 @@
+import { draftStore } from "./draft-store.js";
+
 (function initAppsModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   let appPreviewHydrationRunning = false;
+  const imagesOnDisk = draftStore("pixelrunner-app-input-images");
+  const imageFallback = new Map();
+  let navigation = Promise.resolve();
+
+  function navigate(select) {
+    const result = navigation.then(select);
+    navigation = result.catch(() => {});
+    return result;
+  }
+
+  function draftKey(app) {
+    return app.thirdParty ? JSON.stringify([app.id, app.provider, app.channelId || ""]) : String(app.id);
+  }
 
   function normalizeAppId(rawValue) {
     const text = String(rawValue || "").trim();
@@ -103,14 +118,30 @@
 
   async function saveCurrentAppFormValues() {
     const state = modules.state.state;
-    if (!state.settings.reuseAppFormValues || !state.currentApp) return;
+    const app = state.currentApp;
+    if (!app || state.workspaceMode !== "app") return;
+    if (!state.settings.reuseAppFormValues) return;
     if (modules.workspace && typeof modules.workspace.collectFormValuesFromDom === "function") {
       modules.workspace.collectFormValuesFromDom();
     }
+    const key = draftKey(app);
+    const fields = getReusableFormValues(app, state.formValues);
+    const images = {};
+    for (const input of app.inputs || []) {
+      if (modules.workspace && typeof modules.workspace.isImageInput === "function" && modules.workspace.isImageInput(input) && state.formValues[input.key] != null) {
+        images[input.key] = state.formValues[input.key];
+      }
+    }
+    imageFallback.set(key, images);
+    // Large captures go to IndexedDB. Keep the in-memory copy if storage is unavailable.
+    try {
+      await imagesOnDisk.put(key, images);
+      if (imageFallback.get(key) === images) imageFallback.delete(key);
+    } catch (_) {}
     const raw = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.APP_FORM_VALUES);
     const parsed = modules.runtime.readJsonText(raw, {});
     const saved = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-    saved[String(state.currentApp.id)] = getReusableFormValues(state.currentApp, state.formValues);
+    saved[key] = fields;
     const appIds = Object.keys(saved);
     appIds.slice(0, Math.max(0, appIds.length - 100)).forEach((id) => delete saved[id]);
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.APP_FORM_VALUES, JSON.stringify(saved));
@@ -118,9 +149,21 @@
 
   async function getSavedAppFormValues(app) {
     if (!modules.state.state.settings.reuseAppFormValues || !app) return {};
-    const raw = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.APP_FORM_VALUES);
+    const key = draftKey(app);
+    const [raw, images] = await Promise.all([
+      modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.APP_FORM_VALUES),
+      imageFallback.get(key) || imagesOnDisk.get(key).catch(() => null)
+    ]);
     const saved = modules.runtime.readJsonText(raw, {});
-    return getReusableFormValues(app, saved && typeof saved === "object" ? saved[String(app.id)] : null);
+    const fields = (saved && typeof saved === "object" && (saved[key] || saved[String(app.id)])) || {};
+    const schema = app.thirdParty ? modules.state.getThirdPartyApp({ model: fields.model }) : app;
+    const restored = getReusableFormValues(schema, fields);
+    for (const input of schema.inputs || []) {
+      if (modules.workspace && typeof modules.workspace.isImageInput === "function" && modules.workspace.isImageInput(input) && images && images[input.key] != null) {
+        restored[input.key] = images[input.key];
+      }
+    }
+    return restored;
   }
 
   function pickText(zh, en, params) {
@@ -640,20 +683,25 @@
     });
   }
 
-  async function setCurrentAppById(appId, options = {}) {
+  function setCurrentAppById(appId, options = {}) {
+    return navigate(() => selectApp(appId, options));
+  }
+
+  async function selectApp(appId, options = {}) {
     const state = modules.state.state;
     if (String(appId || "") === modules.state.THIRD_PARTY_APP_ID) {
-      return setCurrentThirdPartyApp(options);
+      return selectThirdParty(options);
     }
     const nextApp = state.apps.find((item) => String(item.id) === String(appId));
     if (!nextApp || modules.state.normalizeRunningHubRegion(nextApp.region) !== getCurrentRunningHubRegion()) return false;
 
     await saveCurrentAppFormValues();
     const previousWasThirdParty = modules.state.isThirdPartyApp(state.currentApp);
+    const saved = await getSavedAppFormValues(nextApp);
     state.currentApp = nextApp;
     state.formValues = {
       ...modules.state.buildDefaultFormValues(nextApp),
-      ...await getSavedAppFormValues(nextApp)
+      ...saved
     };
     await persistCurrentAppId(nextApp.id || "");
     if (!options.preserveWorkspaceMode && modules.quickEntries && typeof modules.quickEntries.setWorkspaceMode === "function") {
@@ -681,10 +729,14 @@
     if (!options.quiet) modules.ui.logToWorkspace("当前应用已清空，请重新选择应用。", "warn");
   }
 
-  async function setCurrentThirdPartyApp(options = {}) {
+  function setCurrentThirdPartyApp(options = {}) {
+    return navigate(() => selectThirdParty(options));
+  }
+
+  async function selectThirdParty(options = {}) {
     const state = modules.state.state;
+    await saveCurrentAppFormValues();
     const nextApp = modules.state.getThirdPartyApp();
-    state.currentApp = nextApp;
     const defaults = modules.state.buildDefaultFormValues(nextApp);
     const descriptor = modules.state.getThirdPartyProviderDescriptor();
     const config = descriptor.config;
@@ -696,12 +748,15 @@
       (descriptor.id !== "gemini" || String(last.channelId || "") === String(descriptor.channelId || ""))
       ? last
       : {};
+    const saved = await getSavedAppFormValues(nextApp);
+    state.currentApp = nextApp;
     state.formValues = {
       ...defaults,
       model: config.selectedModel || defaults.model || "",
       aspectRatio: config.aspectRatio || defaults.aspectRatio || "auto",
       resolution: config.resolution || defaults.resolution || "1K",
-      ...matchingLast
+      ...matchingLast,
+      ...saved
     };
     modules.workspace.updateThirdPartyDynamicOptions(state.formValues.model);
     await persistCurrentAppId(modules.state.THIRD_PARTY_APP_ID);
@@ -1329,6 +1384,7 @@
     renderAppPickerList,
     setCurrentAppById,
     setCurrentThirdPartyApp,
+    saveCurrentAppFormValues,
     hydrateCurrentApp,
     refreshWorkspaceApps,
     openAppEditor,

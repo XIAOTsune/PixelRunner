@@ -28,6 +28,7 @@ function initializePixelRunnerApp() {
   modules.apps.bindAppPicker();
   modules.appDiscovery?.bindActions();
   modules.workspace.bindWorkspaceActions();
+  modules.relight?.bind();
   modules.aiOptimize.bindModalEvents();
   modules.ui.bindPlaceholderActions();
   modules.templates.bindTemplateActions();

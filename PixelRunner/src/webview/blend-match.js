@@ -2478,7 +2478,8 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     const hasBundledFusion = Boolean(
       placementResponse && Object.prototype.hasOwnProperty.call(placementResponse, "blendMatchFusion")
     );
-    if ((!localState.settings.autoEnabled && !hasBundledFusion) || !placementResponse || !placementResponse.layerId || !modules.runtime.isPluginRuntime()) {
+    const settings = (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.thirdPartyPlacement && resultContext.sourceDocument.thirdPartyPlacement.blendMatch) || localState.settings;
+    if ((!settings.autoEnabled && !hasBundledFusion) || !placementResponse || !placementResponse.layerId || !modules.runtime.isPluginRuntime()) {
       return null;
     }
     const taskId = String((resultContext && resultContext.taskId) || "").trim();
@@ -2502,8 +2503,10 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     }
     const payload = {
       action: "blendMatch",
-      ...localState.settings,
+      ...settings,
       ...(isIrregularPlacement ? { featherRadius: 0 } : {}),
+      documentId: Number(placementResponse.documentId || (placementResponse.document && placementResponse.document.documentId) || (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.documentId)) || undefined,
+      referenceSample: (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.thirdPartyPlacement && resultContext.sourceDocument.thirdPartyPlacement.reference) || undefined,
       layerId: Number(placementResponse.layerId) || 0,
       expectedDocumentId: placementResponse.documentId || placementResponse.document?.documentId || resultContext.sourceDocument?.documentId
     };

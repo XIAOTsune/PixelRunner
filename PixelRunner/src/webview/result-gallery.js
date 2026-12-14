@@ -206,13 +206,14 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function findItemByTaskId(taskId, outputIndex = 0) {
+  function findItemByTaskId(taskId, outputIndex) {
     const key = String(taskId || "").trim();
     if (!key) return null;
     const matches = galleryState.items.filter((item) => item.taskId === key);
     if (!matches.length) return null;
-    const idx = Math.max(0, Math.min(matches.length - 1, Number(outputIndex) || 0));
-    return matches[idx] || matches[0];
+    return outputIndex === undefined
+      ? matches[0]
+      : matches.find((item) => item.outputIndex === Number(outputIndex)) || null;
   }
 
   function updateItemPreview(taskId, outputIndex = 0, previewSrc = "") {
@@ -442,6 +443,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         ${postHint ? `<div class="result-gallery-footer-meta">${postHint}</div>` : ""}
         <div class="result-gallery-footer-actions">
           <button class="primary-btn result-gallery-primary-btn" type="button" data-action="gallery-place-source" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : pickText("贴回原选区", "Place to Source"))}</button>
+          ${!window.pixelRunnerDesktop && modules.runtime.isPluginRuntime() ? `<button class="mini-btn" type="button" data-action="gallery-reveal-original" data-gallery-id="${esc(item.id)}">${esc(pickText("打开原图文件夹", "Open Originals Folder"))}</button>` : ""}
           <button class="mini-btn result-gallery-delete-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
         </div>
       `;
@@ -788,6 +790,25 @@ import { pickLocaleText } from "../shared/i18n.js";
       if (action === "gallery-place-source") {
         event.preventDefault();
         void placeItem(target.getAttribute("data-gallery-id") || "", "source");
+        return;
+      }
+      if (action === "gallery-reveal-original") {
+        event.preventDefault();
+        const item = galleryState.items.find((entry) => entry.id === target.getAttribute("data-gallery-id"));
+        if (!item || !modules.workspace || typeof modules.workspace.showLocalOriginal !== "function") return;
+        target.disabled = true;
+        void modules.workspace
+          .showLocalOriginal(item)
+          .catch((error) => {
+            const notice = document.createElement("div");
+            notice.className = "subtle-note";
+            notice.textContent = error.message;
+            target.parentElement?.after(notice);
+            modules.ui.logToWorkspace(error.message, "error");
+          })
+          .finally(() => {
+            target.disabled = false;
+          });
         return;
       }
       if (action === "gallery-place-current") {

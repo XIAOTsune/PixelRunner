@@ -1546,7 +1546,9 @@ export async function runThirdPartyGeminiPromptOptimize(args = []) {
   if (!apiKey) throw new Error("请先在第三方支持中配置当前渠道的 API Key");
   if (!model) throw new Error("请先选择 AI 优化文本模型");
   if (!prompt) throw new Error("请先填写要优化的提示词");
-  const systemInstruction = "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。";
+  const systemInstruction = payload.purpose === "lightingChat"
+    ? "你是摄影布光助手。依据灯光参数和会话回答最新问题。若用户要求改写布光方案，请输出可直接用于图生图的完整提示词。"
+    : "你是专业图像生成提示词优化助手。请保留用户意图，补充画面主体、构图、质感、光影、镜头与风格细节。只输出优化后的提示词，不解释。";
   if (isPureGeminiProtocol(channelId, apiUrl, apiFormat)) {
     const request = buildGeminiGenerateRequest({
       apiUrl,

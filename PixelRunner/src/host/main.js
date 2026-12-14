@@ -79,6 +79,7 @@ import {
 } from "./updater.js";
 import {
   cacheResultForPhotoshop,
+  recoverPhotoshopOriginal,
   capturePhotoshopDocumentPreview,
   capturePhotoshopPostFxPreview,
   capturePhotoshopPostFxSource,
@@ -663,7 +664,10 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       }
       case "photoshop.cacheResultFromUrl":
-        result = await cacheResultForPhotoshop(message.args);
+        result = await cacheResultForPhotoshop(hydratePlacementTransferArgs(message.args));
+        break;
+      case "photoshop.recoverOriginal":
+        result = await recoverPhotoshopOriginal(hydratePlacementTransferArgs(message.args));
         break;
       case "photoshop.placeResultFromUrl":
       case "photoshop.placeLicensedGlowResult":

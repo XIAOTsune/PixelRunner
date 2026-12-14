@@ -1,4 +1,5 @@
-import { activateDocument, ensureSelectionExists, getDocumentInfo } from "./document.js";
+import { activateDocument, ensureSelectionExists, getDocumentInfo, getSelectionBounds, selectBoundsForMask } from "./document.js";
+import { copyDetailTiles, detailRegion } from "./detail-region.js";
 import { readFaceAssetChunk, blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer, previewBlendMatchSamplesActiveLayer } from "./blend-match.js";
 import {
   assertBatchPlaySucceeded,
@@ -2196,7 +2197,7 @@ async function moveLayerToDocumentTop(document, layer, constants) {
   } catch (_) {}
 }
 
-async function runModalToolAction(actionName, payload, app, document, action, constants) {
+async function runModalToolAction(actionName, payload, app, document, action, constants, imaging, execution) {
   switch (actionName) {
     case "observerLayer": {
       const groupName = String(payload.layerName || t("host.layers.observerGroup", undefined, pickLocaleText("瑕疵/明暗观察层", "Blemish & Tone Check")));
@@ -3077,10 +3078,12 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       const detailStrength = clampNumber(payload.detailStrength ?? payload.strength, 10, 100, 100);
       const outputMode = String(payload.outputMode || "merged").trim().toLowerCase() === "grouped" ? "grouped" : "merged";
       const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
-      if (requestedLayerId > 0 && findDocumentLayerById(document, requestedLayerId)) {
+      if (requestedLayerId > 0) {
+        if (!findDocumentLayerById(document, requestedLayerId)) throw Error("本次细节迁移的返图图层已不可用。");
         await selectLayerById(action, requestedLayerId);
       }
       const sourceLayerId = getActiveLayerId(app);
+      if (requestedLayerId && requestedLayerId !== sourceLayerId) throw Error("未能选中本次任务的返图图层。");
       if (!(sourceLayerId > 0)) {
         throw new Error(pickLocaleText("请先选中需要迁移细节的 AI 图层。", "Please select the AI layer first."));
       }
@@ -3104,6 +3107,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
       const saveOptions = constants.SaveOptions || {};
       const bitDepth = getDocumentBitDepth(document);
       const targetLayer = stack.targetLayer;
+      const canTileCopy = Boolean(imaging && typeof imaging.getPixels === "function" && typeof imaging.putPixels === "function");
+      const manualSelection = payload.layerId ? null : getSelectionBounds(document);
+      const region = canTileCopy ? detailRegion(document, targetLayer, payload.targetBounds || manualSelection, blurRadius) : null;
       const wasTargetVisible = targetLayer.visible !== false;
       const hiddenAboveLayers = stack.visibleLayersAbove;
 
@@ -3134,47 +3140,59 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           await setLayerVisible(action, targetLayer, true);
         }
 
-        tempDocAi = await document.duplicate("PixelRunner DetailTransfer AI Temp", true);
-        const aiTempLayer = tempDocAi && tempDocAi.activeLayers && tempDocAi.activeLayers[0];
-        if (!aiTempLayer) {
-          throw new Error(pickLocaleText("无法捕获当前 AI 图层画面。", "Unable to capture the active AI layer."));
-        }
-        const importedAiLayer = await aiTempLayer.duplicate(document);
-        // Close tempDocAi immediately before duplicating tempDocOrig to halve peak Photoshop memory usage.
-        try { await tempDocAi.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
-        tempDocAi = null;
-        await activateDocumentByRef(app, action, document);
-        aiLowLayerId = Number((importedAiLayer && importedAiLayer.id) || getActiveLayerId(app) || 0);
-        if (!(aiLowLayerId > 0)) {
-          throw new Error(pickLocaleText("AI 低频层创建失败。", "Failed to create AI low-frequency layer."));
-        }
-        await selectLayerById(action, aiLowLayerId);
-        await renameActiveLayer(action, detailLowName);
-        const aiLowLayerObj = findDocumentLayerById(document, aiLowLayerId);
-        await setActiveLayerLocked(action, false, aiLowLayerObj);
-        await setActiveLayerClippingMask(action, false, aiLowLayerObj);
-        await setLayerVisible(action, aiLowLayerObj, false);
+        if (canTileCopy) {
+          // Hide each destination while sampling so that a previous tile cannot
+          // feed back into the next composite. Keep pixels at document precision.
+          const aiLow = await document.createLayer({ name: detailLowName });
+          aiLowLayerId = Number(aiLow.id);
+          await setLayerVisible(action, aiLow, false);
+          await copyDetailTiles(imaging, document.id, aiLow.id, region.work, execution);
+          await setLayerVisible(action, targetLayer, false);
+          const origHigh = await document.createLayer({ name: detailHighName });
+          origHighLayerId = Number(origHigh.id);
+          await setLayerVisible(action, origHigh, false);
+          await copyDetailTiles(imaging, document.id, origHigh.id, region.work, execution);
+        } else {
+          tempDocAi = await document.duplicate("PixelRunner DetailTransfer AI Temp", true);
+          const aiTempLayer = tempDocAi && tempDocAi.activeLayers && tempDocAi.activeLayers[0];
+          if (!aiTempLayer) {
+            throw new Error(pickLocaleText("无法捕获当前 AI 图层画面。", "Unable to capture the active AI layer."));
+          }
+          const importedAiLayer = await aiTempLayer.duplicate(document);
+          try { await tempDocAi.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+          tempDocAi = null;
+          await activateDocumentByRef(app, action, document);
+          aiLowLayerId = Number((importedAiLayer && importedAiLayer.id) || getActiveLayerId(app) || 0);
+          if (!(aiLowLayerId > 0)) {
+            throw new Error(pickLocaleText("AI 低频层创建失败。", "Failed to create AI low-frequency layer."));
+          }
+          await selectLayerById(action, aiLowLayerId);
+          await renameActiveLayer(action, detailLowName);
+          const aiLowLayerObj = findDocumentLayerById(document, aiLowLayerId);
+          await setActiveLayerLocked(action, false, aiLowLayerObj);
+          await setActiveLayerClippingMask(action, false, aiLowLayerObj);
+          await setLayerVisible(action, aiLowLayerObj, false);
 
-        // 2. Hide target AI layer so only the original layers strictly underneath remain visible, then capture.
-        await setLayerVisible(action, targetLayer, false);
-        tempDocOrig = await document.duplicate("PixelRunner DetailTransfer Orig Temp", true);
-        const origTempLayer = tempDocOrig && tempDocOrig.activeLayers && tempDocOrig.activeLayers[0];
-        if (!origTempLayer) {
-          throw new Error(pickLocaleText("无法捕获下方原始图层画面。", "Unable to capture the underlying original layers."));
+          await setLayerVisible(action, targetLayer, false);
+          tempDocOrig = await document.duplicate("PixelRunner DetailTransfer Orig Temp", true);
+          const origTempLayer = tempDocOrig && tempDocOrig.activeLayers && tempDocOrig.activeLayers[0];
+          if (!origTempLayer) {
+            throw new Error(pickLocaleText("无法捕获下方原始图层画面。", "Unable to capture the underlying original layers."));
+          }
+          const importedOrigLayer = await origTempLayer.duplicate(document);
+          try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
+          tempDocOrig = null;
+          await activateDocumentByRef(app, action, document);
+          origHighLayerId = Number((importedOrigLayer && importedOrigLayer.id) || getActiveLayerId(app) || 0);
+          if (!(origHighLayerId > 0)) {
+            throw new Error(pickLocaleText("原图高频层创建失败。", "Failed to create original high-frequency layer."));
+          }
+          await selectLayerById(action, origHighLayerId);
+          await renameActiveLayer(action, detailHighName);
+          const origHighLayerObj = findDocumentLayerById(document, origHighLayerId);
+          await setActiveLayerLocked(action, false, origHighLayerObj);
+          await setActiveLayerClippingMask(action, false, origHighLayerObj);
         }
-        const importedOrigLayer = await origTempLayer.duplicate(document);
-        try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
-        tempDocOrig = null;
-        await activateDocumentByRef(app, action, document);
-        origHighLayerId = Number((importedOrigLayer && importedOrigLayer.id) || getActiveLayerId(app) || 0);
-        if (!(origHighLayerId > 0)) {
-          throw new Error(pickLocaleText("原图高频层创建失败。", "Failed to create original high-frequency layer."));
-        }
-        await selectLayerById(action, origHighLayerId);
-        await renameActiveLayer(action, detailHighName);
-        const origHighLayerObj = findDocumentLayerById(document, origHighLayerId);
-        await setActiveLayerLocked(action, false, origHighLayerObj);
-        await setActiveLayerClippingMask(action, false, origHighLayerObj);
       } finally {
         if (tempDocAi) {
           try { await tempDocAi.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
@@ -3182,7 +3200,9 @@ async function runModalToolAction(actionName, payload, app, document, action, co
         if (tempDocOrig) {
           try { await tempDocOrig.close(saveOptions.DONOTSAVECHANGES); } catch (_) {}
         }
-        try { await activateDocumentByRef(app, action, document); } catch (_) {}
+        if (!canTileCopy) {
+          try { await activateDocumentByRef(app, action, document); } catch (_) {}
+        }
         try { await setLayerVisible(action, targetLayer, wasTargetVisible); } catch (_) {}
         for (const layer of hiddenAboveLayers) {
           try { await setLayerVisible(action, layer, true); } catch (_) {}
@@ -3234,6 +3254,23 @@ async function runModalToolAction(actionName, payload, app, document, action, co
           await selectChannel(action, getDocumentCompositeChannelName(document));
         } catch (_) {}
         await applyGaussianBlur(action, blurRadius);
+
+        // Keep the blur's surrounding pixels for the filter only. Trim both
+        // generated layers before merging or inheriting the original mask.
+        if (region && (manualSelection || Object.keys(region.bounds).some((k) => region.work[k] !== region.bounds[k]))) {
+          await selectBoundsForMask(document, action, region.bounds);
+          if (manualSelection && payload.detailSelectionChannel) {
+            await document.selection.load(document.channels.getByName(payload.detailSelectionChannel), constants.SelectionType.INTERSECT);
+          }
+          await document.selection.inverse();
+          if (ensureSelectionExists(document)) {
+            for (const id of [aiLowLayerId, origHighLayerId]) {
+              await selectLayerById(action, id);
+              assertBatchPlaySucceeded(await action.batchPlay([{ _obj: "delete" }], {}), "裁去滤镜边缘");
+            }
+          }
+          await clearSelection(action);
+        }
 
         // 5. Place AI low-freq directly above target AI layer, and Original high-freq directly above AI low-freq.
         const currentTargetLayer = requireDocumentLayerById(document, sourceLayerId, pickLocaleText("AI 图层", "AI Layer"));
@@ -3491,6 +3528,39 @@ export async function runToolActionByName(payload, context) {
   const selectionResult = await runSelectionBasedToolAction(actionName, core, action, app, document);
   if (selectionResult) return selectionResult;
 
+  if (actionName === "detailTransfer") {
+    return core.executeAsModal(async (execution) => {
+      const id = Number(payload.documentId || document.id);
+      const target = Number(app.activeDocument?.id) === id ? app.activeDocument : await activateDocument(app, action, id);
+      const hostControl = execution && execution.hostControl && typeof execution.hostControl.suspendHistory === "function"
+        ? execution.hostControl
+        : null;
+      const history = hostControl
+        ? await hostControl.suspendHistory({ documentID: target.id, name: "像素起子 · 细节迁移" })
+        : null;
+      let commit = false;
+      try {
+        let channelName = "";
+        if (ensureSelectionExists(target) && target.selection && typeof target.selection.save === "function") {
+          channelName = "PixelRunner Selection " + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+          await target.selection.save(channelName);
+          await selectChannel(action, getDocumentCompositeChannelName(target));
+        }
+        const result = await runModalToolAction(actionName, { ...payload, detailSelectionChannel: channelName }, app, target, action, constants, photoshop.imaging, execution);
+        if (channelName && target.channels && typeof target.channels.getByName === "function") {
+          const channel = target.channels.getByName(channelName);
+          await target.selection.load(channel);
+          await channel.remove();
+        }
+        commit = true;
+        return result;
+      } finally {
+        if (hostControl && history) {
+          await hostControl.resumeHistory(history, commit);
+        }
+      }
+    }, { commandName: "像素起子 · 细节迁移" });
+  }
   return core.executeAsModal(async () => {
     return runModalToolAction(actionName, payload, app, document, action, constants);
   }, {
