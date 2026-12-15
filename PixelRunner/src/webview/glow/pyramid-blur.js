@@ -11,7 +11,7 @@
     };
   }
 
-  function downsampleLayer(layer) {
+  function downsampleLayer(layer, desaturation = 0) {
     const nextWidth = Math.max(1, Math.floor(layer.width / 2));
     const nextHeight = Math.max(1, Math.floor(layer.height / 2));
     const out = createLayer(nextWidth, nextHeight);
@@ -38,9 +38,11 @@
           g += sampleBilinear(layer, sx + tap[0], sy + tap[1], layer.g) * weight;
           b += sampleBilinear(layer, sx + tap[0], sy + tap[1], layer.b) * weight;
         }
-        out.r[target] = r;
-        out.g[target] = g;
-        out.b[target] = b;
+        // Each successive scattering step loses chroma, preserving luminance.
+        const gray = r * 0.2126 + g * 0.7152 + b * 0.0722;
+        out.r[target] = r + (gray - r) * desaturation;
+        out.g[target] = g + (gray - g) * desaturation;
+        out.b[target] = b + (gray - b) * desaturation;
       }
     }
     return out;
@@ -497,6 +499,21 @@
     }
   }
 
+  // A small elliptical reflection around the core softens the transition to
+  // the thin distant streak. Build the kernel once per geometry change.
+  function buildStreakHalo(length) {
+    const rx = Math.min(32, length * 0.24);
+    const ry = Math.min(6, 1.4 + rx * 0.21);
+    const taps = [];
+    for (let y = -Math.floor(ry); y <= ry; y += 1) {
+      for (let x = -Math.floor(rx); x <= rx; x += 1) {
+        const d = (x / rx) ** 2 + (y / ry) ** 2;
+        if (d < 1) taps.push({ x, y, weight: (1 - d) ** 3 });
+      }
+    }
+    return taps;
+  }
+
   function applyAnamorphicStreaks(glowLayer, opticalSource, optics) {
     const strength = Number(optics.strength) || 0;
     const length = Number(optics.length) || 0;
@@ -504,6 +521,7 @@
     const source = opticalSource.layer;
     const sharpness = Math.max(0.75, Number(optics.sharpness) || 2.32);
     const horizontal = buildStreakProfile(length, sharpness);
+    const halo = buildStreakHalo(length);
     const verticalExtent = Math.max(1, length * 0.055);
     const vertical = buildStreakProfile(verticalExtent, sharpness);
     const normalization = Math.max(0.22, Number(optics.normalization) || 0.7);
@@ -529,12 +547,23 @@
     for (let index = 0; index < source.r.length; index += 1) {
       const energy = Math.max(source.r[index], source.g[index], source.b[index]);
       if (energy <= gate) continue;
-      const gain = smoothstep(gate, gateEnd, energy) * streakGain;
+      const gain = smoothstep(gate, gateEnd, energy) * streakGain * (0.32 + 0.68 * smoothstep(gate, 0.52, energy));
       const r = source.r[index] * gain;
       const g = source.g[index] * gain;
       const b = source.b[index] * gain;
-      addStreakAxis(glowLayer, index, 1, index % source.width, source.width, horizontal, r, g, b);
-      addStreakAxis(glowLayer, index, source.width, Math.floor(index / source.width), source.height,
+      const cx = index % source.width;
+      const cy = Math.floor(index / source.width);
+      for (const tap of halo) {
+        const x = cx + tap.x, y = cy + tap.y;
+        if (x < 0 || x >= source.width || y < 0 || y >= source.height) continue;
+        const dest = y * source.width + x;
+        const weight = tap.weight * 0.36;
+        glowLayer.r[dest] += r * weight;
+        glowLayer.g[dest] += g * weight;
+        glowLayer.b[dest] += b * weight;
+      }
+      addStreakAxis(glowLayer, index, 1, cx, source.width, horizontal, r, g, b);
+      addStreakAxis(glowLayer, index, source.width, cy, source.height,
         vertical, r * verticalRatio, g * verticalRatio, b * verticalRatio);
     }
   }
@@ -556,7 +585,7 @@
 
     for (let index = 0; index < mipCount; index += 1) {
       if (current.width <= 1 && current.height <= 1) break;
-      current = downsampleLayer(current);
+      current = downsampleLayer(current, index ? params.blur.scatterDesaturation : 0);
       levels.push(current);
     }
 

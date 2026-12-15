@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PixelRunner · 实时辉光对照</title>
+<style>
+  :root{color-scheme:dark;background:#161618;color:#eee;font:15px system-ui,sans-serif;--accent:#f3cb85}
+  body{margin:16px auto;width:min(96%,820px);text-align:center}
+  h1{font-size:19px;letter-spacing:.05em;margin:8px}
+  select{padding:7px 10px;border:1px solid #555;border-radius:6px;background:#252529;font:inherit;margin:4px}
+  canvas{display:block;margin:10px auto;max-width:100%;max-height:calc(100dvh - 194px);cursor:ew-resize;touch-action:pan-y}
+  input{width:min(74%,440px);accent-color:var(--accent);vertical-align:middle}
+  p{color:#bbb;font-size:13px;margin:10px 0}
+  a{color:var(--accent)}
+</style>
+<h1>PixelRunner · 实时辉光对照</h1>
+<select id="scene" aria-label="样图与模式">
+  <option>银发金饰 · 辉光</option><option>银发金饰 · 星芒</option><option>银发金饰 · 拉丝</option><option>银发金饰 · 辉光阈值 75</option>
+  <option>深肤人像</option><option>城市</option><option>婚礼</option><option>山湖</option><option>花束</option><option>灰阶人像</option>
+</select>
+<select id="left" aria-label="左侧图像"><option>原图</option><option selected>原版</option></select>
+<span>／ 新版</span>
+<canvas aria-label="左侧为选定的对照图，右侧为新版"></canvas>
+<span id="label">原版</span> <input id="split" type="range" min="0" max="100" value="50" aria-label="左图占比"> 新版
+<p>左右拖动图片或滑杆对照细节 · 强度 40 · <a href="glow-natural-styles.jpg">查看黑柔、白柔和扩散</a></p>
+<script>
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+const scene = document.querySelector('#scene'), left = document.querySelector('#left'), split = document.querySelector('#split');
+const sheets = ['portrait','optics','samples'].map(file => {
+  const img = new Image();
+  img.onload = draw;
+  img.src = `glow-natural-${file}.jpg`;
+  return img;
+});
+function draw() {
+  const index = scene.selectedIndex;
+  const [sheet,w,h,row] = index === 0 ? [0,440,782,0] : index <= 3 ? [1,450,525,index-1] : [2,344,344,index-4];
+  const img = sheets[sheet];
+  if (!img?.naturalWidth) return;
+  const x = Math.round(w * split.value / 100), y = 42 + row * (h + 4);
+  canvas.width = w;
+  canvas.height = h;
+  ctx.drawImage(img,(w+4)*2,y,w,h,0,0,w,h);
+  if (x) ctx.drawImage(img,(w+4)*left.selectedIndex,y,x,h,0,0,x,h);
+  ctx.fillStyle = '#fff9';
+  if (x && x<w) ctx.fillRect(x,0,1,h);
+  document.querySelector('#label').textContent = left.value;
+}
+function drag(e) {
+  if (!canvas.hasPointerCapture(e.pointerId)) return;
+  const rect = canvas.getBoundingClientRect();
+  split.value = 100*(e.clientX-rect.left)/rect.width;
+  draw();
+}
+canvas.onpointerdown = e => {canvas.setPointerCapture(e.pointerId);drag(e)};
+canvas.onpointermove = drag;
+scene.onchange = left.onchange = split.oninput = draw;
+</script>
+</html>

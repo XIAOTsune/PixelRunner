@@ -97,28 +97,65 @@
     return out;
   }
 
+  // Estimate scene white from the brightest 0.2% of visible samples. Both
+  // backends use this same estimate. A fixed floor keeps shadows below the knee.
+  const linear = Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i / 255));
+  function resolveSourceParams(imageData, source) {
+    if (source.triggerMode) return source;
+    const { width, height, data } = imageData;
+    const step = Math.max(1, Math.ceil(Math.sqrt(width * height / 65536)));
+    const bins = new Uint32Array(256);
+    let count = 0;
+    for (let y = 0; y < height; y += step) {
+      for (let x = 0; x < width; x += step) {
+        const i = (y * width + x) * 4;
+        if (!data[i + 3]) continue;
+        const r = linear[data[i]], g = linear[data[i + 1]], b = linear[data[i + 2]];
+        const peak = Math.max(r, g, b);
+        const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+        bins[Math.round(Math.max(lum * 0.45 + peak * 0.55, peak * 0.86) * data[i + 3])] += 1;
+        count += 1;
+      }
+    }
+    let white = 255;
+    let remaining = Math.max(1, Math.ceil(count * 0.002));
+    while (white > 0 && (remaining -= bins[white]) > 0) white -= 1;
+    const scale = clamp(white / 255 * 1.05, 0.36, 1);
+    return {
+      ...source,
+      thresholdLow: source.thresholdLow * scale * 0.88,
+      thresholdHigh: source.thresholdHigh * scale,
+      contrastLow: source.contrastLow * scale,
+      contrastHigh: source.contrastHigh * scale,
+      specularLow: source.specularLow * scale,
+      specularHigh: source.specularHigh * scale
+    };
+  }
+
   function buildSourceMask(imageData, params, options = {}) {
     if (params.style === "starburst") return modules.glowCrossStar.analyze(imageData, params.source, options);
     const { width, height, data } = imageData;
     const total = width * height;
     const luma = new Float32Array(total);
     const maxChannelMap = new Float32Array(total);
-    const minChannelMap = new Float32Array(total);
+    const signal = new Float32Array(total);
     const saturationMap = new Float32Array(total);
 
     for (let index = 0, pixel = 0; pixel < total; pixel += 1, index += 4) {
-      const r = srgbToLinear(data[index] * (1 / 255));
-      const g = srgbToLinear(data[index + 1] * (1 / 255));
-      const b = srgbToLinear(data[index + 2] * (1 / 255));
+      const alpha = data[index + 3] / 255;
+      const r = linear[data[index]] * alpha;
+      const g = linear[data[index + 1]] * alpha;
+      const b = linear[data[index + 2]] * alpha;
       const maxChannel = r > g ? (r > b ? r : b) : (g > b ? g : b);
       const minChannel = r < g ? (r < b ? r : b) : (g < b ? g : b);
       luma[pixel] = r * 0.2126 + g * 0.7152 + b * 0.0722;
       maxChannelMap[pixel] = maxChannel;
-      minChannelMap[pixel] = minChannel;
+      signal[pixel] = 0.6 * maxChannel + 0.4 * luma[pixel];
       saturationMap[pixel] = maxChannel <= 0 ? 0 : (maxChannel - minChannel) / maxChannel;
     }
 
     const localMean = blurFloat(luma, width, height, params.source.localRadius);
+    const localPeakMean = blurFloat(maxChannelMap, width, height, params.source.localRadius);
     const localContrast = new Float32Array(total);
     const lumaMask = new Float32Array(total);
     const contrastMask = new Float32Array(total);
@@ -128,7 +165,8 @@
     const protectMask = new Float32Array(total);
     const sourceMask = new Float32Array(total);
     const sourceLayer = createLayer(width, height);
-    const sourceParams = params.source;
+    const sourceParams = resolveSourceParams(imageData, params.source);
+    const radius = sourceParams.localRadius;
     const inv255 = 1 / 255;
     const thresholdLow = sourceParams.thresholdLow;
     const thresholdHigh = sourceParams.thresholdHigh;
@@ -142,14 +180,16 @@
       const sr = data[index] * inv255;
       const sg = data[index + 1] * inv255;
       const sb = data[index + 2] * inv255;
-      const r = srgbToLinear(sr);
-      const g = srgbToLinear(sg);
-      const b = srgbToLinear(sb);
+      const alpha = data[index + 3] * inv255;
+      const r = linear[data[index]] * alpha;
+      const g = linear[data[index + 1]] * alpha;
+      const b = linear[data[index + 2]] * alpha;
       const lum = luma[pixel];
       const sat = saturationMap[pixel];
       const maxChannel = maxChannelMap[pixel];
       const contrast = Math.max(0, lum - localMean[pixel]);
-      const specular = Math.max(0, maxChannel - localMean[pixel]);
+      // Compare like with like. Chroma alone is not evidence of a light source.
+      const specular = Math.max(0, maxChannel - localPeakMean[pixel]);
       const brightness = Math.max(lum * 0.45 + maxChannel * 0.55, maxChannel * 0.86);
 
       const thresholdGate = softThresholdMask(brightness, thresholdHigh, thresholdKnee);
@@ -166,7 +206,6 @@
       const highLightness = smoothstep(0.7, 0.95, lum);
       const veryHighLightness = smoothstep(0.84, 0.985, lum);
       const clothContrast = 1 - smoothstep(0.028, 0.16, contrast);
-      const lowContrast = 1 - smoothstep(0.01, 0.11, contrast);
       const lowSat = 1 - smoothstep(0.12, 0.36, sat);
       const whiteFlat = highLightness * clothContrast * lowSat * (0.9 + veryHighLightness * 0.58);
       const srgbMax = sr > sg ? (sr > sb ? sr : sb) : (sg > sb ? sg : sb);
@@ -204,6 +243,7 @@
         smoothstep(0.38, 0.82, sat) *
         smoothstep(Math.max(0.42, thresholdLow * 0.62), Math.max(0.55, thresholdHigh * 0.92), maxChannel) *
         smoothstep(sourceParams.specularLow * 0.65, sourceParams.specularHigh * 0.8, specular);
+      const prominence = Math.max(specularScore, contrastScore * 0.8);
       const opticalPointSignal = clamp(
         specularScore * (triggerMode === 1 ? 0.78 : 0.62) +
           contrastScore * (triggerMode === 1 ? 0.32 : 0.24) +
@@ -225,7 +265,26 @@
             coloredEmitter * (triggerMode === 1 ? 0.42 : 0.5) +
             rimPass * (triggerMode === 1 ? 0.018 : 0.05)
           )
-        : brightEnergy * (1.2 + colorReflection * 0.18) + specularPass * 0.48 + coloredEmitter * 0.68 + rimPass * 0.028;
+        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 +
+          coloredEmitter * 0.38 + rimPass * 0.028 + contrastScore * secondaryThresholdGate * 0.24;
+      // A silhouette has a dark neighbour on only one side. A small light
+      // or a bright line rises above both neighbours along at least one axis.
+      if (emissionEnergy > 0 && prominence > 0) {
+        const x = pixel % width;
+        const row = pixel - x;
+        const left = Math.max(0, x - radius), right = Math.min(width - 1, x + radius);
+        const top = Math.max(0, row - radius * width), bottom = Math.min(total - width, row + radius * width);
+        const surround = Math.min(
+          Math.max(signal[row + left], signal[row + right]),
+          Math.max(signal[top + x], signal[bottom + x]),
+          Math.max(signal[top + left], signal[bottom + right]),
+          Math.max(signal[top + right], signal[bottom + left])
+        );
+        const ridge = smoothstep(sourceParams.contrastLow, sourceParams.contrastHigh * 1.4, signal[pixel] - surround);
+        emissionEnergy *= prominence * (0.035 + 0.965 * ridge);
+      } else {
+        emissionEnergy = 0;
+      }
       const neutralClothReject = whiteFlat * (1 - specularScore * 0.42) * (1 - nearClipException * 0.35) * (1 - colorReflection * 0.32);
       emissionEnergy *= 1 - protection * (triggerMode ? (triggerMode === 1 ? 0.93 : 0.9) : 0.86);
       emissionEnergy *= 1 - neutralClothReject * (triggerMode ? 0.94 : 0.82);
@@ -292,6 +351,7 @@
 
   modules.glowSourceMask = {
     buildSourceMask,
+    resolveSourceParams,
     createMaskImageData
   };
 })(window);

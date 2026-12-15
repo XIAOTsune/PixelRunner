@@ -22,12 +22,13 @@
       return vec3(srgbToLinear(color.r), srgbToLinear(color.g), srgbToLinear(color.b));
     }
     void main() {
-      vec3 c = srgbToLinear(texture(uImage, vUv).rgb);
+      vec4 pixel = texture(uImage, vUv);
+      vec3 c = srgbToLinear(pixel.rgb) * pixel.a;
       float maxChannel = max(max(c.r, c.g), c.b);
       float minChannel = min(min(c.r, c.g), c.b);
       float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
       float sat = maxChannel <= 0.0 ? 0.0 : (maxChannel - minChannel) / maxChannel;
-      outColor = vec4(luma, maxChannel, minChannel, sat);
+      outColor = vec4(luma, maxChannel, 0.6 * maxChannel + 0.4 * luma, sat);
     }
   `;
 
@@ -39,14 +40,14 @@
     in vec2 vUv;
     out vec4 outColor;
     void main() {
-      float sum = 0.0;
+      vec2 sum = vec2(0.0);
       for (int i = -24; i <= 24; i++) {
         if (abs(i) <= uRadius) {
-          sum += texture(uMetrics, vUv + vec2(float(i), 0.0) * uTexel).r;
+          sum += texture(uMetrics, vUv + vec2(float(i), 0.0) * uTexel).rg;
         }
       }
       float size = float(uRadius * 2 + 1);
-      outColor = vec4(sum / max(size, 1.0), 0.0, 0.0, 1.0);
+      outColor = vec4(sum / max(size, 1.0), 0.0, 1.0);
     }
   `;
 
@@ -58,14 +59,14 @@
     in vec2 vUv;
     out vec4 outColor;
     void main() {
-      float sum = 0.0;
+      vec2 sum = vec2(0.0);
       for (int i = -24; i <= 24; i++) {
         if (abs(i) <= uRadius) {
-          sum += texture(uHorizontal, vUv + vec2(0.0, float(i)) * uTexel).r;
+          sum += texture(uHorizontal, vUv + vec2(0.0, float(i)) * uTexel).rg;
         }
       }
       float size = float(uRadius * 2 + 1);
-      outColor = vec4(sum / max(size, 1.0), 0.0, 0.0, 1.0);
+      outColor = vec4(sum / max(size, 1.0), 0.0, 1.0);
     }
   `;
 
@@ -74,6 +75,7 @@
     uniform sampler2D uImage;
     uniform sampler2D uMetrics;
     uniform sampler2D uLocalMean;
+    uniform vec2 uProbe;
     uniform float uThresholdLow;
     uniform float uThresholdHigh;
     uniform float uThresholdKnee;
@@ -122,17 +124,21 @@
       return (hue >= 5.0 && hue <= 52.0) ? 1.0 : 0.0;
     }
 
+    float opposingPair(vec2 offset) {
+      return max(texture(uMetrics, vUv - offset).b, texture(uMetrics, vUv + offset).b);
+    }
+
     void main() {
-      vec3 cSrgb = texture(uImage, vUv).rgb;
-      vec3 c = srgbToLinear(cSrgb);
+      vec4 pixel = texture(uImage, vUv);
+      vec3 cSrgb = pixel.rgb;
+      vec3 c = srgbToLinear(cSrgb) * pixel.a;
       vec4 metrics = texture(uMetrics, vUv);
       float lum = metrics.r;
       float maxChannel = metrics.g;
-      float minChannel = metrics.b;
       float sat = metrics.a;
-      float localMean = texture(uLocalMean, vUv).r;
-      float contrast = max(0.0, lum - localMean);
-      float specular = max(0.0, maxChannel - localMean);
+      vec2 localMean = texture(uLocalMean, vUv).rg;
+      float contrast = max(0.0, lum - localMean.r);
+      float specular = max(0.0, maxChannel - localMean.g);
       float brightness = max(lum * 0.45 + maxChannel * 0.55, maxChannel * 0.86);
 
       float thresholdGate = softThresholdMask(brightness, uThresholdHigh, uThresholdKnee);
@@ -149,7 +155,6 @@
       float highLightness = smooth01(0.7, 0.95, lum);
       float veryHighLightness = smooth01(0.84, 0.985, lum);
       float clothContrast = 1.0 - smooth01(0.028, 0.16, contrast);
-      float lowContrast = 1.0 - smooth01(0.01, 0.11, contrast);
       float lowSat = 1.0 - smooth01(0.12, 0.36, sat);
       float whiteFlat = highLightness * clothContrast * lowSat * (0.9 + veryHighLightness * 0.58);
       float srgbMax = max(max(cSrgb.r, cSrgb.g), cSrgb.b);
@@ -201,7 +206,14 @@
             coloredEmitter * (uTriggerMode < 1.5 ? 0.42 : 0.5) +
             rimPass * (uTriggerMode < 1.5 ? 0.018 : 0.05)
           )
-        : brightEnergy * (1.2 + colorReflection * 0.18) + specularPass * 0.48 + coloredEmitter * 0.68 + rimPass * 0.028;
+        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 +
+          coloredEmitter * 0.38 + rimPass * 0.028 + contrastScore * secondaryThresholdGate * 0.24;
+      float surround = min(
+        min(opposingPair(vec2(uProbe.x, 0.0)), opposingPair(vec2(0.0, uProbe.y))),
+        min(opposingPair(uProbe), opposingPair(vec2(uProbe.x, -uProbe.y)))
+      );
+      float ridge = smooth01(uContrastLow, uContrastHigh * 1.4, metrics.b - surround);
+      emissionEnergy *= max(specularScore, contrastScore * 0.8) * (0.035 + 0.965 * ridge);
       float neutralClothReject = whiteFlat * (1.0 - specularScore * 0.42) * (1.0 - nearClipException * 0.35) * (1.0 - colorReflection * 0.32);
       emissionEnergy *= 1.0 - protection * (uTriggerMode > 0.5 ? (uTriggerMode < 1.5 ? 0.93 : 0.9) : 0.86);
       emissionEnergy *= 1.0 - neutralClothReject * (uTriggerMode > 0.5 ? 0.94 : 0.82);
@@ -406,7 +418,7 @@
     buildSourceMask(imageData, params) {
       const gl = this.gl;
       const { width, height } = imageData;
-      const sourceParams = params.source;
+      const sourceParams = modules.glowSourceMask.resolveSourceParams(imageData, params.source);
       if (!this.floatTargets) {
         throw new Error("WebGL2 glow source mask requires float render targets");
       }
@@ -456,6 +468,7 @@
         this.bindTexture(program, "uImage", imageTexture, 0);
         this.bindTexture(program, "uMetrics", metricsTarget.textures[0], 1);
         this.bindTexture(program, "uLocalMean", localMeanTarget.textures[0], 2);
+        gl.uniform2f(gl.getUniformLocation(program, "uProbe"), radius / width, radius / height);
         gl.uniform1f(gl.getUniformLocation(program, "uThresholdLow"), sourceParams.thresholdLow);
         gl.uniform1f(gl.getUniformLocation(program, "uThresholdHigh"), sourceParams.thresholdHigh);
         gl.uniform1f(gl.getUniformLocation(program, "uThresholdKnee"), sourceParams.thresholdKnee);

@@ -14,6 +14,7 @@
     precision highp float;
     uniform sampler2D uSource;
     uniform vec2 uTexel;
+    uniform float uDesaturation;
     in vec2 vUv;
     out vec4 outColor;
     void main() {
@@ -30,7 +31,8 @@
       color += texture(uSource, vUv + vec2( 1.0, -1.0) * uTexel).rgb * 0.125;
       color += texture(uSource, vUv + vec2(-1.0,  1.0) * uTexel).rgb * 0.125;
       color += texture(uSource, vUv + vec2( 1.0,  1.0) * uTexel).rgb * 0.125;
-      outColor = vec4(color, 1.0);
+      float gray = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      outColor = vec4(mix(color, vec3(gray), uDesaturation), 1.0);
     }
   `;
 
@@ -282,12 +284,13 @@
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    downsample(source, width, height) {
+    downsample(source, width, height, desaturation = 0) {
       const gl = this.gl;
       const target = createTarget(gl, Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)), this.targetFormat);
       if (this.allocatedTargets) this.allocatedTargets.push(target);
       const program = this.programs.downsample;
       this.bindProgram(program);
+      gl.uniform1f(gl.getUniformLocation(program, "uDesaturation"), desaturation);
       this.bindTexture(program, "uSource", source, 0);
       gl.uniform2f(gl.getUniformLocation(program, "uTexel"), 1 / width, 1 / height);
       this.renderTo(target, program);
@@ -369,7 +372,7 @@
 
         for (let index = 0; index < mipCount; index += 1) {
           if (current.width <= 1 && current.height <= 1) break;
-          current = this.downsample(current.texture, current.width, current.height);
+          current = this.downsample(current.texture, current.width, current.height, index ? params.blur.scatterDesaturation : 0);
           levels.push(current);
         }
 

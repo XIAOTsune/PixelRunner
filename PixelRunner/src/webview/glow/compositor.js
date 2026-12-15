@@ -33,7 +33,7 @@
     // Compress the glow as one RGB vector so bright emitters roll off smoothly
     // without channel clipping or source-mask texture being stamped into the core.
     const response = clamp(1.08 - clamp(shoulder, 0.04, 0.95) * 0.45, 0.65, 1.08);
-    const mappedPeak = 1 - Math.exp(-peak * response);
+    const mappedPeak = peak * response / (1 + peak * response);
     const scale = mappedPeak / peak;
     return [inputR * scale, inputG * scale, inputB * scale];
   }
