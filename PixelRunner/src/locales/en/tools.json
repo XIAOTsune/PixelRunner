@@ -161,7 +161,7 @@
     "swatch": "Color {n}",
     "add": "Add color",
     "remove": "Remove last color",
-    "hint": "Color shifts follow local contrast. Set tone protection to 100% to preserve brightness.",
+    "hint": "Highlights and folds pick up more color. At 100% tone protection, pure white stays white.",
     "brushHint": "Preview shows the full effect. Paint white on the group mask to reveal the glaze.",
     "none": "Enable a range, widen it and raise its strength.",
     "waiting": "Reading canvas…",

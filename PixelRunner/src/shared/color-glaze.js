@@ -11,12 +11,12 @@ export const palettes = {
 export const tones = ["shadow", "light"];
 export const methods = ["balanced", "turns", "curves"];
 export function glazeDefaults() {
-  const pearl = threshold => ({
+  const pearl = (threshold, strength) => ({
     threshold,
     enabled: true, mode: "pearl", preset: "pearl", colors: [...palettes.pearl], method: "balanced",
-    strength: 56, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
+    strength, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
   });
-  return { manual: false, skinGuard: 80, whiteGuard: 85, shadow: pearl(42), light: pearl(58) };
+  return { manual: false, skinGuard: 80, whiteGuard: 0, shadow: pearl(42, 56), light: pearl(58, 72) };
 }
 
 export function normalizeGlaze(input) {
@@ -198,6 +198,7 @@ function colorChanges(source, mean, tone, key) {
   const biasV = palette.reduce((sum, color) => sum + color[1], 0) / palette.length;
   const ambient = 1 - 0.8 * smooth(0.35, 0.9, Math.sqrt(biasU * biasU + biasV * biasV));
   const contrast = tone.method === "turns" ? 1 : tone.method === "curves" ? 0 : 0.55;
+  const isLight = key === "light";
   const curveBase = tone.method === "curves" ? 0.1 : 0;
   for (let i = 0, p = 0; p < mean.length; i += components, p += 4) {
     const alpha = components === 4 ? data[i + 3] : 255;
@@ -208,19 +209,19 @@ function colorChanges(source, mean, tone, key) {
     const dy = luma(dr, dg, db);
     const gapU = db - dy, gapV = dr - dy;
     const residual = Math.abs(dy) + 0.55 * Math.max(Math.abs(gapU), Math.abs(gapV));
-    // Retain the broad shadow glaze, but keep gentle light gradients clean.
-    // A soft shoulder picks up the smaller folds in pale, reflective materials.
     const turn = 0.5 * smooth(3, 16, residual) + 0.5 * smooth(8, 40, residual);
     const shade = 1 - smooth(35, 135, y);
     changes[p + 2] = dy;
     changes[p + 3] = alpha;
-    if (!turn && !shade && !curveBase) continue;
-    // Strong channel separation leaves little room for a hue change. Taper
-    // the effect before gamut mapping can wash out saturated light sources.
+    // Give pale highlights a base glaze even on smooth surfaces. Fade it
+    // out on colored backgrounds so a sky gradient does not pick up bands.
     const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    const highlight = isLight ? smooth(126, 240, y) : 0;
+    const base = highlight * (1 - smooth(20, 48, spread));
+    if (!turn && !shade && !curveBase && !base) continue;
     const vivid = smooth(55, 112, spread);
     const edge = smooth(32, 76, residual);
-    const energy = (curveBase + 0.34 * shade + turn * (1.15 - 0.26 * shade)) *
+    const energy = (curveBase + 0.34 * shade + 0.42 * base + turn * (1.15 - 0.26 * shade + 0.3 * highlight)) *
       (0.2 + richness * 1.1) * (1 - 0.92 * vivid) * (1 - 0.5 * edge);
     // A softened Hard Mix with the inverted neighborhood. At 14% opacity
     // its signed contribution is about +/-18 levels per channel.
@@ -229,7 +230,7 @@ function colorChanges(source, mean, tone, key) {
     const du = mix(curve[b] - cy, hb - hy, contrast);
     const dv = mix(curve[r] - cy, hr - hy, contrast);
     const wave = mix(cy, hy, contrast);
-    const phase = (key === "shadow" ? 0.78 : 0.18) + 0.31 * wave + (v - u) / 310;
+    const phase = (isLight ? 0.18 : 0.78) + 0.31 * wave + (v - u) / 310;
     const pos = (phase - Math.floor(phase)) * palette.length;
     const index = Math.floor(pos), t = ease(pos - index);
     const a = palette[index], c = palette[(index + 1) % palette.length];

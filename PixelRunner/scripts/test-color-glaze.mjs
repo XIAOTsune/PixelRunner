@@ -9,11 +9,11 @@ assert.equal(defaults.manual, false);
 assert.deepEqual(defaults.light, {
   enabled: true, mode: "pearl", preset: "pearl", method: "balanced",
   colors: ["#fb9fc7", "#90dadd", "#ffe099", "#c3a2f5"],
-  threshold: 58, strength: 56, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
+  threshold: 58, strength: 72, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
 });
-assert.deepEqual(defaults.shadow, { ...defaults.light, threshold: 42 });
+assert.deepEqual(defaults.shadow, { ...defaults.light, threshold: 42, strength: 56 });
 assert.equal(defaults.skinGuard, 80);
-assert.equal(defaults.whiteGuard, 85);
+assert.equal(defaults.whiteGuard, 0);
 assert.notEqual(defaults.shadow, defaults.light);
 assert.notEqual(defaults.shadow.colors, defaults.light.colors);
 assert.notEqual(defaults.light.colors, glazeDefaults().light.colors);
@@ -38,10 +38,22 @@ assert(dark[3] > 0 && bright[3] === 0 && dark[7] === 0 && bright[7] > 0);
 assert([dark, bright, sparkle].every(buffer => buffer[11] === 0));
 assert.deepEqual([...compositeGlaze(row.data, [dark, bright, sparkle]).slice(-4)], [75,75,75,0]);
 
-// Use an unprotected neutral ramp to isolate the threshold, independent of method.
+// Test both the preview mask and actual layer opacity on a neutral ramp.
 const ramp = { width: 256, height: 1, components: 3, data: Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3)) };
-const ranges = (shadow, light) => normalizeGlaze({ shadow: { threshold: shadow }, light: { threshold: light }, whiteGuard: 0 });
+const ranges = (shadow, light) => normalizeGlaze({ shadow: { threshold: shadow }, light: { threshold: light, strength: 56 }, whiteGuard: 0 });
 const samples = (settings, key) => renderGlazeMask(ramp, settings, key).filter((_, i) => i % 4 === 0);
+const lightMask = samples(defaults, "light");
+const lightAlpha = renderGlazeTile(ramp, defaults)[1].filter((_, i) => i % 4 === 3);
+for (const values of [lightMask, lightAlpha]) {
+  assert(values.every((v, i) => !i || v >= values[i - 1]));
+  assert(values[180] > values[150]);
+}
+assert.equal(lightMask[205], 255);
+assert.equal(lightAlpha[235], Math.round(255 * defaults.light.strength / 100));
+const whiteProtected = normalizeGlaze({ whiteGuard: 100 });
+assert.equal(samples(whiteProtected, "light")[235], 0);
+assert.equal(renderGlazeTile(ramp, whiteProtected)[1][235 * 4 + 3], 0);
+
 const gap = ranges(25, 75), balanced = ranges(50, 50);
 const noRange = ranges(-5, 120);
 assert.deepEqual(glazeLayers(noRange), []);
@@ -101,6 +113,17 @@ function patch(rgb, step = 0, settings = defaults) {
   return [...compositeGlaze(data, renderGlazeTile({ data, width: 2, height: 1 }, settings)).slice(0, 3)];
 }
 const spread = rgb => Math.max(...rgb) - Math.min(...rgb);
+// Compare bands because the palette cycles with luminance and pure white
+// has no chroma headroom. Check both flat surfaces and shallow folds.
+for (const step of [0, -12]) {
+  const bands = [155, 185, 215].map(start => {
+    let total = 0;
+    for (let y = start; y < start + 20; y++) total += spread(patch([y, y, y], step));
+    return total / 20;
+  });
+  assert(bands[0] < bands[1] && bands[1] < bands[2]);
+  assert(bands[2] >= 6);
+}
 const gray = [50, 50, 50];
 assert(spread(patch(gray, 80)) > spread(patch(gray, 4)));
 assert(spread(patch(gray)) > spread(patch([110, 110, 110])));
