@@ -568,7 +568,7 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "photoshop.captureColorGlazePreview":
         result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
-          maxDimension: 560, ignoreSelection: true, skipUploadAsset: true, preservePreviewAlpha: true,
+          colorGlazePreview: true, maxDimension: 560, ignoreSelection: true, skipUploadAsset: true, preservePreviewAlpha: true,
           captureFormat: "png", omitDuplicatePayload: true
         }]), { priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE });
         break;

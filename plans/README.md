@@ -13,6 +13,10 @@
 - [Midjourney Relax / Fast 单次生成](midjourney-relax-fast-app-integration.md)　参考图鉴权要求见「参考图如何取得和提交」。
 - [Nano Banana 3 接口与墨墨主站 8K 支持范围](nanobanana3接口文档.md)
 
+## 功能开发计划
+
+- [油画工坊](oil-painting-engine.md) · 第八版逆光人像实测、笔刷参数与后续优化。
+
 ## 项目资料与历史文档
 
 - [3.1.0 代码架构](../docs/architecture-and-business-logic.md) · [产品介绍与视频脚本](../docs/pixelrunner-intro-and-video-script.md) · [macOS 实现参考](../docs/tt-ai-macos-reference-analysis.md)

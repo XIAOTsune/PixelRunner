@@ -114,7 +114,6 @@ export function bindColorGlaze(modules) {
       const image = await resolveCapturedImageSource(runtime.callHost, asset);
       try {
         if (id !== request) return;
-        if (asset.document.mode !== "RGB" || !["EIGHT", "SIXTEEN"].includes(asset.document.bitsPerChannel)) throw Error(t("format"));
         const bitmap = await loadImage(image.url);
         if (id !== request) return;
         source = imageToImageData(bitmap);

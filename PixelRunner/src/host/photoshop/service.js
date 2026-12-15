@@ -22,6 +22,7 @@ import {
   runToolActionByName,
   setLayerVisible
 } from "./tool-actions.js";
+import { assertColorGlazeFormat } from "./color-glaze.js";
 import { encodeRgbaPng, readFaceAssetChunk, readSampleRegion } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
 import { recoveryFolder, archivedOriginal, storeOriginal } from "../recovery-original.js";
@@ -1614,7 +1615,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     throw new Error("Photoshop imaging API is unavailable");
   }
 
-  const docInfo = getDocumentInfo(doc);
+  const docInfo = getDocumentInfo(doc, photoshop.constants);
   const expectedDocumentId = Number(options.expectedDocumentId) || 0;
   if (expectedDocumentId > 0 && Number(docInfo.documentId) !== expectedDocumentId) {
     throw new Error("Photoshop 当前文档已发生变化，请重新获取选区");
@@ -1643,6 +1644,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     ? { width: sourceWidth, height: sourceHeight }
     : getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, options.maxPixels);
   return core.executeAsModal(async () => {
+    if (options.colorGlazePreview === true) await assertColorGlazeFormat(docInfo, action);
     const hiddenObservers = options.includeObserverLayers === true
       ? []
       : findVisibleTopObservationLayers(doc);

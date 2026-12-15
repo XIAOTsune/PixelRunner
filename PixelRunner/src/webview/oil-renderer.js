@@ -249,14 +249,17 @@ function lostEdge(target, x, y, light, scale, broad) {
 
 // Rasterize a curved ribbon in brush-local coordinates. A bristle carries its
 // pigment along the entire stroke. Only the canvas tooth varies per pixel.
-function paintStroke(target, x, y, r, angle, color, opacity) {
+function paintStroke(target, x, y, r, angle, color, opacity, accent) {
   const { width, height, pixels, relief, random, style, texture } = target;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const focus = target.focus;
-  const length = r * style.length * (0.90 + random() * 0.72) * (1 - 0.38 * focus);
+  // Pull a fine point along continuous lines instead of stamping separate
+  // flecks on rims, eyelashes and strands of hair.
+  const pull = accent * target.coherence ** 2 * target.structure;
+  const length = (1 + pull * 0.88) * r * style.length * (0.90 + random() * 0.72) * (1 - 0.38 * focus);
   const bend = (random() - 0.5) * (0.84 - 0.56 * focus);
   const slant = (random() - 0.5) * 0.45;
-  r *= 1 - 0.24 * focus;
+  r *= (1 - 0.24 * focus) * (1 - 0.16 * pull);
   const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.7;
   const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.7;
   const x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(width - 1, Math.ceil(x + rx));
@@ -329,6 +332,85 @@ function paintStroke(target, x, y, r, angle, color, opacity) {
   }
 }
 
+// Sweep a lightly loaded flat brush over the blocked-in forms. Each tuft
+// samples its own colour across the brush, then parts into finer dry strands.
+async function dryBrushPass(target, sample, tangent, detail, due, pause) {
+  const { width, height, pixels, brushScale, random } = target;
+  const pigment = new Float32Array(32 * 4);
+  const rgb = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const radius = brushScale * (pass ? 11 : 23);
+    const step = radius * (pass ? 2.55 : 2.05);
+    const batch = Math.max(1, Math.min(32, Math.floor(32768 / (radius * radius))));
+    let id = 0;
+    for (let row = 0; row < height; row += step) {
+      for (let col = 0; col < width; col += step) {
+        if (id % batch === 0 && due()) await pause(0.84 + 0.06 * (pass + row / height));
+        const seed = Math.imul(++id, 0x9e3779b1) ^ (pass ? 1361 : 3571);
+        const x = Math.floor(col + random(seed) * step), y = Math.floor(row + random() * step);
+        if (x >= width || y >= height || !pixels[(y * width + x) * 4 + 3]) continue;
+        let angle = tangent(x, y, radius * 0.54, target);
+        const lock = target.coherence * target.structure;
+        if (pass) angle += (random() < 0.5 ? 1 : -1) * (1 - lock) * 1.14;
+        if (random() < 0.5) angle += Math.PI;
+        sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb);
+      }
+    }
+  }
+}
+
+function sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb) {
+  const { width, height, pixels, pixelScale, random, hairs, texture } = target;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const focus = target.focus * (1 - target.density) * detail;
+  const r = radius * (0.72 + random() * 0.56) * (1 - 0.52 * focus);
+  const length = r * (1.55 + random() * 1.55);
+  const bend = (random() - 0.5) * 0.65, skew = (random() - 0.5) * 0.32;
+  const opacity = texture * (0.26 + 0.32 * random()) * (1 - 0.55 * focus);
+  const count = Math.min(hairs.length - 1, Math.ceil(2.25 * r / Math.max(1, pixelScale * 0.41)));
+  const groups = Math.min(pigment.length / 4 - 1, Math.ceil(count / 6));
+  for (let j = 0; j <= count; j++) hairs[j] = random() - 0.5;
+  for (let j = 0; j <= groups; j++) {
+    const offset = (2 * j / groups - 1) * r;
+    const wet = sample(x - sin * offset, y + cos * offset, r * 0.2, rgb);
+    const p = j * 4;
+    for (let c = 0; c < 3; c++) pigment[p + c] = wet ? rgb[c] : 0;
+    // A negative load marks an empty tuft at a cutout or canvas boundary.
+    pigment[p + 3] = wet ? random() : -1;
+  }
+  // Allow room for the maximum bend on both sides of the ribbon.
+  const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.33;
+  const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.33;
+  const x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(width - 1, Math.ceil(x + rx));
+  const y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(height - 1, Math.ceil(y + ry));
+  for (let py = y0; py <= y1; py++) {
+    for (let px = x0, p = (py * width + x0) * 4; px <= x1; px++, p += 4) {
+      const u = ((px - x) * cos + (py - y) * sin) / length;
+      if (Math.abs(u) >= 1 || !pixels[p + 3]) continue;
+      const v = ((py - y) * cos - (px - x) * sin) / r - bend * u * u;
+      if (Math.abs(v) >= 1) continue;
+      const f = (v + 1) * 0.5 * count, j = Math.floor(f);
+      const strand = hairs[j] + (hairs[j + 1] - hairs[j]) * (f - j);
+      const g = (v + 1) * 0.5 * groups, k = Math.floor(g) * 4, t = g - Math.floor(g);
+      if (pigment[k + 3] < 0 || pigment[k + 7] < 0) continue;
+      const tuft = lerp(pigment[k + 3], pigment[k + 7], t) - 0.5;
+      const end = 0.85 - Math.abs(u + skew * v) + strand * 0.34 + tuft * 0.31;
+      const mask = unit(end * 6) * unit((1 - Math.abs(v)) * 7) * unit(0.72 + tuft + strand * 0.7 - u * 0.29);
+      if (!mask) continue;
+      const red = lerp(pigment[k], pigment[k + 4], t) - pixels[p];
+      const green = lerp(pigment[k + 1], pigment[k + 5], t) - pixels[p + 1];
+      const blue = lerp(pigment[k + 2], pigment[k + 6], t) - pixels[p + 2];
+      const distance = Math.max(Math.abs(red), Math.abs(green), Math.abs(blue));
+      // Let contrasting paint show through, especially at high detail.
+      const cover = opacity * mask * unit(1.25 - distance / (90 - detail * 55));
+      const light = (strand * 61 + tuft * 15 - 4.5) * (0.22 + 0.78 * unit(pixels[p + 1] / 170));
+      pixels[p] += (red + light) * cover;
+      pixels[p + 1] += (green + light) * cover;
+      pixels[p + 2] += (blue + light) * cover;
+    }
+  }
+}
+
 // The gilded palette can use green as a lightness proxy. With original
 // colours, include red and blue so a blade respects saturated edges too.
 function pigmentDistance(target, rgb, buffer, p) {
@@ -360,6 +442,15 @@ function loadBlade(target, x, y, cos, sin, radius, length, bend, side) {
 function dragKnife(target, x, y, angle, radius, length, rgb, opacity, broken = false) {
   const { width, height, pixels, relief, random, hairs, bank, style } = target;
   const cos = Math.cos(angle), sin = Math.sin(angle);
+  if (target.guard) {
+    // Narrow light marks and turns need short blades. On broad patches of
+    // light, leave room for a sweeping pull along a coherent contour.
+    const turn = unit(target.focus + 0.6 * (1 - target.coherence));
+    const guard = target.guard * turn * (1 - 0.65 * target.density);
+    length *= 1 - 0.85 * guard;
+    radius *= 1 - 0.55 * guard;
+    opacity *= 1 - unit(1.23 * guard);
+  }
   const bend = (random() - 0.5) * (broken ? 2.1 : 1.3), skew = (random() - 0.5) * 0.24;
   const side = random() < 0.5 ? -1 : 1;
   const load = 0.82 + random() * 0.22;
@@ -395,7 +486,7 @@ function dragKnife(target, x, y, angle, radius, length, rgb, opacity, broken = f
       const p = i * 4;
       const distance = pigmentDistance(target, rgb, pixels, p);
       const transfer = broken ? 0.93 - u * 0.72 : 0.30 + 0.70 * unit(1 - distance / 148);
-      const protect = night ? (1 - target.gilding) * unit((distance - 35) / 85) : 0;
+      const protect = night ? (1 - target.gilding) * unit((distance - 35 + 24 * target.guard) / (85 - 55 * target.guard)) : 0;
       const cover = opacity * mask * transfer * (1 - protect);
       const bead = unit(1 - Math.abs(edge - 0.16) * 5) * (0.7 + 0.3 * side * v);
       const light = lift + groove * 24 + grain * 7 + bead * 20 - 22 * u;
@@ -412,7 +503,7 @@ function dragKnife(target, x, y, angle, radius, length, rgb, opacity, broken = f
         const pile = Math.max(rim, lip * 0.8) * (78 + 155 * wet);
         deposit = lerp(deposit, face * 0.8 + pile + bead * 55 - relief[i], target.thickness);
       }
-      relief[i] += deposit * opacity * mask;
+      relief[i] += deposit * opacity * mask * (1 - protect);
     }
   }
 }
@@ -576,21 +667,27 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
   const size = limit(params.size, 0.5);
   const pixelScale = Math.max(width, height) / 1100;
   const scale = pixelScale * style.size * (0.55 + size * 0.9);
+  const detail = limit(params.detail, 0.5);
+  const gilding = palette === OIL_STYLES.nocturne ? strength : 0;
   const target = {
     width, height, pixels, style, random, impasto, coherence: 0, structure: 0, focus: 0, density: 0,
     tufts: new Float32Array(32), hairs: new Float32Array(512), bank: new Float32Array(32),
     relief: new Uint8ClampedArray(width * height),
     pixelScale, brushScale: scale,
     tintStrength: palette === naturalPalette ? strength * 0.2 : strength,
-    gilding: palette === OIL_STYLES.nocturne ? strength : 0,
+    gilding, guard: night ? (1 - gilding) * (0.38 + 0.62 * detail) : 0,
     thickness: night ? limit(params.thickness, 0) : 0,
     texture: limit(params.texture, 0.65) * 1.5
   };
-  const detail = limit(params.detail, 0.5);
+  // Keep the fully graded nocturne brush sequence intact. With gentler
+  // palettes the last pass can resolve small features on a full-length portrait.
+  const portrait = style === OIL_STYLES.veil ? 1 : night ? 1 - target.gilding : 0;
+  const dryBrush = style === OIL_STYLES.veil && target.texture > 0 && scale > 0.12;
   const radii = [38, 18, 8.5, 4, 1.85, 0.92];
   const rgb = [], broad = [];
   for (let pass = 0; pass < radii.length; pass++) {
-    const radius = Math.max(0.92, radii[pass] * scale);
+    const finish = pass === radii.length - 1 ? portrait : 0;
+    const radius = Math.max(0.92, lerp(radii[pass] * scale, pixelScale * (0.94 + 0.22 * size - 0.36 * detail), finish));
     const spacing = Math.max(1, radius * (pass < 2 ? 1.18 : 1.05));
     const cols = Math.ceil(width / spacing), rows = Math.ceil(height / spacing);
     const order = new Uint32Array(cols * rows);
@@ -599,12 +696,12 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
       order[i] = order[j];
       order[j] = i;
     }
-    const threshold = pass < 2 ? 0 : (pass - 1) * (6 - detail * 5);
+    const threshold = pass < 2 ? 0 : (pass - 1) * (6 - detail * 5) * (1 - 0.72 * finish);
     // Bound work between clock checks by brush area, especially on 4K canvases.
     const batch = Math.max(1, Math.min(256, Math.floor(65536 / (radius * radius))));
     for (let k = 0; k < order.length; k++) {
       if (k % batch === 0 && due()) {
-        await pause(0.08 + (impasto ? 0.83 : 0.88) * (pass + k / order.length) / radii.length);
+        await pause(0.08 + (impasto ? 0.83 : dryBrush ? 0.76 : 0.88) * (pass + k / order.length) / radii.length);
       }
       const id = order[k];
       // A changed bristle count or skipped stroke must not move later dabs.
@@ -612,13 +709,18 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
       const x = Math.min(width - 1, Math.floor((id % cols + random(seed)) * spacing));
       const y = Math.min(height - 1, Math.floor((Math.floor(id / cols) + random()) * spacing));
       const p = (y * width + x) * 4;
-      if (!pixels[p + 3] || !sample(x, y, radius * 0.31, rgb)) continue;
+      if (!pixels[p + 3] || !sample(x, y, radius * (0.31 - 0.24 * finish), rgb)) continue;
       const error = (Math.abs(rgb[0] - pixels[p]) + Math.abs(rgb[1] - pixels[p + 1]) + Math.abs(rgb[2] - pixels[p + 2])) / 3;
       if (error < threshold) continue;
-      const angle = tangent(x, y, radius, target);
+      const angle = tangent(x, y, radius * (1 + 0.48 * finish), target);
       const busy = target.density * (1 - detail) * (style === OIL_STYLES.veil ? 1.75 : 0.92);
       const shadow = night ? 1 - unit((rgb[1] - 28) / 125) : 0;
-      const simplify = unit(busy + shadow * (1 - detail));
+      // Keep isolated contrasts even in shadow. Repeated fine texture still
+      // belongs to the larger masses unless detail is explicitly turned up.
+      const accentWeight = portrait * unit(detail * 2) * unit((pass - 2) / 2) *
+        (1 - target.density * (1 - detail)) * unit(target.structure * 1.8 + target.focus);
+      const simplify = unit(busy + shadow * (1 - detail)) * (1 - accentWeight);
+      target.focus += (1 - target.focus) * accentWeight;
       target.focus *= 1 - simplify * 0.75;
       const focus = target.focus;
       if (pass >= 3 && error < threshold + (pass - 2) * simplify * 28) continue;
@@ -628,13 +730,14 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
       let opacity = pass < 2 ? 0.87 : accent * (0.52 + 0.41 * unit(error / 45 + focus * 0.5));
       if (night && pass >= 3 && detail < 1 && sample(x, y, scale * 12, broad)) {
         const loss = lostEdge(target, x, y, rgb[1], scale, broad[1]) * (0.55 + 0.45 * target.gilding);
-        opacity *= 1 - unit(loss * (1 - detail) * (pass - 2) * 1.75);
+        opacity *= 1 - unit(loss * (1 - detail) * (pass - 2) * 1.75) * (1 - accentWeight);
         if (opacity < 0.04) continue;
       }
-      paintStroke(target, x, y, radius * (0.74 + random() * 0.52), angle, rgb, opacity);
+      paintStroke(target, x, y, radius * (0.74 + random() * 0.52), angle, rgb, opacity, accentWeight);
     }
     if (radius <= 0.92) break;
   }
+  if (dryBrush) await dryBrushPass(target, sample, tangent, detail, due, pause);
   if (impasto && target.texture) await knifePass(target, sample, tangent, size, detail, due, pause);
   await shade(target, data, amount, due, pause);
   return result;

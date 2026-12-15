@@ -157,8 +157,7 @@
     "busy": "正在生成原尺寸藏色图层…",
     "done": "已创建藏色图层组。",
     "brushDone": "已创建藏色组，请用白色画笔在黑蒙版上绘制。",
-    "browser": "请在 Photoshop 中打开 RGB 文档预览。",
-    "format": "请使用 8 位或 16 位 RGB 文档。"
+    "browser": "请在 Photoshop 中打开 RGB 文档预览。"
   },
   "preview": {
     "zoomControls": "预览缩放控制",

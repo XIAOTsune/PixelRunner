@@ -72,6 +72,42 @@ for (const vertical of [false, true]) {
   assert.ok(lineContrast(crisp, vertical) > lineContrast(soft, vertical), "detail strengthens fine contours");
 }
 
+// A dark line with a junction beside a flat, warm midtone. Measure both
+// unwanted blade glints and the texture of paint away from any contour.
+const panel = { width: 480, height: 300, data: new Uint8ClampedArray(480 * 300 * 4) };
+for (let y = 0; y < panel.height; y++) {
+  for (let x = 0; x < panel.width; x++) {
+    const dark = Math.abs(x - 120) < 4 || (Math.abs(y - 150) < 3 && x < 160);
+    panel.data.set(dark ? [70, 45, 25, 255] : [210, 185, 165, 255], (y * panel.width + x) * 4);
+  }
+}
+const guarded = await renderOilPainting(panel, { style: "nocturne", colorMode: "original" });
+let glints = 0;
+for (let y = 20; y < 280; y++) {
+  for (let x = 117; x <= 123; x++) {
+    if (guarded.data[(y * panel.width + x) * 4 + 1] > 80) glints++;
+  }
+}
+assert.ok(glints < 260 * 7 * 0.03, "knife relief stays off the dark line");
+
+async function dryTexture(texture) {
+  const image = await renderOilPainting(panel, { style: "veil", colorMode: "original", texture });
+  const green = (x, y) => image.data[(y * panel.width + x) * 4 + 1];
+  let tone = 0, variation = 0;
+  for (let y = 20; y < 280; y++) {
+    for (let x = 240; x < 440; x++) {
+      tone += green(x, y);
+      variation += Math.hypot(green(x + 1, y) - green(x - 1, y), green(x, y + 1) - green(x, y - 1));
+    }
+  }
+  assert.ok(Math.abs(tone / 52000 - 185) < 3, "dry brushing preserves the midtone");
+  return variation / 52000;
+}
+const untextured = await dryTexture(0), brushed = await dryTexture(65);
+assert.ok(brushed > 5 && brushed > untextured * 2, "visible bristles remain in flat areas");
+assert.ok(await dryTexture(100) > brushed * 1.15, "texture controls dry brush strength");
+
+
 // Compare identical highlights in isolation and in a dense woven pattern.
 const bands = { width: 320, height: 224, data: new Uint8ClampedArray(320 * 224 * 4) };
 function fillBands(valueAt) {

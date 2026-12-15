@@ -157,8 +157,7 @@
     "busy": "Rendering full-size layers…",
     "done": "Color glaze group created.",
     "brushDone": "Paint white on the black mask to reveal the glaze.",
-    "browser": "Open an RGB document in Photoshop to preview.",
-    "format": "Use an 8-bit or 16-bit RGB document."
+    "browser": "Open an RGB document in Photoshop to preview."
   },
   "preview": {
     "zoomControls": "Preview zoom controls",

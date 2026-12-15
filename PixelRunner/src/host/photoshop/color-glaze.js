@@ -1,8 +1,22 @@
 import { glazeLayers, normalizeGlaze, renderGlazeTile } from "../../shared/color-glaze.js";
 import { pickLocaleText as text } from "../../shared/i18n.js";
-import { getDocumentInfo, STANDARD_PIXEL_COLOR_PROFILE } from "./document.js";
+import { getDocumentInfo, resolveDocumentFormat, STANDARD_PIXEL_COLOR_PROFILE } from "./document.js";
 import { getSrgb8Pixels } from "./pixel-capture.js";
 import { assertBatchPlaySucceeded } from "./commands.js";
+
+export async function assertColorGlazeFormat(info, action) {
+  const known = await resolveDocumentFormat(info, action);
+  const depth = { ONE: 1, EIGHT: 8, SIXTEEN: 16, THIRTYTWO: 32 }[info.bitsPerChannel];
+  const format = { mode: info.mode || "?", bits: depth || info.bitsPerChannel || "?" };
+  if (!known) {
+    throw Error(text("无法确认文档格式（{mode} / {bits}），请刷新预览。",
+      "Could not verify document format ({mode} / {bits}). Refresh the preview.", format));
+  }
+  if (info.mode !== "RGB" || ![8, 16].includes(depth)) {
+    throw Error(text("当前为 {mode} / {bits} 位，绘画藏色支持 8 位或 16 位 RGB 文档。",
+      "Detected {mode} / {bits}-bit. Use an 8-bit or 16-bit RGB document.", format));
+  }
+}
 
 function layerName({ key, sparkle }, settings) {
   const range = key === "shadow" ? text("暗部", "Shadows") : text("亮部", "Highlights");
@@ -72,13 +86,11 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
   const name = text("像素起子 · 绘画藏色", "PixelRunner · Color Glaze");
   return core.executeAsModal(async execution => {
     const doc = app.activeDocument;
-    const info = getDocumentInfo(doc);
+    const info = getDocumentInfo(doc, constants);
     if (!doc || info.documentId !== payload.documentId || info.width !== payload.width || info.height !== payload.height) {
       throw Error(text("文档或尺寸已变化，请刷新预览。", "The document or its size changed. Refresh the preview."));
     }
-    if (info.mode !== "RGB" || !["EIGHT", "SIXTEEN"].includes(info.bitsPerChannel)) {
-      throw Error(text("绘画藏色支持 8 位或 16 位 RGB 文档。", "Use an 8-bit or 16-bit RGB document."));
-    }
+    await assertColorGlazeFormat(info, action);
     const history = await execution.hostControl.suspendHistory({ documentID: doc.id, name });
     let commit = false;
     try {

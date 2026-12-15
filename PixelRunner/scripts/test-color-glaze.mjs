@@ -62,7 +62,7 @@ for (const texture of textures) {
 const scaled = renderGlazeTile({ width: 1, height: 1, left: 1, top: 1, fullWidth: 9, fullHeight: 3, data: row.data.slice(0, 4) }, defaults);
 assert.deepEqual(scaled[0], dark.slice(0, 4));
 
-function mockHost({ failWrite, cancel, failMask } = {}) {
+function mockHost({ failWrite, cancel, failMask, properties } = {}) {
   const observer = { id: 1, name: "Clipping Check", visible: true };
   const hidden = { id: 2, name: "Color Cast Check", visible: false };
   const anchor = { id: 3, name: "Art", visible: true };
@@ -101,6 +101,12 @@ function mockHost({ failWrite, cancel, failMask } = {}) {
     app, core: { executeAsModal: fn => fn(execution) },
     action: { batchPlay(list) {
       commands.push(...list);
+      if (list[0]._obj === "get") return list.map(({ _target: [property, target] }) => {
+        assert.deepEqual(target, { _ref: "document", _id: doc.id });
+        const key = property._property;
+        assert(["mode", "depth"].includes(key));
+        return { [key]: properties?.[key] };
+      });
       return list.map(d => failMask && d._obj === "make" ? { _obj: "error", result: -1 } : {});
     } },
     imaging: {
@@ -163,14 +169,22 @@ stale.doc.mode = "CMYK";
 await assert.rejects(stale.run(), /RGB/);
 assert.deepEqual(stale.history, []);
 
+async function capture(host) {
+  globalThis.require = name => name === "photoshop" ? host.photoshop : { storage: {} };
+  try {
+    return await captureDocumentPreview({ colorGlazePreview: true, ignoreSelection: true, maxDimension: 560,
+      skipUploadAsset: true, preservePreviewAlpha: true, captureFormat: "png", omitDuplicatePayload: true });
+  } finally {
+    delete globalThis.require;
+  }
+}
+
 // One translucent pixel in a cropped composite must keep its offset and alpha in the PNG.
-const preview = mockHost();
-preview.doc.width = 3;
-preview.doc.height = 1;
-globalThis.require = name => name === "photoshop" ? preview.photoshop : { storage: {} };
-try {
-  const asset = await captureDocumentPreview({ ignoreSelection: true, maxDimension: 560, skipUploadAsset: true,
-    preservePreviewAlpha: true, captureFormat: "png", omitDuplicatePayload: true });
+{
+  const preview = mockHost();
+  preview.doc.width = 3;
+  preview.doc.height = 1;
+  const asset = await capture(preview);
   assert.equal(asset.originalWidth, 3);
   const png = Buffer.from(asset.dataUrl.split(",")[1], "base64");
   const idat = png.indexOf("IDAT");
@@ -178,7 +192,47 @@ try {
   assert.deepEqual([...pixels], [0, 0,0,0,0, 1,2,3,86, 0,0,0,0]);
   assert.equal(preview.resources.size, 0);
   assert.equal(preview.doc.layers[0].visible, true);
-} finally {
-  delete globalThis.require;
+}
+
+for (const [mode, bitsPerChannel, expected] of [
+  ["DocumentMode.RGB", "BitsPerChannelType.EIGHT", "EIGHT"],
+  [{ _class: "RGBColor" }, { _value: "sixteen" }, "SIXTEEN"],
+  ["RGBMode", 8, "EIGHT"],
+  [101, 202, "SIXTEEN"]
+]) {
+  const host = mockHost();
+  host.photoshop.constants = { DocumentMode: { RGB: 101 }, BitsPerChannelType: { SIXTEEN: 202 } };
+  Object.assign(host.doc, { mode, bitsPerChannel });
+  const asset = await capture(host);
+  assert.equal(asset.document.mode, "RGB");
+  assert.equal(asset.document.bitsPerChannel, expected);
+  assert.equal((await host.run()).layerCount, 3);
+  assert(!host.commands.some(cmd => cmd._obj === "get"));
+}
+
+// The preview is always sRGB/8. Eligibility depends on the original document.
+const properties = { mode: { _enum: "colorSpace", _value: "RGBColor" }, depth: 16 };
+const fallback = mockHost({ properties });
+fallback.doc.mode = undefined;
+Object.defineProperty(fallback.doc, "bitsPerChannel", { get() { throw Error("unavailable"); } });
+const recovered = await capture(fallback);
+assert.equal(recovered.document.mode, "RGB");
+assert.equal(recovered.document.bitsPerChannel, "SIXTEEN");
+assert.equal(recovered.document.bitsPerChannelLabel, "16 位");
+properties.depth = 32;
+await assert.rejects(fallback.run(), /32/);
+assert.deepEqual(fallback.history, []);
+properties.depth = 8;
+assert.equal((await fallback.run()).layerCount, 3);
+
+for (const [mode, bitsPerChannel, message] of [["CMYKColor", 8, /CMYK/], ["RGB", 32, /32/],
+  ["RGB", undefined, /无法确认|could not verify/i]]) {
+  const host = mockHost();
+  Object.assign(host.doc, { mode, bitsPerChannel });
+  await assert.rejects(capture(host), message);
+  await assert.rejects(host.run(), message);
+  assert.deepEqual(host.history, []);
+  assert.deepEqual(host.writes, []);
+  assert(host.doc.layers[0].visible);
 }
 console.log("Color glaze tests passed");
