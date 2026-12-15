@@ -1,5 +1,5 @@
 import { bindCanvasViewport } from "./canvas-viewport.js";
-import { compositeGlaze, glazeDefaults, glazeLayers, glazePadding, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
+import { buildGlazeAttention, compositeGlaze, glazeDefaults, glazeLayers, glazePadding, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
 import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
 
 export function bindColorGlaze(modules) {
@@ -45,6 +45,7 @@ export function bindColorGlaze(modules) {
     // Yield between strips so a new slider input can cancel the pending frame.
     // Swap only complete frames, including while the original is held for comparison.
     const { width, height, data } = source;
+    const { attention } = target;
     if (previewRange) {
       timer = setTimeout(() => {
         rendered = new ImageData(renderGlazeMask(source, settings, current), width, height);
@@ -62,7 +63,7 @@ export function bindColorGlaze(modules) {
       const start = Math.max(0, top - pad), end = Math.min(height, top + rows + pad);
       const layers = renderGlazeTile({
         data: data.subarray(start * width * 4, end * width * 4), width, height: end - start, fullHeight: height,
-        crop: { x: 0, y: top - start, width, height: rows }
+        attention, originY: start, crop: { x: 0, y: top - start, width, height: rows }
       }, settings);
       frame.data.set(compositeGlaze(pixels, layers), offset);
       top += rows;
@@ -162,7 +163,8 @@ export function bindColorGlaze(modules) {
         const bitmap = await loadImage(image.url);
         if (id !== request) return;
         source = imageToImageData(bitmap);
-        target = { documentId: asset.documentId, width: asset.originalWidth, height: asset.originalHeight };
+        const attention = buildGlazeAttention(source);
+        target = { attention, documentId: asset.documentId, width: asset.originalWidth, height: asset.originalHeight };
         canvas.width = source.width;
         canvas.height = source.height;
         get("Status").textContent = "";

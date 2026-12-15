@@ -35,7 +35,7 @@ function checkCancelled(execution) {
   if (execution.isCancelled) throw Error(text("已取消藏色。", "Color glaze cancelled."));
 }
 
-async function writeTiles(imaging, info, layers, settings, execution) {
+async function writeTiles(imaging, info, layers, settings, attention, execution) {
   const { documentId: documentID, width: fullWidth, height: fullHeight } = info;
   const side = 768, pad = glazePadding(fullWidth, fullHeight, settings);
   for (let top = 0; top < fullHeight; top += side) {
@@ -69,7 +69,10 @@ async function writeTiles(imaging, info, layers, settings, execution) {
           height: Math.min(tile.bottom, bottom) - targetBounds.top
         };
         if (crop.width <= 0 || crop.height <= 0) continue;
-        const buffers = renderGlazeTile({ data, width, height, components, crop, fullWidth, fullHeight }, settings);
+        const buffers = renderGlazeTile({
+          data, width, height, components, crop, fullWidth, fullHeight,
+          attention, originX: bounds.left, originY: bounds.top
+        }, settings);
         for (const [index, buffer] of buffers.entries()) {
           checkCancelled(execution);
           const pixels = await imaging.createImageDataFromBuffer(buffer, {
@@ -128,7 +131,7 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
           await helpers.moveLayerRelative(layers[i], layers[i - 1], constants, "PLACEBEFORE");
         }
       }
-      await writeTiles(imaging, info, layers, settings, execution);
+      await writeTiles(imaging, info, layers, settings, payload.attention, execution);
       for (const observer of observers) observer.visible = true;
       group.visible = true;
       await selectLayer(action, group.id);
