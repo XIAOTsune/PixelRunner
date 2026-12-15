@@ -1,10 +1,24 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
-import { compositeGlaze, glazeDefaults, glazeLayers, normalizeGlaze, renderGlazeTile, textures } from "../src/shared/color-glaze.js";
+import { compositeGlaze, glazeDefaults, glazeLayers, normalizeGlaze, renderGlazeMask, renderGlazeTile, textures } from "../src/shared/color-glaze.js";
 import { runToolActionByName } from "../src/host/photoshop/tool-actions.js";
 import { captureDocumentPreview } from "../src/host/photoshop/service.js";
 
 const defaults = glazeDefaults();
+assert.equal(defaults.manual, false);
+assert.deepEqual(defaults.light, {
+  enabled: true, mode: "pearl", preset: "pearl", texture: "soft",
+  colors: ["#fb9fc7", "#90dadd", "#ffe099", "#c3a2f5"],
+  threshold: 58, strength: 56, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
+});
+assert.deepEqual(defaults.shadow, { ...defaults.light, threshold: 42 });
+assert.equal(defaults.skinGuard, 80);
+assert.equal(defaults.whiteGuard, 85);
+assert.notEqual(defaults.shadow, defaults.light);
+assert.notEqual(defaults.shadow.colors, defaults.light.colors);
+assert.notEqual(defaults.light.colors, glazeDefaults().light.colors);
+assert.deepEqual(glazeLayers(defaults), [{ key: "shadow", sparkle: false }, { key: "light", sparkle: false }]);
+const shimmer = normalizeGlaze({ light: { protect: 88 } });
 const colors = ["#abcdef", "#123456"];
 const safe = normalizeGlaze({ manual: "false", shadow: { mode: "unknown", colors, size: -1, strength: 300 },
   light: { texture: "bad", colors: ["#abcdef", "oops"], softness: NaN } });
@@ -19,20 +33,59 @@ const empty = normalizeGlaze({ shadow: { strength: 0 }, light: { enabled: false 
 assert.deepEqual(glazeLayers(empty), []);
 assert.deepEqual(renderGlazeTile({ width: 1, height: 1 }, empty), []);
 const row = { width: 3, height: 1, data: Uint8Array.of(36,36,36,255, 210,210,210,255, 75,75,75,0) };
-const [dark, bright, sparkle] = renderGlazeTile(row, defaults);
+const [dark, bright, sparkle] = renderGlazeTile(row, shimmer);
 assert(dark[3] > 0 && bright[3] === 0 && dark[7] === 0 && bright[7] > 0);
 assert([dark, bright, sparkle].every(buffer => buffer[11] === 0));
 assert.deepEqual([...compositeGlaze(row.data, [dark, bright, sparkle]).slice(-4)], [75,75,75,0]);
+
+// Use an unprotected neutral ramp to isolate the threshold, independent of texture.
+const ramp = { width: 256, height: 1, components: 3, data: Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3)) };
+const ranges = (shadow, light) => normalizeGlaze({ shadow: { threshold: shadow }, light: { threshold: light }, whiteGuard: 0 });
+const samples = (settings, key) => renderGlazeMask(ramp, settings, key).filter((_, i) => i % 4 === 0);
+const gap = ranges(25, 75), balanced = ranges(50, 50);
+const noRange = ranges(-5, 120);
+assert.deepEqual(glazeLayers(noRange), []);
+assert.deepEqual(renderGlazeTile(ramp, noRange), []);
+assert.equal(normalizeGlaze({ light: { threshold: NaN } }).light.threshold, 58);
+for (const key of ["shadow", "light"]) {
+  const selected = samples(balanced, key), narrow = samples(gap, key);
+  const start = key === "shadow" ? 0 : 255;
+  assert.equal(selected[start], 255);
+  assert.equal(selected[255 - start], 0);
+  assert(Math.abs(selected[127] - 128) < 4);
+  assert(selected.every((v, i) => !i || (start ? v >= selected[i-1] : v <= selected[i-1])));
+  assert(narrow.every((v, i) => v <= selected[i]));
+  assert.equal(narrow[127], 0);
+  assert(samples(noRange, key).every(v => !v));
+  const overlap = ranges(100, 0);
+  assert(samples(overlap, key).every(v => v === 128));
+  const other = key === "shadow" ? "light" : "shadow";
+  overlap[other].strength = 0;
+  assert(samples(overlap, key).every(v => v === 255));
+  overlap[other].strength = 1;
+  assert(samples(overlap, key).every(v => v >= 250));
+  overlap[other].enabled = false;
+  assert(samples(overlap, key).every(v => v === 255));
+}
+for (const layer of renderGlazeTile(ramp, gap)) assert.equal(layer[127 * 4 + 3], 0);
+const swatches = { width: 4, height: 1, data: Uint8Array.of(220,168,148,255, 230,231,232,255, 45,110,196,128, 230,231,232,0) };
+const guards = normalizeGlaze({ shadow: { enabled: false }, light: { threshold: 0 }, skinGuard: 101, whiteGuard: 100 });
+const unguarded = normalizeGlaze({ ...guards, skinGuard: 0, whiteGuard: -20 });
+assert.deepEqual([...renderGlazeMask(swatches, guards, "light").filter((_, i) => i % 4 === 0)], [0,0,128,0]);
+assert.deepEqual([...renderGlazeMask(swatches, unguarded, "light").filter((_, i) => i % 4 === 0)], [255,255,128,0]);
+const [guarded] = renderGlazeTile(swatches, guards), [bare] = renderGlazeTile(swatches, unguarded);
+assert(guarded[3] === 0 && guarded[7] === 0 && bare[3] > 0 && bare[7] > 0);
+assert.equal(guarded[11], bare[11]);
 
 const width = 79, height = 63;
 const data = Uint8Array.from({ length: width * height * 4 }, (_, i) => i % 4 === 3 ? 255 : (i * 71 + (i >> 5)) % 256);
 const source = { width, height, data };
 const original = data.slice();
-const full = renderGlazeTile(source, defaults);
-assert.deepEqual(full, renderGlazeTile(source, defaults));
-assert.notDeepEqual(full[0], renderGlazeTile(source, { ...defaults, seed: defaults.seed + 1 })[0]);
+const full = renderGlazeTile(source, shimmer);
+assert.deepEqual(full, renderGlazeTile(source, shimmer));
+assert.notDeepEqual(full[0], renderGlazeTile(source, { ...shimmer, seed: defaults.seed + 1 })[0]);
 assert(full[2].some((v, i) => i % 4 === 3 && v > 0));
-assert.equal(glazeLayers(normalizeGlaze({ light: { sparkle: 0 } })).length, 2);
+assert.equal(glazeLayers(normalizeGlaze({ light: { protect: 88, sparkle: 0 } })).length, 2);
 const protectedSettings = normalizeGlaze({ shadow: { strength: 100 }, light: { strength: 100, protect: 100 } });
 const protectedLayers = renderGlazeTile(source, protectedSettings);
 assert.equal(protectedLayers.length, 2);
@@ -43,7 +96,7 @@ assert.deepEqual(data, original);
 
 // Every texture must agree at both horizontal and vertical seams, including shimmer.
 for (const texture of textures) {
-  const settings = normalizeGlaze({ shadow: { texture, mode: "pearl", protect: 70 }, light: { texture } });
+  const settings = normalizeGlaze({ shadow: { texture, mode: "pearl", protect: 70, threshold: 62 }, light: { texture, mode: "paint", threshold: 35 } });
   const reference = renderGlazeTile(source, settings);
   const actual = reference.map(buffer => new Uint8Array(buffer.length));
   for (const left of [0, 32]) for (const top of [0, 28]) {
@@ -141,10 +194,16 @@ function mockHost({ failWrite, cancel, failMask, properties } = {}) {
   return { doc, photoshop, run, writes, history, resources, commands, progress };
 }
 
+{
+  const host = mockHost();
+  assert.equal((await host.run()).layerCount, 2);
+  assert.deepEqual(host.doc.layers[2].layers.map(l => l.id), [5,4]);
+  assert.deepEqual(host.writes, [0,768].flatMap(x => [4,5].map(id => [id,x,0])));
+}
 for (const manual of [true, false]) {
   const host = mockHost();
   if (!manual) host.doc.bitsPerChannel = 8;
-  const output = await host.run({ settings: { ...defaults, manual } });
+  const output = await host.run({ settings: { ...shimmer, manual } });
   assert.equal(output.layerCount, 3);
   assert.deepEqual(host.doc.layers.map(l => l.id), [1, 2, output.groupId, 3]);
   assert.deepEqual(host.doc.layers.map(l => l.visible), [true, false, true, true]);
@@ -172,8 +231,8 @@ assert.deepEqual(stale.history, []);
 async function capture(host) {
   globalThis.require = name => name === "photoshop" ? host.photoshop : { storage: {} };
   try {
-    return await captureDocumentPreview({ colorGlazePreview: true, ignoreSelection: true, maxDimension: 560,
-      skipUploadAsset: true, preservePreviewAlpha: true, captureFormat: "png", omitDuplicatePayload: true });
+    return await captureDocumentPreview({ colorGlazePreview: true, ignoreSelection: true, maxDimension: 1280,
+      skipUploadAsset: true, preservePreviewAlpha: true, captureFormat: "png", omitDuplicatePayload: true, rawBase64Only: true });
   } finally {
     delete globalThis.require;
   }
@@ -186,7 +245,8 @@ async function capture(host) {
   preview.doc.height = 1;
   const asset = await capture(preview);
   assert.equal(asset.originalWidth, 3);
-  const png = Buffer.from(asset.dataUrl.split(",")[1], "base64");
+  assert.equal(asset.dataUrl, "");
+  const png = Buffer.from(asset.base64, "base64");
   const idat = png.indexOf("IDAT");
   const pixels = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
   assert.deepEqual([...pixels], [0, 0,0,0,0, 1,2,3,86, 0,0,0,0]);
@@ -206,7 +266,7 @@ for (const [mode, bitsPerChannel, expected] of [
   const asset = await capture(host);
   assert.equal(asset.document.mode, "RGB");
   assert.equal(asset.document.bitsPerChannel, expected);
-  assert.equal((await host.run()).layerCount, 3);
+  assert.equal((await host.run()).layerCount, 2);
   assert(!host.commands.some(cmd => cmd._obj === "get"));
 }
 
@@ -223,7 +283,7 @@ properties.depth = 32;
 await assert.rejects(fallback.run(), /32/);
 assert.deepEqual(fallback.history, []);
 properties.depth = 8;
-assert.equal((await fallback.run()).layerCount, 3);
+assert.equal((await fallback.run()).layerCount, 2);
 
 for (const [mode, bitsPerChannel, message] of [["CMYKColor", 8, /CMYK/], ["RGB", 32, /32/],
   ["RGB", undefined, /无法确认|could not verify/i]]) {

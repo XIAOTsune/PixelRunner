@@ -1911,7 +1911,14 @@
       <div class="glaze-layout">
         <div class="glaze-preview">
           <div class="glaze-frame">
-            <canvas id="glazeCanvas" width="1" height="1"></canvas>
+            <div id="glazeViewport" data-i18n-title="tools.colorGlaze.zoomHint">
+              <canvas id="glazeCanvas" width="1" height="1"></canvas>
+            </div>
+            <div class="glaze-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
+              <button id="glazeZoomOut" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomOut" data-i18n-aria-label="tools.preview.zoomOut">−</button>
+              <button id="glazeZoomReset" class="mini-btn studio-zoom-readout" type="button" data-i18n-title="tools.preview.zoomReset" data-i18n-aria-label="tools.preview.zoomReset">100%</button>
+              <button id="glazeZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
+            </div>
             <span id="glazeStatus" role="status"></span>
           </div>
           <div class="glaze-row">
@@ -1924,6 +1931,13 @@
           <div class="glaze-row glaze-tones">
             <div><input type="checkbox" id="glazeShadowOn" checked /><button type="button" data-tone="shadow"></button></div>
             <div><input type="checkbox" id="glazeLightOn" checked /><button type="button" data-tone="light"></button></div>
+          </div>
+          <div class="glaze-range">
+            <div class="glaze-row">
+              <button id="glazeRangePreview" type="button" class="mini-btn" aria-pressed="false" data-i18n="tools.colorGlaze.rangePreview">范围预览</button>
+              <span id="glazeRangeHint" class="subtle-note"></span>
+            </div>
+            <div id="glazeThreshold" class="glaze-sliders"></div>
           </div>
           <div class="glaze-row glaze-modes">
             <button type="button" class="mini-btn" data-glaze-mode="paint" data-i18n="tools.colorGlaze.paint">绘画</button>
@@ -1938,7 +1952,14 @@
             <button type="button" id="glazeMinus" class="mini-btn">−</button>
             <button type="button" id="glazePlus" class="mini-btn">+</button>
           </div>
-          <div id="glazeSliders"></div>
+          <div id="glazeSliders" class="glaze-sliders"></div>
+          <details id="glazeMore">
+            <summary><span data-i18n="tools.colorGlaze.more">更多调节</span><span id="glazeEdited" hidden data-i18n="tools.colorGlaze.edited">已调整</span></summary>
+            <div id="glazeFine" class="glaze-sliders"></div>
+            <div id="glazeGuards" class="glaze-sliders">
+              <span class="subtle-note" data-i18n="tools.colorGlaze.guards">亮暗共用保护</span>
+            </div>
+          </details>
           <label class="freq-sep-check-field compact"><input id="glazeManual" type="checkbox" /><span data-i18n="tools.colorGlaze.manual">手绘模式 · 添加黑蒙版</span></label>
           <p id="glazeHint" class="subtle-note"></p>
         </div>

@@ -1,5 +1,82 @@
-import { compositeGlaze, glazeDefaults, glazeLayers, palettes, renderGlazeTile, textures, tones } from "../shared/color-glaze.js";
+import { compositeGlaze, glazeDefaults, glazeLayers, palettes, renderGlazeMask, renderGlazeTile, textures, tones } from "../shared/color-glaze.js";
 import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
+
+// 100% fits the entire capture. Only the canvas display moves, never the output coordinates.
+function bindGlazeViewport(get) {
+  const viewport = get("Viewport"), canvas = get("Canvas");
+  const plus = get("ZoomIn"), minus = get("ZoomOut"), reset = get("ZoomReset");
+  const maxScale = 8;
+  let enabled = false, scale = 1, x = 0, y = 0, drag = null;
+
+  function position() {
+    const { clientWidth: width, clientHeight: height } = viewport;
+    const fit = Math.min(width / canvas.width, height / canvas.height);
+    const clamp = (value, overflow) => {
+      const limit = Math.max(0, overflow / 2);
+      return Math.max(-limit, Math.min(value, limit));
+    };
+    x = clamp(x, canvas.width * fit * scale - width);
+    y = clamp(y, canvas.height * fit * scale - height);
+    canvas.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  }
+
+  function endDrag(event) {
+    if (!drag || (event?.pointerId != null && event.pointerId !== drag.id)) return;
+    if (viewport.hasPointerCapture(drag.id)) viewport.releasePointerCapture(drag.id);
+    drag = null;
+    viewport.classList.remove("is-dragging");
+  }
+
+  function zoom(next, anchorX = 0, anchorY = 0) {
+    endDrag();
+    next = Math.min(maxScale, Math.max(1, next));
+    x = anchorX + (x - anchorX) * next / scale;
+    y = anchorY + (y - anchorY) * next / scale;
+    scale = next;
+    position();
+    viewport.classList.toggle("is-zoomed", scale > 1);
+    reset.textContent = `${Math.round(scale * 100)}%`;
+    minus.disabled = !enabled || scale === 1;
+    plus.disabled = !enabled || scale === maxScale;
+    reset.disabled = !enabled;
+  }
+
+  plus.onclick = () => zoom(scale * 1.25);
+  minus.onclick = () => zoom(scale / 1.25);
+  reset.onclick = () => zoom(1);
+  viewport.ondblclick = () => { if (enabled) zoom(1); };
+  viewport.addEventListener("wheel", event => {
+    if (!enabled || !event.deltaY) return;
+    event.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const delta = event.deltaMode === 0 ? event.deltaY : event.deltaY * 32;
+    zoom(scale * 1.25 ** Math.max(-1, Math.min(1, -delta / 100)),
+      event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
+  }, { passive: false });
+  viewport.onpointerdown = event => {
+    if (!enabled || scale === 1 || event.button !== 0 || drag) return;
+    viewport.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    viewport.classList.add("is-dragging");
+  };
+  viewport.onpointermove = event => {
+    if (drag?.id !== event.pointerId) return;
+    x += event.clientX - drag.x;
+    y += event.clientY - drag.y;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    position();
+  };
+  viewport.onpointerup = viewport.onpointercancel = viewport.onlostpointercapture = endDrag;
+  window.addEventListener("blur", endDrag);
+  new ResizeObserver(position).observe(viewport);
+  zoom(1);
+  return active => {
+    if (enabled === active) return;
+    enabled = active;
+    zoom(active ? scale : 1);
+  };
+}
 
 export function bindColorGlaze(modules) {
   const { runtime, ui, workspace, i18n } = modules;
@@ -8,10 +85,14 @@ export function bindColorGlaze(modules) {
   const get = suffix => runtime.getById(`glaze${suffix}`);
   const t = (key, params) => i18n.t(`tools.colorGlaze.${key}`, params);
   const canvas = get("Canvas");
+  const enableViewport = bindGlazeViewport(get);
   const sliders = {};
   const defaults = glazeDefaults();
-  let settings = glazeDefaults(), current = "shadow";
+  const fineKeys = ["richness", "softness", "protect", "sparkle"];
+  const guardKeys = ["skinGuard", "whiteGuard"];
+  let settings = glazeDefaults(), current = "light";
   let source = null, target = null, rendered = null, request = 0, timer;
+  let previewRange = false;
   let applying = false, comparing = false, capturing = false;
 
   function draw() {
@@ -19,9 +100,16 @@ export function bindColorGlaze(modules) {
   }
 
   function updateActions() {
-    const empty = !glazeLayers(settings).length;
+    const layers = glazeLayers(settings);
+    const empty = !layers.length;
     get("Apply").disabled = applying || !source || empty;
     get("Compare").disabled = !source || applying;
+    get("RangePreview").disabled = !source || applying;
+    get("RangePreview").setAttribute("aria-pressed", String(previewRange));
+    const selected = layers.some(layer => layer.key === current);
+    get("RangeHint").textContent = t(previewRange
+      ? (selected ? "maskHint" : "inactiveRange") : `${current}Range`);
+    enableViewport(!!source && !applying);
     get("Refresh").disabled = applying || capturing;
     get("Hint").textContent = t(empty ? "none" : settings.manual ? "brushHint" : "hint");
   }
@@ -30,21 +118,47 @@ export function bindColorGlaze(modules) {
     clearTimeout(timer);
     updateActions();
     if (!source || applying) return;
-    timer = setTimeout(() => {
-      const layers = renderGlazeTile(source, settings);
-      rendered = new ImageData(compositeGlaze(source.data, layers), source.width, source.height);
+    // Yield between strips so a new slider input can cancel the pending frame.
+    // Swap only complete frames, including while the original is held for comparison.
+    const { width, height, data } = source;
+    if (previewRange) {
+      timer = setTimeout(() => {
+        rendered = new ImageData(renderGlazeMask(source, settings, current), width, height);
+        draw();
+      }, 0);
+      return;
+    }
+    let top = 0, frame;
+    function renderStrip() {
+      frame ??= new ImageData(width, height);
+      const rows = Math.min(48, height - top);
+      const offset = top * width * 4;
+      const pixels = data.subarray(offset, offset + rows * width * 4);
+      const layers = renderGlazeTile({ data: pixels, width, height: rows, top, fullHeight: height }, settings);
+      frame.data.set(compositeGlaze(pixels, layers), offset);
+      top += rows;
+      if (top < height) {
+        timer = setTimeout(renderStrip, 0);
+        return;
+      }
+      rendered = frame;
       draw();
-    }, 40);
+    }
+    timer = setTimeout(renderStrip, 40);
   }
 
   function syncSliders() {
     const tone = settings[current];
     for (const [key, input] of Object.entries(sliders)) {
-      input.value = tone[key];
-      input.dataset.default = defaults[current][key];
-      input.nextElementSibling.textContent = `${tone[key]}%`;
+      const shared = key in defaults;
+      input.value = (shared ? settings : tone)[key];
+      input.dataset.default = (shared ? defaults : defaults[current])[key];
+      input.nextElementSibling.textContent = `${input.value}%`;
       ui.syncSliderFill(input);
     }
+    get("Edited").hidden = fineKeys.every(key => tone[key] === defaults[current][key]) &&
+      guardKeys.every(key => settings[key] === defaults[key]);
+    sliders.threshold.previousElementSibling.textContent = t(`${current}Threshold`);
     sliders.sparkle.parentElement.hidden = tone.mode !== "pearl";
     sliders.sparkle.disabled = tone.protect === 100;
     sliders.sparkle.nextElementSibling.textContent = sliders.sparkle.disabled ? "—" : `${tone.sparkle}%`;
@@ -92,7 +206,9 @@ export function bindColorGlaze(modules) {
     custom.disabled = true;
     get("Palette").add(custom);
     get("Texture").replaceChildren(...textures.map(key => new Option(t(key), key)));
-    for (const [key, input] of Object.entries(sliders)) input.previousElementSibling.textContent = t(key);
+    for (const [key, input] of Object.entries(sliders)) {
+      if (key !== "threshold") input.previousElementSibling.textContent = t(key);
+    }
     get("Minus").title = t("remove");
     get("Plus").title = t("add");
     canvas.setAttribute("aria-label", i18n.t("tools.items.colorGlaze.title"));
@@ -103,7 +219,7 @@ export function bindColorGlaze(modules) {
     const id = ++request;
     clearTimeout(timer);
     capturing = true;
-    comparing = false;
+    comparing = previewRange = false;
     source = rendered = target = null;
     canvas.width = canvas.height = 1;
     updateActions();
@@ -140,8 +256,9 @@ export function bindColorGlaze(modules) {
     if (applying) return;
     ++request;
     clearTimeout(timer);
-    comparing = false;
+    comparing = previewRange = false;
     source = target = rendered = null;
+    enableViewport(false);
     workspace.setModalOpen(modal.id, false);
     runtime.getById("btnColorGlaze")?.focus();
   }
@@ -171,7 +288,7 @@ export function bindColorGlaze(modules) {
     }
   }
 
-  for (const key of ["strength", "richness", "size", "softness", "protect", "sparkle"]) {
+  function addSlider(group, key) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "range";
@@ -179,13 +296,18 @@ export function bindColorGlaze(modules) {
     input.max = 100;
     sliders[key] = input;
     label.append(document.createElement("span"), input, document.createElement("output"));
-    get("Sliders").append(label);
+    get(group).append(label);
     input.oninput = () => {
-      settings[current][key] = input.valueAsNumber;
+      const values = key in defaults ? settings : settings[current];
+      values[key] = input.valueAsNumber;
       syncSliders();
       schedulePreview();
     };
   }
+  addSlider("Threshold", "threshold");
+  for (const key of ["strength", "size"]) addSlider("Sliders", key);
+  for (const key of fineKeys) addSlider("Fine", key);
+  for (const key of guardKeys) addSlider("Guards", key);
   for (const key of tones) {
     get(key === "shadow" ? "ShadowOn" : "LightOn").onchange = event => {
       settings[key].enabled = event.target.checked;
@@ -197,6 +319,7 @@ export function bindColorGlaze(modules) {
     modal.querySelector(`[data-tone="${key}"]`).onclick = () => {
       current = key;
       syncControls();
+      if (previewRange) schedulePreview();
     };
   }
   for (const button of modal.querySelectorAll("[data-glaze-mode]")) {
@@ -235,9 +358,20 @@ export function bindColorGlaze(modules) {
     settings.seed = (Math.random() * 0x100000000) | 0;
     schedulePreview();
   };
+  function changePreviewMode(showRange) {
+    if (showRange === previewRange) return;
+    previewRange = showRange;
+    rendered = null;
+    draw();
+  }
+  get("RangePreview").onclick = () => {
+    changePreviewMode(!previewRange);
+    schedulePreview();
+  };
   get("Reset").onclick = () => {
+    changePreviewMode(false);
     settings = glazeDefaults();
-    current = "shadow";
+    current = "light";
     syncControls();
     schedulePreview();
   };
