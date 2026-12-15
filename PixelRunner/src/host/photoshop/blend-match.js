@@ -946,7 +946,7 @@ export function mapSampleRgba(data, width, height, region, bounds, size) {
   return out;
 }
 
-function readSampleRegion(pixels, data, bounds, targetSize) {
+export function readSampleRegion(pixels, data, bounds, targetSize) {
   const image = pixels.imageData, width = image.width || targetSize.width, height = image.height || targetSize.height;
   const region = pixels.sourceBounds, scale = 2 ** (pixels.level || 0);
   const returned = region

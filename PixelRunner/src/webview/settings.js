@@ -135,7 +135,8 @@
     const button = runtime.getById("btnAccountRecharge");
     if (!actions || !button) return;
     const pages = getWorkspaceAccountPages();
-    const title = pages ? `打开 ${getAccountPageLabel(pages, "recharge")}` : "";
+    const guide = pages?.regionLabel ? modules.i18n?.t?.("settings.api.billingGuide") : "";
+    const title = pages ? [`打开 ${getAccountPageLabel(pages, "recharge")}`, guide].filter(Boolean).join("\n") : "";
     const status = runtime.getById("accountLinkStatus");
     if (status && button.title !== title) status.hidden = true;
     actions.hidden = !pages;
@@ -164,7 +165,9 @@
       if (runtime.isPluginRuntime()) {
         const result = await runtime.callHost(
           "shell.openExternal",
-          [url, `将使用系统默认浏览器打开 ${label}。`],
+          [url, [`将使用系统默认浏览器打开 ${label}。`, pages.regionLabel && modules.i18n?.t?.(
+            action === "recharge" ? "settings.api.billingGuide" : "settings.api.copyGuide"
+          )].filter(Boolean).join("\n")],
           { timeoutMs: 15000 }
         );
         if (!result?.ok) throw new Error("请检查系统默认浏览器设置");

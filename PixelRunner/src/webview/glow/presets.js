@@ -218,11 +218,11 @@
     const spreadEnergyCompensation = 1 - spreadRatio * 0.12 - spreadAir * 0.04;
     const radiusEnergyDamping = 1 / (1 + lensArea * 1.55);
     // Physical mapping: strength=0 should produce zero emitted glow energy.
-    const strengthEnergyBoost = strengthDrive * 12.2;
+    const strengthEnergyBoost = strengthDrive * 8.2;
     // Chromatic slider should become visible earlier (especially in 12~45 range).
     const chromaticRatio = Math.pow(chromatic / 100, 0.88);
     const diffusionT = Math.max(0, Math.min(1, spreadRatio));
-    const nearMipWeights = [0.68, 0.34, 0.14, 0.052, 0.018, 0.005, 0.002];
+    const nearMipWeights = [0.47, 0.35, 0.22, 0.105, 0.036, 0.012, 0.004];
     const midMipWeights = [0.36, 0.32, 0.24, 0.16, 0.082, 0.035, 0.014];
     // Keep a near-field core floor even at maximum diffusion; far mips add veil instead of replacing bloom.
     const farMipWeights = [0.2, 0.23, 0.24, 0.22, 0.16, 0.09, 0.045];
@@ -233,8 +233,8 @@
     // Black diffusion stays near highlights; white diffusion has a softer outer halo.
     const bloomMipShape = diffusionShape.map((weight, index) => {
       const distance = index / (diffusionShape.length - 1);
-      if (style === "darkSoft") return weight * (1.14 - 0.68 * distance);
-      if (style === "whiteSoft") return weight * (0.86 + 0.86 * distance);
+      if (style === "darkSoft") return weight * (1.48 - 1.28 * distance);
+      if (style === "whiteSoft") return weight * (0.56 + 1.84 * distance);
       return weight;
     });
     const starMipWeights = [0.2, 0.07, 0.022, 0.006, 0.001, 0, 0];
@@ -252,7 +252,7 @@
     const normalizedMipWeights = normalizeWeights(mipShape, styleEnergy * diffusionEnergyCompensation);
     const mipFloat = opticalStyle
       ? (style === "starburst" ? 2.4 + triggerOpen * 1.1 : 2.8 + triggerOpen * 1.2)
-      : 2.7 + legacyRadiusRatio * 3.1 + wideRadiusRatio * 1.35;
+      : 3.6 + legacyRadiusRatio * 2.4 + wideRadiusRatio;
     const mipCount = opticalStyle
       ? Math.max(2, Math.min(4, Math.round(mipFloat)))
       : Math.max(2, Math.min(7, Math.round(mipFloat)));
@@ -289,20 +289,20 @@
           // thresholdHigh is the soft-knee center; thresholdLow is only the lower support for specular/rim gates.
           thresholdLow: clamp(
             0.16 + thresholdPrecision * 0.8 + preset.thresholdBias * 0.35 - exposureRatio * 0.02 -
-              (0.034 + thresholdOpen * 0.12 + spreadRatio * 0.018) * (0.35 + thresholdRatio * 0.3),
+              (0.034 + thresholdOpen * 0.12) * (0.35 + thresholdRatio * 0.3),
             0.08,
             0.965,
             0.42
           ),
           thresholdHigh: clamp(0.16 + thresholdPrecision * 0.81 + preset.thresholdBias * 0.35 - exposureRatio * 0.024, 0.12, 0.985, 0.58),
           thresholdKnee: clamp(
-            0.022 + thresholdKneeOpen * 0.12 + legacyRadiusRatio * 0.01 + spreadRatio * 0.014 + Math.max(0, exposureRatio) * 0.018,
+            0.022 + thresholdKneeOpen * 0.12 + Math.max(0, exposureRatio) * 0.018,
             0.025,
             0.17,
             0.08
           ),
-          localRadius: Math.max(3, Math.round(4 + legacyRadiusRatio * 10)),
-          sourceFeatherRadius: Math.max(1, Math.min(2, Math.round(1 + legacyRadiusRatio * 0.7))),
+          localRadius: style === "darkSoft" ? 4 : (style === "whiteSoft" ? 8 : 6),
+          sourceFeatherRadius: 1,
           contrastLow: clamp(0.024 - exposureRatio * 0.009, 0.013, 0.038, 0.024),
           contrastHigh: clamp(0.052 + thresholdFineSelectivity * 0.078 - exposureRatio * 0.018, 0.032, 0.15, 0.068),
           specularLow: clamp(0.06 + thresholdFineSelectivity * 0.05, 0.06, 0.12, 0.06),
@@ -332,6 +332,7 @@
         mipCount,
         lastMipMix,
         mipWeights: normalizedMipWeights,
+        scatterDesaturation: opticalStyle ? 0 : (style === "whiteSoft" ? 0.14 : 0.065),
         pyramidWeight: opticalStyle
           ? clamp(style === "starburst" ? 0.24 + strengthRatio * 0.1 : 0.22 + strengthRatio * 0.095, 0.14, 0.42, 0.24)
           : clamp(0.82 + diffusionT * 0.14 + preset.scatter * 0.045, 0.76, 1.08, 0.86),
@@ -399,9 +400,9 @@
         intensity: opticalStyle
           ? clamp(strengthDrive * (style === "starburst" ? 9.2 : 10.4) * (0.7 + triggerOpen * 0.16), 0, 28, 1)
           : clamp(strengthEnergyBoost * (1.08 + radiusEnergyDamping * 0.52) * (1 + diffusionT * 0.12), 0, 38, 1),
-        warmth: preset.warmth,
-        saturation: opticalStyle ? clamp(1.08 + saturation / 100 * 0.34 + preset.chromaBoost * 0.18, 0.72, 1.62, 1) : clamp(1.22 + saturation / 100 * 0.56 + preset.chromaBoost * 0.3, 0.72, 1.9, 1),
-        // The compositor uses a hue-preserving exponential shoulder; source
+        warmth: opticalStyle ? preset.warmth : 0,
+        saturation: opticalStyle ? clamp(1.08 + saturation / 100 * 0.34 + preset.chromaBoost * 0.18, 0.72, 1.62, 1) : clamp(0.99 + saturation / 100 * 0.56 + preset.chromaBoost * 0.42, 0.72, 1.9, 1),
+        // The compositor uses a hue-preserving Reinhard shoulder; source
         // selection protection stays upstream and never darkens the final core.
         shoulder: opticalStyle ? clamp(0.13 + strengthRatio * 0.018, 0.1, 0.2, 0.14) : clamp(0.16 + strengthRatio * 0.028 + spreadAir * 0.012 + Math.max(0, exposureRatio) * 0.004, 0.12, 0.28, 0.18),
         colorShift: colorShift / 100,

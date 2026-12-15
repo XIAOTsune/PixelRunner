@@ -1,6 +1,6 @@
 (function initGlowPreviewEngineModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
-  const GLOW_ALGORITHM_VERSION = "engine-smooth-core-v18-cross-star-v1";
+  const GLOW_ALGORITHM_VERSION = "engine-local-light-v19-cross-star-v2";
 
   function createCanvas(width, height) {
     const canvas = document.createElement("canvas");
@@ -143,6 +143,7 @@
       blur.mipCount,
       blur.lastMipMix,
       blur.pyramidWeight,
+      blur.scatterDesaturation,
       ...(Array.isArray(blur.mipWeights) ? blur.mipWeights : [])
     ].join("|");
   }

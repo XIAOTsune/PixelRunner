@@ -22,7 +22,8 @@ import {
   runToolActionByName,
   setLayerVisible
 } from "./tool-actions.js";
-import { readFaceAssetChunk } from "./blend-match.js";
+import { assertColorGlazeFormat } from "./color-glaze.js";
+import { encodeRgbaPng, readFaceAssetChunk, readSampleRegion } from "./blend-match.js";
 import { capturePixelsFromTemporaryRgbCopy, getPixelDataInfo, getSrgb8Pixels, selectConsistentPngColorChunks } from "./pixel-capture.js";
 import { recoveryFolder, archivedOriginal, storeOriginal } from "../recovery-original.js";
 import { normalizeCaptureMaxDimension } from "../../shared/capture-resolution.js";
@@ -1614,7 +1615,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     throw new Error("Photoshop imaging API is unavailable");
   }
 
-  const docInfo = getDocumentInfo(doc);
+  const docInfo = getDocumentInfo(doc, photoshop.constants);
   const expectedDocumentId = Number(options.expectedDocumentId) || 0;
   if (expectedDocumentId > 0 && Number(docInfo.documentId) !== expectedDocumentId) {
     throw new Error("Photoshop 当前文档已发生变化，请重新获取选区");
@@ -1643,6 +1644,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     ? { width: sourceWidth, height: sourceHeight }
     : getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, options.maxPixels);
   return core.executeAsModal(async () => {
+    if (options.colorGlazePreview === true) await assertColorGlazeFormat(docInfo, action);
     const hiddenObservers = options.includeObserverLayers === true
       ? []
       : findVisibleTopObservationLayers(doc);
@@ -1779,12 +1781,13 @@ async function captureDocumentPreviewInternal(options = {}) {
           previewHeight = Math.max(1, Number(uploadAsset.height) || targetSize.height);
           previewQuality = uploadAsset.quality;
         } else {
+          const preserveAlpha = options.preservePreviewAlpha === true && captureFormat === "png";
           pixels = await getPixelsWithFallback(imaging, {
             documentID: Number(doc.id),
             sourceBounds: captureBounds,
             targetSize,
             componentSize: 8,
-            applyAlpha: true
+            applyAlpha: !preserveAlpha
           });
           const actualWidth = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.width) || 0);
           const actualHeight = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.height) || 0);
@@ -1792,16 +1795,20 @@ async function captureDocumentPreviewInternal(options = {}) {
             throw new Error(`Photoshop 返回的原始像素不完整：${actualWidth}×${actualHeight}，期望 ${targetSize.width}×${targetSize.height}`);
           }
 
-          const encodeOptions = {
-            imageData: pixels.imageData,
-            base64: true
-          };
-          if (captureFormat === "png") encodeOptions.format = "png";
-          const encoded = await imaging.encodeImageData(encodeOptions);
-          base64 = extractEncodedBase64(encoded);
+          if (preserveAlpha) {
+            // Preserve both transparency and the position of a cropped composite on the canvas.
+            const bytes = await pixels.imageData.getData({ chunky: true });
+            const rgba = readSampleRegion(pixels, bytes, captureBounds, targetSize);
+            base64 = arrayBufferToBase64(await encodeRgbaPng(previewWidth, previewHeight, rgba));
+          } else {
+            const encodeOptions = { imageData: pixels.imageData, base64: true };
+            if (captureFormat === "png") encodeOptions.format = "png";
+            const encoded = await imaging.encodeImageData(encodeOptions);
+            base64 = extractEncodedBase64(encoded);
+            previewWidth = actualWidth;
+            previewHeight = actualHeight;
+          }
           if (captureFormat === "png") previewQuality = 0;
-          previewWidth = actualWidth;
-          previewHeight = actualHeight;
         }
         if (!base64) throw new Error("Photoshop returned an empty capture payload");
         const omitDuplicatePayload = options.omitDuplicatePayload === true;
@@ -1902,12 +1909,12 @@ export async function captureDocumentPreview(options = {}) {
 
 export { readFaceAssetChunk };
 
-export async function runToolAction(payload = {}) {
+export async function runToolAction(payload = {}, onProgress) {
   if (String(payload && payload.action || "").trim() === "blendMatchFaceAsset") {
     return readFaceAssetChunk(payload);
   }
   const context = await ensureActiveDocument();
-  return runToolActionByName(payload, context);
+  return runToolActionByName(payload, context, onProgress);
 }
 
 function isUnexpectedEofError(error) {

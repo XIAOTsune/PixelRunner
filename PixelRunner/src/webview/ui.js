@@ -1,3 +1,4 @@
+import { bindColorGlaze } from "./color-glaze.js";
 import { createWorkspaceLog } from "./workspace-log.js";
 
 (function initUiModule(global) {
@@ -2038,6 +2039,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       { id: "btnClippingObserver", isObserver: true, payload: { action: "clippingObserverLayer" }, pending: "正在切换/创建溢出观察层...", success: (result) => (result && result.message ? result.message : "已创建溢出观察层") },
       { id: "btnNeutralGray", payload: { action: "neutralGrayLayer" }, pending: "正在创建中性灰图层...", success: (result) => (result && result.message ? result.message : "已创建中性灰图层") },
       { id: "btnDodgeBurnCurves", payload: { action: "dodgeBurnCurves" }, pending: "正在创建双曲线 D&B...", success: (result) => (result && result.message ? result.message : "已创建双曲线 D&B") },
+      { id: "btnColorGlaze", openModal: bindColorGlaze(modules) },
       { id: "btnFreqSep", openModal: openFreqSepModal },
       { id: "btnDetailTransfer", openModal: openDetailTransferModal },
       { id: "btnLocalSharpen", payload: { action: "localHighPassSharpen", radius: 2 }, pending: "正在创建局部锐化层...", success: (result) => (result && result.message ? result.message : "已创建局部锐化层") },

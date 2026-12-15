@@ -153,6 +153,9 @@ assert.equal(isFeatureUnlocked(retiredRetouchVerification, "postFx"), true);
 const hostStorage = new MemoryStorage({ [INSTALLATION_ID_STORAGE_KEY]: firstInstallationId });
 const hostEnforcer = createHostLicenseEnforcer({ storage: hostStorage, keyring: testKeyring, randomValues: fixedRandomValues });
 const protectedRequests = [
+  { feature: "oilPainting", counter: "oilPreview", request: { method: "photoshop.captureLicensedOilPaintingPreview", args: [{}] } },
+  { feature: "oilPainting", counter: "oilSource", request: { method: "photoshop.captureLicensedOilPaintingSource", args: [{}] } },
+  { feature: "oilPainting", counter: "oilPlacement", request: { method: "photoshop.placeLicensedOilPaintingResult", args: [{}] } },
   { feature: "glow", counter: "glow", request: { method: "photoshop.captureLicensedGlowPreview", args: [{}] } },
   { feature: "spaceFx", counter: "spaceFx", request: { method: "photoshop.captureLicensedSpaceFxPreview", args: [{}] } },
   { feature: "spaceFx", counter: "spaceFxSource", request: { method: "photoshop.captureLicensedSpaceFxSource", args: [{}] } },
@@ -177,6 +180,9 @@ for (const item of protectedRequests) {
 }
 hostStorage.setItem(ACTIVATION_STORAGE_KEY, "");
 const executionCounters = {
+  oilPreview: 0,
+  oilSource: 0,
+  oilPlacement: 0,
   glow: 0,
   spaceFx: 0,
   spaceFxSource: 0,
@@ -202,6 +208,9 @@ hostStorage.setItem(ACTIVATION_STORAGE_KEY, validCode);
 for (const item of protectedRequests) {
   invokeProtectedTask(item);
 }
+assert.equal(executionCounters.oilPreview, 1);
+assert.equal(executionCounters.oilSource, 1);
+assert.equal(executionCounters.oilPlacement, 1);
 assert.equal(executionCounters.glow, 1, "authorized glow enters its original Host path");
 assert.equal(executionCounters.spaceFx, 1, "authorized space FX enters its original Host path");
 assert.equal(executionCounters.spaceFxSource, 1, "authorized full-resolution space FX capture enters its Host path");

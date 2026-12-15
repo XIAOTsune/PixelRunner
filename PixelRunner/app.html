@@ -74,7 +74,7 @@
             <div class="workspace-app-toolbar">
               <div class="workspace-app-label" data-i18n="workspace.app.selectTitle">选择应用</div>
               <div class="inline-actions workspace-app-actions">
-                <button class="mini-btn" type="button" data-open-relight>3D 打光</button>
+                <button class="mini-btn" type="button" data-open-relight data-feature-new>3D 打光</button>
                 <button id="btnOpenAppPicker" class="mini-btn" type="button" data-i18n="common.actions.switch">切换</button>
                 <button id="btnRefreshWorkspaceApps" class="mini-btn" type="button" data-i18n="common.actions.refresh">刷新</button>
                 <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口" data-i18n="workspace.app.quickBtn" data-i18n-title="workspace.app.quickBtnTitle">快捷</button>
@@ -211,6 +211,23 @@
           <div id="postFxQuickHint" class="summary-strip" data-i18n="tools.cards.postFx.hint">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
         </section>
 
+        <section class="surface-card tool-studio-card tool-post-fx-card">
+          <div class="tool-post-fx-launcher">
+            <span class="tool-studio-icon tool-studio-icon-post" aria-hidden="true">
+              <svg viewBox="0 0 24 24" focusable="false"><path d="M9 13 18 3a2 2 0 0 1 3 3l-10 9M9 13c-6-1-3 6-7 7 7 2 12-2 7-7Z"></path></svg>
+            </span>
+            <div class="tool-post-fx-summary-main">
+              <div class="tool-post-fx-header-line">
+                <h3 class="card-title" data-i18n="tools.cards.oilPainting.title">油画工坊</h3>
+                <span class="status-chip license-tool-status" data-license-status-for="oilPainting" data-i18n="common.status.locked">已锁定</span>
+              </div>
+              <p class="subtle-note" data-i18n="tools.cards.oilPainting.desc">用多层笔触重绘照片，调节干刷、厚涂和细节。</p>
+            </div>
+            <button id="btnOpenOilPainting" data-feature-new class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开油画工坊</button>
+          </div>
+          <div class="summary-strip" data-i18n="tools.cards.oilPainting.hint">本地处理整张画面，按原尺寸输出到新图层。</div>
+        </section>
+
         <section class="surface-card tool-studio-card tool-blend-match-card">
           <div class="tool-blend-match-launcher">
             <span class="tool-studio-icon tool-studio-icon-blend" aria-hidden="true">
@@ -252,7 +269,7 @@
               <h3 class="card-title">3D 打光</h3>
               <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button class="primary-btn" type="button" data-open-relight>打开布光台</button>
+            <button class="primary-btn" type="button" data-open-relight data-feature-new>打开布光台</button>
           </div>
           <div class="summary-strip">拖动三维灯位实时预览白模/原图布光，生成重打光提示词或直接输出中性灰线性光图层</div>
         </section>
@@ -261,7 +278,7 @@
           <section class="surface-card layer-assist-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
-              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">9 项预置</span>
+              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">10 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
@@ -305,6 +322,13 @@
                   <p data-i18n="tools.items.dodgeBurnCurves.desc">提亮 + 压暗明度曲线组（反相黑蒙版），就绪白色画笔无损塑形。</p>
                 </div>
                 <button id="btnDodgeBurnCurves" class="mini-btn" type="button" title="创建双曲线 D&amp;B 提亮/压暗组。" data-i18n="common.actions.create">创建</button>
+              </article>
+              <article class="tool-item layer-quick-item" tabindex="0">
+                <div>
+                  <h4 data-i18n="tools.items.colorGlaze.title">绘画藏色</h4>
+                  <p data-i18n="tools.items.colorGlaze.desc">分别为暗部和亮部添加绘画色彩或珠光，可自动铺色或用黑蒙版手绘。</p>
+                </div>
+                <button id="btnColorGlaze" data-feature-new class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
@@ -440,9 +464,13 @@
               <div class="field">
                 <div class="api-key-field-heading">
                   <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
-                  <button id="btnRunningHubApiKeyPage" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
+                  <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
                 </div>
-                <input id="settingsApiKeyInput" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
+                <input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
+                <div id="runningHubApiGuide" class="rh-api-guide">
+                  <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
+                  <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
+                </div>
                 <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
               </div>
               <div id="runningHubInviteCard" class="rh-invite-card">
@@ -1519,6 +1547,81 @@
     </section>
   </div>
 
+  <div id="oilPaintingModal" class="overlay-modal">
+    <div id="oilBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card oil-card" role="dialog" aria-modal="true" aria-labelledby="oilTitle">
+      <div class="card-head">
+        <h3 id="oilTitle" class="card-title" data-i18n="tools.cards.oilPainting.title">油画工坊</h3>
+        <button id="oilClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+      </div>
+      <div class="oil-workbench">
+        <div class="oil-preview">
+          <div id="oilViewport" class="canvas-viewport" data-i18n-title="tools.preview.zoomHint">
+            <canvas id="oilCanvas" width="1" height="1"></canvas>
+          </div>
+          <div class="canvas-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
+            <button id="oilZoomOut" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomOut" data-i18n-aria-label="tools.preview.zoomOut">−</button>
+            <button id="oilZoomReset" class="mini-btn studio-zoom-readout" type="button" data-i18n-title="tools.preview.zoomReset" data-i18n-aria-label="tools.preview.zoomReset">100%</button>
+            <button id="oilZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
+          </div>
+          <button id="oilCompare" type="button" class="mini-btn" data-i18n="tools.oil.compare" disabled>查看原图</button>
+        </div>
+        <div class="oil-controls">
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.oil.style">笔触风格</div>
+            <div class="oil-styles">
+              <button class="secondary-btn" type="button" data-oil-style="frost" aria-pressed="false"><span data-i18n="tools.oil.frost">冷霜干刷</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="gold" aria-pressed="false"><span data-i18n="tools.oil.gold">鎏金厚彩</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="linen" aria-pressed="false"><span data-i18n="tools.oil.linen">亚麻花房</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="veil" aria-pressed="true"><span data-i18n="tools.oil.veil">柔纱肖像</span></button>
+              <button class="secondary-btn" type="button" data-oil-style="nocturne" aria-pressed="false"><span data-i18n="tools.oil.nocturne">夜幕拾光</span></button>
+            </div>
+          </div>
+          <div class="studio-param-group">
+            <div class="studio-group-heading" data-i18n="tools.oil.colorMode">色彩风格</div>
+            <div class="oil-colors">
+              <button class="secondary-btn" type="button" data-oil-color="original" aria-pressed="true" data-i18n="tools.oil.original">原片色彩</button>
+              <button class="secondary-btn" type="button" data-oil-color="natural" aria-pressed="false" data-i18n="tools.oil.natural">自然油彩</button>
+              <button class="secondary-btn" type="button" data-oil-color="style" aria-pressed="false" data-i18n="tools.oil.graded">风格调色</button>
+            </div>
+          </div>
+          <div class="studio-param-group oil-parameters">
+            <label class="field">
+              <span><span data-i18n="tools.oil.size">笔刷大小</span><output class="studio-param-value">50%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="size" type="range" min="0" max="100" value="50" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.detail">细节保留</span><output class="studio-param-value">50%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="detail" type="range" min="0" max="100" value="50" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.texture">颜料肌理</span><output class="studio-param-value">65%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="texture" type="range" min="0" max="100" value="65" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.thickness">厚涂程度</span><output class="studio-param-value">0%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="thickness" type="range" min="0" max="100" value="0" />
+            </label>
+            <label class="field" hidden>
+              <span><span data-i18n="tools.oil.colorStrength">色彩强度</span><output class="studio-param-value">100%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="colorStrength" type="range" min="0" max="100" value="100" />
+            </label>
+            <label class="field">
+              <span><span data-i18n="tools.oil.amount">效果强度</span><output class="studio-param-value">100%</output></span>
+              <input class="field-input glow-strength-slider" data-oil-param="amount" type="range" min="0" max="100" value="100" />
+            </label>
+          </div>
+          <div class="oil-actions">
+            <button id="oilRecapture" type="button" class="secondary-btn" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="oilReset" type="button" class="secondary-btn" data-i18n="common.actions.reset">重置</button>
+          </div>
+          <button id="oilApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.oil.apply">生成油画图层</button>
+          <div class="subtle-note" id="oilStatus" role="status"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
   <div id="postFxModal" class="overlay-modal">
     <div id="postFxBackdrop" class="overlay-backdrop"></div>
     <section class="overlay-card studio-modal-card post-fx-modal-card" aria-labelledby="postFxTitle">
@@ -1806,6 +1909,78 @@
       </div>
 
       <div id="glowHint" class="summary-strip" data-i18n="tools.glow.hint">打开面板后会捕获当前图像，在插件内生成 CPU 辉光预览。</div>
+    </section>
+  </div>
+
+  <div id="colorGlazeModal" class="overlay-modal">
+    <div id="glazeBackdrop" class="overlay-backdrop"></div>
+    <section class="overlay-card studio-modal-card glaze-card" role="dialog" aria-modal="true" aria-labelledby="glazeTitle">
+      <div class="card-head">
+        <h3 id="glazeTitle" class="card-title" data-i18n="tools.items.colorGlaze.title">绘画藏色</h3>
+        <button id="glazeClose" type="button" class="mini-btn" data-i18n="common.actions.close">关闭</button>
+      </div>
+      <div class="glaze-layout">
+        <div class="glaze-preview">
+          <div class="glaze-frame">
+            <div id="glazeViewport" class="canvas-viewport" data-i18n-title="tools.preview.zoomHint">
+              <canvas id="glazeCanvas" width="1" height="1"></canvas>
+            </div>
+            <div class="canvas-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
+              <button id="glazeZoomOut" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomOut" data-i18n-aria-label="tools.preview.zoomOut">−</button>
+              <button id="glazeZoomReset" class="mini-btn studio-zoom-readout" type="button" data-i18n-title="tools.preview.zoomReset" data-i18n-aria-label="tools.preview.zoomReset">100%</button>
+              <button id="glazeZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
+            </div>
+            <span id="glazeStatus" role="status"></span>
+            <div id="glazeProgress" hidden>
+              <label for="glazeBar"><span id="glazeStage"></span> <strong id="glazePercent"></strong></label>
+              <progress id="glazeBar" max="100" value="0"></progress>
+              <span id="glazeEta"></span>
+            </div>
+          </div>
+          <div class="glaze-row">
+            <button class="mini-btn" type="button" id="glazeRefresh" data-i18n="tools.preview.refreshPreview">刷新预览</button>
+            <button class="mini-btn" type="button" id="glazeCompare" data-i18n="tools.colorGlaze.compare">按住看原图</button>
+          </div>
+        </div>
+        <div id="glazeControls" class="glaze-controls">
+          <div class="glaze-row glaze-tones">
+            <div><input type="checkbox" id="glazeShadowOn" checked /><button type="button" data-tone="shadow"></button></div>
+            <div><input type="checkbox" id="glazeLightOn" checked /><button type="button" data-tone="light"></button></div>
+          </div>
+          <div class="glaze-range">
+            <div class="glaze-row">
+              <button id="glazeRangePreview" type="button" class="mini-btn" aria-pressed="false" data-i18n="tools.colorGlaze.rangePreview">范围预览</button>
+              <span id="glazeRangeHint" class="subtle-note"></span>
+            </div>
+            <div id="glazeThreshold" class="glaze-sliders"></div>
+          </div>
+          <div class="glaze-row glaze-modes">
+            <button type="button" class="mini-btn" data-glaze-mode="paint" data-i18n="tools.colorGlaze.paint">绘画</button>
+            <button type="button" class="mini-btn" data-glaze-mode="pearl" data-i18n="tools.colorGlaze.pearl">珠光</button>
+          </div>
+          <div class="glaze-row glaze-selects">
+            <label><span data-i18n="tools.colorGlaze.palette">配色</span><select class="field-input" id="glazePalette"></select></label>
+            <label><span data-i18n="tools.colorGlaze.method">藏色方式</span><select class="field-input" id="glazeMethod"></select></label>
+          </div>
+          <div class="glaze-row glaze-palette">
+            <div id="glazeSwatches"></div>
+            <button type="button" id="glazeMinus" class="mini-btn">−</button>
+            <button type="button" id="glazePlus" class="mini-btn">+</button>
+          </div>
+          <div id="glazeSliders" class="glaze-sliders"></div>
+          <details id="glazeMore">
+            <summary><span data-i18n="tools.colorGlaze.more">更多调节</span><span id="glazeEdited" hidden data-i18n="tools.colorGlaze.edited">已调整</span></summary>
+            <div id="glazeFine" class="glaze-sliders"></div>
+            <div id="glazeGuards" class="glaze-sliders"></div>
+          </details>
+          <label class="freq-sep-check-field compact"><input id="glazeManual" type="checkbox" /><span data-i18n="tools.colorGlaze.manual">手绘模式 · 添加黑蒙版</span></label>
+          <p id="glazeHint" class="subtle-note"></p>
+        </div>
+      </div>
+      <div class="action-row glaze-actions">
+        <button id="glazeReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+        <button id="glazeApply" class="primary-btn" type="button" disabled data-i18n="tools.colorGlaze.apply">创建藏色图层组</button>
+      </div>
     </section>
   </div>
 

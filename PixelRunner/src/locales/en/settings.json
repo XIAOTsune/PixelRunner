@@ -13,6 +13,8 @@
     "regionLabel": "RunningHub Region",
     "cnLabel": "China",
     "globalLabel": "Global",
+    "billingGuide": "Use the Enterprise API for balance top-ups and the Consumer API for points.",
+    "copyGuide": "You can only copy the full API key when you create or reset it. Copy it then and store it securely.",
     "apiKeyLabel": "RunningHub API Key",
     "apiKeyPlaceholder": "Stored locally in host storage",
     "desktopApiKeyPlaceholder": "Paste your RunningHub API key",

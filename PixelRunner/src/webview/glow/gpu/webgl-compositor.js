@@ -50,7 +50,7 @@
       float peak = max(max(energy.r, energy.g), energy.b);
       if (peak <= 0.000001) return vec3(0.0);
       float response = clamp(1.08 - clamp(uShoulder, 0.04, 0.95) * 0.45, 0.65, 1.08);
-      float mappedPeak = 1.0 - exp(-peak * response);
+      float mappedPeak = peak * response / (1.0 + peak * response);
       return energy * (mappedPeak / peak);
     }
 
@@ -162,7 +162,7 @@
       float peak = max(max(energy.r, energy.g), energy.b);
       if (peak <= 0.000001) return vec3(0.0);
       float response = clamp(1.08 - clamp(uShoulder, 0.04, 0.95) * 0.45, 0.65, 1.08);
-      float mappedPeak = 1.0 - exp(-peak * response);
+      float mappedPeak = peak * response / (1.0 + peak * response);
       return energy * (mappedPeak / peak);
     }
 

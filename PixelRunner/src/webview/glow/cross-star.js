@@ -77,7 +77,10 @@
     const maxMap = new Float32Array(total); const satMap = new Float32Array(total);
     let maxLuma = 0;
     for (let p = 0, i = 0; p < total; p += 1, i += 4) {
-      const r = linearFromByte[data[i]]; const g = linearFromByte[data[i + 1]]; const b = linearFromByte[data[i + 2]];
+      const alpha = data[i + 3] / 255;
+      const r = linearFromByte[data[i]] * alpha;
+      const g = linearFromByte[data[i + 1]] * alpha;
+      const b = linearFromByte[data[i + 2]] * alpha;
       const max = Math.max(r, g, b); const min = Math.min(r, g, b); const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
       luma[p] = lum; maxMap[p] = max; satMap[p] = max > 0 ? (max - min) / max : 0; maxLuma = Math.max(maxLuma, lum);
     }
@@ -91,7 +94,9 @@
     for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
       const p = y * width + x; const local = mean(localMap, width, height, x, y, radius); const contrast = Math.max(0, luma[p] - local); localContrast[p] = contrast;
       const sat = satMap[p]; const white = smoothstep(0.78, 0.97, luma[p]) * (1 - smoothstep(0.02, 0.14, contrast)) * (1 - smoothstep(0.12, 0.38, sat));
-      const skin = sat > 0.16 && sat < 0.7 && luma[p] > 0.3 && luma[p] < 0.92 && maxMap[p] === linearFromByte[data[p * 4]];
+      const i = p * 4;
+      const redDominant = data[i] >= data[i + 1] && data[i] >= data[i + 2];
+      const skin = redDominant && sat > 0.16 && sat < 0.7 && luma[p] > 0.3 && luma[p] < 0.92;
       const dark = 1 - smoothstep(0.12, 0.34, luma[p]); whiteFlatMask[p] = white; skinLikeMask[p] = skin ? 1 : 0; darkProtect[p] = dark;
       const gate = smoothstep(high - 0.1, Math.min(0.99, high + 0.12), maxMap[p]);
       const qualityGate = gate * smoothstep(contrastGate, contrastGate * 4.5, contrast) * (1 - white * 0.96) * (1 - (skin ? 0.42 : 0)) * (1 - dark * 0.9);
@@ -142,15 +147,30 @@
   function selectSources(analysis, optics) {
     if (!analysis) return { layer: layer(1, 1), starSources: [], activeRatio: 0 };
     const range = clamp01((Number(optics.starRange ?? optics.visibility * 100) - 1) / 99); const minQuality = 0.96 - 0.935 * Math.pow(range, 0.65);
-    const selected = analysis.sources.filter((source) => source.quality >= minQuality).slice(0, Math.max(1, Math.round(analysis.sources.length * (0.015 + 0.985 * Math.pow(range, 0.65)))));
+    // Sources are sorted by quality. Reserve room around each winner so that
+    // dense highlights on one surface cannot fill the frame with overlapping rays.
+    const edge = Math.max(analysis.width, analysis.height);
+    const spacing = Math.max(3, edge * (0.065 - 0.056 * range));
+    const area = analysis.width * analysis.height / (edge * edge);
+    const budget = Math.ceil(2 + area * (10 + 420 * range ** 3.6));
+    const selected = [];
+    for (const source of analysis.sources) {
+      if (source.quality < minQuality || selected.length >= budget) break;
+      if (selected.some(other => (other.x - source.x) ** 2 + (other.y - source.y) ** 2 < spacing ** 2)) continue;
+      selected.push(source);
+    }
     return { ...analysis, starSources: selected };
   }
   function buildGeometry(analysis, optics = {}) {
     const selected = selectSources(analysis, optics); const width = analysis.width; const height = analysis.height; const out = layer(width, height); const shape = SHAPES[optics.starShape] || SHAPES.natural; const scale = lengthScale(optics.length); const edge = Math.max(width, height); const angle = (Number(optics.rotation) || 0) * Math.PI / 180; const c = Math.cos(angle); const s = Math.sin(angle); const visible = clamp01(optics.visibility); const soft = clamp01((Number(optics.starSoftGlow) || 0) / 100); const sources = selected.starSources || [];
     for (const source of sources) {
-      const energy = Math.pow(clamp01(source.quality), 0.72) * (0.72 + 0.28 * clamp01(source.brightness / Math.max(0.001, analysis.maxLuma))) * visible; const color = [source.r, source.g, source.b]; splat(out, source, Math.max(1.1, source.radius * 0.7), energy * 0.9);
+      const relativePeak = clamp01(source.brightness / Math.max(0.001, analysis.maxLuma));
+      const prominence = clamp01(source.quality) * (0.55 + 0.45 * relativePeak);
+      const energy = Math.pow(prominence, 1.35) * visible;
+      const color = [source.r, source.g, source.b];
+      splat(out, source, Math.max(1.1, source.radius * 0.7), energy * 0.9);
       const emit = (ax, ay, length, weight, primary, halo) => {
-        const rayLength = Math.max(1, edge * length * scale);
+        const rayLength = Math.max(1, edge * length * scale * (0.46 + 0.72 * prominence));
         const coreLength = Math.max(1, rayLength * primary);
         const extent = Math.max(1, rayLength * (halo > 0 ? 2 : 1.65));
         const steps = Math.ceil(extent);

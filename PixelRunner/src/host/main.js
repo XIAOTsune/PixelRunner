@@ -566,6 +566,14 @@ async function handleBridgeRequest(message, responseTarget) {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE
         });
         break;
+      case "photoshop.captureColorGlazePreview": {
+        const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
+          colorGlazePreview: true, maxDimension: 1280, ignoreSelection: true, skipUploadAsset: true, preservePreviewAlpha: true,
+          captureFormat: "png", omitDuplicatePayload: true, rawBase64Only: true
+        }]), { priority: PHOTOSHOP_BRIDGE_PRIORITY.CAPTURE });
+        result = finalizeCapturedImageTransfer(captured, true);
+        break;
+      }
       case "photoshop.captureImageSplitSource":
         result = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopDocumentPreview([{
           ...(message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {}),
@@ -601,13 +609,14 @@ async function handleBridgeRequest(message, responseTarget) {
       case "bridge.releaseTransfer":
         result = releaseBridgeTransfer(message.args && message.args[0]);
         break;
+      case "photoshop.captureLicensedOilPaintingPreview":
       case "photoshop.captureLicensedPostFxPreview": {
         const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
         const allowChunkedTransfer = req.allowChunkedTransfer === true;
         const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxPreview([{
           ...req,
           fullResolution: false,
-          skipUploadAsset: false,
+          skipUploadAsset: message.method === "photoshop.captureLicensedOilPaintingPreview",
           useImagingUpload: true,
           omitDuplicatePayload: true,
           rawBase64Only: allowChunkedTransfer
@@ -617,6 +626,7 @@ async function handleBridgeRequest(message, responseTarget) {
         result = finalizeCapturedImageTransfer(captured, allowChunkedTransfer);
         break;
       }
+      case "photoshop.captureLicensedOilPaintingSource":
       case "photoshop.captureLicensedPostFxSource": {
         const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
         const allowChunkedTransfer = req.allowChunkedTransfer === true;
@@ -658,7 +668,14 @@ async function handleBridgeRequest(message, responseTarget) {
           result = await readPhotoshopFaceAssetChunk(message.args);
           break;
         }
-        result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args), {
+        const onProgress = value => {
+          try {
+            postBridgeResponse(responseTarget, { type: "pixelrunner.tool.progress", requestId: message.id, value });
+          } catch {
+            // Closing the panel during a write must not roll back Photoshop history.
+          }
+        };
+        result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args, onProgress), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
         break;
@@ -672,6 +689,7 @@ async function handleBridgeRequest(message, responseTarget) {
       case "photoshop.placeResultFromUrl":
       case "photoshop.placeLicensedGlowResult":
       case "photoshop.placeLicensedSpaceFxResult":
+      case "photoshop.placeLicensedOilPaintingResult":
       case "photoshop.placeLicensedPostFxResult":
         result = await runDeduplicatedPhotoshopPlacement(
           message,

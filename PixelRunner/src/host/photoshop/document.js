@@ -29,10 +29,20 @@ export function toNumberValue(value) {
   return Number.isFinite(result) ? result : null;
 }
 
-export function normalizeBitsPerChannel(value) {
-  const text = normalizeTextValue(value);
+const channelDepths = ["ONE", "EIGHT", "SIXTEEN", "THIRTYTWO"];
+const documentModes = ["RGB", "CMYK", "LAB", "GRAYSCALE", "BITMAP", "INDEXEDCOLOR", "MULTICHANNEL", "DUOTONE"];
+
+function enumName(value, values, keys) {
+  if (value == null || !values) return null;
+  const raw = unwrapPhotoshopValue(value);
+  return keys.find(key => values[key] != null && (value === values[key] || raw === values[key]));
+}
+
+export function normalizeBitsPerChannel(value, constants) {
+  const text = enumName(value, constants?.BitsPerChannelType, channelDepths) || normalizeTextValue(value);
   if (!text) return "";
-  const normalized = text.toUpperCase();
+  const normalized = text.toUpperCase().replace(/^(?:.*\.)?BITSPERCHANNELTYPE\./, "")
+    .replace(/[\s_-]+/g, "").replace(/^(8|16|32|1)(?:BITS?(?:\/CHANNEL)?|位)$/, "$1");
   if (normalized === "8" || normalized === "EIGHT") return "EIGHT";
   if (normalized === "16" || normalized === "SIXTEEN") return "SIXTEEN";
   if (normalized === "32" || normalized === "THIRTYTWO") return "THIRTYTWO";
@@ -49,11 +59,12 @@ export function getBitsPerChannelLabel(value) {
   return normalizeTextValue(value);
 }
 
-export function normalizeDocumentMode(value) {
-  const normalized = normalizeTextValue(value).toUpperCase().replace(/[\s_-]+/g, "");
+export function normalizeDocumentMode(value, constants) {
+  const name = enumName(value, constants?.DocumentMode, documentModes) || normalizeTextValue(value?._class ?? value);
+  const normalized = name.toUpperCase().replace(/^(?:.*\.)?DOCUMENTMODE\./, "").replace(/[\s_-]+/g, "");
   if (!normalized) return "";
-  if (normalized === "RGB" || normalized.includes("RGBCOLOR")) return "RGB";
-  if (normalized === "CMYK" || normalized.includes("CMYKCOLOR")) return "CMYK";
+  if (normalized === "RGB" || normalized === "RGBMODE" || normalized.includes("RGBCOLOR")) return "RGB";
+  if (normalized === "CMYK" || normalized === "CMYKMODE" || normalized.includes("CMYKCOLOR")) return "CMYK";
   if (normalized === "LAB" || normalized.includes("LABCOLOR")) return "LAB";
   if (normalized === "GRAYSCALE" || normalized.includes("GRAYSCALE")) return "GRAYSCALE";
   if (normalized === "BITMAP" || normalized.includes("BITMAP")) return "BITMAP";
@@ -63,7 +74,7 @@ export function normalizeDocumentMode(value) {
   return normalized;
 }
 
-export function getDocumentInfo(doc) {
+export function getDocumentInfo(doc, constants) {
   if (!doc) {
     return {
       ok: false,
@@ -81,7 +92,7 @@ export function getDocumentInfo(doc) {
     }
   };
   const mode = read("mode");
-  const bitsPerChannel = read("bitsPerChannel");
+  const bitsPerChannel = normalizeBitsPerChannel(read("bitsPerChannel"), constants);
   const colorProfileName = read("colorProfileName");
   const colorProfileType = read("colorProfileType");
   if (metadataErrors.length) {
@@ -96,14 +107,40 @@ export function getDocumentInfo(doc) {
     width: toNumberValue(doc.width),
     height: toNumberValue(doc.height),
     resolution: toNumberValue(doc.resolution),
-    bitsPerChannel: normalizeBitsPerChannel(bitsPerChannel),
+    bitsPerChannel,
     bitsPerChannelLabel: getBitsPerChannelLabel(bitsPerChannel),
-    mode: normalizeDocumentMode(mode),
+    mode: normalizeDocumentMode(mode, constants),
     colorProfileName: normalizeTextValue(colorProfileName),
     colorProfileType: normalizeTextValue(colorProfileType),
     metadataErrors,
     selectionBounds: getSelectionBounds(doc)
   };
+}
+
+// Only query unresolved fields. Converted preview pixels do not describe the source document.
+export async function resolveDocumentFormat(info, action) {
+  const missing = [];
+  if (!documentModes.includes(info.mode)) missing.push("mode");
+  if (!channelDepths.includes(info.bitsPerChannel)) missing.push("depth");
+  if (!missing.length) return true;
+  try {
+    const replies = await action.batchPlay(missing.map(property => ({
+      _obj: "get",
+      _target: [{ _property: property }, { _ref: "document", _id: info.documentId }],
+      _options: { dialogOptions: "dontDisplay" }
+    })), {});
+    for (const reply of replies) {
+      if (!reply || reply._obj === "error") continue;
+      if (missing.includes("mode") && reply.mode != null) info.mode = normalizeDocumentMode(reply.mode);
+      if (missing.includes("depth") && reply.depth != null) {
+        info.bitsPerChannel = normalizeBitsPerChannel(reply.depth);
+        info.bitsPerChannelLabel = getBitsPerChannelLabel(info.bitsPerChannel);
+      }
+    }
+  } catch (error) {
+    console.warn("[PixelRunner/Photoshop] document format query failed", info.documentId, error.message);
+  }
+  return documentModes.includes(info.mode) && channelDepths.includes(info.bitsPerChannel);
 }
 
 export function buildDataUrl(mimeType, base64) {

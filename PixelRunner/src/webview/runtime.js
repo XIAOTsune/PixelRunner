@@ -70,6 +70,10 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
         modules.ui?.logToWorkspace(payload.message, "warn");
         return;
       }
+      if (payload.type === "pixelrunner.tool.progress") {
+        bridgeState.pending.get(payload.requestId)?.onProgress?.(payload.value);
+        return;
+      }
       if (payload.type === "pixelrunner.updater.progress") {
         modules.updater?.handleProgressEvent?.(payload);
         return;
@@ -115,7 +119,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       }, timeoutMs);
 
       const compact = supportsCompactCapture(method);
-      bridgeState.pending.set(id, { resolve, reject, timer, compact });
+      bridgeState.pending.set(id, { resolve, reject, timer, compact, onProgress: options.onProgress });
 
       const message = { id, method, args };
       if (compact) message.captureTransfer = 1;
