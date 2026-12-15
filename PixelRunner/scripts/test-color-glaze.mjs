@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
-import { compositeGlaze, glazeDefaults, glazeLayers, normalizeGlaze, renderGlazeMask, renderGlazeTile, textures } from "../src/shared/color-glaze.js";
+import { compositeGlaze, glazeDefaults, glazeLayers, glazePadding, normalizeGlaze, renderGlazeMask, renderGlazeTile, methods } from "../src/shared/color-glaze.js";
 import { runToolActionByName } from "../src/host/photoshop/tool-actions.js";
 import { captureDocumentPreview } from "../src/host/photoshop/service.js";
 
 const defaults = glazeDefaults();
 assert.equal(defaults.manual, false);
 assert.deepEqual(defaults.light, {
-  enabled: true, mode: "pearl", preset: "pearl", texture: "soft",
+  enabled: true, mode: "pearl", preset: "pearl", method: "balanced",
   colors: ["#fb9fc7", "#90dadd", "#ffe099", "#c3a2f5"],
   threshold: 58, strength: 56, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
 });
@@ -21,7 +21,7 @@ assert.deepEqual(glazeLayers(defaults), [{ key: "shadow", sparkle: false }, { ke
 const shimmer = normalizeGlaze({ light: { protect: 88 } });
 const colors = ["#abcdef", "#123456"];
 const safe = normalizeGlaze({ manual: "false", shadow: { mode: "unknown", colors, size: -1, strength: 300 },
-  light: { texture: "bad", colors: ["#abcdef", "oops"], softness: NaN } });
+  light: { method: "bad", colors: ["#abcdef", "oops"], softness: NaN } });
 assert.equal(safe.manual, false);
 assert.deepEqual(safe.light, defaults.light);
 assert.deepEqual(safe.shadow, { ...defaults.shadow, colors, preset: "custom", strength: 100, size: 0 });
@@ -38,7 +38,7 @@ assert(dark[3] > 0 && bright[3] === 0 && dark[7] === 0 && bright[7] > 0);
 assert([dark, bright, sparkle].every(buffer => buffer[11] === 0));
 assert.deepEqual([...compositeGlaze(row.data, [dark, bright, sparkle]).slice(-4)], [75,75,75,0]);
 
-// Use an unprotected neutral ramp to isolate the threshold, independent of texture.
+// Use an unprotected neutral ramp to isolate the threshold, independent of method.
 const ramp = { width: 256, height: 1, components: 3, data: Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3)) };
 const ranges = (shadow, light) => normalizeGlaze({ shadow: { threshold: shadow }, light: { threshold: light }, whiteGuard: 0 });
 const samples = (settings, key) => renderGlazeMask(ramp, settings, key).filter((_, i) => i % 4 === 0);
@@ -83,7 +83,7 @@ const source = { width, height, data };
 const original = data.slice();
 const full = renderGlazeTile(source, shimmer);
 assert.deepEqual(full, renderGlazeTile(source, shimmer));
-assert.notDeepEqual(full[0], renderGlazeTile(source, { ...shimmer, seed: defaults.seed + 1 })[0]);
+assert.notDeepEqual(full[0], renderGlazeTile(source, normalizeGlaze({ shadow: { method: "curves" } }))[0]);
 assert(full[2].some((v, i) => i % 4 === 3 && v > 0));
 assert.equal(glazeLayers(normalizeGlaze({ light: { protect: 88, sparkle: 0 } })).length, 2);
 const protectedSettings = normalizeGlaze({ shadow: { strength: 100 }, light: { strength: 100, protect: 100 } });
@@ -94,28 +94,114 @@ const luma = (a, i) => a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
 for (let i = 0; i < data.length; i += 4) assert(Math.abs(luma(data, i) - luma(result, i)) <= 1.5);
 assert.deepEqual(data, original);
 
-// Every texture must agree at both horizontal and vertical seams, including shimmer.
-for (const texture of textures) {
-  const settings = normalizeGlaze({ shadow: { texture, mode: "pearl", protect: 70, threshold: 62 }, light: { texture, mode: "paint", threshold: 35 } });
-  const reference = renderGlazeTile(source, settings);
+// The same flat patch must stay uniform at any position. Strong edges and
+// shadows should take more color than weak transitions and even midtones.
+function patch(rgb, step = 0, settings = defaults) {
+  const data = Uint8Array.from([...rgb, 255, ...rgb.map(v => v + step), 255]);
+  return [...compositeGlaze(data, renderGlazeTile({ data, width: 2, height: 1 }, settings)).slice(0, 3)];
+}
+const spread = rgb => Math.max(...rgb) - Math.min(...rgb);
+const gray = [50, 50, 50];
+assert(spread(patch(gray, 80)) > spread(patch(gray, 4)));
+assert(spread(patch(gray)) > spread(patch([110, 110, 110])));
+assert(spread(patch([55, 35, 38], 80)) > 20);
+assert(spread(patch([40, 45, 55], 80)) >= 15);
+assert.deepEqual(patch([0, 0, 0], 100), [0, 0, 0]);
+assert.deepEqual(patch([255, 255, 255], -100), [255, 255, 255]);
+// A high-key sky with a slow blue gradient should not acquire contour bands.
+function renderStrip(width, colorAt, settings = defaults) {
+  const data = new Uint8Array(width * 4);
+  for (let x = 0; x < width; x++) data.set([...colorAt(x), 255], x * 4);
+  const layers = renderGlazeTile({ width, height: 1, fullHeight: 1920, data }, settings);
+  return { data, output: compositeGlaze(data, layers) };
+}
+const sky = renderStrip(640, x => [136 + Math.floor(x / 10), 201 + Math.floor(x / 20), 249]);
+assert.deepEqual(sky.output, new Uint8ClampedArray(sky.data));
+
+// Put the same silver strand above and below its surroundings in luminance.
+// The red-green shift must reverse, even with the default softening enabled.
+function strandChange(rgb, step) {
+  const { output } = renderStrip(65, x => x === 32 ? rgb : rgb.map(v => v + step));
+  return rgb.map((v, i) => output[32 * 4 + i] - v);
+}
+const silver = [153, 174, 204];
+const ridge = strandChange(silver, -34), crease = strandChange(silver, 30);
+assert(ridge[0] - ridge[1] > 3 && crease[0] - crease[1] < -3);
+for (const change of [ridge, crease]) assert(Math.abs(luma(change, 0)) < 1);
+// A vivid cyan reflection has less headroom than the silver strand.
+const cyan = strandChange([93, 232, 247], -34);
+assert(Math.max(...cyan.map(Math.abs)) < Math.max(...ridge.map(Math.abs)) / 2);
+
+// Equal-luma warm and cool surroundings should pull the same neutral crease
+// in opposite directions. A hard silhouette must not borrow that color.
+function reflectedGray(surround, settings) {
+  const { output } = renderStrip(65, x => x === 32 ? [68, 68, 68] : surround, settings);
+  return [...output.slice(128, 131)];
+}
+const warmWall = [114, 93, 82], coolWall = [82, 103, 114];
+assert(Math.abs(luma(warmWall, 0) - luma(coolWall, 0)) < 0.1);
+const warmGray = reflectedGray(warmWall), coolGray = reflectedGray(coolWall);
+assert(warmGray[0] > warmGray[2] + 4 && coolGray[2] > coolGray[0] + 4);
+for (const pixel of [warmGray, coolGray]) assert(Math.abs(luma(pixel, 0) - 68) < 1);
+assert.deepEqual(reflectedGray(warmWall.map(v => v + 82)), reflectedGray(coolWall.map(v => v + 82)));
+// An explicitly warm palette still wins over a cool reflection.
+const warmPalette = normalizeGlaze({ shadow: { colors: ["#ec622c", "#f6984b"] } });
+const painted = reflectedGray(coolWall, warmPalette);
+assert(painted[0] > painted[2] + 4);
+
+// Keep a dark blue fold blue on both sides, retaining saturation and a
+// visible hue shift without rotating into purple or cyan.
+const navy = [40, 60, 88];
+for (const step of [-34, 30]) {
+  const shift = strandChange(navy, step), pixel = navy.map((v, i) => v + shift[i]);
+  assert(pixel[0] < pixel[1] && pixel[1] < pixel[2]);
+  assert(spread(pixel) >= spread(navy));
+  const u = navy[2] - luma(navy, 0), v = navy[0] - luma(navy, 0);
+  const rotation = Math.abs((u * shift[0] - v * shift[2]) / (u * u + v * v));
+  assert(rotation > 0.02 && rotation < 0.18);
+}
+
+const flat = new Uint8Array(width * height * 4);
+for (let i = 0; i < flat.length; i += 4) flat.set([...gray, 255], i);
+const dimensions = { fullWidth: 1280, fullHeight: 1000 };
+const rgb = data.filter((_, i) => i % 4 !== 3);
+assert.deepEqual(renderGlazeTile({ ...source, ...dimensions, data: rgb, components: 3 }, defaults),
+  renderGlazeTile({ ...source, ...dimensions }, defaults));
+const uniform = renderGlazeTile({ ...source, ...dimensions, data: flat }, defaults)[0];
+assert(uniform.every((v, i) => v === uniform[i % 4]));
+// Hidden colors must be ignored both in the local mean and during smoothing.
+const cutout = data.slice();
+for (let i = 3; i < cutout.length; i += 12) cutout[i] = 0;
+const before = renderGlazeTile({ ...source, ...dimensions, data: cutout }, defaults);
+for (let i = 0; i < cutout.length; i += 12) cutout.fill(255, i, i + 3);
+assert.deepEqual(renderGlazeTile({ ...source, ...dimensions, data: cutout }, defaults), before);
+
+// Compare overlapping reads and disjoint writes with one whole-frame pass.
+for (const method of methods) {
+  const settings = normalizeGlaze({ shadow: { method, protect: 70, threshold: 62 },
+    light: { method, mode: "paint", threshold: 35, size: 48, softness: 100 } });
+  const reference = renderGlazeTile({ ...source, ...dimensions, data: cutout }, settings);
+  const pad = glazePadding(dimensions.fullWidth, dimensions.fullHeight, settings);
   const actual = reference.map(buffer => new Uint8Array(buffer.length));
   for (const left of [0, 32]) for (const top of [0, 28]) {
     const w = left ? width - left : 32, h = top ? height - top : 28;
-    const part = new Uint8Array(w * h * 4);
-    const offset = y => ((top + y) * width + left) * 4;
-    for (let y = 0; y < h; y++) part.set(data.subarray(offset(y), offset(y) + w * 4), y * w * 4);
-    const tile = renderGlazeTile({ data: part, width: w, height: h, left, top, fullWidth: width, fullHeight: height }, settings);
+    const x0 = Math.max(0, left - pad), y0 = Math.max(0, top - pad);
+    const cols = Math.min(width, left + w + pad) - x0, rows = Math.min(height, top + h + pad) - y0;
+    const part = new Uint8Array(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      const offset = ((y0 + y) * width + x0) * 4;
+      part.set(cutout.subarray(offset, offset + cols * 4), y * cols * 4);
+    }
+    const tile = renderGlazeTile({ data: part, width: cols, height: rows, ...dimensions,
+      crop: { x: left - x0, y: top - y0, width: w, height: h } }, settings);
     tile.forEach((buffer, i) => {
-      for (let y = 0; y < h; y++) actual[i].set(buffer.subarray(y * w * 4, (y + 1) * w * 4), offset(y));
+      for (let y = 0; y < h; y++) actual[i].set(buffer.subarray(y * w * 4, (y + 1) * w * 4), ((top + y) * width + left) * 4);
     });
   }
-  assert.deepEqual(actual, reference, texture);
+  assert.deepEqual(actual, reference, method);
 }
-// Corresponding pixel centers at 3x resolution have the same coordinates in the pattern.
-const scaled = renderGlazeTile({ width: 1, height: 1, left: 1, top: 1, fullWidth: 9, fullHeight: 3, data: row.data.slice(0, 4) }, defaults);
-assert.deepEqual(scaled[0], dark.slice(0, 4));
 
-function mockHost({ failWrite, cancel, failMask, properties } = {}) {
+function mockHost({ failWrite, cancel, failMask, properties, trim } = {}) {
   const observer = { id: 1, name: "Clipping Check", visible: true };
   const hidden = { id: 2, name: "Color Cast Check", visible: false };
   const anchor = { id: 3, name: "Art", visible: true };
@@ -167,6 +253,7 @@ function mockHost({ failWrite, cancel, failMask, properties } = {}) {
         assert.equal(observer.visible, false);
         assert.equal(applyAlpha, false);
         if (group) assert.equal(group.visible, false);
+        if (trim && !targetSize) sourceBounds = { ...sourceBounds, left: Math.max(760, sourceBounds.left), right: 767 };
         const w = targetSize ? 1 : sourceBounds.right - sourceBounds.left;
         const h = targetSize ? 1 : sourceBounds.bottom - sourceBounds.top;
         const components = targetSize ? 4 : 3;
@@ -178,6 +265,8 @@ function mockHost({ failWrite, cancel, failMask, properties } = {}) {
       createImageDataFromBuffer(buffer, options) {
         assert.equal(options.components, 4);
         assert.equal(buffer.length, options.width * options.height * 4);
+        if (trim) assert.equal(options.width, 7);
+        else assert([768, 2].includes(options.width));
         return managed({ buffer });
       },
       putPixels({ layerID, targetBounds, replace }) {
@@ -199,6 +288,14 @@ function mockHost({ failWrite, cancel, failMask, properties } = {}) {
   assert.equal((await host.run()).layerCount, 2);
   assert.deepEqual(host.doc.layers[2].layers.map(l => l.id), [5,4]);
   assert.deepEqual(host.writes, [0,768].flatMap(x => [4,5].map(id => [id,x,0])));
+}
+{
+  // A trimmed read can land entirely inside the second tile's halo.
+  const host = mockHost({ trim: true });
+  await host.run();
+  assert.deepEqual(host.writes, [[4, 760, 0], [5, 760, 0]]);
+  assert.equal(host.resources.size, 0);
+  assert.equal(host.progress.at(-1), 1);
 }
 for (const manual of [true, false]) {
   const host = mockHost();

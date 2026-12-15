@@ -1,4 +1,4 @@
-import { compositeGlaze, glazeDefaults, glazeLayers, palettes, renderGlazeMask, renderGlazeTile, textures, tones } from "../shared/color-glaze.js";
+import { compositeGlaze, glazeDefaults, glazeLayers, glazePadding, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
 import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
 
 // 100% fits the entire capture. Only the canvas display moves, never the output coordinates.
@@ -128,13 +128,18 @@ export function bindColorGlaze(modules) {
       }, 0);
       return;
     }
+    const pad = glazePadding(width, height, settings);
     let top = 0, frame;
     function renderStrip() {
       frame ??= new ImageData(width, height);
       const rows = Math.min(48, height - top);
       const offset = top * width * 4;
       const pixels = data.subarray(offset, offset + rows * width * 4);
-      const layers = renderGlazeTile({ data: pixels, width, height: rows, top, fullHeight: height }, settings);
+      const start = Math.max(0, top - pad), end = Math.min(height, top + rows + pad);
+      const layers = renderGlazeTile({
+        data: data.subarray(start * width * 4, end * width * 4), width, height: end - start, fullHeight: height,
+        crop: { x: 0, y: top - start, width, height: rows }
+      }, settings);
       frame.data.set(compositeGlaze(pixels, layers), offset);
       top += rows;
       if (top < height) {
@@ -180,7 +185,7 @@ export function bindColorGlaze(modules) {
       button.setAttribute("aria-pressed", String(button.dataset.glazeMode === tone.mode));
     }
     get("Palette").value = tone.preset;
-    get("Texture").value = tone.texture;
+    get("Method").value = tone.method;
     get("Manual").checked = settings.manual;
     get("Minus").disabled = tone.colors.length <= 2;
     get("Plus").disabled = tone.colors.length >= 6;
@@ -205,7 +210,7 @@ export function bindColorGlaze(modules) {
     const custom = new Option(t("custom"), "custom");
     custom.disabled = true;
     get("Palette").add(custom);
-    get("Texture").replaceChildren(...textures.map(key => new Option(t(key), key)));
+    get("Method").replaceChildren(...methods.map(key => new Option(t(key), key)));
     for (const [key, input] of Object.entries(sliders)) {
       if (key !== "threshold") input.previousElementSibling.textContent = t(key);
     }
@@ -268,7 +273,7 @@ export function bindColorGlaze(modules) {
     applying = true;
     clearTimeout(timer);
     get("Controls").inert = true;
-    for (const key of ["Reset", "Reseed", "Close"]) get(key).disabled = true;
+    for (const key of ["Reset", "Close"]) get(key).disabled = true;
     updateActions();
     get("Status").textContent = t("busy");
     let success = false;
@@ -282,7 +287,7 @@ export function bindColorGlaze(modules) {
     } finally {
       applying = false;
       get("Controls").inert = false;
-      for (const key of ["Reset", "Reseed", "Close"]) get(key).disabled = false;
+      for (const key of ["Reset", "Close"]) get(key).disabled = false;
       if (success) close();
       else schedulePreview();
     }
@@ -336,8 +341,8 @@ export function bindColorGlaze(modules) {
     syncControls();
     schedulePreview();
   };
-  get("Texture").onchange = event => {
-    settings[current].texture = event.target.value;
+  get("Method").onchange = event => {
+    settings[current].method = event.target.value;
     schedulePreview();
   };
   for (const key of ["Minus", "Plus"]) {
@@ -353,10 +358,6 @@ export function bindColorGlaze(modules) {
   get("Manual").onchange = event => {
     settings.manual = event.target.checked;
     updateActions();
-  };
-  get("Reseed").onclick = () => {
-    settings.seed = (Math.random() * 0x100000000) | 0;
-    schedulePreview();
   };
   function changePreviewMode(showRange) {
     if (showRange === previewRange) return;

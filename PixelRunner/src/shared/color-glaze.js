@@ -9,14 +9,14 @@ export const palettes = {
   midnight: ["#492877", "#235091", "#118d83", "#a13261"]
 };
 export const tones = ["shadow", "light"];
-export const textures = ["soft", "block", "stroke", "grain"];
+export const methods = ["balanced", "turns", "curves"];
 export function glazeDefaults() {
   const pearl = threshold => ({
     threshold,
-    enabled: true, mode: "pearl", preset: "pearl", colors: [...palettes.pearl], texture: "soft",
+    enabled: true, mode: "pearl", preset: "pearl", colors: [...palettes.pearl], method: "balanced",
     strength: 56, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
   });
-  return { seed: 1937, manual: false, skinGuard: 80, whiteGuard: 85, shadow: pearl(42), light: pearl(58) };
+  return { manual: false, skinGuard: 80, whiteGuard: 85, shadow: pearl(42), light: pearl(58) };
 }
 
 export function normalizeGlaze(input) {
@@ -25,13 +25,12 @@ export function normalizeGlaze(input) {
   for (const field of ["skinGuard", "whiteGuard"]) {
     if (Number.isFinite(input?.[field])) settings[field] = Math.max(0, Math.min(100, input[field]));
   }
-  if (Number.isInteger(input?.seed)) settings.seed = input.seed | 0;
   for (const key of tones) {
     const src = input?.[key] || {};
     const tone = settings[key];
     tone.enabled = src.enabled !== false;
     if (["paint", "pearl"].includes(src.mode)) tone.mode = src.mode;
-    if (textures.includes(src.texture)) tone.texture = src.texture;
+    if (methods.includes(src.method)) tone.method = src.method;
     for (const field of ["threshold", "strength", "richness", "size", "softness", "protect", "sparkle"]) {
       if (Number.isFinite(src[field])) tone[field] = Math.max(0, Math.min(100, src[field]));
     }
@@ -77,7 +76,7 @@ function toneRamp(tone) {
   return value => smooth(center - radius, center + radius, value);
 }
 
-// Shared selection before strength and texture modulation, including the glints.
+// Shared selection before strength and method modulation, including the glints.
 function selection(settings, key) {
   const dark = activeStrength(settings, "shadow"), light = activeStrength(settings, "light");
   const peak = Math.max(dark, light);
@@ -118,101 +117,216 @@ export function renderGlazeMask({ data, width, height, components = 4 }, setting
   return mask;
 }
 
-// Hash absolute lattice coordinates, so tile boundaries and preview scale do not reseed the field.
-function hash(x, y, seed) {
-  let n = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ seed;
-  n = Math.imul(n ^ (n >>> 13), 1274126177);
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-}
-function noise(x, y, seed) {
-  const i = Math.floor(x), j = Math.floor(y), f = ease(x - i);
-  return mix(mix(hash(i, j, seed), hash(i + 1, j, seed), f),
-    mix(hash(i, j + 1, seed), hash(i + 1, j + 1, seed), f), ease(y - j));
+// Both callers read this extra border and write only the requested crop. The
+// tent filter reaches two blur radii beyond the local mean along each axis.
+function radii(edge, tone) {
+  const local = Math.min(96, Math.max(1, Math.round(edge * 2 ** (tone.size / 24) / 900)));
+  const blur = Math.min(8, Math.round(edge * tone.softness / 90000));
+  return { local, blur };
 }
 
-function rgb(hex) {
+export function glazePadding(width, height, settings) {
+  let padding = 0;
+  for (const key of tones) {
+    if (!activeStrength(settings, key)) continue;
+    const { local, blur } = radii(Math.max(width, height), settings[key]);
+    padding = Math.max(padding, local + 2 * blur);
+  }
+  return padding;
+}
+
+// Sliding column sums, then a moving horizontal window. Keep alpha weights
+// separate so RGB hidden in transparent pixels can never tint their neighbors.
+function average(data, width, height, components, radius) {
+  const columns = new Float64Array(width * 4);
+  const result = new Float32Array(width * height * 4);
+  function addRow(y, sign) {
+    for (let i = y * width * components, x = 0; x < columns.length; x += 4, i += components) {
+      const a = sign * (components === 4 ? data[i + 3] : 255);
+      columns[x] += a * data[i];
+      columns[x + 1] += a * data[i + 1];
+      columns[x + 2] += a * data[i + 2];
+      columns[x + 3] += a;
+    }
+  }
+  for (let y = 0; y < Math.min(radius, height); y++) addRow(y, 1);
+  for (let y = 0, i = 0; y < height; y++) {
+    if (y + radius < height) addRow(y + radius, 1);
+    if (y > radius) addRow(y - radius - 1, -1);
+    let r = 0, g = 0, b = 0, a = 0;
+    for (let x = -radius; x < width; x++) {
+      if (x + radius < width) {
+        const p = (x + radius) * 4;
+        r += columns[p]; g += columns[p + 1]; b += columns[p + 2]; a += columns[p + 3];
+      }
+      if (x < 0) continue;
+      if (x > radius) {
+        const p = (x - radius - 1) * 4;
+        r -= columns[p]; g -= columns[p + 1]; b -= columns[p + 2]; a -= columns[p + 3];
+      }
+      const inv = a ? 1 / a : 0;
+      result[i++] = r * inv;
+      result[i++] = g * inv;
+      result[i++] = b * inv;
+      result[i++] = components === 4 ? data[(y * width + x) * 4 + 3] : 255;
+    }
+  }
+  return result;
+}
+
+// Equal-luma color plane: U = B - Y, V = R - Y. A common channel curve
+// contributes no chroma to neutral grays, even at a peak or valley.
+const curve = Float32Array.from({ length: 256 }, (_, i) => Math.sin(i * Math.PI / 46));
+const hardMix = delta => 2 * smooth(-18, 18, delta) - 1;
+function paletteVector(hex) {
   const n = parseInt(hex.slice(1), 16);
-  return [n >> 16, (n >> 8) & 255, n & 255];
+  const r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const y = luma(r, g, b), u = b - y, v = r - y;
+  const scale = 1 / Math.max(36, Math.sqrt(u * u + v * v));
+  return [u * scale, v * scale];
 }
 
-// Each output is an unpremultiplied normal-blend layer. The tone envelope lives in its alpha.
-export function renderGlazeTile({ data, width, height, components = 4, left = 0, top = 0,
-  fullWidth = width, fullHeight = height }, settings) {
+function colorChanges(source, mean, tone, key) {
+  const { data, components } = source;
+  const changes = new Float32Array(mean.length);
+  const palette = tone.colors.map(paletteVector);
+  const pearl = tone.mode === "pearl";
+  const richness = tone.richness / 100;
+  // A palette clustered around one hue carries a stronger color choice.
+  // Derive this from the actual swatches so preview and host always agree.
+  const biasU = palette.reduce((sum, color) => sum + color[0], 0) / palette.length;
+  const biasV = palette.reduce((sum, color) => sum + color[1], 0) / palette.length;
+  const ambient = 1 - 0.8 * smooth(0.35, 0.9, Math.sqrt(biasU * biasU + biasV * biasV));
+  const contrast = tone.method === "turns" ? 1 : tone.method === "curves" ? 0 : 0.55;
+  const curveBase = tone.method === "curves" ? 0.1 : 0;
+  for (let i = 0, p = 0; p < mean.length; i += components, p += 4) {
+    const alpha = components === 4 ? data[i + 3] : 255;
+    if (!alpha) continue;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const y = luma(r, g, b), u = b - y, v = r - y;
+    const dr = r - mean[p], dg = g - mean[p + 1], db = b - mean[p + 2];
+    const dy = luma(dr, dg, db);
+    const gapU = db - dy, gapV = dr - dy;
+    const residual = Math.abs(dy) + 0.55 * Math.max(Math.abs(gapU), Math.abs(gapV));
+    // Retain the broad shadow glaze, but keep gentle light gradients clean.
+    // A soft shoulder picks up the smaller folds in pale, reflective materials.
+    const turn = 0.5 * smooth(3, 16, residual) + 0.5 * smooth(8, 40, residual);
+    const shade = 1 - smooth(35, 135, y);
+    changes[p + 2] = dy;
+    changes[p + 3] = alpha;
+    if (!turn && !shade && !curveBase) continue;
+    // Strong channel separation leaves little room for a hue change. Taper
+    // the effect before gamut mapping can wash out saturated light sources.
+    const spread = Math.max(r, g, b) - Math.min(r, g, b);
+    const vivid = smooth(55, 112, spread);
+    const edge = smooth(32, 76, residual);
+    const energy = (curveBase + 0.34 * shade + turn * (1.15 - 0.26 * shade)) *
+      (0.2 + richness * 1.1) * (1 - 0.92 * vivid) * (1 - 0.5 * edge);
+    // A softened Hard Mix with the inverted neighborhood. At 14% opacity
+    // its signed contribution is about +/-18 levels per channel.
+    const hr = hardMix(dr), hg = hardMix(dg), hb = hardMix(db);
+    const hy = luma(hr, hg, hb), cy = luma(curve[r], curve[g], curve[b]);
+    const du = mix(curve[b] - cy, hb - hy, contrast);
+    const dv = mix(curve[r] - cy, hr - hy, contrast);
+    const wave = mix(cy, hy, contrast);
+    const phase = (key === "shadow" ? 0.78 : 0.18) + 0.31 * wave + (v - u) / 310;
+    const pos = (phase - Math.floor(phase)) * palette.length;
+    const index = Math.floor(pos), t = ease(pos - index);
+    const a = palette[index], c = palette[(index + 1) % palette.length];
+    const pu = mix(a[0], c[0], t), pv = mix(a[1], c[1], t);
+    // Rotate and extend the sampled color. Let the palette steer the turn
+    // and supply a small amount of chroma when the source has little hue.
+    const chroma = Math.sqrt(u * u + v * v);
+    const steer = ((pv + dv) * u - (pu + du) * v) / (chroma + 16);
+    // Shift the two sides of a fold in opposite directions. Keep the sign of
+    // the turn separate from the RGB curve so pale highlights retain color.
+    const tilt = (0.54 - 0.48 * shade) * contrast * hardMix(dy);
+    const angle = energy * (pearl ? 0.86 : 0.52) * (0.64 * steer + 0.68 * wave + tilt);
+    const boost = 1 + energy * (0.26 + 0.18 * shade) * (1 - smooth(50, 150, chroma));
+    const cos = Math.cos(angle) * boost, sin = Math.sin(angle) * boost;
+    const tint = (pearl ? 32 : 19) * (1 - smooth(8, 64, chroma));
+    changes[p] = u * (cos - 1) - v * sin + energy * (18 * du + tint * pu);
+    changes[p + 1] = v * (cos - 1) + u * sin + energy * (18 * dv + tint * pv);
+
+    // Borrow reflected color for grays, fading out across silhouettes or
+    // large chroma jumps. The local mean already excludes transparent RGB.
+    if (chroma >= 24 && y >= 130) continue;
+    const nearU = u - gapU, nearV = v - gapV;
+    const nearby = Math.sqrt(nearU * nearU + nearV * nearV);
+    const trust = smooth(3, 18, nearby) * (1 - smooth(24, 54, Math.sqrt(gapU * gapU + gapV * gapV)));
+    if (chroma < 24 && trust && edge < 1) {
+      const reflect = ambient * trust * (1 - edge) * (1 - smooth(4, 24, chroma)) * 0.78;
+      const scale = energy * (pearl ? 24 : 15) / Math.max(14, nearby);
+      changes[p] = mix(changes[p], scale * nearU, reflect);
+      changes[p + 1] = mix(changes[p + 1], scale * nearV, reflect);
+    }
+    // When a dark surface and its surroundings agree in hue, retain the
+    // saturation gain but ease the component perpendicular to its own hue.
+    if (y >= 130 || chroma <= 4) continue;
+    const alignment = (u * nearU + v * nearV) / Math.max(1, chroma * nearby);
+    const match = trust * smooth(0.4, 0.94, alignment);
+    const anchor = ambient * smooth(4, 16, chroma) * (1 - smooth(65, 130, y));
+    const tangent = (u * changes[p + 1] - v * changes[p]) / (chroma * chroma);
+    // Soft-limit big swings without flattening slight warm/cool variations.
+    const limit = mix(0.44, 0.17, Math.max(match, edge));
+    const correct = anchor * tangent * (1 - limit / Math.sqrt(limit * limit + tangent * tangent));
+    changes[p] += correct * v;
+    changes[p + 1] -= correct * u;
+  }
+  return changes;
+}
+
+// The source includes the halo. crop is relative to its top-left corner.
+// Store the color-mode result directly, so normal layers and preview agree.
+export function renderGlazeTile({ data, width, height, components = 4, fullWidth = width, fullHeight = height,
+  crop = { x: 0, y: 0, width, height } }, settings) {
   const output = [];
-  const edge = Math.max(fullWidth, fullHeight);
+  let mean, lastRadius;
   for (const key of tones) {
     const tone = settings[key];
     if (!activeStrength(settings, key)) continue;
-    const layer = new Uint8Array(width * height * 4);
+    const { local, blur } = radii(Math.max(fullWidth, fullHeight), tone);
+    if (lastRadius !== local) {
+      mean = average(data, width, height, components, local);
+      lastRadius = local;
+    }
+    const raw = colorChanges({ data, components }, mean, tone, key);
+    let changes = raw;
+    if (blur) for (let n = 0; n < 2; n++) changes = average(changes, width, height, 4, blur);
+    const layer = new Uint8Array(crop.width * crop.height * 4);
     output.push(layer);
-    const pearl = tone.mode === "pearl";
-    const glints = pearl && tone.sparkle && tone.protect < 100 ? new Uint8Array(layer.length) : null;
-    if (glints) output.push(glints);
-    const seed = settings.seed ^ (key === "shadow" ? 0x611c0b : 0x258f23);
-    const palette = tone.colors.map(rgb);
-    const freq = 160 / (edge * 2 ** (tone.size / 20));
-    const richness = tone.richness / 100, soft = tone.softness / 100;
     const free = 1 - tone.protect / 100;
+    const glints = tone.mode === "pearl" && tone.sparkle && free ? new Uint8Array(layer.length) : null;
+    if (glints) output.push(glints);
     const coverage = selection(settings, key);
-    for (let y = 0, p = 0; y < height; y++) {
-      for (let x = 0; x < width; x++, p++) {
-        const i = p * components, o = p * 4;
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        const alpha = components === 4 ? data[i + 3] : 255;
-        const lum = luma(r, g, b), value = lum / 255;
-        const weight = coverage(r, g, b, value) * alpha * (tone.strength / 100);
+    for (let y = 0, o = 0; y < crop.height; y++) {
+      for (let x = 0; x < crop.width; x++, o += 4) {
+        const offset = (crop.y + y) * width + crop.x + x, i = offset * components, p = offset * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2], lum = luma(r, g, b);
+        const weight = coverage(r, g, b, lum / 255) * changes[p + 3] * tone.strength / 100;
         if (weight < 0.5) continue;
-        const px = left + x + 0.5, py = top + y + 0.5;
-        // Warp with the original light and color transitions to break up flat, screen-aligned patches.
-        const u = px * freq + value * 0.65, v = py * freq + (r - b) / 420;
-        const field = noise(u, v, seed);
-        const fine = noise(2.7 * u + field, 2.7 * v - field, seed + 17);
-        let pattern = mix(field, fine, 0.36 - soft * 0.26);
-        if (tone.texture === "soft") {
-          // Blend a broad wash with smaller patches at the selected scale.
-          const wash = noise(0.19 * u + 0.12 * v, 0.19 * v - 0.12 * u, seed + 9);
-          pattern = mix(pattern, wash, 0.28 + soft * 0.38);
-        } else if (tone.texture === "block") {
-          const cell = hash(Math.floor(u * 2 + fine), Math.floor(v * 2 + field), seed + 3);
-          pattern = mix(cell, pattern, soft * 0.85);
-        } else if (tone.texture === "stroke") {
-          const brush = noise(2 * u + v, (v - 0.45 * u + field * 0.45) * 13, seed + 3);
-          pattern = mix(brush, pattern, soft * 0.65);
-        } else if (tone.texture === "grain") {
-          const grain = hash(Math.floor(u * 28), Math.floor(v * 28), seed + 3);
-          pattern = mix(grain, pattern, soft * 0.75);
-        }
-        // Let the spatial field drive hue to keep smooth shading free of rainbow contours.
-        const phase = pearl
-          ? (key === "shadow" ? 0.85 : 0.12) + (pattern - 0.5) * (0.76 + richness * 0.85 - soft * 0.45)
-            + (value - 0.5) * 0.26 + (fine - 0.5) * 0.15 * (1 - soft)
-          : pattern;
-        const pos = pearl ? (phase - Math.floor(phase)) * palette.length
-          : clamp(0.5 + (phase - 0.5) * (1.3 + richness * 1.8) * (1 - soft * 0.52)) * (palette.length - 1);
-        const index = Math.floor(pos), a = palette[index], c = palette[(index + 1) % palette.length];
-        const t = mix(ease(pos - index), pos - index, soft);
-        const cr = mix(a[0], c[0], t), cg = mix(a[1], c[1], t), cb = mix(a[2], c[2], t);
-        const base = luma(cr, cg, cb);
-        const target = Math.min(255, Math.max(0, mix(lum, base, free * 0.55) + (pearl ? (0.5 - fine) * 42 * free : 0)));
-        const retain = 0.82, chroma = 0.32 + richness * 1.1;
-        const dr = (r - lum) * retain + (cr - base) * chroma;
-        const dg = (g - lum) * retain + (cg - base) * chroma;
-        const db = (b - lum) * retain + (cb - base) * chroma;
-        // Compress all channels together at the gamut boundary, preserving luma and hue.
+        const target = Math.min(255, Math.max(0, lum + free * changes[p + 2] * 0.18));
+        const u = b - lum, v = r - lum, square = u * u + v * v;
+        // When the blur crosses a fold or silhouette, its signed lightness
+        // residual diverges from the center. Restore local color on that edge.
+        const detail = smooth(3, 28, Math.abs(raw[p + 2] - changes[p + 2]));
+        const du = mix(changes[p], raw[p], detail), dv = mix(changes[p + 1], raw[p + 1], detail);
+        // A complementary tint can cancel the sampled color. Limit the inward
+        // component after smoothing, leaving the hue rotation free to vary.
+        const radial = (u * du + v * dv) / Math.max(1, square);
+        const restore = smooth(4, 144, square) * Math.max(0, -radial);
+        const dr = v * (1 + restore) + dv, db = u * (1 + restore) + du;
+        const dg = -(0.299 * dr + 0.114 * db) / 0.587;
         const gain = Math.min(1, target / Math.max(0.001, -dr, -dg, -db),
           (255 - target) / Math.max(0.001, dr, dg, db));
         layer[o] = Math.round(target + dr * gain);
         layer[o + 1] = Math.round(target + dg * gain);
         layer[o + 2] = Math.round(target + db * gain);
-        layer[o + 3] = Math.round(weight * (1 - (1 - fine) * (0.52 - soft * 0.36)));
+        layer[o + 3] = Math.round(weight);
         if (glints) {
-          const dot = hash(Math.floor(px * 880 / edge), Math.floor(py * 880 / edge), seed + 41);
-          if (dot > 1 - tone.sparkle * 0.00075) {
-            glints[o] = 164 + cr * 0.35;
-            glints[o + 1] = 164 + cg * 0.35;
-            glints[o + 2] = 164 + cb * 0.35;
-            glints[o + 3] = Math.round(weight * Math.sqrt(free) * (0.45 + field * 0.55));
-          }
+          const glint = smooth(62 - tone.sparkle * 0.54, 96, changes[p + 2]);
+          glints[o] = glints[o + 1] = glints[o + 2] = 255;
+          glints[o + 3] = Math.round(weight * free * glint * 0.6);
         }
       }
     }
