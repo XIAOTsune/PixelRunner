@@ -157,7 +157,7 @@ function gradient(sample, x, y, step, blur, out, i, colors) {
 
 // Dense fine contours (fabric, foliage) compete with isolated lines. Measure
 // their neighbourhood on the small guide, independently of canvas resolution.
-function textureDensity(grid, cols, rows) {
+function brushFields(grid, cols, rows, detail) {
   const stride = cols + 1;
   const sums = new Float64Array(stride * (rows + 1));
   for (let y = 0; y < rows; y++) {
@@ -168,35 +168,103 @@ function textureDensity(grid, cols, rows) {
     }
   }
   const density = new Float32Array(cols * rows);
+  const scale = new Float32Array(cols * rows);
+  function mean(x, y, radius) {
+    const top = Math.max(0, y - radius), bottom = Math.min(rows, y + radius + 1);
+    const left = Math.max(0, x - radius), right = Math.min(cols, x + radius + 1);
+    const mass = sums[bottom * stride + right] - sums[bottom * stride + left] -
+      sums[top * stride + right] + sums[top * stride + left];
+    return mass / ((right - left) * (bottom - top));
+  }
   for (let y = 0; y < rows; y++) {
-    const top = Math.max(0, y - 10), bottom = Math.min(rows, y + 11);
     for (let x = 0; x < cols; x++) {
-      const left = Math.max(0, x - 10), right = Math.min(cols, x + 11);
-      const mass = sums[bottom * stride + right] - sums[bottom * stride + left] -
-        sums[top * stride + right] + sums[top * stride + left];
-      density[y * cols + x] = unit((mass / ((right - left) * (bottom - top)) - 0.26) / 0.36);
+      const i = y * cols + x;
+      density[i] = unit((mean(x, y, 10) - 0.26) / 0.36);
+      // A narrow feature can lie between two strong gradients. Include its
+      // neighbours, but group repeated marks unless fine detail is requested.
+      const edge = unit((Math.sqrt(grid[i * 3 + 2]) - 7) / 52);
+      const fine = unit(edge * 0.6 + mean(x, y, 1) * 1.55);
+      const priority = fine * (1 - density[i] * (1 - detail));
+      scale[i] = 1.16 - priority * (0.38 + 0.34 * detail);
     }
   }
-  return density;
+  return { density, scale };
+}
+
+// A broader derivative follows changes in shading even when an individual
+// stroke sees almost no contrast. Limit each vote before smoothing so a bright
+// rim cannot dictate the direction on both sides of a fold.
+function smoothFlow(field, cols, rows) {
+  const flow = new Float32Array(field.length);
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      let tx = 0, ty = 0;
+      for (let v = Math.max(0, y - 1); v <= Math.min(rows - 1, y + 1); v++) {
+        for (let u = Math.max(0, x - 1); u <= Math.min(cols - 1, x + 1); u++) {
+          const j = (v * cols + u) * 2;
+          const weight = (x === u ? 2 : 1) * (y === v ? 2 : 1);
+          tx += field[j] * weight;
+          ty += field[j + 1] * weight;
+        }
+      }
+      const i = (y * cols + x) * 2;
+      flow[i] = tx / 16;
+      flow[i + 1] = ty / 16;
+    }
+  }
+  return flow;
 }
 
 // A low-resolution tensor field keeps neighbouring strokes aligned. Its trace
 // measures local contrast even where multiple contours meet (e.g. eye corners).
-async function buildGuide(sample, width, height, due, pause) {
+async function buildGuide(sample, width, height, detail, follow, due, pause) {
   const step = Math.max(1, Math.max(width, height) / 320);
   const stride = (Math.ceil(width / step) + 1) * 3;
   const rows = Math.ceil(height / step) + 1;
   const grid = new Float32Array(rows * stride);
+  const cols = stride / 3;
+  const votes = follow ? new Float32Array(rows * cols * 2) : null;
+  const broad = [];
   const colors = [[], [], [], []];
   for (let row = 0; row < rows; row++) {
     if (due()) await pause(0.04 + 0.04 * row / rows);
-    for (let col = 0; col < stride / 3; col++) {
-      gradient(sample, col * step, row * step, step, step * 0.65, grid, row * stride + col * 3, colors);
+    for (let col = 0; col < cols; col++) {
+      const x = col * step, y = row * step, i = row * cols + col;
+      gradient(sample, x, y, step, step * 0.65, grid, i * 3, colors);
+      if (votes) {
+        gradient(sample, x, y, step * 3.5, step * 2, broad, 0, colors);
+        for (let c = 0; c < 2; c++) {
+          votes[i * 2 + c] = 0.72 * broad[c] / (broad[2] + 80) + 0.28 * grid[i * 3 + c] / (grid[i * 3 + 2] + 100);
+        }
+      }
     }
   }
-  const density = textureDensity(grid, stride / 3, rows);
+  const flow = votes && smoothFlow(votes, cols, rows);
+  const { density, scale } = brushFields(grid, cols, rows, detail);
+  function brushSize(x, y) {
+    const gx = x / step, gy = y / step;
+    const i = Math.floor(gy) * cols + Math.floor(gx);
+    const u = gx - Math.floor(gx), v = gy - Math.floor(gy);
+    return lerp(lerp(scale[i], scale[i + 1], u), lerp(scale[i + cols], scale[i + cols + 1], u), v);
+  }
+  // Project the tangent at each end onto the stroke normal. Doubled angles
+  // make the signed turn continuous when the tangent wraps through 180°.
+  function turn(x, y, dx, dy) {
+    if (x < 0 || y < 0 || x >= width || y >= height) return 0;
+    const j = (Math.round(y / step) * cols + Math.round(x / step)) * 2;
+    const tx = flow[j], ty = flow[j + 1];
+    return (ty * dx - tx * dy) * unit(0.5 + tx * dx + ty * dy);
+  }
+  function curve(x, y, cos, sin, length, radius, bend) {
+    if (!flow || length < step) return bend;
+    const dx = cos * cos - sin * sin, dy = 2 * cos * sin;
+    const u = cos * length * 0.65, v = sin * length * 0.65;
+    const change = turn(x + u, y + v, dx, dy) - turn(x - u, y - v, dx, dy);
+    const arc = Math.max(-0.46, Math.min(0.46, change * length / (5.2 * radius)));
+    return lerp(bend, arc, follow * unit(length / step - 1) * 0.83);
+  }
   const local = [], guide = [];
-  return (x, y, radius, target, knife = false) => {
+  function tangent(x, y, radius, target, knife = false) {
     const gx = x / step, gy = y / step;
     const i = Math.floor(gy) * stride + Math.floor(gx) * 3;
     const u = gx - Math.floor(gx), v = gy - Math.floor(gy);
@@ -229,11 +297,23 @@ async function buildGuide(sample, width, height, due, pause) {
     target.density = density[i / 3];
     target.focus = unit((Math.sqrt(guide[2]) - 8) / 54);
     // In flat paint, let broad sweeps continue across nearby dabs.
-    const flow = 1.1 + 0.77 * Math.sin(gx * 0.061 + gy * 0.033) + 0.48 * Math.cos(gy * 0.072 - gx * 0.02);
+    const sweep = 1.1 + 0.77 * Math.sin(gx * 0.061 + gy * 0.033) + 0.48 * Math.cos(gy * 0.072 - gx * 0.02);
     const bias = (1 - coherence) * (energy + 160);
-    return 0.5 * Math.atan2(ty + bias * Math.sin(flow * 2), tx + bias * Math.cos(flow * 2)) +
-      (target.random() - 0.5) * (0.16 + 0.75 * (1 - coherence));
-  };
+    let ax = Math.cos(sweep * 2), ay = Math.sin(sweep * 2);
+    let lock = 0;
+    if (flow) {
+      const j = i / 3 * 2, k = j + cols * 2;
+      const fx = lerp(lerp(flow[j], flow[j + 2], u), lerp(flow[k], flow[k + 2], u), v);
+      const fy = lerp(lerp(flow[j + 1], flow[j + 3], u), lerp(flow[k + 1], flow[k + 3], u), v);
+      lock = follow * unit(Math.sqrt(fx * fx + fy * fy) * 1.75);
+      ax = ax * (1 - lock) + follow * fx * 2;
+      ay = ay * (1 - lock) + follow * fy * 2;
+    }
+    target.alignment = Math.max(lock, coherence * target.structure);
+    return 0.5 * Math.atan2(ty + bias * ay, tx + bias * ax) +
+      (target.random() - 0.5) * (0.16 + 0.75 * (1 - coherence)) * (1 - 0.69 * lock);
+  }
+  return { tangent, brushSize, curve };
 }
 
 // Break contours in patches spanning several dabs. Keep small lights on dark
@@ -257,7 +337,7 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
   // flecks on rims, eyelashes and strands of hair.
   const pull = accent * target.coherence ** 2 * target.structure;
   const length = (1 + pull * 0.88) * r * style.length * (0.90 + random() * 0.72) * (1 - 0.38 * focus);
-  const bend = (random() - 0.5) * (0.84 - 0.56 * focus);
+  const bend = target.curve(x, y, cos, sin, length, r, (random() - 0.5) * (0.84 - 0.56 * focus));
   const slant = (random() - 0.5) * 0.45;
   r *= (1 - 0.24 * focus) * (1 - 0.16 * pull);
   const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.7;
@@ -291,6 +371,10 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
   // In dark passages let the rim of the broad underpainting catch the light
   // without brightening the pigment or adding fine grains across the surface.
   const rim = (1 - visibility) * unit(r / (12 * target.pixelScale));
+  // A tilted brush pushes a bank of wet paint towards one shoulder. The
+  // smallest accents only tint the surface, leaving the broad relief intact.
+  const side = slant < 0 ? -1 : 1;
+  const pressure = target.paste * body * (1 - 0.72 * focus) * visibility;
   const load = (0.55 + random() * 0.45) * (0.52 + unit(color[1] / 255)) * (0.32 + target.structure);
   for (let py = y0; py <= y1; py++) {
     for (let px = x0, i = py * width + x0; px <= x1; px++, i++) {
@@ -327,20 +411,29 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
           lip = lerp(lip, raised, target.thickness);
         }
       }
-      relief[i] += (load * ridge * 130 + lip - relief[i] * 0.76) * cover * body;
+      let deposit = load * ridge * 130 + lip - relief[i] * 0.76;
+      if (pressure) {
+        // The heel retains some of the previous layer. Leave a smaller bead
+        // where the tufts lift, with less pigment towards the tip.
+        const shoulder = unit(1 - Math.abs(side * v - 0.74 + u * 0.09 + bend * u * 0.21) * 6);
+        const heel = unit(1 - Math.abs(tip - 0.79) * 9) * (0.68 - 0.32 * u);
+        const bank = Math.max(shoulder, heel) * (1 - u * 0.36);
+        deposit += pressure * (16 + 18 * hair + bank * (88 + 0.38 * relief[i]) - 0.13 * relief[i]);
+      }
+      relief[i] += deposit * cover * body;
     }
   }
 }
 
 // Sweep a lightly loaded flat brush over the blocked-in forms. Each tuft
 // samples its own colour across the brush, then parts into finer dry strands.
-async function dryBrushPass(target, sample, tangent, detail, due, pause) {
+async function dryBrushPass(target, sample, tangent, brushSize, detail, due, pause) {
   const { width, height, pixels, brushScale, random } = target;
   const pigment = new Float32Array(32 * 4);
   const rgb = [];
   for (let pass = 0; pass < 2; pass++) {
-    const radius = brushScale * (pass ? 11 : 23);
-    const step = radius * (pass ? 2.55 : 2.05);
+    const radius = brushScale * (pass ? 7.5 : 16);
+    const step = radius * (pass ? 1.92 : 1.60);
     const batch = Math.max(1, Math.min(32, Math.floor(32768 / (radius * radius))));
     let id = 0;
     for (let row = 0; row < height; row += step) {
@@ -349,11 +442,11 @@ async function dryBrushPass(target, sample, tangent, detail, due, pause) {
         const seed = Math.imul(++id, 0x9e3779b1) ^ (pass ? 1361 : 3571);
         const x = Math.floor(col + random(seed) * step), y = Math.floor(row + random() * step);
         if (x >= width || y >= height || !pixels[(y * width + x) * 4 + 3]) continue;
-        let angle = tangent(x, y, radius * 0.54, target);
-        const lock = target.coherence * target.structure;
-        if (pass) angle += (random() < 0.5 ? 1 : -1) * (1 - lock) * 1.14;
+        const brush = radius * brushSize(x, y);
+        let angle = tangent(x, y, brush * 0.54, target);
+        if (pass) angle += (random() < 0.5 ? 1 : -1) * (1 - target.alignment) * 0.64;
         if (random() < 0.5) angle += Math.PI;
-        sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb);
+        sweepBrush(target, sample, x, y, brush, angle, detail, pigment, rgb);
       }
     }
   }
@@ -364,9 +457,11 @@ function sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb) {
   const cos = Math.cos(angle), sin = Math.sin(angle);
   const focus = target.focus * (1 - target.density) * detail;
   const r = radius * (0.72 + random() * 0.56) * (1 - 0.52 * focus);
-  const length = r * (1.55 + random() * 1.55);
-  const bend = (random() - 0.5) * 0.65, skew = (random() - 0.5) * 0.32;
-  const opacity = texture * (0.26 + 0.32 * random()) * (1 - 0.55 * focus);
+  const length = r * (0.92 + random() * 1.14);
+  const bend = target.curve(x, y, cos, sin, length, r, (random() - 0.5) * 0.65);
+  const skew = (random() - 0.5) * 0.32;
+  const pressure = (0.32 + target.thickness) * (1 - focus);
+  const opacity = texture * (0.29 + 0.31 * random()) * (1 - 0.55 * focus);
   const count = Math.min(hairs.length - 1, Math.ceil(2.25 * r / Math.max(1, pixelScale * 0.41)));
   const groups = Math.min(pigment.length / 4 - 1, Math.ceil(count / 6));
   for (let j = 0; j <= count; j++) hairs[j] = random() - 0.5;
@@ -378,24 +473,25 @@ function sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb) {
     // A negative load marks an empty tuft at a cutout or canvas boundary.
     pigment[p + 3] = wet ? random() : -1;
   }
-  // Allow room for the maximum bend on both sides of the ribbon.
-  const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.33;
-  const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.33;
+  // The bristles fan out under pressure, then lift in separate bundles.
+  const spread = 0.1 + random() * 0.16;
+  const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.46;
+  const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.46;
   const x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(width - 1, Math.ceil(x + rx));
   const y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(height - 1, Math.ceil(y + ry));
   for (let py = y0; py <= y1; py++) {
     for (let px = x0, p = (py * width + x0) * 4; px <= x1; px++, p += 4) {
       const u = ((px - x) * cos + (py - y) * sin) / length;
       if (Math.abs(u) >= 1 || !pixels[p + 3]) continue;
-      const v = ((py - y) * cos - (px - x) * sin) / r - bend * u * u;
+      const v = (((py - y) * cos - (px - x) * sin) / r - bend * u * u) / (1 + spread * (0.46 - u * u));
       if (Math.abs(v) >= 1) continue;
-      const f = (v + 1) * 0.5 * count, j = Math.floor(f);
-      const strand = hairs[j] + (hairs[j + 1] - hairs[j]) * (f - j);
       const g = (v + 1) * 0.5 * groups, k = Math.floor(g) * 4, t = g - Math.floor(g);
       if (pigment[k + 3] < 0 || pigment[k + 7] < 0) continue;
       const tuft = lerp(pigment[k + 3], pigment[k + 7], t) - 0.5;
-      const end = 0.85 - Math.abs(u + skew * v) + strand * 0.34 + tuft * 0.31;
-      const mask = unit(end * 6) * unit((1 - Math.abs(v)) * 7) * unit(0.72 + tuft + strand * 0.7 - u * 0.29);
+      const f = unit((v + 1) * 0.5 + tuft * u * 0.08) * count, j = Math.min(count - 1, Math.floor(f));
+      const strand = hairs[j] + (hairs[j + 1] - hairs[j]) * (f - j);
+      const end = 0.81 - Math.abs(u + skew * v) + strand * 0.41 + tuft * 0.55;
+      const mask = unit(end * 5) * unit((1 - Math.abs(v)) * 7) * unit(0.64 + tuft * 1.2 + strand - u * 0.38);
       if (!mask) continue;
       const red = lerp(pigment[k], pigment[k + 4], t) - pixels[p];
       const green = lerp(pigment[k + 1], pigment[k + 5], t) - pixels[p + 1];
@@ -403,10 +499,15 @@ function sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb) {
       const distance = Math.max(Math.abs(red), Math.abs(green), Math.abs(blue));
       // Let contrasting paint show through, especially at high detail.
       const cover = opacity * mask * unit(1.25 - distance / (90 - detail * 55));
-      const light = (strand * 61 + tuft * 15 - 4.5) * (0.22 + 0.78 * unit(pixels[p + 1] / 170));
+      const light = (strand * 54 + tuft * 14 - 6.5) * (0.22 + 0.78 * unit(pixels[p + 1] / 170));
       pixels[p] += (red + light) * cover;
       pixels[p + 1] += (green + light) * cover;
       pixels[p + 2] += (blue + light) * cover;
+      // Separate tufts run out of paint at different points. Leave ridges
+      // along the loaded bundles, not a uniform emboss on every thin hair.
+      const i = p / 4;
+      const bundle = unit(0.4 + tuft * 1.6 - u * 0.35);
+      target.relief[i] += pressure * cover * (bundle * 108 + 21 * strand - 0.34 * target.relief[i]);
     }
   }
 }
@@ -486,7 +587,7 @@ function dragKnife(target, x, y, angle, radius, length, rgb, opacity, broken = f
       const p = i * 4;
       const distance = pigmentDistance(target, rgb, pixels, p);
       const transfer = broken ? 0.93 - u * 0.72 : 0.30 + 0.70 * unit(1 - distance / 148);
-      const protect = night ? (1 - target.gilding) * unit((distance - 35 + 24 * target.guard) / (85 - 55 * target.guard)) : 0;
+      const protect = (1 - target.gilding) * unit((distance - 35 + 24 * target.guard) / (85 - 55 * target.guard));
       const cover = opacity * mask * transfer * (1 - protect);
       const bead = unit(1 - Math.abs(edge - 0.16) * 5) * (0.7 + 0.3 * side * v);
       const light = lift + groove * 24 + grain * 7 + bead * 20 - 22 * u;
@@ -601,9 +702,9 @@ async function knifePass(target, sample, tangent, size, detail, due, pause) {
 
 async function shade(target, source, amount, due, pause) {
   const { width, height, pixels, relief, style, texture } = target;
-  const reach = target.impasto ? Math.max(1, Math.round(target.pixelScale)) : 1;
+  const reach = Math.max(1, Math.round(target.pixelScale));
   const row = reach * width;
-  const gain = style.relief * texture * 0.22;
+  const gain = style.relief * texture * 0.22 * (target.useKnife ? 1 : 1.35 + target.thickness * 0.85);
   for (let i = 0; i < width * height; i++) {
     if (i % 65536 === 0 && due()) await pause(0.96 + 0.04 * i / (width * height));
     const p = i * 4;
@@ -611,29 +712,24 @@ async function shade(target, source, amount, due, pause) {
     const x = i % width;
     const left = x >= reach && pixels[p - reach * 4 + 3] ? relief[i - reach] : relief[i];
     const up = i >= row && pixels[p - row * 4 + 3] ? relief[i - row] : relief[i];
-    let light;
-    if (target.impasto) {
-      // Keep the light footprint proportional to the blade at full resolution.
-      // Only raised slopes facing the light get a specular highlight.
-      const right = x + reach < width && pixels[p + reach * 4 + 3] ? relief[i + reach] : relief[i];
-      const down = i + row < relief.length && pixels[p + row * 4 + 3] ? relief[i + row] : relief[i];
-      const slope = (right - left) * 0.64 + down - up;
-      const glint = unit((slope - 30) / 90) * unit(relief[i] / 110);
-      light = (slope + 90 * glint * glint) * gain * (0.66 + 0.34 * unit(pixels[p + 1] / 124));
-      if (target.thickness) {
-        // Oblique light from the top left. A high bank casts a short shadow
-        // even on white paint where the highlight itself would clip.
-        const far = i - 2 * row - reach;
-        const blocker = x >= reach && i >= 2 * row && pixels[far * 4 + 3] ? relief[far] : relief[i];
-        const shadow = Math.max(0, (blocker + up) * 0.5 - relief[i] - 26, (up + left) * 0.5 - relief[i] - 14);
-        const value = unit(pixels[p + 1] / 185);
-        let raised = gain * ((slope + 120 * glint * glint) * (0.76 + 0.29 * value) - shadow * value * 1.23);
-        // Roll off strong glints in the dark ground, especially at full texture.
-        raised /= 1 + Math.abs(raised) * (1 - value) / 65;
-        light = lerp(light, raised, target.thickness);
-      }
-    } else {
-      light = (2 * relief[i] - left - up) * gain;
+    // Keep the light footprint proportional to the stroke at full resolution.
+    // Only raised slopes facing the light get a specular highlight.
+    const right = x + reach < width && pixels[p + reach * 4 + 3] ? relief[i + reach] : relief[i];
+    const down = i + row < relief.length && pixels[p + row * 4 + 3] ? relief[i + row] : relief[i];
+    const slope = (right - left) * 0.64 + down - up;
+    const glint = unit((slope - 30) / 90) * unit(relief[i] / 110);
+    let light = (slope + 90 * glint * glint) * gain * (0.66 + 0.34 * unit(pixels[p + 1] / 124));
+    if (target.thickness) {
+      // Oblique light from the top left. A high bank casts a short shadow
+      // even on white paint where the highlight itself would clip.
+      const far = i - 2 * row - reach;
+      const blocker = x >= reach && i >= 2 * row && pixels[far * 4 + 3] ? relief[far] : relief[i];
+      const shadow = Math.max(0, (blocker + up) * 0.5 - relief[i] - 26, (up + left) * 0.5 - relief[i] - 14);
+      const value = unit(pixels[p + 1] / 185);
+      let raised = gain * ((slope + 120 * glint * glint) * (0.76 + 0.29 * value) - shadow * value * 1.23);
+      // Roll off strong glints in the dark ground, especially at full texture.
+      raised /= 1 + Math.abs(raised) * (1 - value) / 65;
+      light = lerp(light, raised, target.thickness);
     }
     for (let c = p; c < p + 3; c++) pixels[c] = source[c] + (pixels[c] + light - source[c]) * amount;
   }
@@ -650,7 +746,7 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
   if (!amount) return result;
   const style = Object.prototype.hasOwnProperty.call(OIL_STYLES, params.style) ? OIL_STYLES[params.style] : OIL_STYLES.veil;
   const night = style === OIL_STYLES.nocturne;
-  const impasto = night || style === OIL_STYLES.gold;
+  const useKnife = night || style === OIL_STYLES.gold;
   const shuffle = randomStream(17381);
   const random = randomStream(1);
   let lastYield = Date.now();
@@ -663,31 +759,37 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
   const strength = params.colorMode === "original" ? 0 : limit(params.colorStrength, 1);
   const palette = params.colorMode === "natural" ? naturalPalette : style;
   const sample = await colorSampler(source, palette, strength, pixels, due, pause);
-  const tangent = await buildGuide(sample, width, height, due, pause);
+  const detail = limit(params.detail, 0.5);
+  const gilding = palette === OIL_STYLES.nocturne ? strength : 0;
+  const { tangent, brushSize, curve } = await buildGuide(sample, width, height, detail, 1 - gilding, due, pause);
   const size = limit(params.size, 0.5);
   const pixelScale = Math.max(width, height) / 1100;
   const scale = pixelScale * style.size * (0.55 + size * 0.9);
-  const detail = limit(params.detail, 0.5);
-  const gilding = palette === OIL_STYLES.nocturne ? strength : 0;
+  const thickness = limit(params.thickness, 0);
   const target = {
-    width, height, pixels, style, random, impasto, coherence: 0, structure: 0, focus: 0, density: 0,
+    width, height, pixels, style, random, useKnife, curve,
+    alignment: 0, coherence: 0, structure: 0, focus: 0, density: 0,
     tufts: new Float32Array(32), hairs: new Float32Array(512), bank: new Float32Array(32),
     relief: new Uint8ClampedArray(width * height),
     pixelScale, brushScale: scale,
     tintStrength: palette === naturalPalette ? strength * 0.2 : strength,
-    gilding, guard: night ? (1 - gilding) * (0.38 + 0.62 * detail) : 0,
-    thickness: night ? limit(params.thickness, 0) : 0,
+    gilding, guard: useKnife ? (1 - gilding) * (0.38 + 0.62 * detail) : 0,
+    thickness, paste: (1 - gilding) * (useKnife ? thickness * 0.55 : 0.42 + thickness),
     texture: limit(params.texture, 0.65) * 1.5
   };
   // Keep the fully graded nocturne brush sequence intact. With gentler
   // palettes the last pass can resolve small features on a full-length portrait.
   const portrait = style === OIL_STYLES.veil ? 1 : night ? 1 - target.gilding : 0;
   const dryBrush = style === OIL_STYLES.veil && target.texture > 0 && scale > 0.12;
-  const radii = [38, 18, 8.5, 4, 1.85, 0.92];
+  // Radius and local size influence per pass. Keep a continuous ground and
+  // full coverage from the final point, adapting the modelling passes most.
+  const passes = [[38, 0], [18, 0.55], [8.5, 1], [4, 1], [1.85, 0.65], [0.92, 0]];
   const rgb = [], broad = [];
-  for (let pass = 0; pass < radii.length; pass++) {
-    const finish = pass === radii.length - 1 ? portrait : 0;
-    const radius = Math.max(0.92, lerp(radii[pass] * scale, pixelScale * (0.94 + 0.22 * size - 0.36 * detail), finish));
+  for (let pass = 0; pass < passes.length; pass++) {
+    const [baseRadius, influence] = passes[pass];
+    const adapt = (1 - gilding) * influence;
+    const finish = pass === passes.length - 1 ? portrait : 0;
+    const radius = Math.max(0.92, lerp(baseRadius * scale, pixelScale * (0.94 + 0.22 * size - 0.36 * detail), finish));
     const spacing = Math.max(1, radius * (pass < 2 ? 1.18 : 1.05));
     const cols = Math.ceil(width / spacing), rows = Math.ceil(height / spacing);
     const order = new Uint32Array(cols * rows);
@@ -701,7 +803,7 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
     const batch = Math.max(1, Math.min(256, Math.floor(65536 / (radius * radius))));
     for (let k = 0; k < order.length; k++) {
       if (k % batch === 0 && due()) {
-        await pause(0.08 + (impasto ? 0.83 : dryBrush ? 0.76 : 0.88) * (pass + k / order.length) / radii.length);
+        await pause(0.08 + (useKnife ? 0.83 : dryBrush ? 0.76 : 0.88) * (pass + k / order.length) / passes.length);
       }
       const id = order[k];
       // A changed bristle count or skipped stroke must not move later dabs.
@@ -709,10 +811,12 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
       const x = Math.min(width - 1, Math.floor((id % cols + random(seed)) * spacing));
       const y = Math.min(height - 1, Math.floor((Math.floor(id / cols) + random()) * spacing));
       const p = (y * width + x) * 4;
-      if (!pixels[p + 3] || !sample(x, y, radius * (0.31 - 0.24 * finish), rgb)) continue;
+      if (!pixels[p + 3]) continue;
+      const brush = adapt ? Math.max(0.92, radius * lerp(1, brushSize(x, y), adapt)) : radius;
+      if (!sample(x, y, brush * (0.31 - 0.24 * finish), rgb)) continue;
       const error = (Math.abs(rgb[0] - pixels[p]) + Math.abs(rgb[1] - pixels[p + 1]) + Math.abs(rgb[2] - pixels[p + 2])) / 3;
       if (error < threshold) continue;
-      const angle = tangent(x, y, radius * (1 + 0.48 * finish), target);
+      const angle = tangent(x, y, brush * (1 + 0.48 * finish), target);
       const busy = target.density * (1 - detail) * (style === OIL_STYLES.veil ? 1.75 : 0.92);
       const shadow = night ? 1 - unit((rgb[1] - 28) / 125) : 0;
       // Keep isolated contrasts even in shadow. Repeated fine texture still
@@ -733,12 +837,12 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
         opacity *= 1 - unit(loss * (1 - detail) * (pass - 2) * 1.75) * (1 - accentWeight);
         if (opacity < 0.04) continue;
       }
-      paintStroke(target, x, y, radius * (0.74 + random() * 0.52), angle, rgb, opacity, accentWeight);
+      paintStroke(target, x, y, brush * (0.74 + random() * 0.52), angle, rgb, opacity, accentWeight);
     }
     if (radius <= 0.92) break;
   }
-  if (dryBrush) await dryBrushPass(target, sample, tangent, detail, due, pause);
-  if (impasto && target.texture) await knifePass(target, sample, tangent, size, detail, due, pause);
+  if (dryBrush) await dryBrushPass(target, sample, tangent, brushSize, detail, due, pause);
+  if (useKnife && target.texture) await knifePass(target, sample, tangent, size, detail, due, pause);
   await shade(target, data, amount, due, pause);
   return result;
 }

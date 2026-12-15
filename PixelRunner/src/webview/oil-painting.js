@@ -1,3 +1,4 @@
+import { bindCanvasViewport } from "./canvas-viewport.js";
 import { renderOilPainting } from "./oil-renderer.js";
 import { getFullBounds, imageDataToBlob, imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
 import { stageBlobForPlacement } from "./placement-transfer.js";
@@ -53,6 +54,7 @@ function bindActions() {
   const modal = el("oilPaintingModal");
   const canvas = el("oilCanvas"), status = el("oilStatus");
   const compare = el("oilCompare"), apply = el("oilApply"), recapture = el("oilRecapture");
+  const enableViewport = bindCanvasViewport(suffix => el(`oil${suffix}`));
   const styles = [...modal.querySelectorAll("[data-oil-style]")];
   const colors = [...modal.querySelectorAll("[data-oil-color]")];
   const sliders = [...modal.querySelectorAll("[data-oil-param]")];
@@ -78,12 +80,12 @@ function bindActions() {
     for (const button of colors) button.setAttribute("aria-pressed", String(button.dataset.oilColor === colorMode));
     for (const slider of sliders) {
       const key = slider.dataset.oilParam;
-      slider.parentElement.hidden = (key === "colorStrength" && colorMode === "original") ||
-        (key === "thickness" && style !== "nocturne");
+      slider.parentElement.hidden = key === "colorStrength" && colorMode === "original";
       slider.parentElement.querySelector("output").value = `${slider.value}%`;
       slider.style.setProperty("--slider-pct", `${slider.value}%`);
     }
     for (const control of [...styles, ...colors, ...sliders, el("oilReset"), el("oilClose")]) control.disabled = applying;
+    enableViewport(!!preview);
     compare.disabled = !painting;
     apply.disabled = !painting || applying;
   }

@@ -156,7 +156,6 @@
     "guards": "亮暗共用保护",
     "skinGuard": "肤色保护",
     "whiteGuard": "白色保护",
-    "zoomHint": "滚轮缩放，放大后拖动查看，双击恢复适应窗口。",
     "locked": "明度保护 100% 时关闭微闪。",
     "swatch": "颜色 {n}",
     "add": "添加颜色",
@@ -171,6 +170,7 @@
     "browser": "请在 Photoshop 中打开 RGB 文档预览。"
   },
   "preview": {
+    "zoomHint": "滚轮缩放，放大后拖动查看，双击恢复适应窗口。",
     "zoomControls": "预览缩放控制",
     "zoomOut": "缩小预览",
     "zoomReset": "重置预览",

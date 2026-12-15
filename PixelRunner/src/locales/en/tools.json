@@ -156,7 +156,6 @@
     "guards": "Protection for both ranges",
     "skinGuard": "Skin tones",
     "whiteGuard": "Whites",
-    "zoomHint": "Scroll to zoom, drag to pan when enlarged, double-click to fit.",
     "locked": "Shimmer is off at 100% tone protection.",
     "swatch": "Color {n}",
     "add": "Add color",
@@ -171,6 +170,7 @@
     "browser": "Open an RGB document in Photoshop to preview."
   },
   "preview": {
+    "zoomHint": "Scroll to zoom, drag to pan when enlarged, double-click to fit.",
     "zoomControls": "Preview zoom controls",
     "zoomOut": "Zoom out",
     "zoomReset": "Reset zoom",

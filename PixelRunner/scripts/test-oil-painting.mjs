@@ -30,15 +30,18 @@ for (const style of Object.keys(OIL_STYLES)) {
     assert.deepEqual(await renderOilPainting(source, { style, colorMode, colorStrength: 0 }), ungraded);
   }
   assert.deepEqual(await renderOilPainting(source, { style, colorMode: "style", colorStrength: 100, thickness: 0 }), image);
-  if (style !== "nocturne") assert.deepEqual(await renderOilPainting(source, { style, thickness: 100 }), image);
+  assert.notDeepEqual(await renderOilPainting(source, { style, thickness: 100 }), image, `${style} supports thick paint`);
 }
 assert.deepEqual(data, untouched, "input stays intact");
 const transparent = data.slice();
 for (let i = 0; i < transparent.length; i += 4) if (!transparent[i + 3]) transparent[i] = 255;
-const painted = await renderOilPainting({ ...source, data: transparent });
 const original = await renderOilPainting(source);
-for (let p = 0; p < data.length; p += 4) {
-  if (data[p + 3]) assert.equal(painted.data[p], original.data[p], "hidden red must not bleed into paint");
+for (const thickness of [0, 100]) {
+  const painted = await renderOilPainting({ ...source, data: transparent }, { thickness });
+  const expected = thickness ? await renderOilPainting(source, { thickness }) : original;
+  for (let p = 0; p < data.length; p += 4) {
+    if (data[p + 3]) assert.equal(painted.data[p], expected.data[p], "hidden red must not bleed into paint");
+  }
 }
 for (const control of ["size", "texture", "detail"]) {
   const result = await renderOilPainting(source, { [control]: 0 });
@@ -81,17 +84,21 @@ for (let y = 0; y < panel.height; y++) {
     panel.data.set(dark ? [70, 45, 25, 255] : [210, 185, 165, 255], (y * panel.width + x) * 4);
   }
 }
-const guarded = await renderOilPainting(panel, { style: "nocturne", colorMode: "original" });
-let glints = 0;
-for (let y = 20; y < 280; y++) {
-  for (let x = 117; x <= 123; x++) {
-    if (guarded.data[(y * panel.width + x) * 4 + 1] > 80) glints++;
+for (const style of ["nocturne", "gold", "veil"]) {
+  for (const thickness of [0, 100]) {
+    const guarded = await renderOilPainting(panel, { style, colorMode: "original", thickness });
+    let glints = 0;
+    for (let y = 20; y < 280; y++) {
+      for (let x = 117; x <= 123; x++) {
+        if (guarded.data[(y * panel.width + x) * 4 + 1] > 80) glints++;
+      }
+    }
+    assert.ok(glints < 260 * 7 * 0.03, `${style} relief stays off the dark line at ${thickness}%`);
   }
 }
-assert.ok(glints < 260 * 7 * 0.03, "knife relief stays off the dark line");
 
-async function dryTexture(texture) {
-  const image = await renderOilPainting(panel, { style: "veil", colorMode: "original", texture });
+async function dryTexture(texture, thickness = 0) {
+  const image = await renderOilPainting(panel, { style: "veil", colorMode: "original", texture, thickness });
   const green = (x, y) => image.data[(y * panel.width + x) * 4 + 1];
   let tone = 0, variation = 0;
   for (let y = 20; y < 280; y++) {
@@ -106,7 +113,9 @@ async function dryTexture(texture) {
 const untextured = await dryTexture(0), brushed = await dryTexture(65);
 assert.ok(brushed > 5 && brushed > untextured * 2, "visible bristles remain in flat areas");
 assert.ok(await dryTexture(100) > brushed * 1.15, "texture controls dry brush strength");
-
+const loaded = await dryTexture(65, 50), heavy = await dryTexture(65, 100);
+assert.ok(loaded > brushed * 1.2 && heavy > loaded * 1.2,
+  "heavier paint increases relief on a flat midtone at fixed texture");
 
 // Compare identical highlights in isolation and in a dense woven pattern.
 const bands = { width: 320, height: 224, data: new Uint8ClampedArray(320 * 224 * 4) };
@@ -203,6 +212,33 @@ for (const style of ["nocturne", "gold"]) {
   }
 }
 
+// Subtract the source gradient on soft concentric rings. Aligned strokes
+// vary more across the rings than along them, regardless of orientation.
+async function followArc() {
+  const width = 640, centre = width / 2, data = new Uint8ClampedArray(width * width * 4);
+  for (let y = 0; y < width; y++) {
+    for (let x = 0; x < width; x++) {
+      const v = Math.round(135 + 22 * Math.cos(0.045 * Math.hypot(x - centre, y - centre)));
+      data.set([v, v, v, 255], (y * width + x) * 4);
+    }
+  }
+  const image = await renderOilPainting({ width, height: width, data }, { style: "veil", colorMode: "original", texture: 80, thickness: 35 });
+  const relief = i => image.data[i] - data[i];
+  let across = 0, along = 0;
+  for (let y = 1; y < width - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const dx = x - centre, dy = y - centre, r = Math.hypot(dx, dy);
+      if (r < 45 || r > 285) continue;
+      const i = (y * width + x) * 4 + 1;
+      const gx = relief(i + 4) - relief(i - 4), gy = relief(i + width * 4) - relief(i - width * 4);
+      across += Math.abs(gx * dx + gy * dy) / r;
+      along += Math.abs(gy * dx - gx * dy) / r;
+    }
+  }
+  assert.ok(across > along * 1.4, "brush texture follows gently shaded arcs");
+}
+await followArc();
+
 // Compare a white ribbon against an equally bright, flat background. Read
 // well inside the ribbon so blurring its outline cannot stand in for relief.
 async function whiteRelief(texture, thickness = 100) {
@@ -286,4 +322,5 @@ assert.match(app, /data-license-status-for="oilPainting"/);
 for (const id of Object.keys(OIL_STYLES)) assert.ok(app.includes(`data-oil-style="${id}"`));
 for (const id of ["original", "natural", "style"]) assert.ok(app.includes(`data-oil-color="${id}"`));
 for (const id of ["thickness", "colorStrength"]) assert.ok(app.includes(`data-oil-param="${id}"`));
+for (const suffix of ["Viewport", "Canvas", "ZoomIn", "ZoomOut", "ZoomReset"]) assert.ok(app.includes(`id="oil${suffix}"`));
 console.log("Oil painting tests passed.");

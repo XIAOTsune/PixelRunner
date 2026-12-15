@@ -1552,7 +1552,14 @@
       </div>
       <div class="oil-workbench">
         <div class="oil-preview">
-          <canvas id="oilCanvas" width="1" height="1"></canvas>
+          <div id="oilViewport" class="canvas-viewport" data-i18n-title="tools.preview.zoomHint">
+            <canvas id="oilCanvas" width="1" height="1"></canvas>
+          </div>
+          <div class="canvas-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
+            <button id="oilZoomOut" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomOut" data-i18n-aria-label="tools.preview.zoomOut">−</button>
+            <button id="oilZoomReset" class="mini-btn studio-zoom-readout" type="button" data-i18n-title="tools.preview.zoomReset" data-i18n-aria-label="tools.preview.zoomReset">100%</button>
+            <button id="oilZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
+          </div>
           <button id="oilCompare" type="button" class="mini-btn" data-i18n="tools.oil.compare" disabled>查看原图</button>
         </div>
         <div class="oil-controls">
@@ -1587,7 +1594,7 @@
               <span><span data-i18n="tools.oil.texture">颜料肌理</span><output class="studio-param-value">65%</output></span>
               <input class="field-input glow-strength-slider" data-oil-param="texture" type="range" min="0" max="100" value="65" />
             </label>
-            <label class="field" hidden>
+            <label class="field">
               <span><span data-i18n="tools.oil.thickness">厚涂程度</span><output class="studio-param-value">0%</output></span>
               <input class="field-input glow-strength-slider" data-oil-param="thickness" type="range" min="0" max="100" value="0" />
             </label>
@@ -1911,10 +1918,10 @@
       <div class="glaze-layout">
         <div class="glaze-preview">
           <div class="glaze-frame">
-            <div id="glazeViewport" data-i18n-title="tools.colorGlaze.zoomHint">
+            <div id="glazeViewport" class="canvas-viewport" data-i18n-title="tools.preview.zoomHint">
               <canvas id="glazeCanvas" width="1" height="1"></canvas>
             </div>
-            <div class="glaze-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
+            <div class="canvas-zoom studio-hud-pill" role="group" data-i18n-aria-label="tools.preview.zoomControls">
               <button id="glazeZoomOut" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomOut" data-i18n-aria-label="tools.preview.zoomOut">−</button>
               <button id="glazeZoomReset" class="mini-btn studio-zoom-readout" type="button" data-i18n-title="tools.preview.zoomReset" data-i18n-aria-label="tools.preview.zoomReset">100%</button>
               <button id="glazeZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
