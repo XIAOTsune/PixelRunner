@@ -10,29 +10,33 @@ export const palettes = {
 };
 export const tones = ["shadow", "light"];
 export const methods = ["balanced", "turns", "curves"];
+export const maxGlazeStrength = 300;
 export function glazeDefaults() {
-  const pearl = (threshold, strength) => ({
-    threshold,
-    enabled: true, mode: "pearl", preset: "pearl", colors: [...palettes.pearl], method: "balanced",
-    strength, richness: 70, size: 72, softness: 72, protect: 100, sparkle: 16
-  });
-  return { manual: false, skinGuard: 80, whiteGuard: 0, shadow: pearl(42, 56), light: pearl(58, 72) };
+  return {
+    manual: false, whiteGuard: 0,
+    shadow: {
+      enabled: true, mode: "pearl", preset: "pearl", colors: [...palettes.pearl], method: "balanced",
+      threshold: 42, strength: 80, richness: 70, size: 72, softness: 72, sparkle: 0
+    },
+    light: {
+      enabled: true, mode: "pearl", preset: "shell", colors: [...palettes.shell], method: "curves",
+      threshold: 9, strength: 100, richness: 80, size: 57, softness: 72, sparkle: 16
+    }
+  };
 }
 
 export function normalizeGlaze(input) {
   const settings = glazeDefaults();
   settings.manual = input?.manual === true;
-  for (const field of ["skinGuard", "whiteGuard"]) {
-    if (Number.isFinite(input?.[field])) settings[field] = Math.max(0, Math.min(100, input[field]));
-  }
+  if (Number.isFinite(input?.whiteGuard)) settings.whiteGuard = Math.max(0, Math.min(100, input.whiteGuard));
   for (const key of tones) {
     const src = input?.[key] || {};
     const tone = settings[key];
     tone.enabled = src.enabled !== false;
     if (["paint", "pearl"].includes(src.mode)) tone.mode = src.mode;
     if (methods.includes(src.method)) tone.method = src.method;
-    for (const field of ["threshold", "strength", "richness", "size", "softness", "protect", "sparkle"]) {
-      if (Number.isFinite(src[field])) tone[field] = Math.max(0, Math.min(100, src[field]));
+    for (const field of ["threshold", "strength", "richness", "size", "softness", "sparkle"]) {
+      if (Number.isFinite(src[field])) tone[field] = Math.max(0, Math.min(field === "strength" ? maxGlazeStrength : 100, src[field]));
     }
     if (Array.isArray(src.colors) && src.colors.length >= 2 && src.colors.length <= 6 &&
         src.colors.every(color => typeof color === "string" && /^#[\da-f]{6}$/i.test(color))) {
@@ -46,7 +50,7 @@ export function normalizeGlaze(input) {
 function activeStrength(settings, key) {
   const tone = settings[key];
   if (!tone.enabled || tone.threshold === (key === "shadow" ? 0 : 100)) return 0;
-  return tone.strength / 100;
+  return Math.min(1, tone.strength / 100);
 }
 
 export function glazeLayers(settings) {
@@ -55,7 +59,7 @@ export function glazeLayers(settings) {
     const tone = settings[key];
     if (!activeStrength(settings, key)) continue;
     layers.push({ key, sparkle: false });
-    if (tone.mode === "pearl" && tone.sparkle && tone.protect < 100) layers.push({ key, sparkle: true });
+    if (tone.mode === "pearl" && tone.sparkle) layers.push({ key, sparkle: true });
   }
   return layers;
 }
@@ -81,7 +85,7 @@ function selection(settings, key) {
   const dark = activeStrength(settings, "shadow"), light = activeStrength(settings, "light");
   const peak = Math.max(dark, light);
   const shadows = toneRamp(settings.shadow), lights = toneRamp(settings.light);
-  const skin = settings.skinGuard / 100, white = settings.whiteGuard / 100;
+  const white = settings.whiteGuard / 100;
   const isShadow = key === "shadow";
   if (!(isShadow ? dark : light)) return () => 0;
   return (r, g, b, value) => {
@@ -93,13 +97,6 @@ function selection(settings, key) {
     const spread = Math.max(r, g, b) - Math.min(r, g, b);
     if (white && value > 0.52) {
       amount *= 1 - white * smooth(0.52, 0.78, value) * (1 - smooth(12, 45, spread));
-    }
-    // A soft warm-color window, including pink and tan. Fade out in deep
-    // shadows, saturated colors and neutrals. This is not a face detector.
-    if (skin && r > g && r > b) {
-      const warmth = smooth(0, 16, r - g) * smooth(0, 20, r - b);
-      const hue = 1 - smooth(0.4, 0.85, Math.abs(g - b) / spread);
-      amount *= 1 - skin * warmth * hue * smooth(0.14, 0.36, value) * (1 - smooth(85, 155, spread));
     }
     return amount;
   };
@@ -480,22 +477,25 @@ export function renderGlazeTile({ data, width, height, components = 4, fullWidth
     if (blur) for (let n = 0; n < 2; n++) changes = average(changes, width, height, 4, blur);
     const layer = new Uint8Array(crop.width * crop.height * 4);
     output.push(layer);
-    const free = 1 - tone.protect / 100;
-    const glints = tone.mode === "pearl" && tone.sparkle && free ? new Uint8Array(layer.length) : null;
+    // Keep the selection and source alpha intact. Beyond full opacity,
+    // extend the color displacement before fitting it into the RGB gamut.
+    const opacity = Math.min(1, tone.strength / 100);
+    const boost = Math.max(1, tone.strength / 100);
+    const glints = tone.mode === "pearl" && tone.sparkle ? new Uint8Array(layer.length) : null;
     if (glints) output.push(glints);
     const coverage = selection(settings, key);
     for (let y = 0, o = 0; y < crop.height; y++) {
       for (let x = 0; x < crop.width; x++, o += 4) {
         const offset = (crop.y + y) * width + crop.x + x, i = offset * components, p = offset * 4;
         const r = data[i], g = data[i + 1], b = data[i + 2], lum = luma(r, g, b);
-        const weight = coverage(r, g, b, lum / 255) * changes[p + 3] * tone.strength / 100;
+        const weight = coverage(r, g, b, lum / 255) * changes[p + 3] * opacity;
         if (weight < 0.5) continue;
-        const target = Math.min(255, Math.max(0, lum + free * changes[p + 2] * 0.18));
+        const target = Math.min(255, Math.max(0, lum + changes[p + 2] * 0.18));
         const u = b - lum, v = r - lum, square = u * u + v * v;
         // When the blur crosses a fold or silhouette, its signed lightness
         // residual diverges from the center. Restore local color on that edge.
         const detail = smooth(3, 28, Math.abs(raw[p + 2] - changes[p + 2]));
-        const du = mix(changes[p], raw[p], detail), dv = mix(changes[p + 1], raw[p + 1], detail);
+        const du = boost * mix(changes[p], raw[p], detail), dv = boost * mix(changes[p + 1], raw[p + 1], detail);
         // A complementary tint can cancel the sampled color. Limit the inward
         // component after smoothing, leaving the hue rotation free to vary.
         const radial = (u * du + v * dv) / Math.max(1, square);
@@ -511,7 +511,7 @@ export function renderGlazeTile({ data, width, height, components = 4, fullWidth
         if (glints) {
           const glint = smooth(62 - tone.sparkle * 0.54, 96, changes[p + 2]);
           glints[o] = glints[o + 1] = glints[o + 2] = 255;
-          glints[o + 3] = Math.round(weight * free * glint * 0.6);
+          glints[o + 3] = Math.round(weight * glint * 0.6);
         }
       }
     }

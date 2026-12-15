@@ -668,7 +668,14 @@ async function handleBridgeRequest(message, responseTarget) {
           result = await readPhotoshopFaceAssetChunk(message.args);
           break;
         }
-        result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args), {
+        const onProgress = value => {
+          try {
+            postBridgeResponse(responseTarget, { type: "pixelrunner.tool.progress", requestId: message.id, value });
+          } catch {
+            // Closing the panel during a write must not roll back Photoshop history.
+          }
+        };
+        result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args, onProgress), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
         break;

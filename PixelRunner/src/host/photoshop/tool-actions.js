@@ -3496,7 +3496,7 @@ async function runModalToolAction(actionName, payload, app, document, action, co
   }
 }
 
-export async function runToolActionByName(payload, context) {
+export async function runToolActionByName(payload, context, onProgress) {
   const { photoshop, app, document } = context;
   const core = photoshop.core;
   const action = photoshop.action;
@@ -3509,6 +3509,7 @@ export async function runToolActionByName(payload, context) {
 
   if (actionName === "colorGlaze") {
     return applyColorGlaze(payload, context, {
+      onProgress,
       findVisibleTopObservationLayers, isObservationLayerName, moveLayerRelative, addBlackHideAllMask, resetDefaultColors
     });
   }

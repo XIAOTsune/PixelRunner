@@ -74,7 +74,7 @@
             <div class="workspace-app-toolbar">
               <div class="workspace-app-label" data-i18n="workspace.app.selectTitle">选择应用</div>
               <div class="inline-actions workspace-app-actions">
-                <button class="mini-btn" type="button" data-open-relight>3D 打光</button>
+                <button class="mini-btn" type="button" data-open-relight data-feature-new>3D 打光</button>
                 <button id="btnOpenAppPicker" class="mini-btn" type="button" data-i18n="common.actions.switch">切换</button>
                 <button id="btnRefreshWorkspaceApps" class="mini-btn" type="button" data-i18n="common.actions.refresh">刷新</button>
                 <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口" data-i18n="workspace.app.quickBtn" data-i18n-title="workspace.app.quickBtnTitle">快捷</button>
@@ -223,7 +223,7 @@
               </div>
               <p class="subtle-note" data-i18n="tools.cards.oilPainting.desc">用多层笔触重绘照片，调节干刷、厚涂和细节。</p>
             </div>
-            <button id="btnOpenOilPainting" class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开油画工坊</button>
+            <button id="btnOpenOilPainting" data-feature-new class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开油画工坊</button>
           </div>
           <div class="summary-strip" data-i18n="tools.cards.oilPainting.hint">本地处理整张画面，按原尺寸输出到新图层。</div>
         </section>
@@ -269,7 +269,7 @@
               <h3 class="card-title">3D 打光</h3>
               <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button class="primary-btn" type="button" data-open-relight>打开布光台</button>
+            <button class="primary-btn" type="button" data-open-relight data-feature-new>打开布光台</button>
           </div>
           <div class="summary-strip">拖动三维灯位实时预览白模/原图布光，生成重打光提示词或直接输出中性灰线性光图层</div>
         </section>
@@ -328,7 +328,7 @@
                   <h4 data-i18n="tools.items.colorGlaze.title">绘画藏色</h4>
                   <p data-i18n="tools.items.colorGlaze.desc">分别为暗部和亮部添加绘画色彩或珠光，可自动铺色或用黑蒙版手绘。</p>
                 </div>
-                <button id="btnColorGlaze" class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
+                <button id="btnColorGlaze" data-feature-new class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
@@ -464,9 +464,13 @@
               <div class="field">
                 <div class="api-key-field-heading">
                   <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
-                  <button id="btnRunningHubApiKeyPage" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
+                  <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
                 </div>
-                <input id="settingsApiKeyInput" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
+                <input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
+                <div id="runningHubApiGuide" class="rh-api-guide">
+                  <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
+                  <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
+                </div>
                 <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
               </div>
               <div id="runningHubInviteCard" class="rh-invite-card">
@@ -1927,6 +1931,11 @@
               <button id="glazeZoomIn" class="mini-btn" type="button" data-i18n-title="tools.preview.zoomIn" data-i18n-aria-label="tools.preview.zoomIn">+</button>
             </div>
             <span id="glazeStatus" role="status"></span>
+            <div id="glazeProgress" hidden>
+              <label for="glazeBar"><span id="glazeStage"></span> <strong id="glazePercent"></strong></label>
+              <progress id="glazeBar" max="100" value="0"></progress>
+              <span id="glazeEta"></span>
+            </div>
           </div>
           <div class="glaze-row">
             <button class="mini-btn" type="button" id="glazeRefresh" data-i18n="tools.preview.refreshPreview">刷新预览</button>
@@ -1962,9 +1971,7 @@
           <details id="glazeMore">
             <summary><span data-i18n="tools.colorGlaze.more">更多调节</span><span id="glazeEdited" hidden data-i18n="tools.colorGlaze.edited">已调整</span></summary>
             <div id="glazeFine" class="glaze-sliders"></div>
-            <div id="glazeGuards" class="glaze-sliders">
-              <span class="subtle-note" data-i18n="tools.colorGlaze.guards">亮暗共用保护</span>
-            </div>
+            <div id="glazeGuards" class="glaze-sliders"></div>
           </details>
           <label class="freq-sep-check-field compact"><input id="glazeManual" type="checkbox" /><span data-i18n="tools.colorGlaze.manual">手绘模式 · 添加黑蒙版</span></label>
           <p id="glazeHint" class="subtle-note"></p>

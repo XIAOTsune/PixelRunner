@@ -13,6 +13,8 @@
     "regionLabel": "RunningHub 服务区域",
     "cnLabel": "国内版",
     "globalLabel": "国际版",
+    "billingGuide": "充值余额用企业级 API，充值积分用消费级 API。",
+    "copyGuide": "只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。",
     "apiKeyLabel": "RunningHub API Key",
     "apiKeyPlaceholder": "保存在宿主本地存储中",
     "desktopApiKeyPlaceholder": "粘贴 RunningHub 密钥字符串",

@@ -1909,12 +1909,12 @@ export async function captureDocumentPreview(options = {}) {
 
 export { readFaceAssetChunk };
 
-export async function runToolAction(payload = {}) {
+export async function runToolAction(payload = {}, onProgress) {
   if (String(payload && payload.action || "").trim() === "blendMatchFaceAsset") {
     return readFaceAssetChunk(payload);
   }
   const context = await ensureActiveDocument();
-  return runToolActionByName(payload, context);
+  return runToolActionByName(payload, context, onProgress);
 }
 
 function isUnexpectedEofError(error) {

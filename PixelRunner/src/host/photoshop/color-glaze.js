@@ -35,13 +35,16 @@ function checkCancelled(execution) {
   if (execution.isCancelled) throw Error(text("已取消藏色。", "Color glaze cancelled."));
 }
 
-async function writeTiles(imaging, info, layers, settings, attention, execution) {
+async function writeTiles(imaging, info, layers, settings, attention, execution, onProgress) {
   const { documentId: documentID, width: fullWidth, height: fullHeight } = info;
   const side = 768, pad = glazePadding(fullWidth, fullHeight, settings);
   for (let top = 0; top < fullHeight; top += side) {
     for (let left = 0; left < fullWidth; left += side) {
       checkCancelled(execution);
       const tile = { left, top, right: Math.min(fullWidth, left + side), bottom: Math.min(fullHeight, top + side) };
+      // Report only completed tiles, including skipped transparent crops.
+      const done = top * fullWidth + (tile.bottom - top) * left;
+      if (done) onProgress?.(done / (fullWidth * fullHeight));
       const read = {
         left: Math.max(0, left - pad), top: Math.max(0, top - pad),
         right: Math.min(fullWidth, tile.right + pad), bottom: Math.min(fullHeight, tile.bottom + pad)
@@ -131,7 +134,8 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
           await helpers.moveLayerRelative(layers[i], layers[i - 1], constants, "PLACEBEFORE");
         }
       }
-      await writeTiles(imaging, info, layers, settings, payload.attention, execution);
+      await writeTiles(imaging, info, layers, settings, payload.attention, execution, helpers.onProgress);
+      helpers.onProgress?.(1);
       for (const observer of observers) observer.visible = true;
       group.visible = true;
       await selectLayer(action, group.id);

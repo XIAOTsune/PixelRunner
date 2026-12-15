@@ -14766,6 +14766,15 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
   position: absolute; inset: 0; display: grid; place-items: center; padding: 14px;
   color: white; background: rgba(0,0,0,.68); font-size: 12px; text-align: center; overflow-wrap: anywhere;
 }
+#glazeProgress:not([hidden]) {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-content: center;
+  justify-items: center; gap: 7px; background: rgba(0,0,0,.74); color: #fff;
+  font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+#glazeProgress.is-preview { inset: auto 0 0; padding: 7px; gap: 3px; }
+#glazeBar { width: min(200px, 55vw); height: 7px; accent-color: var(--accent); }
+#glazePercent { margin-left: 6px; }
+#glazeEta:empty { display: none; }
 .glaze-row, .glaze-tones > div, #glazeSwatches { display: flex; gap: 6px; align-items: center; }
 .glaze-row > *, .glaze-tones button, #glazeSwatches input { flex: 1 1 0; min-width: 0; }
 .glaze-row .mini-btn { min-width: 0; padding: 5px 3px; font-size: 12px; min-height: 28px; white-space: normal; }
@@ -14804,4 +14813,13 @@ body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is
 }
 @media (max-height: 480px) {
   .glaze-preview { position: static; }
+}
+
+.rh-api-guide { display: grid; gap: 3px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.rh-api-guide strong { color: var(--text); }
+button[data-feature-new] { position: relative; overflow: visible; }
+button[data-feature-new]::before {
+  content: "NEW"; display: block; position: absolute; z-index: 1; right: -3px; top: -8px; pointer-events: none;
+  padding: 1px 4px; border-radius: 5px; font: 700 9px/1.25 system-ui, sans-serif;
+  color: #271908; background: #ffca68; box-shadow: 0 1px 3px #0005;
 }

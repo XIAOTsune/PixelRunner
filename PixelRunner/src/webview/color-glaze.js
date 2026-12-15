@@ -1,5 +1,5 @@
 import { bindCanvasViewport } from "./canvas-viewport.js";
-import { buildGlazeAttention, compositeGlaze, glazeDefaults, glazeLayers, glazePadding, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
+import { buildGlazeAttention, compositeGlaze, glazeDefaults, glazeLayers, glazePadding, maxGlazeStrength, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
 import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
 
 export function bindColorGlaze(modules) {
@@ -12,8 +12,8 @@ export function bindColorGlaze(modules) {
   const enableViewport = bindCanvasViewport(get);
   const sliders = {};
   const defaults = glazeDefaults();
-  const fineKeys = ["richness", "softness", "protect", "sparkle"];
-  const guardKeys = ["skinGuard", "whiteGuard"];
+  const fineKeys = ["richness", "softness", "sparkle"];
+  const guardKeys = ["whiteGuard"];
   let settings = glazeDefaults(), current = "light";
   let source = null, target = null, rendered = null, request = 0, timer;
   let previewRange = false;
@@ -38,10 +38,25 @@ export function bindColorGlaze(modules) {
     get("Hint").textContent = t(empty ? "none" : settings.manual ? "brushHint" : "hint");
   }
 
+  const progress = get("Progress");
+  function showProgress(fraction, started, preview = false) {
+    const elapsed = Date.now() - started;
+    if (preview && elapsed < 200) return;
+    const percent = Math.min(99, Math.floor(fraction * 100));
+    progress.classList.toggle("is-preview", preview);
+    get("Stage").textContent = t(preview ? "previewing" : fraction >= 1 ? "finishing" : "busy");
+    get("Percent").textContent = `${percent}%`;
+    get("Bar").value = percent;
+    get("Eta").textContent = fraction > 0 && fraction < 1 && elapsed >= 300
+      ? t("remaining", { seconds: Math.ceil(elapsed * (1 - fraction) / fraction / 1000) }) : "";
+    progress.hidden = false;
+  }
+
   function schedulePreview() {
     clearTimeout(timer);
     updateActions();
     if (!source || applying) return;
+    progress.hidden = true;
     // Yield between strips so a new slider input can cancel the pending frame.
     // Swap only complete frames, including while the original is held for comparison.
     const { width, height, data } = source;
@@ -54,6 +69,7 @@ export function bindColorGlaze(modules) {
       return;
     }
     const pad = glazePadding(width, height, settings);
+    const started = Date.now();
     let top = 0, frame;
     function renderStrip() {
       frame ??= new ImageData(width, height);
@@ -68,9 +84,11 @@ export function bindColorGlaze(modules) {
       frame.data.set(compositeGlaze(pixels, layers), offset);
       top += rows;
       if (top < height) {
+        showProgress(top / height, started, true);
         timer = setTimeout(renderStrip, 0);
         return;
       }
+      progress.hidden = true;
       rendered = frame;
       draw();
     }
@@ -90,9 +108,6 @@ export function bindColorGlaze(modules) {
       guardKeys.every(key => settings[key] === defaults[key]);
     sliders.threshold.previousElementSibling.textContent = t(`${current}Threshold`);
     sliders.sparkle.parentElement.hidden = tone.mode !== "pearl";
-    sliders.sparkle.disabled = tone.protect === 100;
-    sliders.sparkle.nextElementSibling.textContent = sliders.sparkle.disabled ? "—" : `${tone.sparkle}%`;
-    sliders.sparkle.parentElement.title = sliders.sparkle.disabled ? t("locked") : "";
   }
 
   function syncControls() {
@@ -149,6 +164,7 @@ export function bindColorGlaze(modules) {
     const id = ++request;
     clearTimeout(timer);
     capturing = true;
+    progress.hidden = true;
     comparing = previewRange = false;
     source = rendered = target = null;
     canvas.width = canvas.height = 1;
@@ -201,16 +217,25 @@ export function bindColorGlaze(modules) {
     get("Controls").inert = true;
     for (const key of ["Reset", "Close"]) get(key).disabled = true;
     updateActions();
-    get("Status").textContent = t("busy");
+    const started = Date.now();
+    const onProgress = fraction => showProgress(fraction, started);
+    get("Status").textContent = "";
+    onProgress(0);
     let success = false;
     try {
-      await runtime.callHost("photoshop.runToolAction", [{ action: "colorGlaze", ...target, settings }], { timeoutMs: 600000 });
+      await runtime.callHost("photoshop.runToolAction", [{ action: "colorGlaze", ...target, settings }], { timeoutMs: 600000, onProgress });
+      get("Bar").value = 100;
+      get("Percent").textContent = "100%";
+      get("Stage").textContent = t("done");
+      get("Eta").textContent = "";
       success = true;
+      await new Promise(resolve => setTimeout(resolve, 200));
       ui.logToWorkspace(t(settings.manual ? "brushDone" : "done"), "success");
     } catch (error) {
       get("Status").textContent = error.message;
       ui.logToWorkspace(error.message, "error");
     } finally {
+      progress.hidden = true;
       applying = false;
       get("Controls").inert = false;
       for (const key of ["Reset", "Close"]) get(key).disabled = false;
@@ -224,7 +249,7 @@ export function bindColorGlaze(modules) {
     const input = document.createElement("input");
     input.type = "range";
     input.min = 0;
-    input.max = 100;
+    input.max = key === "strength" ? maxGlazeStrength : 100;
     sliders[key] = input;
     label.append(document.createElement("span"), input, document.createElement("output"));
     get(group).append(label);
