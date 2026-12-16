@@ -24,19 +24,9 @@
       "count": 1
     }
   },
-  "src/host/photoshop/blend-match.js": {
-    "no-unused-vars": {
-      "count": 17
-    }
-  },
   "src/host/photoshop/service.js": {
     "no-unused-vars": {
       "count": 1
-    }
-  },
-  "src/host/photoshop/tool-actions.js": {
-    "no-unused-vars": {
-      "count": 7
     }
   },
   "src/host/runninghub-discovery.js": {
