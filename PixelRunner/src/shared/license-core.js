@@ -345,6 +345,10 @@ function licenseFailure(reason) {
   return { active: false, reason, license: null };
 }
 
+/**
+ * @param {string} code
+ * @param {{deviceCode?: string, keyring?: Record<string, string>, productId?: string}} [options]
+ */
 export function verifyActivationCode(code, { deviceCode, keyring, productId = LICENSE_PRODUCT_ID } = {}) {
   const parsed = parseActivationCode(code);
   if (!parsed.ok) return licenseFailure(parsed.reason);

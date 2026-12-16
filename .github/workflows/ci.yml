@@ -25,6 +25,7 @@ jobs:
             PixelRunner_Desktop/package-lock.json
       - run: npm --prefix PixelRunner ci
       - run: npm --prefix PixelRunner_Desktop ci
+      - run: npm --prefix PixelRunner run check:static
       - run: npm --prefix PixelRunner run build
       - run: npm --prefix PixelRunner run check:dist
       - run: npm --prefix PixelRunner test

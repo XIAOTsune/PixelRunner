@@ -7,6 +7,7 @@ const CAPTURE_METHODS = new Set([
   "photoshop.captureLicensedSpaceFxSource"
 ]);
 
+/** @param {string} method */
 export function supportsCompactCapture(method) {
   return CAPTURE_METHODS.has(method);
 }
@@ -17,6 +18,7 @@ function matchesDataUrl(url, mimeType, base64) {
   return url.length === prefix.length + base64.length && url.startsWith(prefix) && url.endsWith(base64);
 }
 
+/** @param {import("./contracts.js").BridgeRequest} message */
 export function packCapture(message, result) {
   if (message?.captureTransfer !== 1 || !supportsCompactCapture(message.method) ||
       result?.kind !== "captured-document-image") return result;

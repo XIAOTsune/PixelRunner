@@ -71,11 +71,17 @@
     "check:dist:release": "node ./scripts/check-dist-sync.mjs --release",
     "package:test": "npm test && npm run check:dist && node ./scripts/package-test.mjs",
     "package:release": "npm test && node ./scripts/package-test.mjs --release --flavor standard",
-    "package:network-panel": "node ./scripts/package-test.mjs --release --flavor hybrid"
+    "package:network-panel": "node ./scripts/package-test.mjs --release --flavor hybrid",
+    "lint": "eslint src scripts",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:static": "npm run lint && npm run typecheck"
   },
   "devDependencies": {
     "esbuild": "^0.25.3",
-    "javascript-obfuscator": "^5.4.7"
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "javascript-obfuscator": "^5.4.7",
+    "typescript": "^6.0.3"
   },
   "dependencies": {
     "tweetnacl": "^1.0.3"

@@ -22,7 +22,8 @@
 - **P0 已完成**。签名页已移出本机工作区，两个生成脚本统一限制私钥和签名页的路径。已删除调试页和域名拦截脚本，更新 UXP 及 macOS 源码打包清单。README 下载链接与 `update-manifest.json` 中的 v3.1.7 保持一致。
 - **P1 已完成本地验证**。`npm --prefix PixelRunner test` 自动发现并串行执行 46 个 Node 测试脚本，包含更新器和加固构建。依赖 Chrome 的图库测试使用 `npm --prefix PixelRunner run test:browser`。发版、PR 和推送到 `main` 的工作流共用 Node 测试入口。
 - **验收**。Windows 上通过干净安装、开发构建、dist 同步检查、46 个 UXP Node 脚本、25 项桌面端测试和 Chrome 图库测试。标准 UXP 发布 ZIP 的 35 个条目中未发现 PowerShell 脚本、私钥文件或签名页。GitHub Actions 尚未远程执行。
-- **待处理**。P2 和 P3 保留原排期。下文保留评审时的问题描述和改进建议。
+- **P2 已完成本地验证**。Host 和 WebView 共用图片编解码和 Data URL 解析，更新器与 ComfyUI 复用 HTTP 超时处理。新增 `test-shared-utils.mjs`。`npm --prefix PixelRunner run check:static` 检查 UXP 源码与脚本，并对共享层、Host 桥接、WebView 运行时和任务调度器执行 JSDoc 类型检查。初始 ESLint 基线仅保留 23 个文件的 66 处 `no-unused-vars`，随重构逐步清理。
+- **待处理**。P3 保留原排期。下文保留评审时的问题描述和改进建议。
 
 ## P0：安全、合规与仓库卫生清理
 

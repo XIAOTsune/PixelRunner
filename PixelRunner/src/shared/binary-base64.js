@@ -40,7 +40,7 @@ export function toUint8Bytes(raw) {
   if (raw instanceof Uint8Array) return raw;
   if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
   if (raw instanceof ArrayBuffer || Object.prototype.toString.call(raw) === "[object ArrayBuffer]") {
-    return new Uint8Array(raw);
+    return new Uint8Array(/** @type {ArrayBuffer} */ (raw));
   }
   return null;
 }

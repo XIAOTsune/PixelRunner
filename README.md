@@ -153,8 +153,11 @@ git clone https://github.com/XIAOTsune/PixelRunner.git
 cd PixelRunner
 npm --prefix PixelRunner ci
 npm --prefix PixelRunner run build
+npm --prefix PixelRunner run check:static
 npm --prefix PixelRunner test
 ```
+
+`check:static` 依次运行 ESLint 和 TypeScript 的 JS 类型检查。ESLint 覆盖 UXP 的 `src` 与 `scripts`。旧文件的未使用变量按文件记录在 `PixelRunner/eslint-suppressions.json` 中，新增文件和超过基线的数量会触发报错。清理后在 `PixelRunner` 目录执行 `npm run lint -- --prune-suppressions` 缩减基线。类型检查范围见 `PixelRunner/tsconfig.json`。
 
 `npm --prefix PixelRunner test` 自动运行 `PixelRunner/scripts/` 中的 `test-*.mjs`，图库浏览器测试单独运行。安装 Chrome 后，执行 `npm --prefix PixelRunner run test:browser` 验证缩略图切换、缩放和焦点恢复。若 Chrome 安装在非默认位置，可将 `CHROME_PATH` 设为浏览器可执行文件的完整路径。
 
