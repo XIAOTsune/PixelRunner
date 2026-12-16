@@ -1955,6 +1955,253 @@ import {
     return "";
   }
 
+  async function resolveHostImageSrcForAntiModeration(item = {}) {
+    const entry = item && typeof item === "object" ? item : {};
+    const directDataUrl = String(entry.dataUrl || "").trim();
+    if (/^data:image\//i.test(directDataUrl)) return { src: directDataUrl, revoke: null };
+    const resultImg = entry.resultImage && typeof entry.resultImage === "object" ? entry.resultImage : null;
+    if (resultImg && String(resultImg.base64 || "").trim()) {
+      const mime = String(resultImg.mimeType || entry.mimeType || "image/png").trim() || "image/png";
+      return { src: `data:${mime};base64,${String(resultImg.base64).trim()}`, revoke: null };
+    }
+    const previewUrl = String(entry.previewDataUrl || "").trim();
+    if (/^(?:data:image\/|blob:)/i.test(previewUrl)) return { src: previewUrl, revoke: null };
+
+    const filePath = String(entry.filePath || "").trim();
+    const outputUrl = String(entry.outputUrl || entry.url || "").trim();
+    const mimeType = String(entry.mimeType || "image/png").trim() || "image/png";
+
+    if (modules.runtime && typeof modules.runtime.callHost === "function" && modules.runtime.isPluginRuntime() && (filePath || outputUrl)) {
+      const response = await modules.runtime.callHost("bridge.fetchImageData", [{ filePath, url: outputUrl, mimeType, timeoutMs: 120000 }], {
+        timeoutMs: 130000
+      });
+      if (response && response.ok) {
+        if (String(response.dataUrl || "").trim()) {
+          return { src: String(response.dataUrl).trim(), revoke: null };
+        }
+        const transfer = response.transfer;
+        if (transfer && transfer.id && transfer.totalChunks) {
+          const byteParts = [];
+          let completed = false;
+          try {
+            for (let index = 0; index < transfer.totalChunks; index += 1) {
+              const part = await modules.runtime.callHost("bridge.readTransferChunk", [{ transferId: transfer.id, index }], { timeoutMs: 60000 });
+              byteParts.push(decodeTransferChunkToUint8Array(part && part.chunk));
+            }
+            completed = true;
+          } finally {
+            if (!completed) {
+              void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: transfer.id }], { timeoutMs: 10000 }).catch(() => {});
+            }
+          }
+          if (typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+            const blob = new Blob(byteParts, { type: String(response.mimeType || mimeType || "image/png") });
+            const objectUrl = URL.createObjectURL(blob);
+            return {
+              src: objectUrl,
+              revoke: () => {
+                try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+              }
+            };
+          }
+        }
+      }
+    }
+
+    if (outputUrl) return { src: outputUrl, revoke: null };
+    return { src: "", revoke: null };
+  }
+
+  async function restoreAntiModerationResult(rawResult, payload, sourceDocument, taskId = "") {
+    const metadata =
+      (sourceDocument && sourceDocument.antiModeration && sourceDocument.antiModeration.enabled === true && sourceDocument.antiModeration) ||
+      (payload && payload.antiModeration && payload.antiModeration.enabled === true && payload.antiModeration) ||
+      null;
+    if (!metadata || !rawResult || typeof rawResult !== "object") return rawResult;
+    if (!modules.antiModeration || typeof modules.antiModeration.restoreImageSrc !== "function") return rawResult;
+
+    const remoteTaskId = String(taskId || "").trim();
+    if (remoteTaskId) {
+      upsertRunningTask({
+        taskId: remoteTaskId,
+        remoteTaskId,
+        detail: pickLocaleText("结果已返回，正在执行防误审反向还原...", "Restoring Safe Guard image...")
+      });
+    }
+
+    const restoreOne = async (entry) => {
+      const resolved = await resolveHostImageSrcForAntiModeration(entry);
+      if (!resolved.src) return null;
+      try {
+        const restored = await modules.antiModeration.restoreImageSrc(resolved.src, metadata);
+        if (!restored || !restored.dataUrl) return null;
+        return restored;
+      } finally {
+        if (typeof resolved.revoke === "function") resolved.revoke();
+      }
+    };
+
+    const nextResult = { ...rawResult };
+    const rawOutputs = Array.isArray(rawResult.outputs) ? rawResult.outputs : [];
+    const restoredOutputs = [];
+    let restoredCount = 0;
+
+    for (let i = 0; i < rawOutputs.length; i += 1) {
+      const item = rawOutputs[i];
+      if (!item || typeof item !== "object") {
+        restoredOutputs.push(item);
+        continue;
+      }
+      try {
+        const restored = await restoreOne(item);
+        if (restored && restored.dataUrl) {
+          restoredCount += 1;
+          restoredOutputs.push({
+            ...item,
+            outputUrl: "",
+            filePath: "",
+            resultImage: null,
+            dataUrl: restored.dataUrl,
+            previewDataUrl: restored.dataUrl,
+            mimeType: restored.mimeType || "image/png",
+            width: restored.width || item.width,
+            height: restored.height || item.height,
+            antiModerationRestored: true
+          });
+        } else {
+          restoredOutputs.push(item);
+        }
+      } catch (error) {
+        if (remoteTaskId) {
+          logTask(remoteTaskId, "restore", `防误审还原第 ${i + 1} 张结果失败：${error.message || error}`, "warn");
+        }
+        restoredOutputs.push(item);
+      }
+    }
+
+    if (rawOutputs.length > 0) {
+      nextResult.outputs = restoredOutputs;
+    }
+
+    const firstRestored = restoredOutputs.find((entry) => entry && entry.antiModerationRestored && entry.dataUrl);
+    const topMatchesFirst = Boolean(
+      firstRestored &&
+      rawOutputs[0] &&
+      (
+        (rawResult.outputUrl && rawResult.outputUrl === rawOutputs[0].outputUrl) ||
+        (rawResult.filePath && rawResult.filePath === rawOutputs[0].filePath) ||
+        (rawResult.dataUrl && rawResult.dataUrl === rawOutputs[0].dataUrl) ||
+        (!rawResult.outputUrl && !rawResult.filePath && !rawResult.dataUrl)
+      )
+    );
+
+    if (topMatchesFirst) {
+      nextResult.outputUrl = "";
+      nextResult.filePath = "";
+      nextResult.resultImage = null;
+      nextResult.dataUrl = firstRestored.dataUrl;
+      nextResult.previewDataUrl = firstRestored.dataUrl;
+    } else if (rawResult.outputUrl || rawResult.dataUrl || rawResult.filePath || rawResult.resultImage) {
+      try {
+        const restoredTop = await restoreOne(rawResult);
+        if (restoredTop && restoredTop.dataUrl) {
+          restoredCount = Math.max(1, restoredCount);
+          nextResult.outputUrl = "";
+          nextResult.filePath = "";
+          nextResult.resultImage = null;
+          nextResult.dataUrl = restoredTop.dataUrl;
+          nextResult.previewDataUrl = restoredTop.dataUrl;
+        }
+      } catch (error) {
+        if (remoteTaskId) {
+          logTask(remoteTaskId, "restore", `防误审还原主结果失败：${error.message || error}`, "warn");
+        }
+      }
+    }
+
+    if (remoteTaskId && restoredCount > 0) {
+      const modeLabel = modules.antiModeration.getColorModeLabel(metadata.colorMode, isEnglish());
+      const flipSuffix = metadata.flipVertical ? pickLocaleText(" + 上下翻转", " + Vertical Flip") : "";
+      logTask(
+        remoteTaskId,
+        "restore",
+        pickLocaleText(
+          `防误审还原完成（${modeLabel}${flipSuffix}）：已反向还原 ${restoredCount} 张结果图。`,
+          `Safe Guard restored ${restoredCount} image(s) (${modeLabel}${flipSuffix}).`
+        ),
+        "success"
+      );
+    }
+
+    return nextResult;
+  }
+
+  let versionClickCount = 0;
+  let versionClickLastAt = 0;
+  let floatingHintToastTimer = null;
+
+  function showFloatingHintToast(message) {
+    const text = String(message || "").trim();
+    if (!text || typeof document === "undefined" || !document.body) return;
+    let el = document.getElementById("pixelrunnerFloatingHintToast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "pixelrunnerFloatingHintToast";
+      el.className = "floating-hint-toast";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.classList.add("is-visible");
+    if (floatingHintToastTimer) clearTimeout(floatingHintToastTimer);
+    floatingHintToastTimer = setTimeout(() => {
+      el.classList.remove("is-visible");
+    }, 1800);
+  }
+
+  async function handleVersionEasterEggClick() {
+    const now = Date.now();
+    if (now - versionClickLastAt > 1500) {
+      versionClickCount = 0;
+    }
+    versionClickLastAt = now;
+    versionClickCount += 1;
+    const targetClicks = 7;
+    const remaining = targetClicks - versionClickCount;
+    const unlocked = modules.state?.state?.settings?.antiModerationUnlocked === true;
+
+    if (remaining > 0 && remaining <= 3) {
+      showFloatingHintToast(
+        unlocked
+          ? pickLocaleText(`再点击 ${remaining} 次隐藏「防误审」功能`, `Click ${remaining} more time(s) to hide Safe Guard`)
+          : pickLocaleText(`再点击 ${remaining} 次解锁隐藏功能`, `Click ${remaining} more time(s) to unlock hidden feature`)
+      );
+      return;
+    }
+
+    if (versionClickCount < targetClicks) return;
+    versionClickCount = 0;
+    versionClickLastAt = 0;
+
+    const nextUnlocked = !unlocked;
+    const patch = nextUnlocked
+      ? { antiModerationUnlocked: true }
+      : { antiModerationUnlocked: false, antiModerationEnabled: false };
+    if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+      await modules.settings.patchQuickSettings(patch, {
+        logMessage: nextUnlocked
+          ? pickLocaleText("已解锁隐藏功能「防误审」，已在运行按钮上方显示。", "Unlocked hidden feature: Safe Guard.")
+          : pickLocaleText("已重新隐藏「防误审」功能并关闭开关。", "Hidden Safe Guard feature.")
+      });
+    }
+    showFloatingHintToast(
+      nextUnlocked
+        ? pickLocaleText("已解锁「防误审」，请查看运行按钮上方", "Safe Guard unlocked above the Run button")
+        : pickLocaleText("已重新隐藏「防误审」", "Safe Guard hidden")
+    );
+  }
+
   function hydrateTaskOutputPreviews(taskId, outputs = []) {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId || !Array.isArray(outputs) || outputs.length === 0) return;
@@ -2457,6 +2704,15 @@ import {
     );
     const detailOn = settings.autoDetailTransferEnabled === true;
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
+    const antiModUnlocked = settings.antiModerationUnlocked === true;
+    const antiModOn = antiModUnlocked && settings.antiModerationEnabled === true;
+    const antiModColorMode = modules.antiModeration
+      ? modules.antiModeration.normalizeColorMode(settings.antiModerationColorMode)
+      : (settings.antiModerationColorMode || "rb-swap");
+    const antiModFlipV = settings.antiModerationFlipVertical === true;
+    const antiModBadge = modules.antiModeration
+      ? modules.antiModeration.getColorModeShortBadge(antiModColorMode, antiModFlipV, isEnglish())
+      : (antiModFlipV ? "R↔B·倒" : "R↔B");
     const batchCount = getCurrentBatchDrawCount();
     const batchRestrictionHint = getBatchDrawRestrictionHint();
     const currentModelCapabilities = modules.state.getThirdPartyModelCapabilities(state.formValues?.model);
@@ -2466,7 +2722,12 @@ import {
           `Submits ${batchCount} layered requests, with up to ${state.formValues.layer_max_count || 4} layers per request.`
         )
       : "";
-    const moreActive = Boolean(quickMorePopoverOpen || settings.ratioOffsetCorrectionEnabled || settings.localQueueEnabled);
+    const moreActive = Boolean(
+      quickMorePopoverOpen ||
+      settings.ratioOffsetCorrectionEnabled ||
+      settings.localQueueEnabled ||
+      (antiModUnlocked && antiModFlipV)
+    );
 
     const markup = `
       <button
@@ -2511,6 +2772,21 @@ import {
         <span>${runtime.escapeHtml(pickLocaleText("细节迁移", "Detail Keep"))}</span>
         ${detailOn ? `<span class="run-quick-badge">${detailRadius}px</span>` : ""}
       </button>
+      ${
+        antiModUnlocked
+          ? `<button
+              class="run-quick-pill ${antiModOn ? "is-active" : ""}"
+              type="button"
+              data-action="quick-toggle-anti-moderation"
+              aria-pressed="${antiModOn ? "true" : "false"}"
+              title="${runtime.escapeHtml(pickLocaleText("防误审：上传前对普通输入图执行可逆颜色反向（可在 ··· 中切换算法或叠加上下翻转），返图后自动反向还原", "Safe Guard: reversible color inversion before upload and auto-restore on return (configure in ···)"))}"
+            >
+              <span class="run-quick-dot" aria-hidden="true"></span>
+              <span>${runtime.escapeHtml(pickLocaleText("防误审", "Safe Guard"))}</span>
+              ${antiModOn ? `<span class="run-quick-badge">${runtime.escapeHtml(antiModBadge)}</span>` : ""}
+            </button>`
+          : ""
+      }
       <button
         class="run-quick-pill run-quick-batch-pill ${batchCount > 1 ? "is-active" : ""}"
         type="button"
@@ -2566,9 +2842,14 @@ import {
     const detailMode = settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
     const ratioOn = settings.ratioOffsetCorrectionEnabled === true;
     const queueOn = settings.localQueueEnabled === true;
+    const antiModUnlocked = settings.antiModerationUnlocked === true;
+    const antiModColorMode = modules.antiModeration
+      ? modules.antiModeration.normalizeColorMode(settings.antiModerationColorMode)
+      : "rb-swap";
+    const antiModFlipV = settings.antiModerationFlipVertical === true;
 
     pop.hidden = false;
-    const layoutKey = [isEnglish(), detailMode, ratioOn, queueOn].join("|");
+    const layoutKey = [isEnglish(), detailMode, ratioOn, queueOn, antiModUnlocked, antiModColorMode, antiModFlipV].join("|");
     if (pop.__quickLayout === layoutKey) {
       if (pop.__feather === featherPx && pop.__radius === detailRadius) return;
       // Keep the native range elements alive for keyboard focus and pointer capture.
@@ -2632,6 +2913,27 @@ import {
           <input type="checkbox" data-quick-toggle="localQueueEnabled" ${queueOn ? "checked" : ""} />
           <span>${runtime.escapeHtml(pickLocaleText("本地排队（逐个自动上传，避免并发冲突）", "Local Queue (upload one by one)"))}</span>
         </label>
+        ${
+          antiModUnlocked
+            ? `<div class="quick-pop-divider"></div>
+               <div class="quick-pop-row">
+                 <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("防误审色彩", "Safe Guard Color"))}</span>
+                 <div class="inline-actions">
+                   <button class="mini-btn quick-pop-choice-btn ${antiModColorMode === "rb-swap" ? "is-active" : ""}" aria-pressed="${antiModColorMode === "rb-swap" ? "true" : "false"}" type="button" data-action="quick-set-anti-mod-color" data-anti-mod-color="rb-swap">${runtime.escapeHtml(pickLocaleText("R↔B 互换", "R↔B"))}</button>
+                   <button class="mini-btn quick-pop-choice-btn ${antiModColorMode === "orange-cyan-swap" ? "is-active" : ""}" aria-pressed="${antiModColorMode === "orange-cyan-swap" ? "true" : "false"}" type="button" data-action="quick-set-anti-mod-color" data-anti-mod-color="orange-cyan-swap">${runtime.escapeHtml(pickLocaleText("橙青互换", "O↔C"))}</button>
+                   <button class="mini-btn quick-pop-choice-btn ${antiModColorMode === "hue-180" ? "is-active" : ""}" aria-pressed="${antiModColorMode === "hue-180" ? "true" : "false"}" type="button" data-action="quick-set-anti-mod-color" data-anti-mod-color="hue-180">${runtime.escapeHtml(pickLocaleText("色相 180°", "Hue 180°"))}</button>
+                 </div>
+               </div>
+               <label class="quick-pop-check">
+                 <input type="checkbox" data-quick-toggle="antiModerationFlipVertical" ${antiModFlipV ? "checked" : ""} />
+                 <span>${runtime.escapeHtml(pickLocaleText("防误审同时上下翻转（默认关闭）", "Also flip vertically in Safe Guard"))}</span>
+               </label>
+               <div class="quick-pop-row">
+                 <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("隐藏入口", "Hidden Feature"))}</span>
+                 <button class="mini-btn" type="button" data-action="quick-hide-anti-moderation">${runtime.escapeHtml(pickLocaleText("重新隐藏防误审", "Hide Safe Guard"))}</button>
+               </div>`
+            : ""
+        }
       </div>
     `;
   }
@@ -2656,6 +2958,18 @@ import {
         if (src) return src;
       }
       if (typeof val === "string" && val.startsWith("data:image/")) return val;
+    }
+    if (payload && payload.boundImages && typeof payload.boundImages === "object") {
+      for (const val of Object.values(payload.boundImages)) {
+        if (!val || typeof val !== "object") continue;
+        if (String(val.filename || "").toLowerCase() === "pixelrunner_empty_slot.png") continue;
+        const src = getImageAssetPreviewSrc(val);
+        if (src) return src;
+      }
+    }
+    if (payload && payload.fallbackImage && typeof payload.fallbackImage === "object") {
+      const src = getImageAssetPreviewSrc(payload.fallbackImage);
+      if (src) return src;
     }
     return "";
   }
@@ -3799,6 +4113,10 @@ import {
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
         ratioOffsetCorrectionEnabled: state.settings.ratioOffsetCorrectionEnabled === true,
+        antiModerationUnlocked: state.settings.antiModerationUnlocked === true,
+        antiModerationEnabled: state.settings.antiModerationUnlocked === true && state.settings.antiModerationEnabled === true,
+        antiModerationColorMode: state.settings.antiModerationColorMode,
+        antiModerationFlipVertical: state.settings.antiModerationFlipVertical === true,
         runningHubRegion: state.settings.runningHubRegion
       }
     };
@@ -3884,7 +4202,11 @@ import {
         timeout: state.settings.timeout,
         maxConcurrentTasks: state.settings.maxConcurrentTasks,
         // MJ references guide a new composition, not a pixel-aligned edit of a primary image.
-        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && !app.maiguangV9 && state.settings.ratioOffsetCorrectionEnabled === true
+        ratioOffsetCorrectionEnabled: !app.newApiMidjourney && !app.maiguangV9 && state.settings.ratioOffsetCorrectionEnabled === true,
+        antiModerationUnlocked: state.settings.antiModerationUnlocked === true,
+        antiModerationEnabled: state.settings.antiModerationUnlocked === true && state.settings.antiModerationEnabled === true,
+        antiModerationColorMode: state.settings.antiModerationColorMode,
+        antiModerationFlipVertical: state.settings.antiModerationFlipVertical === true
       },
       config: {
         region,
@@ -4297,12 +4619,20 @@ import {
 
   async function finalizeTrackedTaskSuccess(taskId, payload, sourceDocument, statusResult, willAutoPlace) {
     const remoteTaskId = String(taskId || "").trim();
-    const outputUrl = String((statusResult && statusResult.outputUrl) || "").trim();
-    const dataUrl = String((statusResult && statusResult.dataUrl) || "").trim();
-    const previewDataUrl = String((statusResult && statusResult.previewDataUrl) || "").trim();
-    const filePath = String((statusResult && statusResult.filePath) || "").trim();
-    const trackedOutputs = Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [];
-    if (!remoteTaskId || (!outputUrl && !dataUrl && !filePath && trackedOutputs.length === 0)) return;
+    const initialOutputUrl = String((statusResult && statusResult.outputUrl) || "").trim();
+    const initialDataUrl = String((statusResult && statusResult.dataUrl) || "").trim();
+    const initialFilePath = String((statusResult && statusResult.filePath) || "").trim();
+    const initialOutputs = Array.isArray(statusResult && statusResult.outputs) ? statusResult.outputs : [];
+    if (!remoteTaskId || (!initialOutputUrl && !initialDataUrl && !initialFilePath && initialOutputs.length === 0)) return;
+    const restoredStatusResult = await restoreAntiModerationResult(statusResult, payload, sourceDocument, remoteTaskId);
+    const outputUrl = String((restoredStatusResult && restoredStatusResult.outputUrl) || "").trim();
+    const dataUrl = String((restoredStatusResult && restoredStatusResult.dataUrl) || "").trim();
+    const previewDataUrl = String((restoredStatusResult && restoredStatusResult.previewDataUrl) || "").trim();
+    const filePath = String((restoredStatusResult && restoredStatusResult.filePath) || "").trim();
+    const trackedOutputs = Array.isArray(restoredStatusResult && restoredStatusResult.outputs) ? restoredStatusResult.outputs : [];
+    const resultImage = restoredStatusResult && restoredStatusResult.resultImage && typeof restoredStatusResult.resultImage === "object"
+      ? restoredStatusResult.resultImage
+      : null;
     const completedAt = Date.now();
 
     stopTaskStatusTracking(remoteTaskId);
@@ -4324,7 +4654,7 @@ import {
       previewDataUrl,
       filePath,
       outputs: trackedOutputs,
-      resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
+      resultImage,
       sourceDocument,
       finishedAt: completedAt
     });
@@ -4340,7 +4670,7 @@ import {
       outputUrl,
       dataUrl,
       filePath,
-      resultImage: statusResult.resultImage && typeof statusResult.resultImage === "object" ? statusResult.resultImage : null,
+      resultImage,
       taskId: remoteTaskId
     });
     logTask(remoteTaskId, "tracking", `后台追踪发现任务已完成，已取得${filePath ? "宿主临时文件" : dataUrl ? "内联图片" : "结果地址"}。`, "success");
@@ -4357,7 +4687,7 @@ import {
       previewDataUrl,
       filePath,
       outputs: trackedOutputs,
-      resultImage: statusResult.resultImage,
+      resultImage,
       taskId: remoteTaskId
     }, payload, { returned: false });
 
@@ -4384,7 +4714,7 @@ import {
           dataUrl,
           filePath,
           outputs: trackedOutputs,
-          resultImage: statusResult.resultImage,
+          resultImage,
           taskId: remoteTaskId
         }, payload);
         if (placementResponse && placementResponse.queued) {
@@ -5008,6 +5338,10 @@ import {
         timeout: modules.state.state.settings.timeout,
         maxConcurrentTasks: modules.state.state.settings.maxConcurrentTasks,
         ratioOffsetCorrectionEnabled: modules.state.state.settings.ratioOffsetCorrectionEnabled === true,
+        antiModerationUnlocked: modules.state.state.settings.antiModerationUnlocked === true,
+        antiModerationEnabled: modules.state.state.settings.antiModerationUnlocked === true && modules.state.state.settings.antiModerationEnabled === true,
+        antiModerationColorMode: modules.state.state.settings.antiModerationColorMode,
+        antiModerationFlipVertical: modules.state.state.settings.antiModerationFlipVertical === true,
         runningHubRegion: modules.state.state.settings.runningHubRegion
       }
     };
@@ -5397,6 +5731,17 @@ import {
       request.payload.dataUrl = staged.dataUrl;
       request.payload.transferId = staged.transferId;
       request.payload.mimeType = mimeType;
+    } else if (!request.payload.filePath && !request.payload.transferId && request.payload.dataUrl && request.payload.dataUrl.length > 2 * 1024 * 1024 && typeof Blob !== "undefined") {
+      const match = String(request.payload.dataUrl).match(/^data:([^;,]+)?;base64,(.+)$/i);
+      if (match && match[2]) {
+        const mimeType = String(match[1] || "image/png").trim() || "image/png";
+        const bytes = decodeTransferChunkToUint8Array(match[2]);
+        const blob = new Blob([bytes], { type: mimeType });
+        const staged = await stageBlobForPlacement(modules.runtime.callHost, blob, mimeType);
+        request.payload.dataUrl = staged.dataUrl;
+        request.payload.transferId = staged.transferId;
+        request.payload.mimeType = mimeType;
+      }
     }
     try {
       return await modules.runtime.callHost(request.method, [request.payload], { timeoutMs: request.timeoutMs });
@@ -6463,6 +6808,41 @@ import {
     }
 
     try {
+      if (!payload._originalPreviewSrc) {
+        const origPreview = collectPrimaryInputPreviewSrc(payload);
+        if (origPreview) payload = { ...payload, _originalPreviewSrc: origPreview };
+      }
+      if (payload && payload.settings && payload.settings.antiModerationEnabled === true) {
+        if (!modules.antiModeration || typeof modules.antiModeration.prepareRunPayload !== "function") {
+          throw new Error("防误审模块未加载，请重启插件后重试");
+        }
+        const preparedAntiMod = await modules.antiModeration.prepareRunPayload(payload, sourceDocument, {
+          resolveRemoteImageSrc: async (url, mimeType) => {
+            const resolved = await resolveHostImageSrcForAntiModeration({ outputUrl: url, mimeType });
+            return resolved.src || url;
+          }
+        });
+        if (preparedAntiMod.applied) {
+          payload = preparedAntiMod.payload;
+          sourceDocument = preparedAntiMod.sourceDocument;
+          const meta = preparedAntiMod.metadata;
+          const modeLabel = modules.antiModeration.getColorModeLabel(meta.colorMode, isEnglish());
+          const flipText = meta.flipVertical ? " + 上下翻转" : "";
+          logTask(
+            tempTaskId,
+            "prepare",
+            `防误审已应用（${modeLabel}${flipText}）：已处理 ${meta.transformedInputKeys.length} 项图像输入，返图后将自动反向还原。`,
+            "info"
+          );
+          upsertRunningTask({
+            taskId: tempTaskId,
+            sourceDocument,
+            detail: `防误审预处理完成，正在提交到 ${statusLabel}...`
+          });
+        } else if (preparedAntiMod.reason === "no-image-inputs") {
+          logTask(tempTaskId, "prepare", "已开启防误审，但当前任务没有可处理的图像输入，将按原参数运行。", "warn");
+        }
+      }
       if (!isComfyTask && payload && payload.settings && payload.settings.ratioOffsetCorrectionEnabled === true) {
         if (!modules.ratioOffsetCorrection || typeof modules.ratioOffsetCorrection.prepareRunPayload !== "function") {
           throw new Error("比例偏移修正模块未加载，请重启插件后重试");
@@ -6565,7 +6945,7 @@ import {
           }]
         : [isThirdPartyTask ? { ...payload, taskId: remoteTaskId } : { apiKey: payload.apiKey, taskId: remoteTaskId, region: payload.region, settings: payload.settings }];
 
-      const pollResult = await modules.runtime.callHost(
+      let pollResult = await modules.runtime.callHost(
         pollMethod,
         pollArgs,
         { timeoutMs: taskTimeoutMs + (payload.provider === "gemini" ? 65000 : 15000) }
@@ -6641,6 +7021,7 @@ import {
         return;
       }
 
+      pollResult = await restoreAntiModerationResult(pollResult, payload, sourceDocument, remoteTaskId);
       const completedAt = Date.now();
       const taskOutputs = Array.isArray(pollResult && pollResult.outputs) ? pollResult.outputs : [];
       const taskOrigPreview = String((payload && payload._originalPreviewSrc) || collectPrimaryInputPreviewSrc(payload) || "");
@@ -7094,8 +7475,16 @@ import {
         renderRunQuickBar();
       }
 
-      const target = event.target && event.target.closest("[data-action]");
-      if (!target) return;
+      const target = event.target && event.target.closest ? event.target.closest("[data-action]") : null;
+      if (!target) {
+        const versionTarget = event.target && event.target.closest
+          ? event.target.closest(".version-text, #updateCurrentVersionText")
+          : null;
+        if (versionTarget) {
+          void handleVersionEasterEggClick();
+        }
+        return;
+      }
       const action = target.getAttribute("data-action");
 
       if (action === "quick-toggle-irregular") {
@@ -7227,6 +7616,59 @@ import {
         if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
           await modules.settings.patchQuickSettings({ autoDetailTransferOutputMode: mode }, { quiet: true });
         }
+        return;
+      }
+
+      if (action === "quick-toggle-anti-moderation") {
+        event.preventDefault();
+        const settings = modules.state.state.settings || {};
+        if (settings.antiModerationUnlocked !== true) return;
+        const nextVal = !(settings.antiModerationEnabled === true);
+        const colorMode = modules.antiModeration
+          ? modules.antiModeration.normalizeColorMode(settings.antiModerationColorMode)
+          : (settings.antiModerationColorMode || "rb-swap");
+        const modeLabel = modules.antiModeration
+          ? modules.antiModeration.getColorModeLabel(colorMode, isEnglish())
+          : "R↔B 互换";
+        const flipSuffix = settings.antiModerationFlipVertical === true
+          ? pickLocaleText(" + 上下翻转", " + Vertical Flip")
+          : "";
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { antiModerationEnabled: nextVal },
+            {
+              logMessage: nextVal
+                ? pickLocaleText(`已开启「防误审」（${modeLabel}${flipSuffix}）：上传前自动反向，返图后自动还原。`, `Safe Guard enabled (${modeLabel}${flipSuffix}).`)
+                : pickLocaleText("已关闭「防误审」。", "Safe Guard disabled.")
+            }
+          );
+        }
+        return;
+      }
+
+      if (action === "quick-set-anti-mod-color") {
+        event.preventDefault();
+        const nextMode = modules.antiModeration
+          ? modules.antiModeration.normalizeColorMode(target.getAttribute("data-anti-mod-color"))
+          : String(target.getAttribute("data-anti-mod-color") || "rb-swap");
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings({ antiModerationColorMode: nextMode }, { quiet: true });
+        }
+        return;
+      }
+
+      if (action === "quick-hide-anti-moderation") {
+        event.preventDefault();
+        quickMorePopoverOpen = false;
+        if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
+          await modules.settings.patchQuickSettings(
+            { antiModerationUnlocked: false, antiModerationEnabled: false },
+            {
+              logMessage: pickLocaleText("已重新隐藏「防误审」功能并关闭开关。", "Safe Guard hidden.")
+            }
+          );
+        }
+        showFloatingHintToast(pickLocaleText("已重新隐藏「防误审」", "Safe Guard hidden"));
         return;
       }
     });

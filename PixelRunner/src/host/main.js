@@ -101,6 +101,50 @@ import {
   releaseBridgeTransfer,
   stageDownloadTransfer
 } from "./bridge-transfer.js";
+import { detectImageFileType, fetchBinaryWithMetadata } from "./photoshop/deps.js";
+
+function encodeArrayBufferToBase64(buffer) {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
+  if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function fetchImageDataForWebView(request = {}) {
+  const payload = request && typeof request === "object" ? request : {};
+  const filePath = String(payload.filePath || "").trim();
+  const requestedMime = String(payload.mimeType || "image/png").trim() || "image/png";
+  if (filePath) {
+    return readThirdPartyGeminiTempPreview([{ filePath, mimeType: requestedMime }]);
+  }
+  const url = String(payload.url || "").trim();
+  if (!url) {
+    throw new Error("缺少可读取的图片地址或本地路径");
+  }
+  const timeoutMs = Math.max(10000, Number(payload.timeoutMs) || 120000);
+  const fetched = await fetchBinaryWithMetadata(url, { timeoutMs, requireImage: true });
+  const detected = detectImageFileType(fetched && fetched.buffer);
+  const mimeType = String((detected && detected.mimeType) || (fetched && fetched.contentType) || requestedMime || "image/png")
+    .split(";")[0]
+    .trim() || "image/png";
+  const base64 = encodeArrayBufferToBase64(fetched && fetched.buffer);
+  const dataUrl = `data:${mimeType};base64,${base64}`;
+  if (dataUrl.length <= BRIDGE_TRANSFER_INLINE_LIMIT_CHARS) {
+    return { ok: true, mimeType, dataUrl, transfer: null };
+  }
+  return {
+    ok: true,
+    mimeType,
+    dataUrl: "",
+    transfer: stageDownloadTransfer({ base64, mimeType })
+  };
+}
 
 function finalizeCapturedImageTransfer(captured, allowChunkedTransfer = false) {
   if (!captured || typeof captured !== "object") return captured;
@@ -608,6 +652,9 @@ async function handleBridgeRequest(message, responseTarget) {
         break;
       case "bridge.releaseTransfer":
         result = releaseBridgeTransfer(message.args && message.args[0]);
+        break;
+      case "bridge.fetchImageData":
+        result = await fetchImageDataForWebView(message.args && message.args[0]);
         break;
       case "photoshop.captureLicensedOilPaintingPreview":
       case "photoshop.captureLicensedPostFxPreview": {

@@ -155,6 +155,10 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
     autoDetailTransferOutputMode: "merged",
     batchDrawCount: 1,
     ratioOffsetCorrectionEnabled: false,
+    antiModerationUnlocked: false,
+    antiModerationEnabled: false,
+    antiModerationColorMode: "rb-swap",
+    antiModerationFlipVertical: false,
     appPickerLayout: "visual",
     plusModeEnabled: false,
     locale: "zh-CN"
@@ -465,6 +469,12 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
       autoDetailTransferOutputMode: String(source.autoDetailTransferOutputMode || "") === "grouped" ? "grouped" : "merged",
       batchDrawCount,
       ratioOffsetCorrectionEnabled: source.ratioOffsetCorrectionEnabled === true,
+      antiModerationUnlocked: source.antiModerationUnlocked === true,
+      antiModerationEnabled: source.antiModerationUnlocked === true && source.antiModerationEnabled === true,
+      antiModerationColorMode: ["rb-swap", "orange-cyan-swap", "hue-180"].includes(String(source.antiModerationColorMode || "").trim().toLowerCase())
+        ? String(source.antiModerationColorMode).trim().toLowerCase()
+        : DEFAULT_SETTINGS.antiModerationColorMode,
+      antiModerationFlipVertical: source.antiModerationFlipVertical === true,
       appPickerLayout: String(source.appPickerLayout || "") === "compact" ? "compact" : DEFAULT_SETTINGS.appPickerLayout,
       plusModeEnabled: source.plusModeEnabled === true,
       locale: String(source.locale || "").trim().toLowerCase().startsWith("en") ? "en" : DEFAULT_SETTINGS.locale,

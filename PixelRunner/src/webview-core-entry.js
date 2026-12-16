@@ -18,6 +18,7 @@ import "./webview/oil-painting.js";
 import "./webview/post-fx.js";
 import "./webview/post-fx/webgl-renderer.js";
 import "./webview/blend-match.js";
+import "./webview/anti-moderation.js";
 import "./webview/ratio-offset-correction.js";
 import "./webview/runninghub-errors.js";
 import "./webview/selection-mask.js";

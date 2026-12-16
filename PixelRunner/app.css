@@ -13808,6 +13808,43 @@ body[data-theme-style="cream"] .rh-invite-code-pill {
   accent-color: var(--accent);
 }
 
+.quick-pop-divider {
+  height: 1px;
+  background: var(--border-strong);
+  opacity: 0.6;
+  margin: 2px 0;
+}
+
+.version-text,
+#updateCurrentVersionText {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.floating-hint-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translate(-50%, 10px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-strong);
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-soft);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 9999;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.floating-hint-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 /* ---------- Fused Task-Card Right Thumbnail (Always Left-Text / Right-Thumb) ---------- */
 
 .running-task-item.has-side-preview {
