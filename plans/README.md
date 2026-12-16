@@ -16,6 +16,7 @@
 ## 功能开发计划
 
 - [油画工坊](oil-painting-engine.md) · 第八版逆光人像实测、笔刷参数与后续优化。
+- [代码评审问题、风险与改进计划](architecture-and-quality-improvements.md) · v3.1.7 全面评审汇总的安全/合规清理、CI 补齐、工具收敛与巨型文件渐进拆分清单。
 
 ## 项目资料与历史文档
 
