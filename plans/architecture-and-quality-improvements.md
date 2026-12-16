@@ -17,6 +17,13 @@
 
 ---
 
+## 2026-12-16 进度（源码 v3.1.8）
+
+- **P0 已完成**。签名页已移出本机工作区，两个生成脚本统一限制私钥和签名页的路径。已删除调试页和域名拦截脚本，更新 UXP 及 macOS 源码打包清单。README 下载链接与 `update-manifest.json` 中的 v3.1.7 保持一致。
+- **P1 已完成本地验证**。`npm --prefix PixelRunner test` 自动发现并串行执行 46 个 Node 测试脚本，包含更新器和加固构建。依赖 Chrome 的图库测试使用 `npm --prefix PixelRunner run test:browser`。发版、PR 和推送到 `main` 的工作流共用 Node 测试入口。
+- **验收**。Windows 上通过干净安装、开发构建、dist 同步检查、46 个 UXP Node 脚本、25 项桌面端测试和 Chrome 图库测试。标准 UXP 发布 ZIP 的 35 个条目中未发现 PowerShell 脚本、私钥文件或签名页。GitHub Actions 尚未远程执行。
+- **待处理**。P2 和 P3 保留原排期。下文保留评审时的问题描述和改进建议。
+
 ## P0：安全、合规与仓库卫生清理
 
 ### 1. 移出仓库目录内的离线私钥签名页

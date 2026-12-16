@@ -156,6 +156,8 @@ npm --prefix PixelRunner run build
 npm --prefix PixelRunner test
 ```
 
+`npm --prefix PixelRunner test` 自动运行 `PixelRunner/scripts/` 中的 `test-*.mjs`，图库浏览器测试单独运行。安装 Chrome 后，执行 `npm --prefix PixelRunner run test:browser` 验证缩略图切换、缩放和焦点恢复。若 Chrome 安装在非默认位置，可将 `CHROME_PATH` 设为浏览器可执行文件的完整路径。
+
 随后在 UXP Developer Tool 中加载 `PixelRunner/manifest.json`。Windows 桌面版与 macOS 桌面版的构建说明分别位于 [`PixelRunner_Desktop`](PixelRunner_Desktop/) 和 [`PixelRunner_Macos`](PixelRunner_Macos/) 目录。
 
 ## 合作伙伴

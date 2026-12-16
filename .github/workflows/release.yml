@@ -83,21 +83,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node ./PixelRunner/scripts/check-dist-sync.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-third-party-gemini-config.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-grs-config.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-updater.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-i18n.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-release-package.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-release-compat.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-uxp-network.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ./PixelRunner/scripts/test-v31-demo.mjs
+          npm --prefix PixelRunner test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm --prefix PixelRunner_Desktop test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
