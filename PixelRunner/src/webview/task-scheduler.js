@@ -1,16 +1,22 @@
+/** @typedef {import("../shared/contracts.js").ScheduledTask} ScheduledTask */
+
+/** @param {string} status */
 export function isTaskTerminalStatus(status) {
   const normalized = String(status || "").trim().toLowerCase();
   return ["succeeded", "success", "done", "failed", "error", "cancelled", "canceled", "placement-failed", "query-paused"].includes(normalized);
 }
 
+/** @param {string} status */
 export function isTaskRemoteCompleteStatus(status) {
   return ["downloading", "placing"].includes(String(status || "").trim().toLowerCase());
 }
 
+/** @param {ScheduledTask} task */
 export function isLocalQueuedTask(task) {
   return Boolean(task && String(task.queueMode || "").trim() === "local" && String(task.status || "").trim().toLowerCase() === "queued");
 }
 
+/** @template {ScheduledTask} T @param {T[]} tasks */
 export function sortRunningTasks(tasks) {
   return tasks
     .slice()
@@ -23,6 +29,12 @@ export function sortRunningTasks(tasks) {
 }
 
 // Keep unfinished work and resumable tasks reachable regardless of the history size.
+/**
+ * @template {ScheduledTask} T
+ * @param {T[]} tasks
+ * @param {number} limit
+ * @param {(task: T) => boolean} isRetryable
+ */
 export function retainTaskHistory(tasks, limit, isRetryable) {
   let completed = 0;
   return sortRunningTasks(tasks).filter(task =>
@@ -42,6 +54,11 @@ export function createSubmissionQueue() {
       pending.delete(id);
       launching.delete(id);
     },
+    /**
+     * @param {number} limit
+     * @param {ScheduledTask[]} activeTasks
+     * @param {ScheduledTask[]} queuedTasks
+     */
     takeAvailable(limit, activeTasks, queuedTasks) {
       // A reset or cancellation can invalidate entries while a flush is scheduled.
       const eligible = new Set(queuedTasks.map(task => task.taskId));

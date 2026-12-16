@@ -17,6 +17,21 @@
 
 ---
 
+## 2026-12-16 进度（源码 v3.1.8）
+
+- **P0 已完成**。签名页已移出本机工作区，两个生成脚本统一限制私钥和签名页的路径。已删除调试页和域名拦截脚本，更新 UXP 及 macOS 源码打包清单。README 下载链接与 `update-manifest.json` 中的 v3.1.7 保持一致。
+- **P1 已完成本地验证**。`npm --prefix PixelRunner test` 自动发现并串行执行 46 个 Node 测试脚本，包含更新器和加固构建。依赖 Chrome 的图库测试使用 `npm --prefix PixelRunner run test:browser`。发版、PR 和推送到 `main` 的工作流共用 Node 测试入口。
+- **验收**。Windows 上通过干净安装、开发构建、dist 同步检查、46 个 UXP Node 脚本、25 项桌面端测试和 Chrome 图库测试。标准 UXP 发布 ZIP 的 35 个条目中未发现 PowerShell 脚本、私钥文件或签名页。GitHub Actions 尚未远程执行。
+- **P2 已完成本地验证**。Host 和 WebView 共用图片编解码和 Data URL 解析，更新器与 ComfyUI 复用 HTTP 超时处理。新增 `test-shared-utils.mjs`。`npm --prefix PixelRunner run check:static` 检查 UXP 源码与脚本，并对共享层、Host 桥接、WebView 运行时和任务调度器执行 JSDoc 类型检查。初始 ESLint 基线仅保留 23 个文件的 66 处 `no-unused-vars`，随重构逐步清理。
+- **P3 样式拆分已完成**。`src/styles/index.css` 按原层叠顺序导入 27 个模块，三端 WebView 构建产物的 CSS 哈希一致。标准 UXP ZIP 已验证包含 `dist/app.css`。桌面构建脚本在 Windows 执行，未验证 macOS 原生运行。
+- **P3 工作区拆分已完成**。`workspace/` 下的 9 个 ES 模块分别处理表单、账户、图库、任务模型、卡片、历史、提交、轮询和结果回贴。入口保留事件协调及 `PixelRunnerModules.workspace` 兼容接口。通过静态检查、48 个 UXP 脚本、25 项桌面测试、dist 和 Chrome 图库测试。
+- **P3 Photoshop 模块已拆分**。图像采样、缓存、匹配计划、对齐、色彩与图层写回按职责分离。工具入口统一分派滤镜、修图、细节迁移与辉光。保留原有 20 个导出，清理无引用的内部分支。静态检查与全套自动化测试通过，尚未在 Photoshop 中手动验收。
+- **P3 外部数据渲染已完成首批迁移**。发现卡片、任务错误、第三方模型选项和 ComfyUI 节点标题与提示使用 `src/shared/html.js`。`html` 默认转义文本和带引号的普通属性值，`trustedHtml` 仅用于内部生成的 HTML 片段。该工具不校验 URL 协议。新增 `test-html.mjs`，覆盖嵌套模板、选项、卡片、错误详情和节点面板。
+- **WebGL2 补充验证**。融合匹配回归页改为加载构建后的 `dist/core.bundle.js`，覆盖 Base64 图像输入。Chrome 实测位移 `(-3, 2)`、共享遮罩比例 `0.936343`，通过对齐与恒等变换检查。Node 环境缺少 WebGL2 OffscreenCanvas，辉光 CPU/GPU 逐像素一致性检查仍跳过。
+- **本轮验收**。Windows 上通过静态检查、49 个 UXP Node 脚本、25 项桌面测试、dist 同步检查和 Chrome 图库测试。三端前端构建通过，标准 UXP ZIP 的 35 个条目及样式引用已核对。ESLint 基线剩余 20 个文件的 34 处 `no-unused-vars`。原生 Photoshop、macOS 和远程 GitHub Actions 尚未验证。
+
+下文保留评审时的问题描述和改进建议。
+
 ## P0：安全、合规与仓库卫生清理
 
 ### 1. 移出仓库目录内的离线私钥签名页

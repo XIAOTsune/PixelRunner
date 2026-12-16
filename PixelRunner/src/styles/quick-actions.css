@@ -1,0 +1,206 @@
+/* ==========================================================================
+   V3.1.0 Run Quick Switches, Unified Result Gallery & Multi-Effect Stack
+   ========================================================================== */
+
+.workspace-quick-wrap {
+  position: relative;
+  margin-bottom: 8px;
+}
+
+.workspace-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.run-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--surface-soft-rgb), 0.72);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+
+.run-quick-pill:hover {
+  border-color: var(--accent);
+  color: var(--text-strong);
+  transform: translateY(-1px);
+}
+
+.run-quick-pill.is-active {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.run-quick-pill.is-pick-mode {
+  border-color: rgba(255, 213, 106, 0.65);
+  background: rgba(255, 213, 106, 0.14);
+  color: var(--sun);
+}
+
+.run-quick-pill.is-locked {
+  opacity: 0.72;
+}
+
+.run-quick-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted-soft);
+  flex-shrink: 0;
+}
+
+.run-quick-pill.is-active .run-quick-dot {
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+}
+
+.run-quick-pill.is-pick-mode .run-quick-dot {
+  background: var(--sun);
+  box-shadow: 0 0 6px var(--sun);
+}
+
+.run-quick-badge {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-strong);
+}
+
+.run-quick-batch-pill {
+  font-family: var(--font-mono);
+  min-width: 34px;
+  justify-content: center;
+}
+
+.run-quick-more-pill {
+  padding: 0 8px;
+  letter-spacing: 0.06em;
+}
+
+.workspace-quick-popover {
+  position: relative;
+  margin-top: 6px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow-soft);
+  z-index: 6;
+}
+
+.workspace-quick-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--text-strong);
+}
+
+.workspace-quick-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.quick-pop-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.quick-pop-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.quick-pop-control input[type="range"] {
+  width: 112px;
+  accent-color: var(--accent);
+}
+
+.quick-pop-val {
+  min-width: 36px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-strong);
+}
+
+.quick-pop-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.quick-pop-check input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+.quick-pop-divider {
+  height: 1px;
+  background: var(--border-strong);
+  opacity: 0.6;
+  margin: 2px 0;
+}
+
+.version-text,
+#updateCurrentVersionText {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.floating-hint-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translate(-50%, 10px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-strong);
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-soft);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 9999;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.floating-hint-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

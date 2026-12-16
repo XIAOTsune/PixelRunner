@@ -23,7 +23,12 @@ const hostMainSource = await readFile(new URL("../src/host/main.js", import.meta
 assert.match(workspaceSource, /const RUN_BUTTON_COOLDOWN_MS = 600;/);
 assert.match(workspaceSource, /runButton\.disabled = .*captureInProgress/);
 assert.match(workspaceSource, /runPlusButton\.disabled = .*captureInProgress/);
-assert.match(workspaceSource, /if \(captureInProgress\) throw new Error\("正在捕获图像/);
+const resultDeliverySource = await readFile(new URL("../src/webview/workspace/result-delivery.js", import.meta.url), "utf8");
+const taskCardsViewSource = await readFile(new URL("../src/webview/workspace/task-cards-view.js", import.meta.url), "utf8");
+const taskModelSource = await readFile(new URL("../src/webview/workspace/task-model.js", import.meta.url), "utf8");
+const taskRunnerSource = await readFile(new URL("../src/webview/workspace/task-runner.js", import.meta.url), "utf8");
+const taskSubmissionSource = await readFile(new URL("../src/webview/workspace/task-submission.js", import.meta.url), "utf8");
+assert.match(taskSubmissionSource, /if \(runState\.captureInProgress\) throw new Error\("正在捕获图像/);
 assert.equal(workspace.getTaskDurationLabel({ status: "submitting" }), "提交耗时");
 assert.equal(workspace.getTaskDurationLabel({ status: "queued", queueMode: "local" }), "排队等待");
 assert.equal(workspace.getTaskDurationLabel({ status: "running" }), "已运行");
@@ -150,11 +155,11 @@ assert.deepEqual(
   [0, 1, 2, 3, 4, 20].map((attempt) => workspace.getAutoPlacementRetryDelayMs(attempt)),
   [2000, 4000, 7000, 10000, 10000, 10000]
 );
-assert.match(workspaceSource, /AUTO_PLACEMENT_BLOCKED_MAX_WAIT_MS = 120000/);
+assert.match(resultDeliverySource, /AUTO_PLACEMENT_BLOCKED_MAX_WAIT_MS = 120000/);
 assert.equal(workspace.shouldStopAutoPlacementBlockedRetry(7, 0, 0), false);
 assert.equal(workspace.shouldStopAutoPlacementBlockedRetry(8, 0, 0), true);
 assert.equal(workspace.shouldStopAutoPlacementBlockedRetry(1, 1000, 121000), true);
-assert.match(workspaceSource, /shouldStopAutoPlacementBlockedRetry\(blockedAttempts, blockedSince\)/);
+assert.match(resultDeliverySource, /shouldStopAutoPlacementBlockedRetry\(blockedAttempts, blockedSince\)/);
 assert.equal(workspace.isTaskRemoteCompleteStatus("placing"), true);
 assert.equal(workspace.isTaskRemoteCompleteStatus("downloading"), true);
 assert.equal(workspace.isTaskRemoteCompleteStatus("running"), false);
@@ -179,13 +184,13 @@ assert.deepEqual(
   [0, 1, 2, 3, 4, 20].map((attempt) => workspace.getResultDownloadRetryDelayMs(attempt)),
   [5000, 5000, 15000, 30000, 30000, 30000]
 );
-assert.match(workspaceSource, /photoshop\.cacheResultFromUrl/);
-assert.match(workspaceSource, /refreshAutoPlacementResultReference\(queued\)/);
-assert.match(workspaceSource, /!statusResult\.failed && hasResultReference\(statusResult\)/);
-assert.match(workspaceSource, /selectedModel: sourceConfig\.selectedModel \|\| taskModel/);
-assert.match(workspaceSource, /model: payload && payload\.inputs && payload\.inputs\.model/);
-assert.match(workspaceSource, /data-action="place-in-current-document"/);
-assert.match(workspaceSource, /errorType: "target-document"/);
+assert.match(resultDeliverySource, /photoshop\.cacheResultFromUrl/);
+assert.match(resultDeliverySource, /refreshAutoPlacementResultReference\(queued\)/);
+assert.match(taskRunnerSource, /!statusResult\.failed && hasResultReference\(statusResult\)/);
+assert.match(taskModelSource, /selectedModel: sourceConfig\.selectedModel \|\| taskModel/);
+assert.match(taskSubmissionSource, /model: payload && payload\.inputs && payload\.inputs\.model/);
+assert.match(taskCardsViewSource, /data-action="place-in-current-document"/);
+assert.match(resultDeliverySource, /errorType: "target-document"/);
 assert.ok(
   photoshopServiceSource.indexOf("Target document is unavailable") < photoshopServiceSource.indexOf("const downloaded = await fetchBinaryWithMetadata(url"),
   "target document availability must be checked before result download"
@@ -195,8 +200,8 @@ assert.match(photoshopServiceSource, /localSourceFile\.read\(\{ format: storage\
 assert.match(photoshopServiceSource, /resultImage: sanitizePngInfo\(pngInfo\)/);
 assert.match(photoshopServiceSource, /placementFileIsCopy \|\| placementCompleted/);
 assert.match(hostMainSource, /case "photoshop\.cacheResultFromUrl"/);
-assert.match(workspaceSource, /const resultImage = response\.resultImage/);
-assert.match(workspaceSource, /resultImage: result && result\.resultImage/);
+assert.match(resultDeliverySource, /const resultImage = response\.resultImage/);
+assert.match(resultDeliverySource, /resultImage: result && result\.resultImage/);
 assert.match(photoshopServiceSource, /placementBuffer && placementBuffer !== buffer/);
 
 const parsedAnchoredPng = {

@@ -1,3 +1,4 @@
+import { parseImageDataUrl } from "../shared/binary-base64.js";
 (function initAntiModerationModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -71,11 +72,6 @@
     return hasSingleImageValue(value);
   }
 
-  function parseDataUrl(dataUrl) {
-    const match = String(dataUrl || "").trim().match(/^data:([^;,]+)?;base64,(.+)$/i);
-    return match ? { mimeType: String(match[1] || "image/png"), base64: String(match[2] || "") } : null;
-  }
-
   function estimateBase64Bytes(base64) {
     const text = String(base64 || "").replace(/\s+/g, "");
     if (!text) return null;
@@ -86,14 +82,14 @@
   function getImageSource(value) {
     if (typeof value === "string") {
       const src = value.trim();
-      return { src, mimeType: parseDataUrl(src)?.mimeType || "image/png" };
+      return { src, mimeType: parseImageDataUrl(src)?.mimeType || "image/png" };
     }
     const source = value && typeof value === "object" ? value : {};
     const dataUrl = String(source.dataUrl || source.uploadDataUrl || "").trim();
     if (dataUrl) {
       return {
         src: dataUrl,
-        mimeType: parseDataUrl(dataUrl)?.mimeType || String(source.mimeType || source.uploadMimeType || "image/png")
+        mimeType: parseImageDataUrl(dataUrl)?.mimeType || String(source.mimeType || source.uploadMimeType || "image/png")
       };
     }
     const base64 = String(source.base64 || source.uploadBase64 || "").trim();
@@ -251,7 +247,7 @@
     } catch (_) {
       throw new Error("防误审导出处理后图像失败");
     }
-    const parsed = parseDataUrl(dataUrl);
+    const parsed = parseImageDataUrl(dataUrl);
     if (!parsed || !parsed.base64) throw new Error("防误审生成的图像数据无效");
     return {
       dataUrl,

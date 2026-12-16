@@ -32,16 +32,16 @@
   <img src="docs/images/readme-overview.svg" width="100%" alt="像素起子在 Photoshop 中串起图像选区、AI 工作流、任务进度和结果回贴的界面示意图" />
 </p>
 
-## 下载像素起子 3.1.6
+## 下载像素起子 3.1.7
 
 选择你习惯的运行方式。桌面浮窗版提供独立联网助手，UXP 版以 Photoshop 插件面板运行。
 
-- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.1.6d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-Windows.zip)
-- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.1.6d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-macOS.zip)
-- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.1.6 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-UXP-3.1.6.zip)
+- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.1.7d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-Windows.zip)
+- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.1.7d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-macOS.zip)
+- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.1.7 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-UXP-3.1.7.zip)
 
 <p align="center">
-  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.6">版本说明</a>
+  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.7">版本说明</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/XIAOTsune/PixelRunner/releases">所有版本</a>
   &nbsp; · &nbsp;
@@ -153,8 +153,17 @@ git clone https://github.com/XIAOTsune/PixelRunner.git
 cd PixelRunner
 npm --prefix PixelRunner ci
 npm --prefix PixelRunner run build
+npm --prefix PixelRunner run check:static
 npm --prefix PixelRunner test
 ```
+
+`check:static` 依次运行 ESLint 和 TypeScript 的 JS 类型检查。ESLint 覆盖 UXP 的 `src` 与 `scripts`。旧文件的未使用变量按文件记录在 `PixelRunner/eslint-suppressions.json` 中，新增文件和超过基线的数量会触发报错。清理后在 `PixelRunner` 目录执行 `npm run lint -- --prune-suppressions` 缩减基线。类型检查范围见 `PixelRunner/tsconfig.json`。
+
+`npm --prefix PixelRunner test` 自动运行 `PixelRunner/scripts/` 中的 `test-*.mjs`，图库浏览器测试单独运行。安装 Chrome 后，执行 `npm --prefix PixelRunner run test:browser` 验证缩略图切换、缩放和焦点恢复。若 Chrome 安装在非默认位置，可将 `CHROME_PATH` 设为浏览器可执行文件的完整路径。
+
+要验证融合匹配的 WebGL2 对齐结果，请先运行 `npm --prefix PixelRunner run build`，再用支持 WebGL2 的浏览器打开 `PixelRunner/tests/blend-match-webgl.html`。页面应显示位移 `dx=-3`、`dy=2` 和共享遮罩比例 `sharedRatio`。
+
+三端共用 `PixelRunner/src/styles/`。新增样式文件时，按层叠顺序在 `index.css` 中导入。`npm --prefix PixelRunner run build` 生成 UXP 的 `dist/app.css`，桌面端构建会各自生成 `app.css`。
 
 随后在 UXP Developer Tool 中加载 `PixelRunner/manifest.json`。Windows 桌面版与 macOS 桌面版的构建说明分别位于 [`PixelRunner_Desktop`](PixelRunner_Desktop/) 和 [`PixelRunner_Macos`](PixelRunner_Macos/) 目录。
 

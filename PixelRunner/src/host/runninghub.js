@@ -1,3 +1,4 @@
+import { base64ToArrayBuffer as decodeBuffer, normalizeBase64Text, parseUploadDataUrl } from "../shared/binary-base64.js";
 import { parseRunningHubApp } from "./runninghub-parser.js";
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
@@ -55,15 +56,6 @@ function isProbablyBase64String(value) {
   const text = String(value || "").trim();
   if (!text || text.length < 16 || text.length % 4 !== 0) return false;
   return /^[A-Za-z0-9+/]+={0,2}$/.test(text);
-}
-
-function normalizeBase64Text(value) {
-  const text = String(value || "").trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
-  if (!text) return "";
-  const padding = text.length % 4;
-  if (padding === 1) return "";
-  if (padding > 1) return `${text}${"=".repeat(4 - padding)}`;
-  return text;
 }
 
 function classifyImageSubmissionValue(imageValue) {
@@ -139,27 +131,12 @@ function getImageInputEmptyBehavior(input) {
     .toLowerCase();
 }
 
-function parseDataUrl(value) {
-  const text = String(value || "").trim();
-  const match = text.match(/^data:([^;,]+)?;base64,(.+)$/i);
-  if (!match) return null;
-  return {
-    mimeType: String(match[1] || "application/octet-stream").trim() || "application/octet-stream",
-    base64: String(match[2] || "").trim()
-  };
-}
-
 function base64ToArrayBuffer(base64) {
   const normalized = normalizeBase64Text(base64);
   if (!normalized || !isProbablyBase64String(normalized)) {
     throw new Error("Image input is not valid base64");
   }
-  const binaryString = atob(normalized);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let index = 0; index < binaryString.length; index += 1) {
-    bytes[index] = binaryString.charCodeAt(index);
-  }
-  return bytes.buffer;
+  return decodeBuffer(normalized);
 }
 
 function normalizeUploadBuffer(imageValue) {
@@ -170,7 +147,7 @@ function normalizeUploadBuffer(imageValue) {
 
   if (imageValue && typeof imageValue === "object") {
     if (typeof imageValue.dataUrl === "string" && imageValue.dataUrl.trim()) {
-      const parsed = parseDataUrl(imageValue.dataUrl);
+      const parsed = parseUploadDataUrl(imageValue.dataUrl);
       if (parsed && parsed.base64) return base64ToArrayBuffer(parsed.base64);
     }
     if (typeof imageValue.base64 === "string" && imageValue.base64.trim()) {
@@ -186,7 +163,7 @@ function normalizeUploadBuffer(imageValue) {
   }
 
   if (typeof imageValue === "string" && imageValue.trim()) {
-    const parsed = parseDataUrl(imageValue);
+    const parsed = parseUploadDataUrl(imageValue);
     if (parsed && parsed.base64) return base64ToArrayBuffer(parsed.base64);
     if (isProbablyBase64String(normalizeBase64Text(imageValue))) {
       return base64ToArrayBuffer(imageValue);

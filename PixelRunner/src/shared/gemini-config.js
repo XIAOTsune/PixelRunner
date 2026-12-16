@@ -705,14 +705,16 @@ function buildGeminiMidjourneyPrompt(config = {}) {
   }
   if (String(config.style || "").trim() === "natural" && !existingFlags.has("raw")) parts.push("--raw");
   if (String(config.quality || "").trim() === "hd" && !existingFlags.has("hd")) parts.push("--hd");
-  for (const [key, flag, aliases, bounds] of [
+  /** @type {[string, string, string[]?, [number, number]?][]} */
+  const numericFlags = [
     ["stylize", "s", ["stylize"], [0, 1000]],
     ["chaos", "chaos", ["c"], [0, 100]],
     ["weird", "weird", ["w"]],
     ["imageWeight", "iw"],
     ["qualityValue", "q", ["quality"]],
     ["seed", "seed"]
-  ]) {
+  ];
+  for (const [key, flag, aliases, bounds] of numericFlags) {
     if (existingFlags.has(flag) || (aliases || []).some(alias => existingFlags.has(alias))) continue;
     const raw = config[key];
     if (raw == null || String(raw).trim() === "") continue;
@@ -1408,14 +1410,16 @@ function buildMomoMidjourneyPrompt(config, depthUrl) {
   if (!prompt) throw new Error("请输入提示词");
   const parts = [prompt];
   const flags = new Set(Array.from(prompt.matchAll(/(?:^|\s)--([\w-]+)(?=\s|=|$)/g), match => match[1].toLowerCase()));
-  for (const [key, flag, alias, bounds] of [
+  /** @type {[string, string, string?, [number, number]?][]} */
+  const numericFlags = [
     ["stylize", "s", "stylize", [0, 1000]],
     ["chaos", "chaos", "c", [0, 100]],
     ["weird", "weird", "w"],
     ["imageWeight", "iw"],
     ["qualityValue", "q", "quality"],
     ["seed", "seed"]
-  ]) {
+  ];
+  for (const [key, flag, alias, bounds] of numericFlags) {
     if (flags.has(flag) || flags.has(alias)) continue;
     const value = newApiMidjourneyNumericValue(config, key, `--${flag}`, bounds);
     if (value !== "") parts.push(`--${flag} ${value}`);

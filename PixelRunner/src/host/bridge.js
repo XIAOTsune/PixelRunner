@@ -29,6 +29,11 @@ export function setHostStatus(message, level = "info") {
   statusEl.classList.add(`is-${level}`);
 }
 
+/**
+ * @param {import("../shared/contracts.js").BridgeRequest} message
+ * @param {unknown} result
+ * @returns {import("../shared/contracts.js").BridgeResponse}
+ */
 export function createBridgeResponse(message, result, error) {
   if (error && String(message?.method || "").startsWith("runninghub.")) {
     const httpStatus = Number(error.httpStatus);

@@ -1,3 +1,4 @@
+import { fetchWithTimeout, parseJsonSafe } from "../shared/http-utils.js";
 import {
   buildUpdateCheckSources,
   computeSha256Hex,
@@ -9,14 +10,6 @@ import {
   parseGitHubReleaseResponse,
   parseUpdateManifest
 } from "../shared/updater-config.js";
-
-function parseJsonSafe(text) {
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch (_) {
-    return null;
-  }
-}
 
 function getUxpStorage() {
   if (typeof require !== "function") return null;
@@ -45,32 +38,12 @@ function getParentFolderPath(filePath) {
   return raw.slice(0, lastSlash);
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+function fetchUpdateResponse(url, options = {}, timeoutMs = 8000) {
   const effectiveTimeoutMs = Math.max(2000, Number(timeoutMs) || 8000);
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  let timedOut = false;
-  const timer = controller
-    ? setTimeout(() => {
-        timedOut = true;
-        try {
-          controller.abort();
-        } catch (_) {}
-      }, effectiveTimeoutMs)
-    : null;
-  try {
-    return await fetch(url, {
-      ...options,
-      timeoutMs: effectiveTimeoutMs,
-      signal: controller ? controller.signal : undefined
-    });
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`请求超时（${Math.round(effectiveTimeoutMs / 1000)}s）`);
-    }
-    throw error;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  return fetchWithTimeout(url, { ...options, timeoutMs: effectiveTimeoutMs }, {
+    timeoutMs: effectiveTimeoutMs,
+    timeoutMessage: `请求超时（${Math.round(effectiveTimeoutMs / 1000)}s）`
+  });
 }
 
 export async function checkForAppUpdate(args = []) {
@@ -90,7 +63,7 @@ export async function checkForAppUpdate(args = []) {
       const headers = source.kind === "github-api"
         ? { Accept: "application/vnd.github+json" }
         : { Accept: "application/json" };
-      const response = await fetchWithTimeout(requestUrl, { method: "GET", headers }, perSourceTimeoutMs);
+      const response = await fetchUpdateResponse(requestUrl, { method: "GET", headers }, perSourceTimeoutMs);
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -226,7 +199,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
   let firstResponse = null;
   let rangeRejected = false;
   try {
-    firstResponse = await fetchWithTimeout(
+    firstResponse = await fetchUpdateResponse(
       url,
       {
         method: "GET",
@@ -245,7 +218,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
   }
 
   if (rangeRejected || !firstResponse) {
-    const fallbackResponse = await fetchWithTimeout(
+    const fallbackResponse = await fetchUpdateResponse(
       url,
       { method: "GET", headers: { Accept: "application/octet-stream,*/*" } },
       remainingTimeout()
@@ -273,7 +246,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
   const expectedFirstLen = contentRange.end - contentRange.start + 1;
   if (firstChunk.byteLength !== expectedFirstLen) {
     // Unexpected partial length: fall back to a clean full GET.
-    const fullResponse = await fetchWithTimeout(
+    const fullResponse = await fetchUpdateResponse(
       url,
       { method: "GET", headers: { Accept: "application/octet-stream,*/*" } },
       remainingTimeout()
@@ -300,7 +273,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
     const expectedChunkLen = chunkEnd - loadedBytes + 1;
     let chunkResponse;
     try {
-      chunkResponse = await fetchWithTimeout(
+      chunkResponse = await fetchUpdateResponse(
         activeUrl,
         {
           method: "GET",
@@ -313,7 +286,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
       );
       if (!chunkResponse.ok && activeUrl !== url) {
         activeUrl = url;
-        chunkResponse = await fetchWithTimeout(
+        chunkResponse = await fetchUpdateResponse(
           url,
           {
             method: "GET",
@@ -328,7 +301,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
     } catch (error) {
       if (activeUrl !== url) {
         activeUrl = url;
-        chunkResponse = await fetchWithTimeout(
+        chunkResponse = await fetchUpdateResponse(
           url,
           {
             method: "GET",
@@ -356,7 +329,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
       return readResponseBytesWithProgress(chunkResponse, totalBytes, emitDownloadProgress);
     }
     if (!partRange || partRange.start !== loadedBytes || partRange.end !== chunkEnd || (partRange.total && partRange.total !== totalBytes)) {
-      const fullResponse = await fetchWithTimeout(
+      const fullResponse = await fetchUpdateResponse(
         url,
         { method: "GET", headers: { Accept: "application/octet-stream,*/*" } },
         remainingTimeout()

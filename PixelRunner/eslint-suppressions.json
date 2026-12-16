@@ -1,0 +1,102 @@
+{
+  "scripts/test-glow.mjs": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "scripts/test-third-party-effects.mjs": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "scripts/test-third-party-gemini-config.mjs": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "scripts/test-v31-demo.mjs": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/host/comfyui.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/host/photoshop/service.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/host/runninghub-discovery.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/host/runninghub-parser.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/host/runninghub.js": {
+    "no-unused-vars": {
+      "count": 4
+    }
+  },
+  "src/host/third-party-grs.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/license-issuer-entry.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/apps.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/webview/blend-match.js": {
+    "no-unused-vars": {
+      "count": 6
+    }
+  },
+  "src/webview/glow/gpu/webgl-pyramid-blur.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/glow/gpu/webgl-source-mask.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/glow/presets.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/result-gallery.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/space-fx.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/webview/templates.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/webview/ui.js": {
+    "no-unused-vars": {
+      "count": 3
+    }
+  }
+}

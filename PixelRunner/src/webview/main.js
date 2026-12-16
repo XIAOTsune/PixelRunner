@@ -1,3 +1,4 @@
+import { bindGuide } from "./guide.js";
 import { version as manifestVersion } from "../../manifest.json";
 
 const displayVersion = typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion;
@@ -32,6 +33,7 @@ function initializePixelRunnerApp() {
   modules.relight?.bind();
   modules.aiOptimize.bindModalEvents();
   modules.ui.bindPlaceholderActions();
+  bindGuide(modules);
   modules.templates.bindTemplateActions();
   modules.thirdPartyEffects?.bindActions();
   modules.resultGallery?.bindActions();

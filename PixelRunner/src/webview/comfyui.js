@@ -1,3 +1,4 @@
+import { html, trustedHtml } from "../shared/html.js";
 import {
   DEFAULT_COMFYUI_URL,
   SEED_CONTROL_VALUES,
@@ -1715,46 +1716,48 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (widgets.length === 0) return "";
 
     const roleBadge = node.isPsctMain
-      ? `<span class="comfy-node-role-badge is-start">${esc(pickText("起点", "Start"))}</span>`
+      ? html`<span class="comfy-node-role-badge is-start">${pickText("起点", "Start")}</span>`
       : node.isPsctExposed
-        ? `<span class="comfy-node-role-badge is-psct">PSCT</span>`
+        ? html`<span class="comfy-node-role-badge is-psct">PSCT</span>`
         : "";
 
-    return `
-      <article class="comfy-node-card ${collapsed ? "is-collapsed" : ""} ${ignored ? "is-ignored" : ""}" data-comfy-node-id="${esc(nodeId)}">
-        <header class="comfy-node-header" draggable="true" data-comfy-drag-node="${esc(nodeId)}" title="${esc(pickText("点击折叠/展开，拖动调整节点顺序", "Click to fold/unfold, drag to reorder"))}">
+    const widgetRows = widgets
+      .map((w) => {
+        const fullWidth =
+          w.isImageInput ||
+          w.isSeed ||
+          (w.widgetType === "STRING" &&
+            (w.config?.multiline || /prompt|text|caption/i.test(`${node.type || ""} ${w.name || ""}`)));
+        const zhLabel = w.label && w.label !== w.name
+          ? w.label
+          : localizeComfyParamName(w.name, comfy.paramTranslations);
+        const labelTooltip = w.config?.tooltip
+          ? `${w.name}: ${w.config.tooltip}`
+          : `${nodeId}.${w.name}`;
+        return html`
+          <div class="comfy-widget-row ${fullWidth ? "is-stacked" : ""}">
+            <label class="comfy-widget-label" title="${labelTooltip}">
+              <span>${zhLabel}</span>
+              ${zhLabel !== w.name ? trustedHtml(html`<small class="comfy-widget-raw-key">${w.name}</small>`) : ""}
+            </label>
+            <div class="comfy-widget-control">${trustedHtml(renderWidgetControl(node, w, w.isSeed ? pairedControl : null))}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return html`
+      <article class="comfy-node-card ${collapsed ? "is-collapsed" : ""} ${ignored ? "is-ignored" : ""}" data-comfy-node-id="${nodeId}">
+        <header class="comfy-node-header" draggable="true" data-comfy-drag-node="${nodeId}" title="${pickText("点击折叠/展开，拖动调整节点顺序", "Click to fold/unfold, drag to reorder")}">
           <span class="comfy-node-grip" aria-hidden="true">⋮⋮</span>
-          ${roleBadge}
-          <span class="comfy-node-title">${esc(title)}</span>
-          <span class="comfy-node-meta">#${esc(nodeId)}${typeName && typeName !== title ? ` · ${esc(typeName)}` : ""}</span>
-          <button class="comfy-node-ignore-btn ${ignored ? "is-active" : ""}" type="button" data-action="comfy-toggle-ignore-node" data-comfy-node-id="${esc(nodeId)}" title="${esc(ignored ? pickText("已忽略此节点（不应用编辑参数，点击恢复）", "Ignored (keeps workflow default; click to enable)") : pickText("忽略此节点（不应用编辑参数）", "Ignore this node's edits"))}">${esc(ignored ? pickText("已忽略", "Ignored") : pickText("忽略", "Ignore"))}</button>
-          <button class="comfy-node-toggle-btn" type="button" data-action="comfy-toggle-node" data-comfy-node-id="${esc(nodeId)}" aria-expanded="${collapsed ? "false" : "true"}">${collapsed ? "▸" : "▾"}</button>
+          ${trustedHtml(roleBadge)}
+          <span class="comfy-node-title">${title}</span>
+          <span class="comfy-node-meta">#${nodeId}${typeName && typeName !== title ? ` · ${typeName}` : ""}</span>
+          <button class="comfy-node-ignore-btn ${ignored ? "is-active" : ""}" type="button" data-action="comfy-toggle-ignore-node" data-comfy-node-id="${nodeId}" title="${ignored ? pickText("已忽略此节点（不应用编辑参数，点击恢复）", "Ignored (keeps workflow default; click to enable)") : pickText("忽略此节点（不应用编辑参数）", "Ignore this node's edits")}">${ignored ? pickText("已忽略", "Ignored") : pickText("忽略", "Ignore")}</button>
+          <button class="comfy-node-toggle-btn" type="button" data-action="comfy-toggle-node" data-comfy-node-id="${nodeId}" aria-expanded="${collapsed ? "false" : "true"}">${collapsed ? "▸" : "▾"}</button>
         </header>
         <div class="comfy-node-body" ${collapsed ? "hidden" : ""}>
-          ${widgets
-            .map((w) => {
-              const fullWidth =
-                w.isImageInput ||
-                w.isSeed ||
-                (w.widgetType === "STRING" &&
-                  (w.config?.multiline || /prompt|text|caption/i.test(`${node.type || ""} ${w.name || ""}`)));
-              const zhLabel = w.label && w.label !== w.name
-                ? w.label
-                : localizeComfyParamName(w.name, comfy.paramTranslations);
-              const labelTooltip = w.config?.tooltip
-                ? `${w.name}: ${w.config.tooltip}`
-                : `${nodeId}.${w.name}`;
-              return `
-                <div class="comfy-widget-row ${fullWidth ? "is-stacked" : ""}">
-                  <label class="comfy-widget-label" title="${esc(labelTooltip)}">
-                    <span>${esc(zhLabel)}</span>
-                    ${zhLabel !== w.name ? `<small class="comfy-widget-raw-key">${esc(w.name)}</small>` : ""}
-                  </label>
-                  <div class="comfy-widget-control">${renderWidgetControl(node, w, w.isSeed ? pairedControl : null)}</div>
-                </div>
-              `;
-            })
-            .join("")}
+          ${trustedHtml(widgetRows)}
         </div>
       </article>
     `;
@@ -1928,7 +1931,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       : "";
 
     const tipBannerHtml = activeMeta && activeMeta.tip
-      ? `<div class="comfy-tip-banner">💡 ${esc(activeMeta.tip)}</div>`
+      ? html`<div class="comfy-tip-banner">💡 ${activeMeta.tip}</div>`
       : "";
 
     const presetBarHtml = comfy.currentWorkflow

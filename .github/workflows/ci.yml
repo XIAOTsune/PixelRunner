@@ -1,0 +1,32 @@
+name: Core tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            PixelRunner/package-lock.json
+            PixelRunner_Desktop/package-lock.json
+      - run: npm --prefix PixelRunner ci
+      - run: npm --prefix PixelRunner_Desktop ci
+      - run: npm --prefix PixelRunner run check:static
+      - run: npm --prefix PixelRunner run build
+      - run: npm --prefix PixelRunner run check:dist
+      - run: npm --prefix PixelRunner test
+      - run: npm --prefix PixelRunner_Desktop test

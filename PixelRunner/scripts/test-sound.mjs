@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -200,7 +201,7 @@ assert.ok(hostCalls.some((c) => c.method === "file.openCustomSoundsFolder"), "op
 // Static checks: no remaining right-click wording in app.html, popover lives outside clipped header, manifest allows folder openPath, and startup render is not clobbered by translateDom
 const [appHtml, appCss, soundPlayerHtml, manifestJson, mainJs] = await Promise.all([
   readFile(path.join(rootDir, "app.html"), "utf8"),
-  readFile(path.join(rootDir, "app.css"), "utf8"),
+  readAppStyles(),
   readFile(path.join(rootDir, "sound-player.html"), "utf8"),
   readFile(path.join(rootDir, "manifest.json"), "utf8"),
   readFile(path.join(rootDir, "src", "webview", "main.js"), "utf8")

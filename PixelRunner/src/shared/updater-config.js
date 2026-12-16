@@ -318,6 +318,7 @@ export function sha256HexSync(input) {
     .join("");
 }
 
+/** @param {ArrayBuffer | Uint8Array<ArrayBuffer>} buffer */
 export async function computeSha256Hex(buffer) {
   const bytes = buffer instanceof Uint8Array
     ? buffer

@@ -1,3 +1,4 @@
+import { base64ToUint8Array } from "../../../shared/binary-base64.js";
 (function initBlendMatchWebglAlignmentModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -447,17 +448,6 @@
     if (max > 28) return 4;
     if (max > 16) return 2;
     return 1;
-  }
-
-  function base64ToUint8Array(base64) {
-    const text = String(base64 || "");
-    if (!text) return null;
-    const binary = global.atob(text);
-    const out = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      out[index] = binary.charCodeAt(index);
-    }
-    return out;
   }
 
   function normalizeSample(sample) {

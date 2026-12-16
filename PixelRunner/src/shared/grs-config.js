@@ -16,6 +16,7 @@ export const GRS_REGION_CONFIG = Object.freeze({
   })
 });
 
+/** @type {ReadonlyArray<Readonly<{id: string, label: string, experimental?: boolean}>>} */
 export const GRS_IMAGE_MODEL_CATALOG = Object.freeze([
   Object.freeze({ id: "gpt-image-2", label: "gpt-image-2" }),
   Object.freeze({ id: "gpt-image-2-vip", label: "gpt-image-2-vip" }),

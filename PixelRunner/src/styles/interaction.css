@@ -1,0 +1,1020 @@
+/* ==========================================================================
+   PixelRunner 3.0 — Lively Tactile Tool Visual System & Motion Layer
+   Preserves multi-theme + custom background personality while refining
+   tactile press physics, visual hierarchy, readability, and bilingual fit.
+   ========================================================================== */
+
+:root {
+  --pr3-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --pr3-ease-smooth: cubic-bezier(0.2, 0, 0, 1);
+  --pr3-dur-tap: 120ms;
+  --pr3-dur-ui: 190ms;
+  --pr3-dur-slide: 240ms;
+  --pr3-hairline: rgba(255, 255, 255, 0.085);
+  --pr3-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --pr3-focus-ring: 0 0 0 2px var(--accent-soft), 0 0 0 1px var(--accent);
+}
+
+html[lang="en"] {
+  --font-ui: "Inter", "DM Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---------- 1. Lively Sliding Capsule Navigation (Tighter Radii & Lighter Depth) ---------- */
+.view-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--nav-radius);
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--surface-soft-rgb), 0.78);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+  overflow: visible;
+}
+
+.nav-active-indicator {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--nav-tab-radius);
+  background: linear-gradient(
+    180deg,
+    rgba(var(--control-rgb), 0.96) 0%,
+    rgba(var(--surface-rgb), 0.96) 100%
+  );
+  border: 1px solid var(--cta-strong);
+  box-shadow:
+    var(--pr3-inner-highlight),
+    0 1px 0 var(--control-edge);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, width;
+  transition:
+    transform var(--pr3-dur-slide) var(--pr3-ease-spring),
+    width var(--pr3-dur-slide) var(--pr3-ease-spring),
+    opacity var(--pr3-dur-tap) ease;
+}
+
+.nav-active-indicator.is-ready {
+  opacity: 1;
+}
+
+.view-nav .nav-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: var(--nav-tab-radius);
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  transition:
+    color var(--pr3-dur-ui) var(--pr3-ease-smooth),
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring);
+}
+
+.view-nav .nav-tab::after {
+  display: none;
+}
+
+.view-nav .nav-tab:hover {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+.view-nav .nav-tab.active {
+  color: var(--text-strong);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.view-nav .nav-tab:active,
+.view-nav .nav-tab.is-pressed {
+  transform: scale(0.98);
+  box-shadow: none;
+}
+
+.nav-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  opacity: 0.72;
+  transition:
+    opacity var(--pr3-dur-ui) ease,
+    color var(--pr3-dur-ui) ease,
+    transform var(--pr3-dur-ui) var(--pr3-ease-spring);
+}
+
+.nav-tab-icon svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.view-nav .nav-tab.active .nav-tab-icon {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.nav-tab-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes pr3ViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.panel-view.active {
+  animation: pr3ViewEnter var(--pr3-dur-ui) var(--pr3-ease-spring);
+}
+
+/* ---------- 2. Subtle Tactile Press Physics (Lighter 3D Depth) ---------- */
+.ghost-btn,
+.mini-btn,
+.secondary-btn,
+.primary-btn {
+  min-height: 27px;
+  border-radius: var(--control-radius);
+  border-width: var(--control-border-width);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: var(--control-shadow-offset) var(--btn-shadow);
+  transition:
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    box-shadow var(--pr3-dur-tap) var(--pr3-ease-spring),
+    border-color var(--pr3-dur-ui) var(--pr3-ease-smooth),
+    background-color var(--pr3-dur-ui) var(--pr3-ease-smooth),
+    filter var(--pr3-dur-tap) ease;
+}
+
+.primary-btn {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    var(--control-shadow-offset) var(--btn-shadow);
+}
+
+.ghost-btn:hover,
+.mini-btn:hover,
+.secondary-btn:hover,
+.primary-btn:hover {
+  transform: var(--control-hover-transform);
+  box-shadow: var(--control-hover-shadow-offset) var(--btn-shadow);
+  filter: brightness(1.04);
+}
+
+.ghost-btn:active,
+.mini-btn:active,
+.secondary-btn:active,
+.primary-btn:active,
+.ghost-btn.is-pressed,
+.mini-btn.is-pressed,
+.secondary-btn.is-pressed,
+.primary-btn.is-pressed {
+  transform: var(--control-active-transform);
+  box-shadow: var(--control-active-shadow-offset) var(--btn-shadow);
+  filter: brightness(0.97);
+}
+
+.sound-toggle-btn {
+  border-radius: var(--control-radius);
+  box-shadow: var(--control-shadow-offset) var(--control-edge);
+}
+
+.sound-toggle-btn:hover {
+  box-shadow: var(--control-hover-shadow-offset) var(--control-edge);
+}
+
+.ghost-btn:focus-visible,
+.mini-btn:focus-visible,
+.secondary-btn:focus-visible,
+.primary-btn:focus-visible,
+.nav-tab:focus-visible,
+.region-segmented-btn:focus-visible,
+.theme-swatch:focus-visible,
+.theme-style-card:focus-visible,
+.field-input:focus-visible {
+  outline: none;
+  box-shadow: var(--pr3-focus-ring);
+}
+
+/* ---------- 3. Crisp Readability & Bilingual Typographic Floor ---------- */
+.panel-eyebrow,
+.card-kicker {
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.field-label,
+.picker-caption,
+.workspace-app-label {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.field-hint,
+.subtle-note,
+.summary-strip,
+.tool-item p,
+.running-task-meta,
+.running-task-detail {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.status-chip,
+.metric-label,
+.account-region-badge {
+  font-size: 11px;
+}
+
+.metric-value,
+.picker-stats,
+.running-task-meta,
+.sound-volume-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.field-input {
+  font-size: 12px;
+  transition:
+    border-color var(--pr3-dur-ui) ease,
+    box-shadow var(--pr3-dur-ui) ease,
+    background-color var(--pr3-dur-ui) ease;
+}
+
+/* Prevent English labels from overflowing narrow 280px docked panels */
+html[lang="en"] .mini-btn,
+html[lang="en"] .ghost-btn {
+  padding-inline: 8px;
+  font-size: 11px;
+}
+
+html[lang="en"] .region-segmented-btn {
+  padding-inline: 6px;
+}
+
+html[lang="en"] .running-task-inline-btn {
+  padding-inline: 7px;
+  font-size: 10.5px;
+}
+
+html[lang="en"] #viewTools .glow-open-btn,
+html[lang="en"] #viewTools .space-fx-open-btn,
+html[lang="en"] #viewTools .post-fx-open-btn,
+html[lang="en"] #viewTools .blend-match-open-btn,
+html[lang="en"] #btnOpenImageSplitter {
+  min-width: 96px;
+  white-space: nowrap;
+}
+
+/* ---------- 4. Compact Header Strips & Workspace Polish ---------- */
+.panel-header-strip {
+  padding: 6px 9px;
+  border-radius: var(--workspace-card-radius);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--pr3-inner-highlight), 0 3px 10px rgba(0, 0, 0, 0.14);
+}
+
+.panel-header-strip.panel-header-compact {
+  padding: 5px 10px;
+  min-height: 36px;
+}
+
+.panel-header-compact .panel-eyebrow {
+  display: none;
+}
+
+.panel-header-compact .panel-title {
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.version-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.workspace-header-side {
+  width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.account-summary {
+  gap: 5px;
+}
+
+.metric-pill {
+  padding: 3px 8px;
+  border-radius: 9px;
+  border-color: var(--border);
+  transition: border-color var(--pr3-dur-ui) ease, background-color var(--pr3-dur-ui) ease;
+}
+
+.metric-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.workspace-app-card,
+.workspace-input-card,
+.workspace-run-card,
+.log-card,
+.language-settings-card {
+  border-radius: var(--workspace-card-radius);
+  border: var(--workspace-card-border);
+  background: var(--workspace-card-background);
+  box-shadow: var(--workspace-card-shadow);
+}
+
+/* Keep run action & task list in normal document flow (matches 2.9.x) so
+   growing task cards never cover parameter/image inputs on narrow panels. */
+.workspace-run-card {
+  position: static;
+}
+
+.workspace-run-btn {
+  min-height: 36px;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+
+.workspace-run-plus-btn {
+  min-height: 36px;
+}
+
+/* ---------- 5. Collapsible Lively Log Drawer ---------- */
+.log-card {
+  padding: 7px 10px;
+  transition: padding var(--pr3-dur-ui) var(--pr3-ease-smooth);
+}
+
+.log-card-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.log-card.is-collapsed .log-card-head {
+  margin-bottom: 0;
+}
+
+.log-toggle-trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--pr3-dur-tap) ease;
+}
+
+.log-toggle-trigger:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.log-toggle-trigger .card-title {
+  margin: 0;
+  flex: 0 0 auto;
+  font-size: 11.5px;
+}
+
+.log-toggle-chevron {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-right: 1.7px solid var(--muted);
+  border-bottom: 1.7px solid var(--muted);
+  transform: rotate(45deg) translateY(-1px);
+  transition: transform var(--pr3-dur-ui) var(--pr3-ease-spring);
+}
+
+.log-card.is-collapsed .log-toggle-chevron {
+  transform: rotate(-45deg);
+}
+
+.log-latest-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.88;
+}
+
+.log-latest-preview[data-level="success"] {
+  color: var(--accent);
+}
+
+.log-latest-preview[data-level="error"] {
+  color: var(--warm);
+}
+
+.log-latest-preview[data-level="warn"] {
+  color: var(--sun);
+}
+
+@keyframes pr3LogPulse {
+  0% { opacity: 0.45; transform: translateX(3px); }
+  100% { opacity: 0.92; transform: translateX(0); }
+}
+
+.log-latest-preview.is-pulsing {
+  animation: pr3LogPulse 220ms var(--pr3-ease-spring);
+}
+
+.log-card.is-collapsed #logBody {
+  display: none;
+}
+
+.log-window {
+  min-height: 64px;
+  max-height: clamp(190px, 39vh, 380px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  font: 12px/1.5 var(--font-ui);
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.log-window:empty::before {
+  content: attr(data-empty);
+  display: block;
+  padding: 20px 8px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.log-toolbar, .log-actions, .log-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.log-toolbar { margin: 0 0 6px; }
+#logCopy { margin-left: auto; }
+#logIssueBadge, #btnClearLog { flex: 0 0 auto; white-space: nowrap; }
+.log-card:not(.is-collapsed) #logIssueBadge { display: none; }
+
+.log-action {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 3px 6px;
+  font: 600 11px/16px var(--font-ui);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.log-action:hover, .log-action[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.log-action[aria-pressed="true"] { border-color: var(--border-strong); }
+.log-action:disabled { cursor: default; opacity: .55; }
+#logIssueBadge { color: var(--warm); background: rgba(255, 153, 110, .12); }
+.log-action:focus-visible, .running-task-item[tabindex="-1"]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.log-entry {
+  display: flow-root;
+  padding: 6px 9px;
+  border-left: 3px solid transparent;
+  --log-color: var(--muted);
+}
+
+.log-entry + .log-entry { border-top: 1px solid var(--border); }
+.log-entry[data-level="success"] { --log-color: var(--accent); }
+.log-entry[data-level="error"] { --log-color: var(--warm); background: rgba(245, 117, 96, .075); }
+.log-entry[data-level="warn"] { --log-color: var(--sun); background: rgba(255, 192, 64, .05); }
+.log-entry:is([data-level="warn"], [data-level="error"]) { border-left-color: var(--log-color); }
+.log-meta { gap: 2px 8px; font-size: 11px; color: var(--muted); }
+.log-time, .log-code { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.log-level, .log-code { color: var(--log-color); font-weight: 600; }
+.log-stage { font-weight: 600; color: var(--text); }
+.log-message { margin-top: 2px; }
+.log-hint { margin-top: 4px; color: var(--text-strong); }
+.log-source, .log-field { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.log-actions { float: right; margin-top: 5px; }
+.log-trace { margin-top: 5px; }
+.log-trace summary { width: fit-content; color: var(--text); }
+.log-field {
+  clear: both;
+  display: grid;
+  grid-template-columns: minmax(56px, 24%) minmax(0, 1fr);
+  gap: 6px;
+  white-space: pre-line;
+}
+.log-field span:last-child { color: var(--text); font-family: var(--font-mono); }
+#logFeedback:not(:empty) { margin-top: 6px; color: var(--text); font-size: 11px; }
+
+body[data-theme-style="cream"] .log-card {
+  --warm: #a33c2f;
+  --sun: #865009;
+  --muted: #705e4c;
+  --text: #443224;
+  --text-strong: #302218;
+}
+body[data-theme-style="cream"] .log-entry[data-level="success"] { --log-color: #246446; }
+
+/* ---------- 6. Task Card Elevation & Active Shimmer ---------- */
+.running-task-item {
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  transition:
+    border-color var(--pr3-dur-ui) ease,
+    transform var(--pr3-dur-ui) var(--pr3-ease-spring),
+    background-color var(--pr3-dur-ui) ease;
+}
+
+.running-task-item[data-active="true"] {
+  border-color: var(--cta-strong);
+}
+
+.running-task-topline {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.running-task-title {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.running-task-topline-actions {
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 7. Settings Language Switcher & Collapsible Polish ---------- */
+.language-settings-card {
+  padding: 6px 10px;
+}
+
+.language-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.language-settings-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-strong);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.locale-segmented {
+  width: auto;
+  min-width: 148px;
+  max-width: 200px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.locale-segmented .region-segmented-btn {
+  min-height: 24px;
+  padding: 2px 10px;
+  gap: 4px;
+}
+
+.region-segmented {
+  padding: 3px;
+  border-radius: calc(var(--control-radius) + 2px);
+  border: 1px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+.region-segmented-btn {
+  border-radius: var(--control-radius);
+  transition:
+    background-color var(--pr3-dur-ui) ease,
+    color var(--pr3-dur-ui) ease,
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    box-shadow var(--pr3-dur-ui) ease;
+}
+
+.region-segmented-btn.is-active {
+  box-shadow:
+    var(--pr3-inner-highlight),
+    0 2px 0 var(--control-edge),
+    0 3px 8px rgba(0, 0, 0, 0.18);
+}
+
+.region-segmented-btn:active,
+.region-segmented-btn.is-pressed {
+  transform: scale(0.975);
+}
+
+.settings-collapsible {
+  overflow: hidden;
+  border-radius: var(--workspace-card-radius);
+  border: var(--workspace-card-border);
+  background: var(--workspace-card-background);
+  box-shadow: var(--workspace-card-shadow);
+  transition:
+    border-color var(--pr3-dur-ui) ease,
+    box-shadow var(--pr3-dur-ui) ease;
+}
+
+.settings-collapsible[open]:not(.is-collapsing) {
+  border-color: var(--cta-strong);
+}
+
+.settings-collapse-summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color var(--pr3-dur-ui) ease,
+    border-color var(--pr3-dur-ui) ease,
+    color var(--pr3-dur-tap) ease;
+}
+
+.settings-collapse-summary:hover {
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.settings-collapsible[open]:not(.is-collapsing) > .settings-collapse-summary {
+  border-bottom-color: var(--border);
+  background: rgba(var(--control-rgb), 0.12);
+}
+
+.settings-collapse-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-collapse-summary::after,
+.settings-collapsible[open] .settings-collapse-summary::after,
+.settings-collapsible[open] > .settings-collapse-summary::after {
+  content: none !important;
+  display: none !important;
+}
+
+.settings-collapse-title {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.settings-collapse-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(var(--surface-soft-rgb), 0.56);
+  color: var(--muted);
+  transition:
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    background-color var(--pr3-dur-ui) ease,
+    border-color var(--pr3-dur-ui) ease,
+    color var(--pr3-dur-ui) ease,
+    box-shadow var(--pr3-dur-ui) ease;
+}
+
+.settings-collapse-chevron svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: rotate(0deg);
+  transition: transform 240ms var(--pr3-ease-spring);
+}
+
+.settings-collapse-summary:hover .settings-collapse-chevron {
+  border-color: var(--border-strong);
+  background: rgba(var(--control-rgb), 0.36);
+  color: var(--text-strong);
+}
+
+.settings-collapse-summary:active .settings-collapse-chevron {
+  transform: scale(0.9);
+}
+
+.settings-collapsible[open]:not(.is-collapsing) > .settings-collapse-summary .settings-collapse-chevron {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings-collapsible[open]:not(.is-collapsing) > .settings-collapse-summary .settings-collapse-chevron svg {
+  transform: rotate(180deg);
+}
+
+.settings-collapsible > .collapsible-body {
+  padding: 10px 11px 11px;
+}
+
+/* Custom Background Image Opacity Control */
+.theme-opacity-field {
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(var(--surface-soft-rgb), 0.42);
+  transition: opacity var(--pr3-dur-ui) ease, border-color var(--pr3-dur-ui) ease;
+}
+
+.theme-opacity-field.is-disabled {
+  opacity: 0.58;
+}
+
+.theme-opacity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-opacity-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.theme-opacity-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 4px 0 2px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent) var(--range-progress, 100%),
+    rgba(var(--control-rgb), 0.38) var(--range-progress, 100%),
+    rgba(var(--control-rgb), 0.38) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+.theme-opacity-range:disabled {
+  cursor: not-allowed;
+}
+
+.theme-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-strong);
+  background: var(--text-strong);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform var(--pr3-dur-tap) var(--pr3-ease-spring), box-shadow var(--pr3-dur-tap) ease;
+}
+
+.theme-opacity-range:not(:disabled):hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.theme-opacity-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.theme-swatch {
+  border-radius: 10px;
+  transition:
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    border-color var(--pr3-dur-ui) ease,
+    box-shadow var(--pr3-dur-ui) ease;
+}
+
+.theme-swatch:hover {
+  transform: translateY(-1.5px);
+}
+
+.theme-swatch.is-selected {
+  box-shadow: 0 0 0 1.5px var(--accent), 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+/* ---------- 8. Toolbox & Unified Studio Modals ---------- */
+#viewTools .tool-glow-card,
+#viewTools .tool-space-fx-card,
+#viewTools .tool-post-fx-card,
+#viewTools .tool-blend-match-card,
+#viewTools .image-splitter-tool-card {
+  padding: 9px 11px;
+  border-radius: var(--workspace-card-radius);
+  border: var(--workspace-card-border);
+  background: var(--workspace-card-background);
+  box-shadow: var(--workspace-card-shadow);
+  transition:
+    border-color var(--pr3-dur-ui) ease,
+    transform var(--pr3-dur-ui) var(--pr3-ease-spring);
+}
+
+#viewTools .tool-glow-card:hover,
+#viewTools .tool-space-fx-card:hover,
+#viewTools .tool-post-fx-card:hover,
+#viewTools .tool-blend-match-card:hover,
+#viewTools .image-splitter-tool-card:hover {
+  border-color: var(--cta-strong);
+}
+
+#viewTools .tool-item {
+  border-radius: 10px;
+  transition:
+    transform var(--pr3-dur-tap) var(--pr3-ease-spring),
+    border-color var(--pr3-dur-ui) ease,
+    background-color var(--pr3-dur-ui) ease;
+}
+
+#viewTools .tool-item:hover {
+  transform: var(--item-hover-transform);
+  border-color: var(--cta-strong);
+}
+
+/* Modal Entrance & Unified Studio Polish */
+.overlay-backdrop {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.overlay-card {
+  border-radius: calc(var(--workspace-card-radius) + 2px);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    var(--pr3-inner-highlight),
+    0 20px 50px rgba(0, 0, 0, 0.52);
+  transform: scale(0.97) translateY(8px);
+  opacity: 0;
+  transition:
+    transform var(--pr3-dur-slide) var(--pr3-ease-spring),
+    opacity var(--pr3-dur-ui) ease;
+}
+
+.overlay-modal.is-open .overlay-card {
+  transform: scale(1) translateY(0);
+  opacity: 1;
+}
+
+.overlay-modal.is-closing .overlay-card {
+  transform: scale(0.98) translateY(6px);
+  opacity: 0;
+}
+
+.studio-modal-card .card-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-modal-card input[type="range"] {
+  accent-color: var(--accent);
+}
+
+.studio-modal-card .glow-preview-tools,
+.studio-modal-card .space-fx-preview-tools,
+.studio-modal-card .post-fx-preview-zoom-tools,
+.studio-modal-card .blend-match-preview-tools {
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(10, 14, 20, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* Custom Background Image Glass Readability Boost */
+body.has-custom-theme-image .view-nav {
+  background: rgba(10, 16, 24, 0.54);
+  backdrop-filter: blur(18px) saturate(1.22);
+  -webkit-backdrop-filter: blur(18px) saturate(1.22);
+}
+
+body.has-custom-theme-image .language-settings-card,
+body.has-custom-theme-image .settings-collapsible,
+body.has-custom-theme-image .log-card {
+  background: linear-gradient(180deg, rgba(12, 20, 29, 0.54), rgba(12, 20, 29, 0.36));
+  backdrop-filter: blur(16px) saturate(1.18);
+  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+}
+
+body.has-custom-theme-image .workspace-run-card {
+  background: linear-gradient(180deg, rgba(12, 20, 29, 0.62), rgba(10, 16, 24, 0.72));
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-active-indicator,
+  .panel-view.active,
+  .log-latest-preview.is-pulsing,
+  .overlay-card {
+    animation: none !important;
+    transition: none !important;
+  }
+}

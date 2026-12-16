@@ -1,7 +1,9 @@
+import { escapeHtml } from "../shared/html.js";
 import { supportsCompactCapture, unpackCapture } from "../shared/capture-transfer.js";
 import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-contract.js";
 
 (function initRuntimeModule(global) {
+  /** @type {Window["PixelRunnerModules"]} */
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
   const bridgeState = {
@@ -16,15 +18,6 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
 
   function getById(id) {
     return document.getElementById(id);
-  }
-
-  function escapeHtml(value) {
-    return String(value ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;");
   }
 
   function createId(prefix = "id") {
@@ -87,6 +80,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       clearTimeout(pending.timer);
 
       if (payload.error) {
+        /** @type {Error & Partial<import("../shared/contracts.js").BridgeError>} */
         const error = new Error(String(payload.error.message || "宿主通信请求失败"));
         error.errorCode = payload.error.errorCode == null ? null : payload.error.errorCode;
         error.httpStatus = Number(payload.error.httpStatus) || 0;
@@ -102,6 +96,11 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
     bridgeState.listenerBound = true;
   }
 
+  /**
+   * @param {string} method
+   * @param {unknown[]} [args]
+   * @param {{timeoutMs?: number, onProgress?: (value: unknown) => void}} [options]
+   */
   function callHost(method, args = [], options = {}) {
     if (!isPluginRuntime()) {
       return Promise.reject(new Error("浏览器预览模式下不可使用宿主桥接能力"));
@@ -121,6 +120,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       const compact = supportsCompactCapture(method);
       bridgeState.pending.set(id, { resolve, reject, timer, compact, onProgress: options.onProgress });
 
+      /** @type {import("../shared/contracts.js").BridgeRequest} */
       const message = { id, method, args };
       if (compact) message.captureTransfer = 1;
       const posted = postHostMessage(message);

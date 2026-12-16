@@ -37,7 +37,7 @@ assert.ok(calls.some(([name, type, quality]) => name === "toDataURL" && type ===
 assert.equal(encoded.attempts.length, 1);
 assert.equal(canvas.width, 0, "release full-resolution canvas after encoding");
 
-const workspace = await readFile(new URL("../src/webview/workspace.js", import.meta.url), "utf8");
+const workspace = await readFile(new URL("../src/webview/workspace/form-inputs.js", import.meta.url), "utf8");
 assert.match(workspace, /accept="image\/\*"/);
 assert.match(workspace, /uploadMimeType: mimeType/);
 const hostMain = await readFile(new URL("../src/host/main.js", import.meta.url), "utf8");

@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import { build } from "esbuild";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -57,6 +58,11 @@ async function assertBundleMatches({ name, entryPoint, outfile, buildOptions }) 
 }
 
 async function main() {
+  const css = await readNormalized(path.join(rootDir, "dist/app.css"));
+  if (css !== normalizeBundleText(await readAppStyles())) {
+    throw new Error("dist/app.css is out of sync. Run npm run build before packaging.");
+  }
+
   await assertBundleMatches({
     name: "dist/core.bundle.js",
     entryPoint: path.join(rootDir, "src", "webview-core-entry.js"),

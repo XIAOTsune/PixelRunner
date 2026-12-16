@@ -1,3 +1,4 @@
+import { arrayBufferToBase64 } from "../../shared/binary-base64.js";
 import {
   base64ToArrayBuffer,
   detectImageFileType,
@@ -74,19 +75,6 @@ function isFullDocumentBounds(bounds, docInfo) {
 
 function dimensionsNearlyMatch(widthA, heightA, widthB, heightB, tolerance = 2) {
   return Math.abs(Number(widthA) - Number(widthB)) <= tolerance && Math.abs(Number(heightA) - Number(heightB)) <= tolerance;
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = buffer instanceof Uint8Array ? buffer : buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : null;
-  if (!bytes?.length) return "";
-  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    const chunk = bytes.subarray(index, index + chunkSize);
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
 }
 
 async function inflatePngData(idatParts) {

@@ -1,3 +1,4 @@
+import { styleOptions } from "./styles.mjs";
 // Optional DOM regression test. Run from the plugin root with CHROME_PATH set if needed.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -107,8 +108,9 @@ try {
     stdin: { contents: 'import "./src/webview/runtime.js"; import "./src/webview/result-gallery.js";', resolveDir: process.cwd() },
     bundle: true, platform: "browser", outfile: join(dir, "app.js")
   });
+  buildSync({ ...styleOptions, outfile: join(dir, "app.css") });
   const page = join(dir, "test.html");
-  writeFileSync(page, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="${pathToFileURL("app.css")}">
+  writeFileSync(page, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="app.css">
     <body>${modal}<script src="app.js"></script><script>
     try { (${checkGallery.toString()})(); document.body.textContent = 'gallery passed'; }
     catch (error) { document.body.textContent = error.stack; }</script>`);

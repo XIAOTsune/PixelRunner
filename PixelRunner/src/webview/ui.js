@@ -433,6 +433,8 @@ import { createWorkspaceLog } from "./workspace-log.js";
     };
 
     const openDonationModal = () => {
+      const card = document.querySelector("#donationModal .donation-overlay-card");
+      if (card) card.scrollTop = 0;
       modules.workspace.setModalOpen("donationModal", true);
       setDonationStatus("二维码已就绪，可点击二维码尝试打开链接。", "info");
     };

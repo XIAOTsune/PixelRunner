@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -311,7 +312,7 @@ const [workspaceSource, settingsSource, hostMainSource, coreEntrySource, cssSour
   readFile(new URL("../src/webview/settings.js", import.meta.url), "utf8"),
   readFile(new URL("../src/host/main.js", import.meta.url), "utf8"),
   readFile(new URL("../src/webview-core-entry.js", import.meta.url), "utf8"),
-  readFile(new URL("../app.css", import.meta.url), "utf8")
+  readAppStyles()
 ]);
 
 assert.match(coreEntrySource, /import "\.\/webview\/anti-moderation\.js";/);
@@ -321,8 +322,10 @@ assert.match(workspaceSource, /data-action="quick-toggle-anti-moderation"/);
 assert.match(workspaceSource, /防误审/);
 assert.match(workspaceSource, /antiModerationFlipVertical/);
 assert.doesNotMatch(workspaceSource, /antiModerationFlipHorizontal/, "horizontal flip should not exist");
-assert.match(workspaceSource, /restoreAntiModerationResult\(pollResult, payload, sourceDocument, remoteTaskId\)/);
-assert.match(workspaceSource, /restoreAntiModerationResult\(statusResult, payload, sourceDocument, remoteTaskId\)/);
+const taskRunnerSource = await readFile(new URL("../src/webview/workspace/task-runner.js", import.meta.url), "utf8");
+const taskSubmissionSource = await readFile(new URL("../src/webview/workspace/task-submission.js", import.meta.url), "utf8");
+assert.match(taskSubmissionSource, /restoreAntiModerationResult\(pollResult, payload, sourceDocument, remoteTaskId\)/);
+assert.match(taskRunnerSource, /restoreAntiModerationResult\(statusResult, payload, sourceDocument, remoteTaskId\)/);
 assert.match(settingsSource, /antiModerationUnlocked: nextSettings\.antiModerationUnlocked/);
 assert.match(settingsSource, /antiModerationEnabled: nextSettings\.antiModerationEnabled/);
 assert.match(cssSource, /\.floating-hint-toast/);

@@ -1,3 +1,5 @@
+import { base64ToArrayBuffer as decodeBuffer, normalizeBase64Text, parseUploadDataUrl } from "../shared/binary-base64.js";
+import { parseJsonSafe } from "../shared/http-utils.js";
 import {
   GRS_CHAT_MODEL_IDS,
   GRS_IMAGE_MODEL_IDS,
@@ -20,14 +22,6 @@ const DEFAULT_GRS_CHAT_MODELS = [...GRS_CHAT_MODEL_IDS];
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
-}
-
-function parseJsonSafe(text) {
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch (_) {
-    return null;
-  }
 }
 
 function parseSseJsonLines(text) {
@@ -114,31 +108,10 @@ function formatGrsCredits(value) {
   });
 }
 
-function parseDataUrl(value) {
-  const match = String(value || "").trim().match(/^data:([^;,]+)?;base64,(.+)$/i);
-  if (!match) return null;
-  return {
-    mimeType: String(match[1] || "application/octet-stream").trim() || "application/octet-stream",
-    base64: String(match[2] || "").trim()
-  };
-}
-
-function normalizeBase64Text(base64) {
-  const text = String(base64 || "").trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
-  const padding = text.length % 4;
-  if (!text || padding === 1) return "";
-  return padding > 1 ? `${text}${"=".repeat(4 - padding)}` : text;
-}
-
 function base64ToArrayBuffer(base64) {
   const normalized = normalizeBase64Text(base64);
   if (!normalized) throw new Error("图片 base64 数据无效");
-  const binaryString = atob(normalized);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let index = 0; index < binaryString.length; index += 1) {
-    bytes[index] = binaryString.charCodeAt(index);
-  }
-  return bytes.buffer;
+  return decodeBuffer(normalized);
 }
 
 function imageValueToBlob(imageValue) {
@@ -147,7 +120,7 @@ function imageValueToBlob(imageValue) {
   const base64 = String(imageValue.base64 || "").trim();
   const mimeType = String(imageValue.mimeType || "image/png").trim() || "image/png";
   if (dataUrl) {
-    const parsed = parseDataUrl(dataUrl);
+    const parsed = parseUploadDataUrl(dataUrl);
     if (!parsed) throw new Error("图片 data URL 无效");
     return new Blob([base64ToArrayBuffer(parsed.base64)], { type: parsed.mimeType || mimeType });
   }

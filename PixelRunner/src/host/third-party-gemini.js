@@ -1,3 +1,5 @@
+import { arrayBufferToBase64, base64ToArrayBuffer as decodeBuffer, normalizeBase64Text, parseUploadDataUrl } from "../shared/binary-base64.js";
+import { parseJsonSafe } from "../shared/http-utils.js";
 import {
   buildGeminiGenerateRequest,
   buildGeminiModelsRequest,
@@ -56,47 +58,15 @@ const GEMINI_RESULT_TTL_MS = 30 * 60 * 1000;
 const MAX_DATA_URL_FALLBACK_LENGTH = 48 * 1024 * 1024;
 const MAX_INLINE_PREVIEW_DATA_URL_LENGTH = BRIDGE_TRANSFER_INLINE_LIMIT_CHARS;
 
-function parseJsonSafe(text) {
-  try {
-    return text ? JSON.parse(text) : null;
-  } catch (_) {
-    return null;
-  }
-}
-
-function parseDataUrl(value) {
-  const match = String(value || "").trim().match(/^data:([^;,]+)?;base64,(.+)$/i);
-  if (!match) return null;
-  return {
-    mimeType: String(match[1] || "image/png").trim() || "image/png",
-    data: String(match[2] || "").trim()
-  };
-}
-
-function normalizeBase64Text(base64) {
-  const text = String(base64 || "").trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
-  const padding = text.length % 4;
-  if (!text || padding === 1) return "";
-  return padding > 1 ? `${text}${"=".repeat(4 - padding)}` : text;
+function parseInlineImage(value) {
+  const parsed = parseUploadDataUrl(value, "image/png");
+  return parsed ? { mimeType: parsed.mimeType, data: parsed.base64 } : null;
 }
 
 function base64ToArrayBuffer(base64) {
   const normalized = normalizeBase64Text(base64);
   if (!normalized) throw new Error("Gemini 图片 Base64 数据无效");
-  const binary = atob(normalized);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes.buffer;
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)));
-  }
-  return btoa(binary);
+  return decodeBuffer(normalized);
 }
 
 function extractImageDimensionsFromBytes(bytes) {
@@ -202,13 +172,13 @@ function attachImageDimensions(inline, source = null) {
 async function imageValueToInlineData(value) {
   if (!value) return null;
   if (typeof value === "string") {
-    const dataUrl = parseDataUrl(value);
+    const dataUrl = parseInlineImage(value);
     if (dataUrl) return attachImageDimensions(dataUrl);
     if (/^https?:\/\//i.test(value.trim())) return attachImageDimensions(await fetchImageAsInlineData(value.trim()));
     return null;
   }
   if (typeof value !== "object") return null;
-  const dataUrl = parseDataUrl(value.dataUrl || value.uploadDataUrl);
+  const dataUrl = parseInlineImage(value.dataUrl || value.uploadDataUrl);
   if (dataUrl) return attachImageDimensions(dataUrl, value);
   const data = normalizeBase64Text(value.base64 || value.uploadBase64);
   if (data) return attachImageDimensions({ mimeType: String(value.mimeType || value.uploadMimeType || "image/png"), data }, value);

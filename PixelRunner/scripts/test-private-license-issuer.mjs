@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
@@ -13,14 +12,25 @@ const tempDir = await mkdtemp(path.join(os.tmpdir(), "pixelrunner-private-issuer
 const privateKeyFile = path.join(tempDir, "test-ed25519-private.pem");
 const outputFile = path.join(tempDir, "issuer.html");
 
+const repository = path.dirname(rootDir);
+const run = (script, ...args) => execFileAsync(process.execPath, [path.join(rootDir, "scripts", script), ...args], { cwd: rootDir });
+const generateKey = (file) => run("generate-license-keypair.mjs", "--private-key-file", file);
+const buildIssuer = (key, ...options) => run("build-private-license-issuer.mjs", "--private-key-file", key, ...options);
+
 try {
-  const { privateKey } = generateKeyPairSync("ed25519");
-  await writeFile(privateKeyFile, privateKey.export({ format: "pem", type: "pkcs8" }), { encoding: "utf8", mode: 0o600 });
-  await execFileAsync(process.execPath, [
-    path.join(rootDir, "scripts", "build-private-license-issuer.mjs"),
-    "--private-key-file", privateKeyFile,
-    "--out", outputFile
-  ], { cwd: rootDir });
+  const name = path.basename(tempDir);
+  const link = path.join(tempDir, "workspace");
+  await symlink(repository, link, process.platform === "win32" ? "junction" : "dir");
+  await generateKey(privateKeyFile);
+  await assert.rejects(buildIssuer(privateKeyFile), /缺少 --out/);
+  await assert.rejects(buildIssuer(path.join(repository, "README.md"), "--out", outputFile), /仓库外部/);
+  for (const directory of [repository, rootDir, link]) {
+    await assert.rejects(generateKey(path.join(directory, `${name}.pem`)), /仓库外部/);
+    await assert.rejects(buildIssuer(privateKeyFile, "--out", path.join(directory, `${name}.html`),
+      "--allow-embedded-private-key"), /仓库外部/);
+  }
+  await buildIssuer(privateKeyFile, "--out", outputFile);
+  await assert.rejects(buildIssuer(privateKeyFile, "--out", outputFile), /EEXIST/);
 
   const html = await readFile(outputFile, "utf8");
   assert.match(html, /id="issuerDeviceCode"/, "personal issuer keeps only the device-code input");

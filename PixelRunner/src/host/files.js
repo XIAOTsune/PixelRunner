@@ -1,3 +1,4 @@
+import { arrayBufferToBase64, base64ToArrayBuffer } from "../shared/binary-base64.js";
 import { openLocalPath } from "./shell.js";
 
 const CUSTOM_SOUNDS_FOLDER_NAME = "custom-sounds";
@@ -50,16 +51,6 @@ function getUtf8Options(storage) {
   return { format: utf8 };
 }
 
-function arrayBufferToBase64(buffer) {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return btoa(binary);
-}
-
 function getImageMimeType(filename) {
   const extension = String(filename || "").split(".").pop().toLowerCase();
   return ({
@@ -72,13 +63,6 @@ function getImageMimeType(filename) {
     tif: "image/tiff",
     tiff: "image/tiff"
   })[extension] || "application/octet-stream";
-}
-
-function base64ToArrayBuffer(base64) {
-  const binary = atob(String(base64 || ""));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes.buffer;
 }
 
 const imageTileExportFolders = new Map();
