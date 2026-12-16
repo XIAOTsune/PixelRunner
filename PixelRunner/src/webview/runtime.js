@@ -1,3 +1,4 @@
+import { escapeHtml } from "../shared/html.js";
 import { supportsCompactCapture, unpackCapture } from "../shared/capture-transfer.js";
 import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-contract.js";
 
@@ -17,15 +18,6 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
 
   function getById(id) {
     return document.getElementById(id);
-  }
-
-  function escapeHtml(value) {
-    return String(value ?? "")
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("'", "&#39;");
   }
 
   function createId(prefix = "id") {

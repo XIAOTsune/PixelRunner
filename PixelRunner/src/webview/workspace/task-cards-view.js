@@ -1,3 +1,4 @@
+import { html, trustedHtml } from "../../shared/html.js";
 import { isLocalQueuedTask, isTaskRemoteCompleteStatus, isTaskTerminalStatus, sortRunningTasks } from "../task-scheduler.js";
 import { getRunningHubChargeStatusLabel } from "../runninghub-charge.js";
 import { normalizeRunningHubStep, parseRunningHubNumber } from "../../shared/runninghub-progress.js";
@@ -615,12 +616,12 @@ export function createTaskCardsView({
     if (!task || typeof task !== "object") return "";
     if (isComfyTaskRecord(task)) {
       const msg = String(task.platformErrorMessage || "").trim();
-      return msg ? `<details class="running-task-platform-error"><summary>ComfyUI 详情</summary><div>${modules.runtime.escapeHtml(msg)}</div></details>` : "";
+      return msg ? html`<details class="running-task-platform-error"><summary>ComfyUI 详情</summary><div>${msg}</div></details>` : "";
     }
     if (!isThirdPartyTaskRecord(task)) {
       if (task.errorCode == null && !task.platformErrorMessage && !task.platformErrorRaw) return "";
       const safe = getRunningHubSafeError(task.platformErrorMessage || task.errorMessage, task.errorCode, task.httpStatus);
-      return `<details class="running-task-platform-error"><summary>安全错误详情${safe.errorCode == null ? "" : ` · ${modules.runtime.escapeHtml(safe.errorCode)}`}</summary><div>${modules.runtime.escapeHtml(safe.message)}</div></details>`;
+      return html`<details class="running-task-platform-error"><summary>安全错误详情${safe.errorCode == null ? "" : ` · ${safe.errorCode}`}</summary><div>${safe.message}</div></details>`;
     }
     const errorCode = task.errorCode == null ? "" : String(task.errorCode).trim();
     const errorMessage = String(task.platformErrorMessage || "").trim();
@@ -636,7 +637,9 @@ export function createTaskCardsView({
       rawResponse = rawResponse.slice(0, 4000);
     }
     if (!errorCode && !errorMessage && !rawResponse) return "";
-    return `<details class="running-task-platform-error"><summary>平台返回详情${errorCode ? ` · ${modules.runtime.escapeHtml(errorCode)}` : ""}</summary>${errorMessage ? `<div>平台消息：${modules.runtime.escapeHtml(errorMessage)}</div>` : ""}${rawResponse ? `<pre>${modules.runtime.escapeHtml(rawResponse)}</pre>` : ""}</details>`;
+    const message = errorMessage ? html`<div>平台消息：${errorMessage}</div>` : "";
+    const response = rawResponse ? html`<pre>${rawResponse}</pre>` : "";
+    return html`<details class="running-task-platform-error"><summary>平台返回详情${errorCode ? ` · ${errorCode}` : ""}</summary>${trustedHtml(message)}${trustedHtml(response)}</details>`;
   }
 
   function extractTaskPreviewItems(task) {
@@ -732,7 +735,7 @@ export function createTaskCardsView({
     const progressValue = isRunningHub ? "0" : isNewApiMidjourneyImageTask(task) && task.status === "remote-running" && task.stepProgress
       ? (task.stepProgress.value / 100).toFixed(2) : getTaskProgressForStage(statusStage).toFixed(2);
     const isActive = !isTaskTerminalStatus(task.status) && statusStage !== "timeout";
-    const detail = modules.runtime.escapeHtml(getTaskStatusDetail(task));
+    const detail = getTaskStatusDetail(task);
     const platformErrorDetails = getTaskPlatformErrorDetails(task);
     const metaText = getTaskMetaText(task);
     const meta = modules.runtime.escapeHtml(metaText);
@@ -871,7 +874,7 @@ export function createTaskCardsView({
                         : ""
                   }
                 `;
-    const detailHtml = `${modules.runtime.escapeHtml(detailPrefix)}${detail}${platformErrorDetails}`;
+    const detailHtml = html`${detailPrefix}${detail}${trustedHtml(platformErrorDetails)}`;
     const progress = getRunningHubProgressModel(task);
     const progressMarkup = getRunningHubProgressMarkup(task);
     return {

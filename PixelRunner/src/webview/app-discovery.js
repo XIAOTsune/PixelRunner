@@ -1,3 +1,5 @@
+import { html, trustedHtml } from "../shared/html.js";
+
 (function initAppDiscoveryModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -312,7 +314,7 @@
     }
 
     if (discoveryState.loading && discoveryState.items.length === 0) {
-      listEl.innerHTML = `<div class="picker-empty discover-empty"><strong>${runtime.escapeHtml(pickText("正在从 RunningHub 加载应用…", "Loading apps from RunningHub..."))}</strong><p>${runtime.escapeHtml(pickText("首次加载可能需要几秒，加载后会自动本地缓存。", "First load may take a few seconds and will be cached locally."))}</p></div>`;
+      listEl.innerHTML = html`<div class="picker-empty discover-empty"><strong>${pickText("正在从 RunningHub 加载应用…", "Loading apps from RunningHub...")}</strong><p>${pickText("首次加载可能需要几秒，加载后会自动本地缓存。", "First load may take a few seconds and will be cached locally.")}</p></div>`;
       if (moreWrap) moreWrap.hidden = true;
       return;
     }
@@ -331,7 +333,7 @@
             ? pickText("正在识别当前列表的输入类型，请稍候…", "Detecting app input types...")
             : pickText("可切换「全部」查看未识别项，或点击卡片上的「检测」识别输入类型。", "Switch to All or click Inspect on cards to detect input types."))
           : pickText("换一个关键词，或取消勾选「隐藏视频类」再试。", "Try another keyword or uncheck Hide Video.");
-      listEl.innerHTML = `<div class="picker-empty discover-empty"><strong>${runtime.escapeHtml(title)}</strong><p>${runtime.escapeHtml(desc)}</p></div>`;
+      listEl.innerHTML = html`<div class="picker-empty discover-empty"><strong>${title}</strong><p>${desc}</p></div>`;
     } else {
       listEl.innerHTML = visible
         .map((item) => {
@@ -341,40 +343,41 @@
           const ioMeta = getIoBadgeMeta(item);
           const uses = formatUseCount(item.useCount);
           const descriptionText = stripHtmlText(item.description);
+          const pinBadge = item.pinned ? html`<span class="discover-pin-badge">${pickText("置顶", "Pinned")}</span>` : "";
           const thumbHtml = item.previewImage
-            ? `<div class="discover-card-thumb"><img src="${runtime.escapeHtml(item.previewImage)}" alt="" loading="lazy" />${item.pinned ? `<span class="discover-pin-badge">${runtime.escapeHtml(pickText("置顶", "Pinned"))}</span>` : ""}</div>`
-            : `<div class="discover-card-thumb is-empty" aria-hidden="true"><span>${runtime.escapeHtml(item.name.slice(0, 2).toUpperCase() || "AI")}</span>${item.pinned ? `<span class="discover-pin-badge">${runtime.escapeHtml(pickText("置顶", "Pinned"))}</span>` : ""}</div>`;
-          const tagsHtml = (item.tags || []).slice(0, 2).map((tag) => `<span class="discover-tag">${runtime.escapeHtml(tag)}</span>`).join("");
+            ? html`<div class="discover-card-thumb"><img src="${item.previewImage}" alt="" loading="lazy" />${trustedHtml(pinBadge)}</div>`
+            : html`<div class="discover-card-thumb is-empty" aria-hidden="true"><span>${item.name.slice(0, 2).toUpperCase() || "AI"}</span>${trustedHtml(pinBadge)}</div>`;
+          const tagsHtml = (item.tags || []).slice(0, 2).map((tag) => html`<span class="discover-tag">${tag}</span>`).join("");
           const metaParts = [];
           if (item.ownerName && discoveryState.source === "square") metaParts.push(item.ownerName);
           if (uses) metaParts.push(pickText(`${uses} 次使用`, `${uses} runs`));
           metaParts.push(`ID ${item.appId}`);
 
           const primaryAction = savedApp
-            ? `<button class="primary-btn discover-action-btn is-use" type="button" data-discover-action="use" data-app-id="${runtime.escapeHtml(item.appId)}" data-saved-id="${runtime.escapeHtml(savedApp.id)}">${runtime.escapeHtml(pickText("立即使用", "Use Now"))}</button>`
-            : `<button class="primary-btn discover-action-btn" type="button" data-discover-action="add" data-app-id="${runtime.escapeHtml(item.appId)}" ${isAdding ? "disabled" : ""}>${runtime.escapeHtml(isAdding ? pickText("添加中…", "Adding...") : pickText("一键添加", "Add"))}</button>`;
+            ? html`<button class="primary-btn discover-action-btn is-use" type="button" data-discover-action="use" data-app-id="${item.appId}" data-saved-id="${savedApp.id}">${pickText("立即使用", "Use Now")}</button>`
+            : html`<button class="primary-btn discover-action-btn" type="button" data-discover-action="add" data-app-id="${item.appId}" ${isAdding ? "disabled" : ""}>${isAdding ? pickText("添加中…", "Adding...") : pickText("一键添加", "Add")}</button>`;
 
           const inspectBtn = !item.hasSchema
-            ? `<button class="mini-btn discover-inspect-btn" type="button" data-discover-action="inspect" data-app-id="${runtime.escapeHtml(item.appId)}" ${isInspecting ? "disabled" : ""} title="${runtime.escapeHtml(pickText("免 API Key 识别图生图 / 文生图类型", "Inspect input type without API Key"))}">${runtime.escapeHtml(isInspecting ? pickText("识别中", "...") : pickText("检测", "Check"))}</button>`
+            ? html`<button class="mini-btn discover-inspect-btn" type="button" data-discover-action="inspect" data-app-id="${item.appId}" ${isInspecting ? "disabled" : ""} title="${pickText("免 API Key 识别图生图 / 文生图类型", "Inspect input type without API Key")}">${isInspecting ? pickText("识别中", "...") : pickText("检测", "Check")}</button>`
             : "";
 
-          return `<article class="discover-card ${savedApp ? "is-saved" : ""} ${item.likelyVideo ? "is-video" : ""}" data-discover-app-id="${runtime.escapeHtml(item.appId)}">
-            ${thumbHtml}
+          return html`<article class="discover-card ${savedApp ? "is-saved" : ""} ${item.likelyVideo ? "is-video" : ""}" data-discover-app-id="${item.appId}">
+            ${trustedHtml(thumbHtml)}
             <div class="discover-card-body">
               <div class="discover-card-head">
-                <strong class="discover-card-title" title="${runtime.escapeHtml(item.name)}">${runtime.escapeHtml(item.name)}</strong>
+                <strong class="discover-card-title" title="${item.name}">${item.name}</strong>
               </div>
               <div class="discover-card-badges">
-                <span class="discover-io-badge is-${runtime.escapeHtml(ioMeta.tone)}">${runtime.escapeHtml(ioMeta.label)}</span>
-                ${savedApp ? `<span class="discover-saved-chip">${runtime.escapeHtml(pickText("已添加", "Saved"))}</span>` : ""}
-                ${tagsHtml}
+                <span class="discover-io-badge is-${ioMeta.tone}">${ioMeta.label}</span>
+                ${savedApp ? trustedHtml(html`<span class="discover-saved-chip">${pickText("已添加", "Saved")}</span>`) : ""}
+                ${trustedHtml(tagsHtml)}
               </div>
-              ${descriptionText ? `<p class="discover-card-desc" title="${runtime.escapeHtml(descriptionText)}">${runtime.escapeHtml(descriptionText)}</p>` : ""}
-              <div class="discover-card-meta">${runtime.escapeHtml(metaParts.join(" · "))}</div>
+              ${descriptionText ? trustedHtml(html`<p class="discover-card-desc" title="${descriptionText}">${descriptionText}</p>`) : ""}
+              <div class="discover-card-meta">${metaParts.join(" · ")}</div>
               <div class="discover-card-actions">
-                ${inspectBtn}
-                <button class="mini-btn" type="button" data-discover-action="open-detail" data-app-id="${runtime.escapeHtml(item.appId)}" title="${runtime.escapeHtml(pickText("在浏览器查看应用详情", "View on RunningHub"))}">↗</button>
-                ${primaryAction}
+                ${trustedHtml(inspectBtn)}
+                <button class="mini-btn" type="button" data-discover-action="open-detail" data-app-id="${item.appId}" title="${pickText("在浏览器查看应用详情", "View on RunningHub")}">↗</button>
+                ${trustedHtml(primaryAction)}
               </div>
             </div>
           </article>`;

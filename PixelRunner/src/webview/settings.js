@@ -1,3 +1,5 @@
+import { html, renderOption } from "../shared/html.js";
+
 (function initSettingsModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   let accountRefreshPromise = null;
@@ -566,8 +568,8 @@
       select.innerHTML = profiles.length
         ? '<option value="">新增 API 档案...</option>' + profiles
             .map((profile) => {
-              const selected = active && String(profile.id) === String(active.id) ? "selected" : "";
-              return `<option value="${runtime.escapeHtml(profile.id)}" ${selected}>${runtime.escapeHtml(profile.name)}</option>`;
+              const selected = active && String(profile.id) === String(active.id);
+              return renderOption(profile.id, profile.name, selected);
             })
             .join("")
         : '<option value="">尚未保存 API 档案</option>';
@@ -582,10 +584,10 @@
         ? profiles
             .map((profile) => {
               const isActive = active && String(profile.id) === String(active.id);
-              return `
-                <button class="api-profile-chip ${isActive ? "is-active" : ""}" type="button" data-api-profile-id="${runtime.escapeHtml(profile.id)}">
-                  <span>${runtime.escapeHtml(profile.name)}</span>
-                  <small>${runtime.escapeHtml(maskApiKey(profile.apiKey))}</small>
+              return html`
+                <button class="api-profile-chip ${isActive ? "is-active" : ""}" type="button" data-api-profile-id="${profile.id}">
+                  <span>${profile.name}</span>
+                  <small>${maskApiKey(profile.apiKey)}</small>
                 </button>
               `;
             })
@@ -652,10 +654,10 @@
     const list = Array.isArray(models) && models.length ? models : modules.state.DEFAULT_THIRD_PARTY_SETTINGS.grs.imageModels;
     const value = String(selected || list[0] || "").trim();
     select.innerHTML = list
-      .map((model) => `<option value="${modules.runtime.escapeHtml(String(model))}" ${String(model) === value ? "selected" : ""}>${modules.runtime.escapeHtml(modules.state.getGrsImageModelLabel(model))}</option>`)
+      .map((model) => renderOption(String(model), modules.state.getGrsImageModelLabel(model), String(model) === value))
       .join("");
     if (value && !list.includes(value)) {
-      select.insertAdjacentHTML("afterbegin", `<option value="${modules.runtime.escapeHtml(value)}" selected>${modules.runtime.escapeHtml(value)}</option>`);
+      select.insertAdjacentHTML("afterbegin", renderOption(value, value, true));
     }
   }
 
@@ -668,7 +670,7 @@
     const value = String(selected || source[0] || "").trim();
     const options = source.includes(value) || !value ? source : [value, ...source];
     select.innerHTML = options
-      .map((model) => `<option value="${modules.runtime.escapeHtml(model)}" ${model === value ? "selected" : ""}>${modules.runtime.escapeHtml(model)}</option>`)
+      .map((model) => renderOption(model, model, model === value))
       .join("");
   }
 
@@ -684,12 +686,12 @@
       : capabilities.defaultResolution;
     if (ratioSelect) {
       ratioSelect.innerHTML = capabilities.aspectRatios
-        .map((value) => `<option value="${modules.runtime.escapeHtml(value)}" ${value === ratio ? "selected" : ""}>${modules.runtime.escapeHtml(value)}</option>`)
+        .map((value) => renderOption(value, value, value === ratio))
         .join("");
     }
     if (resolutionSelect) {
       resolutionSelect.innerHTML = capabilities.resolutions
-        .map((value) => `<option value="${modules.runtime.escapeHtml(value)}" ${value === resolution ? "selected" : ""}>${modules.runtime.escapeHtml(value)}</option>`)
+        .map((value) => renderOption(value, value, value === resolution))
         .join("");
     }
   }
@@ -746,7 +748,7 @@
     select.innerHTML = options
       .map((model) => {
         const label = String(model) === "midjourney" ? "Midjourney" : String(model);
-        return `<option value="${modules.runtime.escapeHtml(String(model))}" ${String(model) === value ? "selected" : ""}>${modules.runtime.escapeHtml(label)}</option>`;
+        return renderOption(String(model), label, String(model) === value);
       })
       .join("");
   }
@@ -767,7 +769,7 @@
       : "1K";
     if (ratioSelect) {
       ratioSelect.innerHTML = ratios
-        .map((value) => `<option value="${value}" ${value === ratio ? "selected" : ""}>${value}</option>`)
+        .map((value) => renderOption(value, value, value === ratio))
         .join("");
     }
     if (resolutionSelect) {
@@ -777,7 +779,7 @@
         return;
       }
       resolutionSelect.innerHTML = resolutions
-        .map((value) => `<option value="${value}" ${value === resolution ? "selected" : ""}>${value}</option>`)
+        .map((value) => renderOption(value, value, value === resolution))
         .join("");
     }
   }
@@ -788,7 +790,7 @@
     const endpoints = modules.state.MOMO_SERVICE_ENDPOINTS;
     const current = modules.state.normalizeMomoEndpoint(currentApiUrl);
     select.innerHTML = endpoints
-      .map((ep) => `<option value="${modules.runtime.escapeHtml(ep.url)}" ${ep.url === current ? "selected" : ""}>${modules.runtime.escapeHtml(ep.label)}</option>`)
+      .map((ep) => renderOption(ep.url, ep.label, ep.url === current))
       .join("");
   }
 
