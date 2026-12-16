@@ -161,6 +161,8 @@ npm --prefix PixelRunner test
 
 `npm --prefix PixelRunner test` 自动运行 `PixelRunner/scripts/` 中的 `test-*.mjs`，图库浏览器测试单独运行。安装 Chrome 后，执行 `npm --prefix PixelRunner run test:browser` 验证缩略图切换、缩放和焦点恢复。若 Chrome 安装在非默认位置，可将 `CHROME_PATH` 设为浏览器可执行文件的完整路径。
 
+要验证融合匹配的 WebGL2 对齐结果，请先运行 `npm --prefix PixelRunner run build`，再用支持 WebGL2 的浏览器打开 `PixelRunner/tests/blend-match-webgl.html`。页面应显示位移 `dx=-3`、`dy=2` 和共享遮罩比例 `sharedRatio`。
+
 三端共用 `PixelRunner/src/styles/`。新增样式文件时，按层叠顺序在 `index.css` 中导入。`npm --prefix PixelRunner run build` 生成 UXP 的 `dist/app.css`，桌面端构建会各自生成 `app.css`。
 
 随后在 UXP Developer Tool 中加载 `PixelRunner/manifest.json`。Windows 桌面版与 macOS 桌面版的构建说明分别位于 [`PixelRunner_Desktop`](PixelRunner_Desktop/) 和 [`PixelRunner_Macos`](PixelRunner_Macos/) 目录。

@@ -460,7 +460,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
     } else if (Array.isArray(data)) {
       data = new Uint8Array(data);
     } else if (!data && sample.base64) {
-      data = sample.base64 ? base64ToUint8Array(sample.base64) : null;
+      data = base64ToUint8Array(sample.base64);
     }
     if (!data || data.length < width * height * 4) return null;
     return {

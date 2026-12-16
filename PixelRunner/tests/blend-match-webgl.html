@@ -2,8 +2,8 @@
 <meta charset="utf-8">
 <title>Blend match WebGL2 regression</title>
 <pre id="result"></pre>
-<script src="../src/webview/glow/gpu/capabilities.js"></script>
-<script src="../src/webview/blend-match/gpu/webgl-alignment.js"></script>
+<!-- Run npm --prefix PixelRunner run build before opening this page. -->
+<script src="../dist/core.bundle.js"></script>
 <script>
   // Open in a WebGL2 browser or run Chromium with --headless --dump-dom.
   const result = document.getElementById("result");
@@ -24,7 +24,8 @@
       source.data.set(reference.data.subarray(j, j + 4), 4 * (y * n + x));
     }
     const config = { alignmentMaxOffset: 6, alignmentScaleEnabled: false, alignmentMaxRotation: 0 };
-    const shifted = engine.estimateGradientAlignmentGpu(source, reference, config);
+    const encoded = { width: n, height: n, base64: btoa(String.fromCharCode(...source.data)) };
+    const shifted = engine.estimateGradientAlignmentGpu(encoded, reference, config);
     const identity = engine.estimateGradientAlignmentGpu(reference, reference, config);
     if (!shifted.applied || shifted.dx !== -3 || shifted.dy !== 2 || shifted.scoreGap < 0.004) {
       throw Error("Incorrect shifted candidate " + JSON.stringify([shifted.dx, shifted.dy, shifted.score, shifted.scoreGap]));
