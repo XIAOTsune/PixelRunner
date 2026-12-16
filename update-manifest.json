@@ -1,29 +1,29 @@
 {
   "schemaVersion": 1,
-  "version": "3.1.7",
-  "tag": "v3.1.7",
-  "publishedAt": "2026-12-15T05:46:02.446Z",
-  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.7",
-  "notes": "新增绘画藏色、油画工坊和 3D 打光。找带 NEW 标记的按钮就能体验。\n\n• 在「图层辅助」打开「绘画藏色」，给亮部和暗部分别加上珠光或绘画色彩，也可以用画笔局部上色。强度最高可调到 300%，计算时能看到进度和预计剩余时间。已移除肤色和明度保护，仍可调节白色保护。\n• 用「油画工坊」把照片变成油画，调节笔触和厚涂效果。用「3D 打光」拖动灯位，实时预览光影变化。\n• 实时辉光更自然，高光细节更清楚，减少无关边缘发光。\n• RunningHub 充值余额用企业级 API，充值积分用消费级 API。完整的 API Key 仅在新建或重置时可以复制，请及时保存。\n• 改进多任务排队和图片预览，修复部分参考图上传失败的问题。",
+  "version": "3.1.9",
+  "tag": "v3.1.9",
+  "publishedAt": "2026-12-16T15:25:44.721Z",
+  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.9",
+  "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
-      "name": "PixelRunner-Desktop-3.1.7d-macOS.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-macOS.zip",
-      "size": 11112555,
-      "sha256": "dca38d2fdaff13dd0f5f457d98265b495c3af5a066c6aa09ff81edde958dac65"
+      "name": "PixelRunner-Desktop-3.1.9d-macOS.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-macOS.zip",
+      "size": 11155143,
+      "sha256": "4b36725dd9b77c8008af6d04944b0cb81dee7723648f45bbee7e7c89c04ed1d8"
     },
     "desktop-win": {
-      "name": "PixelRunner-Desktop-3.1.7d-Windows.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-Windows.zip",
-      "size": 11355236,
-      "sha256": "c578bc6ed5bda21900ecea914185ff410e4b11f40fe073881957624a356bfac7"
+      "name": "PixelRunner-Desktop-3.1.9d-Windows.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip",
+      "size": 11397067,
+      "sha256": "f5cfe54288d22e2511a7bb65faa3304046c064861c779cd7804e1ca0c3d3d0cd"
     },
     "uxp-standard": {
-      "name": "PixelRunner-UXP-3.1.7.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-UXP-3.1.7.zip",
-      "size": 10320149,
-      "sha256": "c741cd25eedc4746b1235db68efac437eb6d79a28fa38c950415b0745b61cf33"
+      "name": "PixelRunner-UXP-3.1.9.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-UXP-3.1.9.zip",
+      "size": 10358681,
+      "sha256": "b73448cac28636296b0c5edfba9f39029c2c6444f28689d23702985809d14acc"
     }
   }
 }
