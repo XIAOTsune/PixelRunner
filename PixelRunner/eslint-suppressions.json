@@ -108,10 +108,5 @@
     "no-unused-vars": {
       "count": 3
     }
-  },
-  "src/webview/workspace.js": {
-    "no-unused-vars": {
-      "count": 8
-    }
   }
 }

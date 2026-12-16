@@ -179,11 +179,12 @@ const disabled = await correction.prepareRunPayload({ ...runningHubPayload, sett
 assert.equal(disabled.applied, false);
 assert.equal(disabled.reason, "disabled");
 
-const workspaceSource = await readFile(new URL("../src/webview/workspace.js", import.meta.url), "utf8");
 const settingsSource = await readFile(new URL("../src/webview/settings.js", import.meta.url), "utf8");
 const htmlSource = await readFile(new URL("../app.html", import.meta.url), "utf8");
-assert.match(workspaceSource, /fitMode: ratioOffsetCorrection \? "cover"/);
-assert.match(workspaceSource, /prepareRunPayload\(payload, sourceDocument\)/);
+const resultDeliverySource = await readFile(new URL("../src/webview/workspace/result-delivery.js", import.meta.url), "utf8");
+const taskSubmissionSource = await readFile(new URL("../src/webview/workspace/task-submission.js", import.meta.url), "utf8");
+assert.match(resultDeliverySource, /fitMode: ratioOffsetCorrection \? "cover"/);
+assert.match(taskSubmissionSource, /prepareRunPayload\(payload, sourceDocument\)/);
 assert.match(settingsSource, /ratioOffsetCorrectionEnabled: nextSettings\.ratioOffsetCorrectionEnabled/);
 assert.match(htmlSource, /id="settingsRatioOffsetCorrectionInput"/);
 assert.match(htmlSource, /强制以 1:1 运行并裁回原比例/);
