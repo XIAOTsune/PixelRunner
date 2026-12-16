@@ -1,3 +1,5 @@
+import { arrayBufferToBase64, base64ToUint8Array, parseUploadDataUrl } from "../shared/binary-base64.js";
+import { fetchWithTimeout, parseJsonSafe } from "../shared/http-utils.js";
 import {
   DEFAULT_COMFYUI_URL,
   computeBytesFingerprint,
@@ -47,37 +49,9 @@ function createAbortError(message = "ComfyUI 任务已取消") {
   return error;
 }
 
-function parseDataUrl(value) {
-  const match = String(value || "").trim().match(/^data:([^;,]+)?;base64,(.+)$/i);
-  if (!match) return null;
-  return {
-    mimeType: String(match[1] || "image/png").trim() || "image/png",
-    base64: String(match[2] || "").trim()
-  };
-}
-
-function base64ToUint8Array(base64) {
+function decodeUploadBytes(base64) {
   const clean = String(base64 || "").replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
-  const binary = atob(clean);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = buffer instanceof Uint8Array
-    ? buffer
-    : buffer instanceof ArrayBuffer
-      ? new Uint8Array(buffer)
-      : ArrayBuffer.isView(buffer)
-        ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-        : new Uint8Array(0);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)));
-  }
-  return btoa(binary);
+  return base64ToUint8Array(clean);
 }
 
 function mimeToExtension(mimeType) {
@@ -116,60 +90,47 @@ function sanitizeUploadFilename(name, fallbackExt = "png") {
   return /\.[a-z0-9]{2,5}$/i.test(base) ? base : `${base}.${fallbackExt}`;
 }
 
-async function fetchWithTimeout(
+async function readComfyBody(response, bodyMode) {
+  let body = null;
+  if (bodyMode === "json" && response.ok) {
+    body = await response.json();
+  } else if (bodyMode === "jsonOrText") {
+    if (response.ok && typeof response.json === "function" && typeof response.text !== "function") {
+      body = { json: await response.json(), text: "" };
+    } else if (typeof response.text === "function") {
+      const text = await response.text();
+      body = { json: parseJsonSafe(text), text };
+    } else if (typeof response.json === "function") {
+      body = { json: await response.json(), text: "" };
+    } else {
+      body = { json: null, text: "" };
+    }
+  } else if (bodyMode === "arrayBuffer" && response.ok) {
+    body = await response.arrayBuffer();
+  } else if (bodyMode === "text") {
+    body = await response.text();
+  }
+  return { response, body };
+}
+
+async function fetchComfyResponse(
   url,
   options = {},
   { timeoutMs = REQUEST_TIMEOUT_MS, task = null, label = "ComfyUI 请求", bodyMode = "json" } = {}
 ) {
-  if (task && task.cancelled) throw createAbortError();
-  const controller = typeof AbortController === "function" ? new AbortController() : null;
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    try {
-      controller?.abort();
-    } catch (_) {}
-  }, Math.max(1000, Number(timeoutMs) || REQUEST_TIMEOUT_MS));
-
-  if (task && controller) task.controllers.add(controller);
-
+  if (task?.cancelled) throw createAbortError();
   try {
-    const requestOptions = { ...options };
-    if (!requestOptions.cache) requestOptions.cache = "no-store";
-    if (controller) requestOptions.signal = controller.signal;
-    const response = await fetch(url, requestOptions);
-    let body = null;
-    if (bodyMode === "json" && response.ok) {
-      body = await response.json();
-    } else if (bodyMode === "jsonOrText") {
-      if (response.ok && typeof response.json === "function" && typeof response.text !== "function") {
-        body = { json: await response.json(), text: "" };
-      } else if (typeof response.text === "function") {
-        const text = await response.text();
-        let json = null;
-        try {
-          json = text ? JSON.parse(text) : null;
-        } catch (_) {}
-        body = { json, text };
-      } else if (typeof response.json === "function") {
-        body = { json: await response.json(), text: "" };
-      } else {
-        body = { json: null, text: "" };
-      }
-    } else if (bodyMode === "arrayBuffer" && response.ok) {
-      body = await response.arrayBuffer();
-    } else if (bodyMode === "text") {
-      body = await response.text();
-    }
-    if (task && task.cancelled) throw createAbortError();
-    return { response, body };
+    const result = await fetchWithTimeout(url, { ...options, cache: options.cache || "no-store" }, {
+      timeoutMs: Math.max(1000, Number(timeoutMs) || REQUEST_TIMEOUT_MS),
+      timeoutMessage: `${label}超时，请确认 ComfyUI 服务是否运行正常`,
+      controllers: task?.controllers,
+      readResponse: (response) => readComfyBody(response, bodyMode)
+    });
+    if (task?.cancelled) throw createAbortError();
+    return result;
   } catch (error) {
-    if (task && task.cancelled) throw createAbortError();
-    if (timedOut) throw new Error(`${label}超时，请确认 ComfyUI 服务是否运行正常`);
+    if (task?.cancelled) throw createAbortError();
     throw error;
-  } finally {
-    clearTimeout(timer);
-    if (task && controller) task.controllers.delete(controller);
   }
 }
 
@@ -604,7 +565,7 @@ async function detectPsctV2Capabilities(baseUrl, { forceRefresh = false } = {}) 
     return psctInfoCacheByUrl.get(url);
   }
   try {
-    const req = await fetchWithTimeout(
+    const req = await fetchComfyResponse(
       `${url}${PSCT_V2_PREFIX}/info`,
       { method: "GET" },
       { timeoutMs: 4000, label: "检测 PSCT V2 节点", bodyMode: "jsonOrText" }
@@ -634,7 +595,7 @@ async function ensureObjectInfo(url, { forceRefresh = false, task = null } = {})
   if (!forceRefresh && objectInfoCacheByUrl.has(normalizedUrl)) {
     return objectInfoCacheByUrl.get(normalizedUrl);
   }
-  const req = await fetchWithTimeout(
+  const req = await fetchComfyResponse(
     `${normalizedUrl}/object_info`,
     { method: "GET" },
     { timeoutMs: REQUEST_TIMEOUT_MS, task, label: "获取 ComfyUI 节点信息", bodyMode: "json" }
@@ -662,7 +623,7 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
   let filename = fallbackName || "pixelrunner_input.png";
 
   if (typeof imageAsset === "string") {
-    const parsed = parseDataUrl(imageAsset);
+    const parsed = parseUploadDataUrl(imageAsset, "image/png");
     if (parsed) {
       mimeType = parsed.mimeType;
       base64 = parsed.base64;
@@ -671,7 +632,7 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
     }
   } else if (imageAsset && typeof imageAsset === "object") {
     const dataUrl = String(imageAsset.uploadDataUrl || imageAsset.dataUrl || "").trim();
-    const parsed = dataUrl ? parseDataUrl(dataUrl) : null;
+    const parsed = dataUrl ? parseUploadDataUrl(dataUrl, "image/png") : null;
     if (parsed) {
       mimeType = parsed.mimeType;
       base64 = parsed.base64;
@@ -687,7 +648,7 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
   if (!base64) throw new Error("待上传的图片数据为空");
 
   const ext = mimeToExtension(mimeType);
-  const imgBytes = base64ToUint8Array(base64);
+  const imgBytes = decodeUploadBytes(base64);
   const fingerprint = computeBytesFingerprint(imgBytes);
   const hashToken = String(fingerprint || "").replace(/[^a-z0-9]/gi, "").slice(0, 16) || `${Date.now().toString(36)}`;
   const safeName = sanitizeUploadFilename(`pixelrunner_${hashToken}.${ext}`, ext);
@@ -732,7 +693,7 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
   offset += imgBytes.length;
   bodyBytes.set(partFooter, offset);
 
-  const req = await fetchWithTimeout(
+  const req = await fetchComfyResponse(
     `${baseUrl}/upload/image`,
     {
       method: "POST",
@@ -790,7 +751,7 @@ export async function connectComfyUi(args = []) {
     clearComfyObjectInfoCache(url);
   }
 
-  const statsReq = await fetchWithTimeout(
+  const statsReq = await fetchComfyResponse(
     `${url}/system_stats`,
     { method: "GET" },
     { timeoutMs: Number(req.timeoutMs) || 12000, label: "连接 ComfyUI", bodyMode: "json" }
@@ -800,7 +761,7 @@ export async function connectComfyUi(args = []) {
   }
 
   const [queueCounts, psctV2] = await Promise.all([
-    fetchWithTimeout(
+    fetchComfyResponse(
       `${url}/queue`,
       { method: "GET" },
       { timeoutMs: 6000, label: "读取 ComfyUI 队列", bodyMode: "json" }
@@ -829,8 +790,8 @@ export async function fetchComfyUiSystemStats(args = []) {
   const req = normalizeRequest(args);
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
   const [statsReq, queueReq] = await Promise.all([
-    fetchWithTimeout(`${url}/system_stats`, { method: "GET" }, { timeoutMs: 6000, label: "获取 ComfyUI 资源状态", bodyMode: "json" }),
-    fetchWithTimeout(`${url}/queue`, { method: "GET" }, { timeoutMs: 6000, label: "读取 ComfyUI 队列", bodyMode: "json" }).catch(() => null)
+    fetchComfyResponse(`${url}/system_stats`, { method: "GET" }, { timeoutMs: 6000, label: "获取 ComfyUI 资源状态", bodyMode: "json" }),
+    fetchComfyResponse(`${url}/queue`, { method: "GET" }, { timeoutMs: 6000, label: "读取 ComfyUI 队列", bodyMode: "json" }).catch(() => null)
   ]);
   if (!statsReq.response.ok) {
     throw new Error(`获取 ComfyUI 资源状态失败（HTTP ${statsReq.response.status}）`);
@@ -863,7 +824,7 @@ export async function listComfyUiWorkflows(args = []) {
 
   for (const endpoint of candidateUrls) {
     try {
-      const wfReq = await fetchWithTimeout(
+      const wfReq = await fetchComfyResponse(
         endpoint,
         { method: "GET" },
         { timeoutMs: 15000, label: "获取工作流列表", bodyMode: "json" }
@@ -880,8 +841,8 @@ export async function listComfyUiWorkflows(args = []) {
   let paramTranslations = null;
   if (psctV2 && psctV2.available) {
     const [treeRes, transRes] = await Promise.all([
-      fetchWithTimeout(`${url}${PSCT_V2_PREFIX}/tree`, { method: "GET" }, { timeoutMs: 10000, label: "获取 PSCT V2 工作流树", bodyMode: "jsonOrText" }).catch(() => null),
-      fetchWithTimeout(`${url}${PSCT_V2_PREFIX}/param-translations?locale=zh`, { method: "GET" }, { timeoutMs: 8000, label: "获取参数中文映射", bodyMode: "jsonOrText" }).catch(() => null)
+      fetchComfyResponse(`${url}${PSCT_V2_PREFIX}/tree`, { method: "GET" }, { timeoutMs: 10000, label: "获取 PSCT V2 工作流树", bodyMode: "jsonOrText" }).catch(() => null),
+      fetchComfyResponse(`${url}${PSCT_V2_PREFIX}/param-translations?locale=zh`, { method: "GET" }, { timeoutMs: 8000, label: "获取参数中文映射", bodyMode: "jsonOrText" }).catch(() => null)
     ]);
     if (treeRes && treeRes.response.ok && treeRes.body && treeRes.body.json && Array.isArray(treeRes.body.json.categories)) {
       psctCategories = treeRes.body.json.categories;
@@ -929,7 +890,7 @@ export async function loadComfyUiWorkflow(args = []) {
     let lastStatus = 0;
     for (const endpoint of candidates) {
       try {
-        const wfReq = await fetchWithTimeout(
+        const wfReq = await fetchComfyResponse(
           endpoint,
           { method: "GET" },
           { timeoutMs: REQUEST_TIMEOUT_MS, label: "加载 PSCT V2 工作流", bodyMode: "json" }
@@ -950,7 +911,7 @@ export async function loadComfyUiWorkflow(args = []) {
     let lastStatus = 0;
     for (const endpoint of endpoints) {
       try {
-        const wfReq = await fetchWithTimeout(
+        const wfReq = await fetchComfyResponse(
           endpoint,
           { method: "GET" },
           { timeoutMs: REQUEST_TIMEOUT_MS, label: "加载 ComfyUI 工作流", bodyMode: "json" }
@@ -1133,7 +1094,7 @@ export async function submitComfyUiTask(args = []) {
 
   let queueReq;
   try {
-    queueReq = await fetchWithTimeout(
+    queueReq = await fetchComfyResponse(
       `${url}/prompt`,
       {
         method: "POST",
@@ -1154,7 +1115,7 @@ export async function submitComfyUiTask(args = []) {
         primaryImageInput: imageInputName,
         fallbackImageTargets
       });
-      queueReq = await fetchWithTimeout(
+      queueReq = await fetchComfyResponse(
         `${url}/prompt`,
         {
           method: "POST",
@@ -1262,7 +1223,7 @@ async function downloadComfyOutputs(baseUrl, imageInfos, task) {
     let imgReq = null;
     for (let c = 0; c < candidates.length; c += 1) {
       viewUrl = candidates[c];
-      imgReq = await fetchWithTimeout(
+      imgReq = await fetchComfyResponse(
         viewUrl,
         { method: "GET" },
         { timeoutMs: DOWNLOAD_TIMEOUT_MS, task, label: `下载第 ${i + 1} 张 ComfyUI 输出`, bodyMode: "arrayBuffer" }
@@ -1306,7 +1267,7 @@ function parseHistoryExecutionError(historyEntry) {
 
 async function isPromptInQueue(baseUrl, promptId, task) {
   try {
-    const req = await fetchWithTimeout(
+    const req = await fetchComfyResponse(
       `${baseUrl}/queue`,
       { method: "GET" },
       { timeoutMs: 5000, task, label: "检查 ComfyUI 队列", bodyMode: "json" }
@@ -1383,7 +1344,7 @@ export async function pollComfyUiTask(args = []) {
       pollCount += 1;
       try {
         const remainingMs = Math.max(1000, timeoutMs - (Date.now() - startTime));
-        const histReq = await fetchWithTimeout(
+        const histReq = await fetchComfyResponse(
           `${url}/history/${encodeURIComponent(promptId)}`,
           { method: "GET" },
           { timeoutMs: Math.min(POLL_HTTP_TIMEOUT_MS, remainingMs), task, label: "查询 ComfyUI 进度", bodyMode: "json" }
@@ -1463,7 +1424,7 @@ export async function pollComfyUiTask(args = []) {
           if (missingFromQueueStreak >= 2) {
             // Double-check history & websocket outputs one final time before declaring interrupted
             try {
-              const finalHist = await fetchWithTimeout(
+              const finalHist = await fetchComfyResponse(
                 `${url}/history/${encodeURIComponent(promptId)}`,
                 { method: "GET" },
                 { timeoutMs: 5000, task, label: "最终确认 ComfyUI 结果", bodyMode: "json" }
@@ -1531,7 +1492,7 @@ export async function fetchComfyUiTaskStatus(args = []) {
   const outputNodeId = String(req.outputNodeId || "").trim();
   if (!promptId) throw new Error("缺少 ComfyUI 任务 ID");
 
-  const histReq = await fetchWithTimeout(
+  const histReq = await fetchComfyResponse(
     `${url}/history/${encodeURIComponent(promptId)}`,
     { method: "GET" },
     { timeoutMs: POLL_HTTP_TIMEOUT_MS, label: "查询 ComfyUI 任务状态", bodyMode: "json" }
@@ -1583,7 +1544,7 @@ export async function cancelComfyUiTask(args = []) {
     const qState = await isPromptInQueue(url, promptId, null);
     if (qState.inPending && !qState.inRunning) {
       try {
-        await fetchWithTimeout(
+        await fetchComfyResponse(
           `${url}/queue`,
           {
             method: "POST",
@@ -1599,7 +1560,7 @@ export async function cancelComfyUiTask(args = []) {
 
   if (shouldInterrupt) {
     try {
-      await fetchWithTimeout(
+      await fetchComfyResponse(
         `${url}/interrupt`,
         { method: "POST" },
         { timeoutMs: INTERRUPT_TIMEOUT_MS, label: "中断 ComfyUI 任务", bodyMode: "text" }
@@ -1614,7 +1575,7 @@ export async function cancelComfyUiTask(args = []) {
 export async function freeComfyUiMemory(args = []) {
   const req = normalizeRequest(args);
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
-  const res = await fetchWithTimeout(
+  const res = await fetchComfyResponse(
     `${url}/free`,
     {
       method: "POST",
@@ -1643,7 +1604,7 @@ export async function clearComfyUiQueue(args = []) {
     }
   }
 
-  await fetchWithTimeout(
+  await fetchComfyResponse(
     `${url}/queue`,
     {
       method: "POST",
@@ -1653,7 +1614,7 @@ export async function clearComfyUiQueue(args = []) {
     { timeoutMs: INTERRUPT_TIMEOUT_MS, label: "清空 ComfyUI 队列", bodyMode: "text" }
   ).catch(() => {});
 
-  await fetchWithTimeout(
+  await fetchComfyResponse(
     `${url}/interrupt`,
     { method: "POST" },
     { timeoutMs: INTERRUPT_TIMEOUT_MS, label: "中断 ComfyUI 当前任务", bodyMode: "text" }
@@ -1676,7 +1637,7 @@ export async function restartComfyUiServer(args = []) {
 
   for (const candidate of candidates) {
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchComfyResponse(
         candidate.url,
         { method: candidate.method },
         { timeoutMs: 8000, label: "重启 ComfyUI 服务器", bodyMode: "text" }
@@ -1705,7 +1666,7 @@ export async function fetchComfyUiPresets(args = []) {
   const url = normalizeComfyServerUrl(req.url || DEFAULT_COMFYUI_URL);
   const key = String(req.key || "").trim();
   if (!key) return { ok: true, presets: {} };
-  const res = await fetchWithTimeout(
+  const res = await fetchComfyResponse(
     `${url}${PSCT_V2_PREFIX}/presets?key=${encodeURIComponent(key)}`,
     { method: "GET" },
     { timeoutMs: 8000, label: "读取 PSCT 预设", bodyMode: "jsonOrText" }
@@ -1722,7 +1683,7 @@ export async function saveComfyUiPreset(args = []) {
   const key = String(req.key || "").trim();
   const name = String(req.name || "").trim();
   if (!key || !name) throw new Error("缺少预设名称或工作流标识");
-  const res = await fetchWithTimeout(
+  const res = await fetchComfyResponse(
     `${url}${PSCT_V2_PREFIX}/presets`,
     {
       method: "POST",
@@ -1751,7 +1712,7 @@ export async function deleteComfyUiPreset(args = []) {
   const key = String(req.key || "").trim();
   const name = String(req.name || "").trim();
   if (!key || !name) throw new Error("缺少预设名称或工作流标识");
-  const res = await fetchWithTimeout(
+  const res = await fetchComfyResponse(
     `${url}${PSCT_V2_PREFIX}/presets/delete`,
     {
       method: "POST",
@@ -1832,7 +1793,7 @@ export async function importComfyUiWorkflowFileWithStorage(storage) {
 export async function saveComfyUiImageWithStorage(request, storage) {
   const source = request && typeof request === "object" ? request : {};
   const dataUrl = String(source.dataUrl || "").trim();
-  const parsed = dataUrl ? parseDataUrl(dataUrl) : null;
+  const parsed = dataUrl ? parseUploadDataUrl(dataUrl, "image/png") : null;
   const base64 = parsed ? parsed.base64 : String(source.base64 || "").trim();
   const mimeType = parsed ? parsed.mimeType : String(source.mimeType || "image/png");
   if (!base64) throw new Error("没有可保存的图像数据");
@@ -1850,7 +1811,7 @@ export async function saveComfyUiImageWithStorage(request, storage) {
 
   const entry = await fileSystem.getFileForSaving(suggestedName, { types: [ext] });
   if (!entry) return { outcome: "cancelled", savedPath: "" };
-  const bytes = base64ToUint8Array(base64);
+  const bytes = decodeUploadBytes(base64);
   await entry.write(bytes.buffer, { format: binary });
   return {
     outcome: "saved",

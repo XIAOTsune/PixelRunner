@@ -9,7 +9,7 @@ import {
   STANDARD_PIXEL_COLOR_SPACE
 } from "./document.js";
 import { ensureDeps } from "./deps.js";
-import { decodeBinaryBase64 } from "../../shared/binary-base64.js";
+import { arrayBufferToBase64, decodeBinaryBase64, toUint8Bytes } from "../../shared/binary-base64.js";
 import { capturePixelsFromTemporaryRgbCopy, getSrgb8Pixels, normalizeFloatComponentToByte } from "./pixel-capture.js";
 import { computeSharedContentReference, estimateTranslationReference } from "../../shared/blend-match-reference.js";
 import {
@@ -454,16 +454,6 @@ async function getPluginFaceAssetEntry(folder, name) {
   return folder.getEntry("assets/face-landmarker/" + name);
 }
 
-function toUint8Bytes(raw) {
-  if (!raw) return null;
-  if (raw instanceof Uint8Array) return raw;
-  if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-  if (raw instanceof ArrayBuffer || Object.prototype.toString.call(raw) === "[object ArrayBuffer]") {
-    return new Uint8Array(raw);
-  }
-  return null;
-}
-
 function scheduleFaceAssetEviction(name, record) {
   if (record.timer) clearTimeout(record.timer);
   const timer = setTimeout(() => {
@@ -511,18 +501,6 @@ export async function readFaceAssetChunk({ name, offset } = {}, options = {}) {
     faceAssetBuffers.delete(name);
   }
   return { base64: arrayBufferToBase64(bytes.subarray(offset, end)), size };
-}
-
-function arrayBufferToBase64(buffer) {
-  const bytes = toUint8Bytes(buffer);
-  if (!bytes || bytes.byteLength === 0) return "";
-  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-  }
-  return btoa(binary);
 }
 
 function concatUint8Arrays(parts) {

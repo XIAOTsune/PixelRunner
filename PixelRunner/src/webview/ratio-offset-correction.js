@@ -1,3 +1,4 @@
+import { parseImageDataUrl } from "../shared/binary-base64.js";
 (function initRatioOffsetCorrectionModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
@@ -70,16 +71,11 @@
     };
   }
 
-  function parseDataUrl(dataUrl) {
-    const match = String(dataUrl || "").trim().match(/^data:([^;,]+)?;base64,(.+)$/i);
-    return match ? { mimeType: String(match[1] || "image/png"), base64: String(match[2] || "") } : null;
-  }
-
   function getImageSource(value) {
-    if (typeof value === "string") return { src: value.trim(), mimeType: parseDataUrl(value)?.mimeType || "image/png" };
+    if (typeof value === "string") return { src: value.trim(), mimeType: parseImageDataUrl(value)?.mimeType || "image/png" };
     const source = value && typeof value === "object" ? value : {};
     const dataUrl = String(source.dataUrl || source.uploadDataUrl || "").trim();
-    if (dataUrl) return { src: dataUrl, mimeType: parseDataUrl(dataUrl)?.mimeType || String(source.mimeType || source.uploadMimeType || "image/png") };
+    if (dataUrl) return { src: dataUrl, mimeType: parseImageDataUrl(dataUrl)?.mimeType || String(source.mimeType || source.uploadMimeType || "image/png") };
     const base64 = String(source.base64 || source.uploadBase64 || "").trim();
     const mimeType = String(source.mimeType || source.uploadMimeType || "image/png").trim() || "image/png";
     if (base64) return { src: `data:${mimeType};base64,${base64}`, mimeType };
@@ -162,7 +158,7 @@
     } catch (_) {
       throw new Error("比例偏移修正无法导出补边图像；请重新从 Photoshop 捕获主图后再运行");
     }
-    const parsed = parseDataUrl(dataUrl);
+    const parsed = parseImageDataUrl(dataUrl);
     if (!parsed || !parsed.base64) throw new Error("比例偏移修正生成方形图像失败");
     const nextValue = typeof value === "object" && value ? { ...value } : {};
     return {

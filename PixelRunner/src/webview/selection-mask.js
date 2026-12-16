@@ -1,3 +1,9 @@
+import { parseDataUrl } from "../shared/binary-base64.js";
+
+function parseMaskDataUrl(dataUrl) {
+  return parseDataUrl(dataUrl, "image/png") || { mimeType: "image/png", base64: "" };
+}
+
 (function initSelectionMaskModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const DEFAULT_CONTEXT_EXPANSION = 128;
@@ -59,13 +65,6 @@
     const maskSafetyPadding = Math.max(0, Number(maskExpansion) || 0) +
       (safeFeather > 0 ? Math.ceil(safeFeather) + FEATHER_CONTEXT_SAFETY_PIXELS : 0);
     return Math.max(requestedPadding, maskSafetyPadding);
-  }
-
-  function parseDataUrl(dataUrl) {
-    const match = String(dataUrl || "").match(/^data:([^;,]+)?;base64,(.+)$/i);
-    return match
-      ? { mimeType: String(match[1] || "image/png"), base64: String(match[2] || "") }
-      : { mimeType: "image/png", base64: "" };
   }
 
   function loadImage(dataUrl) {
@@ -254,7 +253,7 @@
     }
     placementContext.putImageData(placementData, 0, 0);
     const placementDataUrl = placementCanvas.toDataURL("image/png");
-    const placementParsed = parseDataUrl(placementDataUrl);
+    const placementParsed = parseMaskDataUrl(placementDataUrl);
     return {
       shape: rawMask.shape || "unknown",
       placementMask: { dataUrl: placementDataUrl, ...placementParsed, width, height, shape: rawMask.shape || "unknown" }
@@ -384,7 +383,7 @@
         asset: captured,
         maskAsset: {
           dataUrl: captured.selectionMaskDataUrl,
-          ...parseDataUrl(captured.selectionMaskDataUrl),
+          ...parseMaskDataUrl(captured.selectionMaskDataUrl),
           width: Number(captured.selectionMaskWidth) || Number(captured.uploadWidth) || null,
           height: Number(captured.selectionMaskHeight) || Number(captured.uploadHeight) || null,
           sourceBounds: cloneBounds(captured.selectionMaskBounds),
