@@ -1,4 +1,8 @@
 {
+  "jumpProviders": "Other APIs",
+  "jumpWorkflow": "Workflow",
+  "jumpTheme": "Theme",
+  "compact": "Compact layout · reduce spacing",
   "eyebrow": "Preferences",
   "title": "Settings",
   "language": {

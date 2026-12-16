@@ -1,0 +1,221 @@
+/* Main panels share layout across skins. Keep surface and color changes local to Business. */
+body[data-theme-style="business"] {
+  --chrome-shadow: none;
+  --workspace-card-shadow: none;
+  --workspace-card-border: 1px solid var(--border);
+  --field-shadow: none;
+  --workspace-section-gap: 6px;
+  --layout-gap: 6px;
+  --control-radius: 6px;
+  --field-radius: 6px;
+  --workspace-card-radius: 8px;
+}
+body[data-theme-style="business"] .view-nav {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
+}
+body[data-theme-style="business"] .nav-active-indicator {
+  background: var(--accent-wash);
+  box-shadow: inset 0 -2px var(--accent);
+  border: none;
+  border-radius: 4px 4px 0 0;
+}
+body[data-theme-style="business"] .view-nav .nav-tab.active,
+body[data-theme-style="business"] .view-nav .nav-tab.active .nav-tab-icon { color: var(--accent); }
+body[data-theme-style="business"] .panel-header-strip {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 4px;
+}
+body[data-theme-style="business"] .panel-main { scrollbar-color: var(--control-edge) transparent; }
+body[data-theme-style="business"] .panel-main :is(.panel-header-strip button:not(.update-badge-btn), .workspace-app-actions button, .prompt-action-group .mini-btn, .image-capture-stage .mini-btn, .workspace-third-party-settings-btn, .tool-search-bar button, .settings-jumps button, #btnShowTasks, .tool-studio-grid button.primary-btn) {
+  color: var(--text);
+  background: var(--panel-soft);
+  box-shadow: none;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  transform: none;
+  font-weight: 550;
+}
+body[data-theme-style="business"] .panel-main :is(.panel-header-strip .ghost-btn, .workspace-app-actions #btnOpenAppPicker, .tool-studio-grid button.primary-btn, .tool-search-bar button[aria-pressed="true"]) {
+  color: var(--accent);
+  background: var(--accent-wash);
+  border-color: var(--accent-soft);
+}
+body[data-theme-style="business"] .panel-main button:is(.mini-btn, .ghost-btn, .primary-btn):enabled:hover {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+body[data-theme-style="business"] .panel-main button:is(.mini-btn,.primary-btn,.ghost-btn)::after { box-shadow: none; }
+body[data-theme-style="business"] #btnRun {
+  background: var(--accent);
+  color: var(--control-ink);
+  box-shadow: none;
+  border: none;
+  transform: none;
+}
+body[data-theme-style="business"] .panel-main :is(.surface-card, .field-input, .workspace-app-meta) {
+  border-color: var(--border);
+  box-shadow: none;
+  border-radius: 7px;
+}
+body[data-theme-style="business"] .panel-main .field-input:focus { border-color: var(--accent); }
+body[data-theme-style="business"] .panel-main .surface-card { background-color: rgba(var(--surface-rgb), var(--surface-alpha)); }
+body[data-theme-style="business"] .workspace-app-meta { background: var(--panel-soft); }
+body[data-theme-style="business"] :is(.workspace-app-actions, #viewTools) [data-feature-new]::before { display: none; }
+body[data-theme-style="business"] .metric-pill,
+body[data-theme-style="business"] .version-text { background: transparent; border: none; box-shadow: none; padding: 0; }
+body[data-theme-style="business"] .metric-label { font-size: 10px; color: var(--muted); }
+body[data-theme-style="business"] .panel-main :is(.summary-strip,.prompt-length-hint,.dynamic-field-hint,.image-capture-stage-note) { font-size: 11px; line-height: 1.45; }
+body[data-theme-style="business"] .panel-main .field-label { font-size: 12px; }
+body[data-theme-style="business"] .workspace-input-card .field-input { font-size: 13px; line-height: 1.5; }
+body[data-theme-style="business"] .workspace-input-card textarea.field-input { line-height: 1.6; }
+
+/* Collapse the chrome around the active app, not the controls themselves. */
+#viewWorkspace .workspace-header-side { gap: 5px; }
+@media (max-width: 360px) {
+  #viewWorkspace .workspace-header-actions .version-text { display: none; }
+  #viewWorkspace .workspace-header-strip .mini-btn { padding-inline: 5px; }
+}
+#viewWorkspace .workspace-header-side .account-summary { flex: 1 1 auto; gap: 5px; }
+#viewWorkspace .workspace-header-actions { gap: 5px; }
+#viewWorkspace .workspace-header-strip button, #viewWorkspace .workspace-app-actions button { min-height: 26px; padding: 0 7px; min-width: 0; font-size: 11px; }
+#viewWorkspace .workspace-app-toolbar { gap: 6px; flex-wrap: wrap; }
+#viewWorkspace .workspace-app-actions { gap: 4px; flex-wrap: wrap; }
+#viewWorkspace .workspace-app-card { gap: 6px; padding: 7px 9px; }
+#viewWorkspace .workspace-app-meta { padding: 2px 7px; min-height: 34px; }
+#viewWorkspace .app-switch {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  padding: 3px 0;
+  min-height: 28px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+}
+#viewWorkspace .app-switch::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 4px auto;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+#viewWorkspace .app-switch .workspace-app-name { font-size: 13px; line-height: 1.45; font-weight: 600; }
+#viewWorkspace .app-switch:hover .workspace-app-name { color: var(--accent); }
+#viewWorkspace .workspace-third-party-copy .workspace-quick-count { flex-shrink: 1; }
+#viewWorkspace .workspace-third-party-copy .workspace-app-name { flex-shrink: 0; }
+
+/* Image wells: room for an unoccluded preview, a much smaller empty state. */
+#viewWorkspace .image-binding-card.image-capture-field-card { padding: 0; border: none; box-shadow: none; background: transparent; }
+#viewWorkspace .image-capture-stage { border-radius: 7px; border-width: 1px; }
+#viewWorkspace .image-capture-stage-empty { min-height: 138px; background-color: var(--accent-wash); }
+#viewWorkspace .image-capture-stage-empty-inner { gap: 6px; }
+.capture-symbol { width: 24px; height: 24px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; }
+#viewWorkspace .image-capture-stage-text { font-size: 12px; color: var(--text); font-weight: 500; }
+#viewWorkspace .image-capture-stage-corners { inset: 7px 7px auto; align-items: center; }
+#viewWorkspace .image-capture-stage-actions { bottom: 7px; left: 7px; }
+#viewWorkspace .image-capture-local-btn { bottom: 7px; right: 7px; }
+#viewWorkspace .image-capture-stage .mini-btn { min-height: 26px; font-size: 11px; padding: 0 8px; }
+#viewWorkspace .image-capture-settings-btn { width: auto; gap: 4px; }
+#viewWorkspace .image-capture-stage-filled, #viewWorkspace .image-capture-preview { min-height: 0; }
+#viewWorkspace .image-capture-preview { padding: 39px 0; background-color: #18181a; }
+#viewWorkspace .image-capture-preview img { height: clamp(116px, 21vh, 260px); max-height: none; }
+#viewWorkspace .image-capture-stage:has(.image-capture-settings-popover:not([hidden])) { min-height: 152px; }
+.optional-reference { border: 1px dashed var(--control-edge); border-radius: 6px; }
+.optional-reference summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 8px 10px; }
+.optional-reference summary:hover { color: var(--accent); }
+#viewWorkspace .prompt-field .field-label { flex-wrap: wrap; gap: 5px; }
+#viewWorkspace .prompt-action-group { flex-wrap: wrap; max-width: 100%; gap: 4px; }
+@media (max-width: 360px) {
+  #viewWorkspace .workspace-input-card .prompt-action-group .mini-btn { padding-inline: 5px; }
+}
+#viewWorkspace .prompt-action-group .mini-btn { min-height: 27px; padding-inline: 7px; }
+#viewWorkspace .dynamic-form { gap: 12px; }
+#viewWorkspace .dynamic-form > .dynamic-field { min-width: 0; gap: 5px; }
+#viewWorkspace .dynamic-field :is(.field-input,.image-capture-field-card):focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Only the action area sticks. Let even a long queue scroll away independently. */
+.run-dock { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; }
+.run-dock .workspace-quick-wrap { margin-bottom: 0; }
+.run-dock #btnRun { min-height: 36px; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; padding-inline: 9px; }
+.run-dock .workspace-run-actions { gap: 5px; }
+.run-dock .workspace-quick-popover { max-height: 35vh; overflow-y: auto; }
+#viewWorkspace .running-task-empty { display: none; }
+#viewWorkspace .running-task-list:has(> .running-task-empty:only-child) { display: none; }
+#viewWorkspace #taskStatusSummary { color: var(--muted); border: none; background: transparent; padding: 2px 8px; min-height: 0; }
+@media (max-width: 899px) {
+  #viewWorkspace .workspace-run-card { display: contents; }
+  .run-dock { background: rgb(var(--surface-rgb)); padding: 8px; border-radius: 8px; border: 1px solid var(--border); }
+}
+@media (max-width: 899px) and (min-height: 540px) {
+  #guideDock[hidden] + #appMain .run-dock {
+    position: sticky; bottom: 0; z-index: 8; box-shadow: 0 -4px 14px rgba(0,0,0,.16);
+  }
+  #guideDock[hidden] + #appMain { scroll-padding-bottom: 120px; }
+}
+
+/* Toolbox and settings. */
+.tool-search-bar, .settings-jumps { display: flex; gap: 5px; min-width: 0; align-items: center; padding: 1px 2px 4px; }
+.settings-jumps { flex-wrap: wrap; }
+.settings-jumps button { flex: 1; }
+.tool-search-bar input.field-input { flex: 1; min-width: 0; min-height: 32px; }
+.tool-search-bar .mini-btn, .settings-jumps .mini-btn { min-height: 31px; white-space: nowrap; padding: 0 8px; }
+.tool-search-bar button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+#toolNoResults { text-align: center; color: var(--muted); font-size: 13px; padding: 16px; }
+#viewTools [hidden], #btnShowTasks[hidden] { display: none; }
+#viewTools .tool-star {
+  display: inline-grid;
+  vertical-align: middle;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: none;
+  color: var(--muted);
+  padding: 0;
+  box-shadow: none;
+  border: none;
+  cursor: pointer;
+}
+#viewTools .tool-star svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+#viewTools .tool-star:is([aria-pressed="true"],:hover) { color: var(--accent); }
+#viewTools .tool-star[aria-pressed="true"] svg { fill: currentColor; }
+#viewTools .tool-item .tool-star { float: left; margin: -3px 3px 0 -2px; }
+#viewTools .tool-studio-grid .card-title { font-size: 13px; line-height: 1.5; }
+#viewTools .tool-studio-grid [class$="-header-line"], #viewTools .image-splitter-tool-heading { flex-wrap: wrap; }
+#viewTools .tool-studio-grid button.primary-btn { font-size: 11px; padding: 0 8px; min-height: 31px; min-width: 0; }
+#viewTools .tool-studio-grid .surface-card { padding: 9px; }
+#viewTools .tool-studio-card .subtle-note { font-size: 11px; line-height: 1.5; white-space: normal; }
+#viewTools .tool-studio-card .status-chip { font-size: 10px; }
+@media (max-width: 420px) {
+  #viewTools .tool-studio-card .status-chip:not(.license-tool-status) { display: none; }
+  #viewTools .tool-studio-card .tool-studio-icon { display: none; }
+  #viewTools .tool-studio-card [class$="-header-line"] { gap: 3px; }
+}
+#viewTools .tool-studio-grid .summary-strip { font-size: 11px; line-height: 1.45; border: 0; box-shadow: none; background: transparent; padding: 2px 0; white-space: normal; }
+#viewSettings .settings-grid { gap: 7px; }
+#viewSettings .settings-collapse-summary { min-height: 40px; }
+#viewSettings .settings-jumps .mini-btn { font-size: 11px; }
+body.compact-layout #viewWorkspace .dynamic-form { gap: 7px; }
+body.compact-layout .panel-main :is(.workspace-input-card,.workspace-app-card,.tool-studio-grid .surface-card,.settings-grid .surface-card) { padding: 5px 7px; }
+body.compact-layout #viewWorkspace .image-capture-stage-empty:not(:has(.image-capture-settings-popover:not([hidden]))) { min-height: 112px; }
+body.compact-layout .capture-symbol { display: none; }
+body.compact-layout .panel-main .field-input:not(textarea) { min-height: 29px; padding-block: 3px; }
+body.compact-layout #viewSettings .settings-collapse-summary { min-height: 31px; }
+@media (prefers-reduced-motion: reduce) {
+  .panel-main *, .view-nav * { transition-duration: 0s !important; animation-duration: 0s !important; }
+}

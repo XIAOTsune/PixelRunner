@@ -485,11 +485,20 @@ export function createFormInputs({
     imageInputContainer.innerHTML = "";
   }
 
+  function fieldLabel(input) {
+    const label = String(input.label || input.name || input.key || "").trim();
+    if (/^image$/i.test(label) && isImageInput(input) && findImageInputs(modules.state.state.currentApp)[0] === input) {
+      return pickLocaleText("主图", "Main image");
+    }
+    if (/^(text|prompt)$/i.test(label) && isPrimaryPromptField(input)) return pickLocaleText("提示词", "Prompt");
+    return label;
+  }
+
   function renderImageField(input) {
     const runtime = modules.runtime;
     const state = modules.state.state;
     const key = String(input.key || "").trim();
-    const label = runtime.escapeHtml(input.label || input.name || key);
+    const label = runtime.escapeHtml(fieldLabel(input));
     const asset = state.formValues[key];
     const hasAssignedAsset = hasImageAsset(asset);
     const previewSrc = getImageAssetPreviewSrc(asset);
@@ -505,13 +514,13 @@ export function createFormInputs({
             : asset.capturedFromSelection
               ? pickLocaleText("来源：Photoshop 当前选区", "Source: Active selection")
               : pickLocaleText("来源：Photoshop 当前文档", "Source: Active document"))
-      : pickLocaleText("点击捕获 Photoshop 图像", "Click to capture from Photoshop");
+      : "";
     const captureMeta = hasAssignedAsset
       ? formatImageAssetMeta(asset)
       : "";
-    const requiredMark = input.required ? '<span class="field-required">*</span>' : "";
+    const requiredMark = isRequiredInput(input) ? '<span class="field-required">*</span>' : "";
     const clearLabel = pickLocaleText("清空", "Clear");
-    const clickCaptureLabel = pickLocaleText("点击捕获", "Capture");
+    const emptyHint = pickLocaleText("从 Photoshop 捕获，或拖入图片", "Capture from Photoshop or drop an image");
     const localLabel = pickLocaleText("本地", "Local");
     const captureResolution = getImageCaptureResolution();
     const resolutionLabel = pickLocaleText("捕获分辨率", "Capture resolution");
@@ -526,7 +535,7 @@ export function createFormInputs({
               <div class="image-capture-corner-actions">
                 <button class="mini-btn image-capture-settings-btn" type="button" data-action="toggle-capture-resolution" title="${settingsTitle}" aria-label="${settingsTitle}" aria-expanded="false">
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 7h8m5 0h5M3 17h3m5 0h10"></path><circle cx="13.5" cy="7" r="2.5"></circle><circle cx="8.5" cy="17" r="2.5"></circle></svg>
-                  <span class="image-capture-resolution-badge">${captureResolution === "native" ? "" : runtime.escapeHtml(captureResolution.toUpperCase())}</span>
+                  <span class="image-capture-resolution-badge">${captureResolution === "native" ? pickLocaleText("原生", "Native") : runtime.escapeHtml(captureResolution.toUpperCase())}</span>
                 </button>
                 <button class="mini-btn image-capture-clear-btn" type="button" data-action="clear-captured-image" data-form-key="${runtime.escapeHtml(key)}" ${hasAssignedAsset ? "" : "disabled"}>${clearLabel}</button>
               </div>
@@ -553,8 +562,8 @@ export function createFormInputs({
                 ? `<div class="image-capture-preview"><img src="${runtime.escapeHtml(previewSrc)}" alt="${label}" /></div>`
                 : `
                   <div class="image-capture-stage-empty-inner">
-                    <div class="image-capture-stage-icon">↑</div>
-                    <div class="image-capture-stage-text">${clickCaptureLabel}</div>
+                    <svg class="capture-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M12 8v8m-4-4h8"/></svg>
+                    <div class="image-capture-stage-text">${emptyHint}</div>
                   </div>
                 `
             }
@@ -564,7 +573,7 @@ export function createFormInputs({
             <button class="mini-btn image-capture-local-btn" type="button" data-action="select-local-image" data-form-key="${runtime.escapeHtml(key)}">${localLabel}</button>
             <input class="local-image-file-input" type="file" accept="image/*" data-local-image-key="${runtime.escapeHtml(key)}" hidden />
           </div>
-          <div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>
+          ${hasAssignedAsset ? `<div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>` : ""}
         </div>
         ${input.warning ? `<span class="dynamic-field-hint mj-v9-warning" role="status">${runtime.escapeHtml(input.warning)}</span>` : ""}
         ${input.hint ? `<span class="dynamic-field-hint">${runtime.escapeHtml(input.hint)}</span>` : ""}
@@ -601,8 +610,8 @@ export function createFormInputs({
     const runtime = modules.runtime;
     const state = modules.state.state;
     const key = String(input.key || "").trim();
-    const label = runtime.escapeHtml(input.label || input.name || key);
-    const requiredMark = input.required ? '<span class="field-required">*</span>' : "";
+    const label = runtime.escapeHtml(fieldLabel(input));
+    const requiredMark = isRequiredInput(input) ? '<span class="field-required">*</span>' : "";
     const value = state.formValues[key];
     const escapedKey = runtime.escapeHtml(key);
     const placeholder = input.placeholder ? ` placeholder="${runtime.escapeHtml(input.placeholder)}"` : "";
@@ -820,7 +829,11 @@ export function createFormInputs({
     if (app.newApiMidjourney) return renderNewApiMidjourneyFields(app);
     const visibleInputs = app.inputs.filter(input => !input.hidden && input.type !== "hidden");
     const grouped = visibleInputs.filter(input => input.group);
-    const fields = visibleInputs.filter(input => !input.group).map(renderField);
+    const fields = visibleInputs.filter(input => !input.group).map(input => {
+      const field = renderField(input);
+      if (!isImageInput(input) || !/^referenceImage\d*$/.test(input.key) || isRequiredInput(input) || input.warning || hasImageFieldValue(modules.state.state.formValues[input.key])) return field;
+      return `<details class="optional-reference"><summary>${pickLocaleText("添加", "Add")} ${modules.runtime.escapeHtml(fieldLabel(input))} · ${pickLocaleText("可选", "Optional")}</summary>${field}</details>`;
+    });
     for (const [group, title] of [
       ["mj-references", pickLocaleText("参考图", "Reference images")],
       ["mj-advanced", pickLocaleText("高级参数", "Advanced parameters")]
@@ -982,7 +995,12 @@ export function createFormInputs({
     const missing = (Array.isArray(app.inputs) ? app.inputs : [])
       .filter(isRequiredInput)
       .filter((input) => isMissingRequiredValue(input, effectiveValues[input.key]));
-    if (missing.length > 0) throw new Error(`请先填写必填项：${missing.map((item) => item.label || item.key).join("、")}`);
+    if (missing.length) {
+      const names = missing.map(fieldLabel).join(pickLocaleText("、", ", "));
+      const error = new Error(pickLocaleText(`请先填写必填项：${names}`, `Required fields: ${names}`));
+      error.missingFieldKey = missing[0].key;
+      throw error;
+    }
   }
 
   function validateAppValues(app, values) {
@@ -1005,6 +1023,6 @@ export function createFormInputs({
     formatPromptLengthHint, getMomoVersionOptions, syncNewApiMidjourneyVersionFields,
     syncNewApiMidjourneyReferenceFields, renderAppFields, captureWorkspaceFormSnapshot,
     restoreWorkspaceFormSnapshot, collectFormValuesFromDom, resolveSourceDocumentFromImageInputs,
-    validateRunPayload, validateAppValues
+    fieldLabel, isRequiredInput, isMissingRequiredValue, validateRunPayload, validateAppValues
   };
 }

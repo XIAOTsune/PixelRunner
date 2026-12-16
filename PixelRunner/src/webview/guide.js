@@ -187,6 +187,7 @@ export function bindGuide(modules) {
       const view = target.closest(".panel-view");
       const tab = Object.keys(modules.main.VIEW_MAP).find(key => modules.main.VIEW_MAP[key] === view?.id);
       if (tab && !view.classList.contains("active")) modules.ui.setActiveView(tab);
+      if (view?.id === "viewTools" && target.closest("[hidden]")) view.dispatchEvent(new Event("guide-reveal"));
       const details = target.closest("details.settings-collapsible");
       if (details) details.open = true;
       // Forms are rebuilt when the user changes apps or quick settings.

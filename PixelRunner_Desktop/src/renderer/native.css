@@ -25,7 +25,7 @@ body { padding:1px; }
 .native-resize[data-edge="nw"],.native-resize[data-edge="se"] { cursor:nwse-resize; }.native-resize[data-edge="ne"],.native-resize[data-edge="sw"] { cursor:nesw-resize; }
 body.native-maximized .native-resize { display:none; }
 @media(min-width:900px){
-  .workspace-grid-classic{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,.85fr);align-items:start;}
+  .workspace-grid-classic{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,.85fr);grid-template-rows:auto auto 1fr;align-items:start;}
   .workspace-grid-classic>.workspace-app-card{grid-column:1;grid-row:1;}
   .workspace-grid-classic>.workspace-input-card{grid-column:1;grid-row:2/span 2;}
   .workspace-grid-classic>.workspace-run-card{grid-column:2;grid-row:1/span 2;}

@@ -118,23 +118,26 @@
           </section>
 
           <section class="surface-card workspace-run-card">
-            <div class="workspace-quick-wrap">
-              <div id="workspaceQuickBar" class="workspace-quick-bar" role="toolbar" aria-label="运行快捷开关"></div>
-              <div id="workspaceQuickMorePopover" class="workspace-quick-popover" hidden></div>
-            </div>
-            <div class="action-row workspace-run-actions">
-              <button id="btnRun" class="primary-btn workspace-run-btn" type="button" disabled data-i18n="workspace.run.start">开始运行</button>
-              <button
-                id="btnRunPlus"
-                class="secondary-btn workspace-run-plus-btn"
-                type="button"
-                title="使用 Plus 模式运行（48G 显存）"
-                aria-label="使用 Plus 模式运行，48G 显存"
-                data-i18n-title="workspace.run.plusTitle"
-                data-i18n-aria-label="workspace.run.plusAria"
-                disabled
-                hidden
-              >Plus</button>
+            <div class="run-dock">
+              <div class="workspace-quick-wrap">
+                <div id="workspaceQuickBar" class="workspace-quick-bar" role="toolbar" aria-label="运行快捷开关"></div>
+                <div id="workspaceQuickMorePopover" class="workspace-quick-popover" hidden></div>
+              </div>
+              <div class="action-row workspace-run-actions">
+                <button id="btnRun" class="primary-btn workspace-run-btn" type="button" disabled data-i18n="workspace.run.start">开始运行</button>
+                <button
+                  id="btnRunPlus"
+                  class="secondary-btn workspace-run-plus-btn"
+                  type="button"
+                  title="使用 Plus 模式运行（48G 显存）"
+                  aria-label="使用 Plus 模式运行，48G 显存"
+                  data-i18n-title="workspace.run.plusTitle"
+                  data-i18n-aria-label="workspace.run.plusAria"
+                  disabled
+                  hidden
+                >Plus</button>
+                <button id="btnShowTasks" type="button" class="mini-btn" aria-controls="runningTaskList" hidden></button>
+              </div>
             </div>
             <div id="runningTaskList" class="running-task-list">
               <div class="running-task-empty" data-i18n="workspace.run.noTasks">当前没有进行中的任务。</div>
@@ -179,6 +182,12 @@
           </div>
         </div>
 
+        <div class="tool-search-bar">
+          <input id="toolSearch" class="field-input" type="search" placeholder="搜索工具或用途" data-i18n-placeholder="tools.search" aria-label="搜索工具或用途" data-i18n-aria-label="tools.search" />
+          <button class="mini-btn" type="button" id="toolFavorites" aria-pressed="false" data-i18n="tools.favorites">收藏</button>
+          <button class="mini-btn" type="button" id="toolRecent" aria-pressed="false" data-i18n="tools.recent">最近</button>
+        </div>
+        <p id="toolNoResults" role="status" hidden></p>
         <div class="tool-studio-grid">
         <section class="surface-card tool-studio-card tool-glow-card">
           <div class="tool-glow-launcher">
@@ -453,6 +462,12 @@
           </div>
         </div>
 
+        <div class="settings-jumps">
+          <button type="button" class="mini-btn" data-jump="settingsApiKeyInput">RunningHub</button>
+          <button type="button" class="mini-btn" data-jump="thirdPartySettingsDetails" data-i18n="settings.jumpProviders">第三方 API</button>
+          <button type="button" class="mini-btn" data-jump="workflowSettings" data-i18n="settings.jumpWorkflow">工作流</button>
+          <button type="button" class="mini-btn" data-jump="appearanceSettings" data-i18n="settings.jumpTheme">外观</button>
+        </div>
         <div class="settings-grid">
           <section class="surface-card language-settings-card" title="切换后立即生效，Photoshop 新建图层名称与运行日志也会同步跟随。" data-i18n-title="settings.language.hint">
             <div class="language-settings-row">
@@ -624,7 +639,7 @@
             </div>
           </details>
 
-          <details class="surface-card settings-collapsible">
+          <details id="workflowSettings" class="surface-card settings-collapsible">
             <summary class="settings-collapse-summary">
               <span class="settings-collapse-title" data-i18n="settings.advanced.title">高级设置</span>
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
@@ -729,13 +744,14 @@
             </div>
           </details>
 
-          <details class="surface-card settings-collapsible">
+          <details id="appearanceSettings" class="surface-card settings-collapsible">
             <summary class="settings-collapse-summary">
               <span class="settings-collapse-title" data-i18n="settings.theme.title">主题设置</span>
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body">
               <div class="field">
+                <label class="checkbox-line"><input type="checkbox" id="compactLayout" /><span data-i18n="settings.compact">紧凑布局 · 减少控件间距</span></label>
                 <span class="field-label" data-i18n="settings.theme.styleLabel">界面风格（可与配色自由搭配）</span>
                 <div class="theme-style-grid" id="themeStyleGrid" role="group" aria-label="界面风格" data-i18n-aria-label="settings.theme.styleGroupAria">
                   <button class="theme-style-card is-selected" type="button" data-theme-style="business" aria-pressed="true">

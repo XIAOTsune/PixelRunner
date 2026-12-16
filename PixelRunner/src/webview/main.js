@@ -1,3 +1,4 @@
+import { bindPanelNavigation } from "./panel-navigation.js";
 import { bindGuide } from "./guide.js";
 import { version as manifestVersion } from "../../manifest.json";
 
@@ -19,6 +20,7 @@ function initializePixelRunnerApp() {
   document.body.classList.toggle("is-browser-preview", !modules.runtime.isPluginRuntime());
 
   modules.ui.bindTabs();
+  bindPanelNavigation();
   modules.ui.bindTactileFeedback();
   modules.ui.bindSettingsCollapsibles();
   modules.ui.bindToolActions();

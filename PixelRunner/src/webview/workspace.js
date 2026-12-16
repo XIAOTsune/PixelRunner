@@ -38,7 +38,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     formatPromptLengthHint, getMomoVersionOptions, syncNewApiMidjourneyVersionFields,
     syncNewApiMidjourneyReferenceFields, renderAppFields, captureWorkspaceFormSnapshot,
     restoreWorkspaceFormSnapshot, collectFormValuesFromDom, resolveSourceDocumentFromImageInputs,
-    validateRunPayload, validateAppValues
+    fieldLabel, isRequiredInput, isMissingRequiredValue, validateRunPayload, validateAppValues
   } = createFormInputs({
     modules, renderWorkspace, captureCurrentDocumentImage
   });
@@ -170,17 +170,18 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
 
   function renderAppMeta(app) {
     const runtime = modules.runtime;
+    const switchLabel = pickLocaleText("切换应用", "Switch app");
     if (!app) {
-      return `<div class="workspace-app-placeholder">${runtime.escapeHtml(pickLocaleText("请先点击右侧切换应用", "Click Switch to choose an app"))}</div>`;
+      return `<button type="button" class="app-switch">${pickLocaleText("选择应用", "Choose an app")}</button>`;
     }
     if (modules.state.isThirdPartyApp(app)) {
       const descriptor = modules.state.getThirdPartyProviderDescriptor();
       const selectedModel = modules.state.state.formValues?.model || descriptor.config.selectedModel || pickLocaleText("未选择模型", "No model");
       const tpTitle = pickLocaleText("第三方 API", "Third-Party API");
       const tpSettingsLabel = pickLocaleText("打开第三方设置", "Open Third-Party Settings");
-      return `<div class="workspace-app-summary workspace-third-party-summary"><div class="workspace-third-party-copy"><div class="workspace-app-name">${runtime.escapeHtml(tpTitle)}</div><span class="workspace-quick-count">${runtime.escapeHtml(descriptor.shortLabel)} · ${runtime.escapeHtml(String(selectedModel))}</span></div><button class="mini-btn workspace-third-party-settings-btn" type="button" data-action="open-third-party-settings" title="${runtime.escapeHtml(tpSettingsLabel)}" aria-label="${runtime.escapeHtml(tpSettingsLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.55v-.1A1.7 1.7 0 0 0 8.4 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.55h.3A1.7 1.7 0 0 0 4 8.4a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.6l.06.06A1.7 1.7 0 0 0 8.4 4a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2.3V2h4.05v.3A1.7 1.7 0 0 0 15 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.4a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.3v4.05h-.3A1.7 1.7 0 0 0 19.4 15Z"></path></svg></button></div>`;
+      return `<div class="workspace-app-summary workspace-third-party-summary"><button type="button" class="app-switch workspace-third-party-copy" title="${switchLabel}" aria-haspopup="dialog"><span class="workspace-app-name">${runtime.escapeHtml(tpTitle)}</span><span class="workspace-quick-count">${runtime.escapeHtml(descriptor.shortLabel)} · ${runtime.escapeHtml(String(selectedModel))}</span></button><button class="mini-btn workspace-third-party-settings-btn" type="button" data-action="open-third-party-settings" title="${runtime.escapeHtml(tpSettingsLabel)}" aria-label="${runtime.escapeHtml(tpSettingsLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"></path><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.55v-.1A1.7 1.7 0 0 0 8.4 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2V9.55h.3A1.7 1.7 0 0 0 4 8.4a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.46 3.6l.06.06A1.7 1.7 0 0 0 8.4 4a1.7 1.7 0 0 0 1-.6A1.7 1.7 0 0 0 9.8 2.3V2h4.05v.3A1.7 1.7 0 0 0 15 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.4a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.3v4.05h-.3A1.7 1.7 0 0 0 19.4 15Z"></path></svg></button></div>`;
     }
-    return `<div class="workspace-app-summary"><div class="workspace-app-name">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</div></div>`;
+    return `<button type="button" class="app-switch" title="${switchLabel}" aria-haspopup="dialog"><span class="workspace-app-name">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</span></button>`;
   }
 
   function renderQuickModeMeta() {
@@ -246,6 +247,17 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   }
 
   function logPreflightError(error) {
+    if (error.missingFieldKey) {
+      const container = modules.runtime.getById("dynamicInputContainer");
+      const controls = container?.querySelectorAll("[data-form-key]:is(input,textarea,select,.image-capture-field-card)");
+      const field = Array.from(controls || []).find(node => node.dataset.formKey === error.missingFieldKey);
+      if (field) {
+        const section = field.closest("details");
+        if (section) section.open = true;
+        field.scrollIntoView({ block: "center" });
+        field.focus({ preventScroll: true });
+      }
+    }
     const state = modules.state.state;
     const comfy = state.workspaceMode === "comfyui";
     const thirdParty = !comfy && modules.state.isThirdPartyApp(state.currentApp);
@@ -826,6 +838,27 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     `;
   }
 
+  function missingProviderKey() {
+    const state = modules.state.state;
+    if (!state.currentApp || ["quick", "comfyui"].includes(state.workspaceMode)) return "";
+    if (modules.state.isThirdPartyApp(state.currentApp)) {
+      const provider = modules.state.getThirdPartyProviderDescriptor();
+      return String(provider.config.apiKey || "").trim() ? "" : provider.shortLabel || provider.label;
+    }
+    return modules.runtime.isPluginRuntime() && !String(state.settings.apiKey || "").trim() ? "RunningHub" : "";
+  }
+
+  let showingInputSummary = false;
+  function refreshInputSummary() {
+    const state = modules.state.state;
+    const taskStatusSummary = modules.runtime.getById("taskStatusSummary");
+    if (!taskStatusSummary || !state.currentApp || ["quick", "comfyui"].includes(state.workspaceMode) || runState.captureInProgress || isRunCooldownActive()) return;
+    const missing = (state.currentApp.inputs || []).find(input => isRequiredInput(input) && isMissingRequiredValue(input, state.formValues[input.key]));
+    taskStatusSummary.textContent = missing
+      ? pickLocaleText(`请先填写必填项 · ${fieldLabel(missing)}`, `Required · ${fieldLabel(missing)}`)
+      : pickLocaleText("输入已就绪", "Inputs ready");
+  }
+
   function updateRunButtonState() {
     const state = modules.state.state;
     const runButton = modules.runtime.getById("btnRun");
@@ -848,9 +881,16 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     const comfyMode = state.workspaceMode === "comfyui";
     const comfyState = state.comfyui || {};
     const hasComfyWorkflow = Boolean(comfyState.currentWorkflow);
+    const missingKey = missingProviderKey();
+    const tasksButton = modules.runtime.getById("btnShowTasks");
+    if (tasksButton) {
+      tasksButton.hidden = !hasRunningTask;
+      tasksButton.textContent = pickLocaleText("任务", "Tasks") + (activeCount + queuedCount ? ` ${activeCount + queuedCount}` : "");
+    }
 
     if (runButton) {
       runButton.hidden = false;
+      runButton.title = "";
       runButton.disabled = runState.preparingSubmission || quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || runState.captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
         runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
@@ -881,12 +921,15 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         runButton.textContent = t("workspace.run.concurrencyFull", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("并发已满 {active}/{max}", "Busy {active}/{max}", { active: activeCount, max: maxConcurrentTasks }));
       } else if (cooldownActive) {
         runButton.textContent = t("workspace.run.cooldown", { seconds: cooldownSeconds }, pickLocaleText("请稍候 {seconds}s", "Wait {seconds}s", { seconds: cooldownSeconds }));
+      } else if (missingKey) {
+        runButton.textContent = pickLocaleText(`配置 ${missingKey} 密钥`, `Set ${missingKey} key`);
       } else if (activeCount > 0) {
         runButton.textContent = t("workspace.run.runNew", { active: activeCount, max: maxConcurrentTasks }, pickLocaleText("运行新任务 {active}/{max}", "Run New ({active}/{max})", { active: activeCount, max: maxConcurrentTasks }));
       } else {
         const displayName = modules.state.getAppDisplayName(state.currentApp);
         const batchCount = getCurrentBatchDrawCount();
-        const baseLabel = t("workspace.run.runNamed", { name: displayName }, pickLocaleText("运行 {name}", "Run {name}", { name: displayName }));
+        runButton.title = displayName;
+        const baseLabel = t("workspace.run.start", undefined, pickLocaleText("开始运行", "Run"));
         runButton.textContent = batchCount > 1 ? `${baseLabel} ×${batchCount}` : baseLabel;
       }
     }
@@ -897,7 +940,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
       const plusModeEnabled = state.settings && state.settings.plusModeEnabled === true;
       runPlusButton.hidden = !plusModeEnabled || comfyMode;
-      runPlusButton.disabled = runState.preparingSubmission || quickMode || comfyMode || !hasCurrentApp || runState.captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runPlusButton.disabled = Boolean(missingKey) || runState.preparingSubmission || quickMode || comfyMode || !hasCurrentApp || runState.captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       runPlusButton.title = isThirdPartyApp ? "Plus 模式仅适用于 RunningHub 应用" : "使用 Plus 模式运行（48G 显存）";
       runPlusButton.setAttribute(
         "aria-label",
@@ -905,6 +948,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
       );
     }
 
+    showingInputSummary = false;
     if (taskStatusSummary) {
       if (quickMode) {
         taskStatusSummary.textContent =
@@ -930,10 +974,13 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         taskStatusSummary.textContent = `后台任务：已进入提交冷却，${cooldownSeconds}s 后可继续发送新任务。`;
       } else if (activeCount > 0) {
         taskStatusSummary.textContent = `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}，可继续发送新任务，也可在卡片中逐个取消。`;
+      } else if (missingKey) {
+        taskStatusSummary.textContent = pickLocaleText(`尚未配置 ${missingKey} API Key，点击上方按钮前往设置。`, `Add your ${missingKey} API key using the button above.`);
       } else if (hasRunningTask) {
         taskStatusSummary.textContent = `后台任务：当前无进行中任务，已保留最近 ${runningTasks.length} 条任务卡片。`;
       } else {
-        taskStatusSummary.textContent = `后台任务：无，已就绪，可直接运行 ${modules.state.getAppDisplayName(state.currentApp)}。`;
+        showingInputSummary = true;
+        refreshInputSummary();
       }
     }
 
@@ -1778,6 +1825,10 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
 
     if (appPickerMeta) {
       appPickerMeta.addEventListener("click", (event) => {
+        if (event.target.closest(".app-switch")) {
+          modules.runtime.getById("btnOpenAppPicker").click();
+          return;
+        }
         const target = event.target && event.target.closest('[data-action="open-third-party-settings"]');
         if (!target || !appPickerMeta.contains(target)) return;
         event.preventDefault();
@@ -2021,6 +2072,10 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         }
       });
 
+      dynamicInputContainer.addEventListener("input", () => {
+        if (showingInputSummary) refreshInputSummary();
+      });
+
       function closeCaptureSettings(restoreFocus = false) {
         const popover = dynamicInputContainer.querySelector(".image-capture-settings-popover:not([hidden])");
         if (!popover) return false;
@@ -2037,7 +2092,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         dynamicInputContainer.querySelectorAll(".image-capture-settings-btn").forEach(button => {
           button.title = title;
           button.setAttribute("aria-label", title);
-          button.querySelector(".image-capture-resolution-badge").textContent = resolution === "native" ? "" : resolution.toUpperCase();
+          button.querySelector(".image-capture-resolution-badge").textContent = resolution === "native" ? pickLocaleText("原生", "Native") : resolution.toUpperCase();
         });
         dynamicInputContainer.querySelectorAll(".image-capture-resolution-choice").forEach(choice => {
           choice.setAttribute("aria-pressed", String(choice.dataset.resolution === resolution));
@@ -2235,7 +2290,16 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     if (quickEntryNoticeConfirm) quickEntryNoticeConfirm.addEventListener("click", closeQuickEntryNoticeModal);
 
     if (runButton) {
+      modules.runtime.getById("btnShowTasks")?.addEventListener("click", () => {
+        modules.runtime.getById("runningTaskList").scrollIntoView({ block: "start" });
+      });
       runButton.addEventListener("click", async () => {
+        if (missingProviderKey()) {
+          if (modules.state.isThirdPartyApp(modules.state.state.currentApp)) return openThirdPartySettings();
+          modules.ui.setActiveView("tabSettings");
+          modules.runtime.getById("settingsApiKeyInput").focus();
+          return;
+        }
         try {
           await runCurrentWorkspaceTask();
         } catch (error) {

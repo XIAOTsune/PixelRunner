@@ -1,4 +1,8 @@
 {
+  "jumpProviders": "第三方 API",
+  "jumpWorkflow": "工作流",
+  "jumpTheme": "外观",
+  "compact": "紧凑布局 · 减少控件间距",
   "eyebrow": "运行设置",
   "title": "设置",
   "language": {

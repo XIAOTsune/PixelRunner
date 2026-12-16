@@ -269,3 +269,31 @@ test("queued work keeps the placement choice made at enqueue, including workflow
   assert.equal(state.runningTasks.length, 5);
   assert.ok(state.runningTasks.every(task => task.status === "succeeded"));
 });
+
+test("run action distinguishes missing keys, required values and a ready batch", async () => {
+  const { ws, modules, state, run, summary } = await setup();
+  modules.runtime.isPluginRuntime = () => true;
+  state.workspaceMode = "app";
+  state.currentApp = { id: "demo", name: "Long application name", inputs: [{ key: "subject", label: "主体", type: "text", required: true }] };
+  state.formValues = { subject: " " };
+  state.settings.apiKey = "";
+  ws.updateRunButtonState();
+  assert.match(run.textContent, /配置 RunningHub/);
+  assert.doesNotMatch(summary.textContent, /已就绪/);
+  state.settings.apiKey = "demo";
+  ws.updateRunButtonState();
+  assert.match(summary.textContent, /必填项.*主体/);
+  state.formValues.subject = "test";
+  state.settings.batchDrawCount = 3;
+  ws.updateRunButtonState();
+  assert.match(summary.textContent, /已就绪/);
+  assert.equal(run.textContent, "开始运行 ×3");
+  state.currentApp = { id: modules.state.THIRD_PARTY_APP_ID, inputs: [] };
+  ws.updateRunButtonState();
+  assert.match(run.textContent, /配置 .*密钥/);
+  assert.doesNotMatch(summary.textContent, /已就绪/);
+  let tab;
+  modules.ui.setActiveView = id => { tab = id; };
+  await run.click();
+  assert.equal(tab, "tabSettings");
+});

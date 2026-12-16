@@ -83,6 +83,20 @@ async function checkGuide(topics) {
   };
   const catalog = get("guideCatalog");
   const dock = get("guideDock");
+  click("tabTools");
+  const toolSearch = value => {
+    get("toolSearch").value = value;
+    get("toolSearch").dispatchEvent(new win.Event("input"));
+  };
+  toolSearch("切图");
+  check(get("btnOpenImageSplitter").offsetHeight && !get("btnOpenRelight").offsetHeight, "Filter standalone tools");
+  get("btnOpenImageSplitter").closest("section").querySelector(".tool-star").click();
+  toolSearch("");
+  click("toolFavorites");
+  check(get("btnOpenImageSplitter").offsetHeight && !get("btnObserver").offsetHeight, "Filter favorite tools");
+  toolSearch("unmatched-query");
+  check(!get("toolNoResults").hidden, "Empty tools");
+  click("tabWorkspace");
   click("btnDonate");
   click("btnOpenGuide");
   click("guideClose");
@@ -104,6 +118,7 @@ async function checkGuide(topics) {
   check(doc.querySelectorAll("#guideList h4").length === 1, "Filter by category");
   select("observe");
   click("guideNext");
+  check(get("btnObserver").offsetHeight && !get("toolSearch").value, "Guide reveals filtered tools");
   click("guideExit");
   check(dock.hidden && !doc.querySelector(".guide-target"), "Exit");
   click("btnDonateTools");
@@ -172,4 +187,36 @@ async function checkGuide(topics) {
   click("guideExit");
   check(get("appPickerModal").classList.contains("is-open") && !doc.querySelector(".guide-window, .guide-target"), "Exit keeps picker open");
   click("appPickerModalClose");
+  await settle();
+  click("tabTools");
+  click("toolRecent");
+  check(get("btnOpenImageSplitter").offsetHeight && !get("btnObserver").offsetHeight, "Recent tools");
+  click("tabWorkspace");
+  win.PixelRunnerModules.apps.setCurrentThirdPartyApp();
+  await settle();
+  const reference = doc.querySelector(".optional-reference");
+  check(reference && !reference.open, "Empty reference is collapsed");
+  const run = get("btnRun").getBoundingClientRect();
+  const panel = get("appMain").getBoundingClientRect();
+  check(run.top > panel.top && run.bottom <= panel.bottom + 1, "Run visible in long forms");
+  doc.querySelector('[data-action="quick-toggle-more"]').click();
+  const quick = get("workspaceQuickMorePopover").getBoundingClientRect();
+  check(quick.height && quick.top >= panel.top && quick.bottom <= panel.bottom, "Quick settings stay visible");
+  doc.querySelector('[data-action="quick-toggle-more"]').click();
+  click("btnRun");
+  check(get("thirdPartySettingsDetails").open && get("viewSettings").offsetHeight, "Open provider settings");
+  doc.querySelector('[data-jump="appearanceSettings"]').click();
+  check(get("appearanceSettings").open, "Appearance shortcut");
+  click("compactLayout");
+  check(doc.body.classList.contains("compact-layout"), "Compact layout");
+  click("tabWorkspace");
+  const modules = win.PixelRunnerModules;
+  modules.state.state.currentApp = { id: "test-missing", name: "test", inputs: [
+    { key: "subject", label: "Subject", type: "text", required: true }
+  ] };
+  modules.state.state.formValues = {};
+  modules.workspace.renderWorkspace();
+  click("btnRun");
+  await settle();
+  check(doc.activeElement.dataset.formKey === "subject", "Focus missing field");
 }
