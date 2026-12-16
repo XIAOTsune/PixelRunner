@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { guideLessons } from "../src/webview/guide-lessons.js";
+
+const html = readFileSync("app.html", "utf8");
+const main = html.slice(html.indexOf('<main id="appMain"'), html.indexOf("</main>"));
+const zh = guideLessons(text => text);
+const en = guideLessons((_, text) => text);
+assert.equal(new Set(zh.map(item => item.id)).size, zh.length, "Progress IDs must be unique");
+assert.equal(en.length, zh.length);
+for (const [i, lesson] of zh.entries()) {
+  assert.equal(lesson.id, en[i].id);
+  assert.ok(lesson.steps.length);
+  assert.ok(lesson.group && lesson.title && en[i].group && en[i].title, lesson.id);
+  assert.deepEqual(lesson.steps.map(s => s.target), en[i].steps.map(s => s.target));
+  for (const [j, step] of lesson.steps.entries()) {
+    for (const field of ["text", "check", "help"]) {
+      assert.ok(step[field] && en[i].steps[j][field], `Missing ${field}: ${lesson.id}/${j}`);
+    }
+    if (step.inside) assert.equal(html.split(`id="${step.inside}"`).length, 2, step.inside);
+    if (step.target === null) continue;
+    assert.equal(main.split(`id="${step.target}"`).length, 2, `Expected one panel target: ${step.target}`);
+  }
+}
+console.log(`Checked ${zh.length} guided topics in both languages.`);
+
+// Run after npm run build with node scripts/test-guide.mjs --browser.
+if (process.argv.includes("--browser")) {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { dirname, join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const chrome = process.env.CHROME_PATH || (process.platform === "win32"
+    ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" : "google-chrome");
+  const parent = realpathSync(tmpdir());
+  const dir = mkdtempSync(join(parent, "pr-guide-"));
+  try {
+    const page = join(dir, "test.html");
+    const url = pathToFileURL(realpathSync("app.html")).href;
+    writeFileSync(page, `<!doctype html><meta charset="utf-8">
+      <script>localStorage.setItem("pixelrunner.guide.v1", JSON.stringify({split: 2}))</script>
+      <iframe width="320" height="560" src="${url}"></iframe>
+      <script>window.onload = () => setTimeout(async () => {
+        try { await (${checkGuide.toString()})(${JSON.stringify(zh.map(l => [l.id, l.steps.length]))});
+          document.body.textContent = "guide passed"; }
+        catch (e) { document.body.textContent = e.stack; }
+      }, 500)</script>`);
+    const output = execFileSync(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking",
+      "--allow-file-access-from-files", "--virtual-time-budget=2500", `--user-data-dir=${join(dir, "profile")}`,
+      "--dump-dom", pathToFileURL(page).href], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+    assert.ok(output.includes("<body>guide passed</body>"), output.slice(-1500));
+    console.log("Guide browser checks passed.");
+  } finally {
+    if (dirname(realpathSync(dir)) === parent) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+async function checkGuide(topics) {
+  const win = document.querySelector("iframe").contentWindow;
+  const doc = win.document;
+  const get = id => doc.getElementById(id);
+  const click = id => get(id).click();
+  const select = id => doc.querySelector(`[data-lesson="${id}"]`).click();
+  const check = (ok, label) => { if (!ok) throw new Error(label); };
+  const search = value => {
+    get("guideSearch").value = value;
+    get("guideSearch").dispatchEvent(new win.Event("input"));
+  };
+  const catalog = get("guideCatalog");
+  const dock = get("guideDock");
+  click("btnDonate");
+  click("btnOpenGuide");
+  click("guideClose");
+  check(!catalog.open && get("donationModal").classList.contains("is-open"), "Close to support");
+  click("btnOpenGuide");
+  check(catalog.open && catalog.scrollWidth <= catalog.clientWidth, "Open narrow catalog");
+  search("没回贴");
+  check(doc.querySelector(".guide-topic").dataset.lesson === "missing-result", "Search");
+  search("unmatched-query");
+  doc.querySelector("#guideList button").click();
+  get("guideGroup").selectedIndex = 1;
+  get("guideGroup").dispatchEvent(new win.Event("change"));
+  check(doc.querySelectorAll("#guideList h4").length === 1, "Filter by category");
+  select("observe");
+  click("guideNext");
+  click("guideExit");
+  check(dock.hidden && !doc.querySelector(".guide-target"), "Exit");
+  click("btnDonateTools");
+  click("btnOpenGuide");
+  select("observe");
+  check(get("guidePosition").textContent === "2 / 3", "Resume");
+  const checkpoint = get("guideCheck").textContent;
+  click("guideHelp");
+  check(get("guideCheck").textContent !== checkpoint, "Step-specific help");
+  click("guideHelp");
+  check(get("guideCheck").textContent === checkpoint, "Restore checkpoint");
+  click("guideFold");
+  check(get("guideBody").hidden && dock.offsetHeight < 60, "Compact header");
+  click("guideFold");
+  check(JSON.parse(win.localStorage.getItem("pixelrunner.guide.v2")).split === 5, "Preserve completed lessons from v1");
+  click("tabSettings");
+  click("guideLocate");
+  check(get("btnObserver").offsetHeight, "Relocate");
+  click("guidePrevious");
+  win.PixelRunnerModules.i18n.applyLocale("en", { syncHost: false });
+  check(get("guideNext").textContent === "Next", "Language change");
+  click("guideIndex");
+  const clicks = [];
+  get("appMain").addEventListener("click", event => clicks.push(event.target.id));
+  for (const [id, count] of topics) {
+    select(id);
+    for (let i = 0; i < count; i++) {
+      const target = doc.querySelector(".guide-target");
+      const panel = get("appMain").getBoundingClientRect();
+      const rect = target?.getBoundingClientRect();
+      check(!catalog.open && !dock.hidden && dock.scrollWidth <= dock.clientWidth, `Dock ${id}/${i}`);
+      if ((id === "observe" && i === 0) || (id === "first-image" && i === 5)) {
+        check(!target && get("guideLocate").hidden, "No misleading target for Photoshop steps");
+      } else check(rect?.height && rect.top < panel.bottom && rect.bottom > panel.top, `Target ${id}/${i} ${target?.id} ${rect?.top} ${panel.top}`);
+      if (id === "first-image" && i === 8) {
+        check(target.dataset.action === "quick-toggle-auto-return", "Resolve dynamic button");
+      }
+      click("guideNext");
+    }
+    check(catalog.open && dock.hidden && !doc.querySelector(".guide-target"), `Finish ${id}`);
+  }
+  check(!clicks.length, "Guide must not click panel controls");
+  check(get("guideSummary").textContent.includes(`${topics.length}/${topics.length}`), "All completed");
+
+  const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+  select("split");
+  click("btnOpenImageSplitter");
+  await settle();
+  const popup = get("imageSplitModal");
+  check(popup.classList.contains("guide-window"), "Open splitter below guide");
+  check(popup.getBoundingClientRect().top >= dock.getBoundingClientRect().bottom, "No overlap");
+  check(get("btnImageSplitLoadSource").classList.contains("guide-target"), "Highlight source");
+  click("guideNext");
+  check(get("imageSplitPresetInput").classList.contains("guide-target"), "Highlight layout");
+  click("guideFold");
+  check(popup.getBoundingClientRect().top < dock.getBoundingClientRect().bottom + 8, "Fold expands popup space");
+  click("imageSplitModalClose");
+  await settle();
+  check(!popup.classList.contains("guide-window") && !popup.style.getPropertyValue("--guide-top"), "Restore splitter");
+  click("guideIndex");
+  select("first-image");
+  for (let i = 0; i < 4; i++) click("guideNext");
+  click("btnOpenAppPicker");
+  await settle();
+  check(get("appPickerModeTabs").classList.contains("guide-target"), "Highlight picker tabs");
+  click("guideExit");
+  check(get("appPickerModal").classList.contains("is-open") && !doc.querySelector(".guide-window, .guide-target"), "Exit keeps picker open");
+  click("appPickerModalClose");
+}

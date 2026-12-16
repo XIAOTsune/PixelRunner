@@ -201,3 +201,271 @@ body[data-theme-style="cream"] .donation-invite-row,
 body[data-theme-style="cream"] .rh-invite-code-pill {
   background: #efe3cf;
 }
+
+/* In-panel walkthroughs */
+#guideCatalog {
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--workspace-card-radius, 12px);
+  box-shadow: var(--chrome-shadow);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#guideCatalog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, 96vw);
+  max-width: 96vw;
+  height: min(700px, 94vh);
+  max-height: 94vh;
+  padding: 12px;
+  margin: auto;
+}
+
+#guideCatalog::backdrop {
+  background: rgba(8, 12, 18, 0.68);
+}
+
+.guide-heading,
+.guide-topic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-strong);
+}
+
+.guide-heading button,
+.guide-topic small {
+  flex: none;
+}
+
+#guideTitle,
+#guideCatalog p {
+  margin: 0;
+}
+
+#guideCatalog .subtle-note,
+#guideSummary {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.guide-filters {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 6px;
+}
+
+.guide-filters .field-input {
+  min-width: 0;
+  min-height: 32px;
+}
+
+#guideList {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px 5px 0;
+  scrollbar-width: thin;
+}
+
+#guideList h4 {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--text-strong);
+}
+
+#guideList h4:first-child {
+  margin-top: 0;
+}
+
+.guide-topic {
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 8px;
+  margin-bottom: 4px;
+  border-radius: var(--control-radius);
+  border: 1px solid var(--border);
+  background: rgb(var(--surface-soft-rgb));
+  text-align: left;
+  white-space: normal;
+  font: inherit;
+  cursor: pointer;
+}
+
+.guide-topic small {
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.guide-topic:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+#guideCatalog :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#guideCatalog .subtle-note {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.65;
+}
+
+#guideCatalog .guide-topic {
+  font-size: 13px;
+  min-height: 44px;
+}
+
+#guideSummary {
+  white-space: pre-line;
+}
+
+/* Keep the coach readable against dark skins and custom photo backgrounds. */
+#guideDock {
+  flex: none;
+  margin: 0 3px 3px;
+  border-radius: 12px;
+  border: 1px solid #ffc15f;
+  overflow: hidden;
+  color: #182e40;
+  background: #fff9eb;
+  box-shadow: 0 3px 0 #bd6b20, 0 5px 12px #0003;
+  font: 13px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 6px 2px 11px;
+  background: #173249;
+  color: white;
+  white-space: nowrap;
+}
+
+.guide-brand {
+  color: #ffce7d;
+  font-weight: 750;
+}
+
+#guidePosition {
+  font-variant-numeric: tabular-nums;
+}
+
+#guideLesson {
+  flex: 1;
+  color: #e0e9f2;
+  white-space: normal;
+  line-height: 1.25;
+  text-wrap: balance;
+  font-size: 12px;
+}
+
+.guide-track { background: #d7e1e8; }
+#guideProgress { height: 4px; background: #f49524; }
+
+#guideDock button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: inherit;
+  min-width: 0;
+  min-height: 30px;
+  font: inherit;
+  font-weight: 600;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+#guideDock .guide-banner button:hover { background: #ffffff24; }
+#guideDock button:disabled { color: #777875; cursor: default; }
+#guideDock :focus-visible { outline: 2px solid #e88715; outline-offset: -2px; }
+
+.guide-instruction {
+  padding: 9px 12px 6px;
+  max-height: clamp(76px, 24vh, 174px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #907753 transparent;
+}
+
+#guideInstruction {
+  display: block;
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.guide-feedback {
+  margin-top: 5px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: #314e59;
+  font-size: 14px;
+}
+
+#guideCheckLabel {
+  flex: none;
+  padding: 1px 5px;
+  background: #d8efe5;
+  color: #095744;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+#guideDock.show-help #guideCheckLabel,
+#guideDock #guideHelp[aria-pressed="true"] { background: #ffe1ad; color: #763703; }
+
+.guide-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr 1.2fr 1.45fr;
+  padding: 2px 7px 8px;
+  gap: 3px;
+}
+
+#guideDock .guide-actions button { min-height: 34px; }
+#guideDock .guide-actions:has(#guideLocate[hidden]) { grid-template-columns: 1fr 1.35fr 1.2fr 1.45fr; }
+#guideDock .guide-actions button:hover:enabled { background: #f2e7ce; }
+#guideDock #guideHelp { color: #904100; }
+#guideDock #guidePrevious { border-color: #bfbaaa; }
+#guideDock #guideNext { background: #173249; color: white; }
+#guideDock #guideNext:hover { background: #245275; }
+
+/* Dark and light edges separate the orange frame from any button color. */
+#appMain .guide-target,
+.guide-window .guide-target {
+  outline: 3px solid #ff992f;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px #251701, 0 0 0 5px #fff2ce;
+}
+
+#appMain :is(section, div).guide-target,
+.guide-window div.guide-target { outline-offset: -3px; }
+
+/* Only the popup being taught yields space. Other dialogs keep their layout. */
+.overlay-modal.guide-window { top: var(--guide-top); }
+.overlay-modal.guide-window > .overlay-card {
+  margin: 8px auto;
+  max-height: calc(100% - 16px);
+  min-height: 0;
+  overflow: auto;
+}
+
+.guide-window > .resizable-overlay-card > .app-picker-view { min-height: 170px; }
+.guide-window > .image-split-modal-card > * { flex-shrink: 0; }
+
+@media (max-width: 350px) {
+  .guide-actions { padding-inline: 4px; gap: 2px; }
+  #guideDock .guide-actions button { padding: 0; font-size: 12px; }
+  .guide-banner { gap: 4px; }
+}

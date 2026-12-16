@@ -32,6 +32,29 @@
       </button>
     </nav>
 
+    <aside id="guideDock" aria-labelledby="guideLesson" hidden>
+      <div class="guide-banner">
+        <span class="guide-brand" data-i18n="common.guide.coach">跟我做</span>
+        <strong id="guidePosition"></strong>
+        <span id="guideLesson"></span>
+        <button id="guideFold" type="button" aria-expanded="true" aria-controls="guideBody"></button>
+        <button id="guideExit" type="button" data-i18n="common.guide.exit">退出</button>
+      </div>
+      <div class="guide-track" aria-hidden="true"><div id="guideProgress"></div></div>
+      <div id="guideBody">
+        <div class="guide-instruction" aria-live="polite" aria-atomic="true" tabindex="0">
+          <strong id="guideInstruction"></strong>
+          <div class="guide-feedback"><b id="guideCheckLabel"></b><span id="guideCheck"></span></div>
+        </div>
+        <div class="guide-actions">
+          <button id="guideIndex" type="button" data-i18n="common.guide.index">目录</button>
+          <button id="guideLocate" type="button" data-i18n="common.guide.locate">定位</button>
+          <button id="guideHelp" type="button" aria-pressed="false" aria-controls="guideCheck"></button>
+          <button id="guidePrevious" type="button" data-i18n="common.guide.previous">上一步</button>
+          <button id="guideNext" type="button"></button>
+        </div>
+      </div>
+    </aside>
     <main id="appMain" class="panel-main">
       <section id="viewWorkspace" class="panel-view active">
         <div class="panel-header-strip workspace-header-strip">
@@ -269,7 +292,7 @@
               <h3 class="card-title">3D 打光</h3>
               <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button class="primary-btn" type="button" data-open-relight data-feature-new>打开布光台</button>
+            <button id="btnOpenRelight" class="primary-btn" type="button" data-open-relight data-feature-new>打开布光台</button>
           </div>
           <div class="summary-strip">拖动三维灯位实时预览白模/原图布光，生成重打光提示词或直接输出中性灰线性光图层</div>
         </section>
@@ -1344,21 +1367,36 @@
     </section>
   </div>
 
+  <dialog id="guideCatalog" aria-labelledby="guideTitle">
+    <div class="guide-heading">
+      <h3 id="guideTitle" data-i18n="common.guide.title">全场景引导</h3>
+      <button id="guideClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
+    </div>
+    <p class="subtle-note" data-i18n="common.guide.hint">第一次用？先试免费明暗练习。自己操作，看到提示的变化再点「下一步」。引导不会替你提交任务或修改图片。</p>
+    <div class="guide-filters">
+      <input id="guideSearch" class="field-input" type="search" placeholder="搜索功能或问题" aria-label="搜索功能或问题" data-i18n-placeholder="common.guide.search" data-i18n-aria-label="common.guide.search" />
+      <select id="guideGroup" class="field-input" aria-label="场景分类" data-i18n-aria-label="common.guide.group"></select>
+    </div>
+    <div id="guideSummary" role="status"></div>
+    <div id="guideList"></div>
+  </dialog>
+
   <div id="donationModal" class="overlay-modal">
     <div id="donationBackdrop" class="overlay-backdrop"></div>
     <section class="overlay-card donation-overlay-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker">支持与教程</p>
-          <h3 class="card-title">感谢支持像素起子</h3>
+          <p class="card-kicker" data-i18n="common.actions.supportAndGuide">支持与教程</p>
+          <h3 class="card-title" data-i18n="common.guide.support">感谢支持像素起子</h3>
         </div>
-        <button id="donationModalClose" class="mini-btn" type="button">关闭</button>
+        <button id="donationModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="action-row donation-shortcuts">
+        <button id="btnOpenGuide" class="primary-btn donation-tutorial-shortcut" type="button" aria-haspopup="dialog" data-i18n="common.guide.start">全场景引导 · 跟着做</button>
+        <button id="btnOpenTutorialSite" class="secondary-btn donation-tutorial-shortcut" type="button" data-i18n="common.guide.manual">打开教程文档</button>
         <button id="btnOpenRunningHubCnSite" class="secondary-btn" type="button">打开国内站</button>
         <button id="btnOpenRunningHubGlobalSite" class="secondary-btn" type="button">打开国际站</button>
-        <button id="btnOpenTutorialSite" class="secondary-btn donation-tutorial-shortcut" type="button">打开教程</button>
       </div>
 
       <section class="donation-invite-box" aria-label="RunningHub 邀请码支持">
