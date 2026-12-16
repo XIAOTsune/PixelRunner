@@ -22,6 +22,20 @@ for (const [i, lesson] of zh.entries()) {
     assert.equal(main.split(`id="${step.target}"`).length, 2, `Expected one panel target: ${step.target}`);
   }
 }
+// Key troubleshooting advice must be visible without opening the extra help panel.
+for (const lessons of [zh, en]) {
+  const steps = id => lessons.find(item => item.id === id).steps;
+  const channel = steps("mj")[0].text;
+  assert.match(channel, /已适配麦光|supported on Maiguang/);
+  assert.match(channel, /暂未适配墨墨|not yet on Momo/);
+  for (const id of ["capture", "generation-failed"]) {
+    const resolution = steps(id).find(step => step.action === "toggle-capture-resolution");
+    const visible = `${resolution.text} ${resolution.check}`;
+    assert.match(visible, /Banana 3.*4K/);
+    assert.match(visible, /重新捕获|capture or import .*again/i);
+  }
+  assert.match(steps("generation-failed").at(-1).text, /换一个|choose another/);
+}
 console.log(`Checked ${zh.length} guided topics in both languages.`);
 
 // Run after npm run build with node scripts/test-guide.mjs --browser.
@@ -77,6 +91,12 @@ async function checkGuide(topics) {
   check(catalog.open && catalog.scrollWidth <= catalog.clientWidth, "Open narrow catalog");
   search("没回贴");
   check(doc.querySelector(".guide-topic").dataset.lesson === "missing-result", "Search");
+  for (const term of ["Banana3 4K", "模型跑不出来", "切换模型"]) {
+    search(term);
+    check(doc.querySelector('[data-lesson="generation-failed"]'), `Find guidance for ${term}`);
+  }
+  search("Momo Midjourney");
+  check(doc.querySelector('[data-lesson="mj"]'), "Find Midjourney channel advice");
   search("unmatched-query");
   doc.querySelector("#guideList button").click();
   get("guideGroup").selectedIndex = 1;
