@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -311,7 +312,7 @@ const [workspaceSource, settingsSource, hostMainSource, coreEntrySource, cssSour
   readFile(new URL("../src/webview/settings.js", import.meta.url), "utf8"),
   readFile(new URL("../src/host/main.js", import.meta.url), "utf8"),
   readFile(new URL("../src/webview-core-entry.js", import.meta.url), "utf8"),
-  readFile(new URL("../app.css", import.meta.url), "utf8")
+  readAppStyles()
 ]);
 
 assert.match(coreEntrySource, /import "\.\/webview\/anti-moderation\.js";/);

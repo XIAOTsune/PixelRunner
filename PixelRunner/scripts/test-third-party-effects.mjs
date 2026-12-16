@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -162,7 +163,7 @@ assert.equal(afterExternal.hideTextarea, false);
 // 5. Static HTML & CSS wiring assertions
 const [appHtml, appCss] = await Promise.all([
   readFile(path.join(rootDir, "app.html"), "utf8"),
-  readFile(path.join(rootDir, "app.css"), "utf8")
+  readAppStyles()
 ]);
 assert.match(appHtml, /id="effectPresetModal"/, "app.html includes effect preset modal");
 assert.match(appCss, /\.effect-cat-grid/, "app.css styles 3-column effect category grid");

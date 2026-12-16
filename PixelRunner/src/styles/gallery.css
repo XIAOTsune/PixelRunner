@@ -1,0 +1,122 @@
+/* Result Gallery */
+.comfy-gallery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: rgba(var(--surface-soft-rgb), 0.65);
+}
+
+.comfy-gallery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.comfy-gallery-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 110px;
+  max-height: 220px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.25);
+  cursor: zoom-in;
+}
+
+.comfy-gallery-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 196px;
+  object-fit: contain;
+}
+
+.comfy-gallery-stage.is-expanded {
+  max-height: none;
+  cursor: zoom-out;
+}
+
+.comfy-gallery-stage.is-expanded img {
+  max-height: none;
+}
+
+.comfy-gallery-caption {
+  width: 100%;
+  padding: 4px 8px;
+  font-size: 10px;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.36);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.comfy-gallery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.comfy-gallery-primary-btn {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+.comfy-gallery-thumbs {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.comfy-gallery-thumb {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+
+.comfy-gallery-thumb.is-selected,
+.comfy-gallery-thumb:hover {
+  border-color: var(--accent-strong);
+}
+
+.comfy-gallery-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+body[data-theme-style="pixel"] .comfy-section,
+body[data-theme-style="pixel"] .comfy-node-card,
+body[data-theme-style="pixel"] .comfy-gallery-card,
+body[data-theme-style="pixel"] .comfy-image-slot {
+  border-radius: 3px;
+}
+
+body[data-theme-style="cream"] .comfy-section,
+body[data-theme-style="cream"] .comfy-node-card,
+body[data-theme-style="cream"] .comfy-gallery-card {
+  background: #f7efe2;
+  border-color: #dfd0ba;
+}
+
+body[data-theme-style="cream"] .comfy-node-header {
+  background: #efe3cf;
+}

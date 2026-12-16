@@ -1,0 +1,92 @@
+/* ---------- Cross-Engine ComfyUI Prompt Toolbar ---------- */
+
+.comfy-prompt-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.comfy-prompt-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Theme style overrides for V3.1 components */
+body[data-theme-style="pixel"] .run-quick-pill,
+body[data-theme-style="pixel"] .workspace-quick-popover,
+body[data-theme-style="pixel"] .task-gallery-bar,
+body[data-theme-style="pixel"] .running-task-thumb-btn,
+body[data-theme-style="pixel"] .running-task-strip-thumb {
+  border-radius: 3px;
+}
+
+body[data-theme-style="cream"] .run-quick-pill,
+body[data-theme-style="cream"] .workspace-quick-popover,
+body[data-theme-style="cream"] .task-gallery-bar {
+  background: #f7efe2;
+  border-color: #dfd0ba;
+}
+
+body[data-theme-style="cream"] .run-quick-pill.is-active {
+  background: #e7f4e4;
+  border-color: #6ab676;
+  color: #1f4528;
+}
+
+/* V3.1.0 Logic Conflict Fixes: Seam Hint & Task Card Recovery Actions */
+.workspace-seam-hint {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 213, 106, 0.34);
+  background: rgba(255, 213, 106, 0.1);
+  color: var(--sun);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.workspace-seam-hint-btn {
+  flex-shrink: 0;
+  border-color: rgba(255, 213, 106, 0.65);
+  background: rgba(255, 213, 106, 0.18);
+  color: var(--text-strong);
+}
+
+.running-task-place-accent-btn {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.mini-btn.is-danger-confirm {
+  border-color: rgba(255, 130, 118, 0.78);
+  background: rgba(255, 130, 118, 0.2);
+  color: #ffd7d2;
+  font-weight: 700;
+}
+
+body[data-theme-style="cream"] .workspace-seam-hint {
+  background: #fbf2de;
+  border-color: #dec28a;
+  color: #7c5618;
+}
+
+.workspace-quick-popover .quick-pop-choice-btn.is-active {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 0 8px var(--accent-wash);
+}
+
+body[data-theme-style="cream"] .workspace-quick-popover .quick-pop-choice-btn.is-active {
+  background: #e7f4e4;
+  border-color: #6ab676;
+  color: #1f4528;
+}

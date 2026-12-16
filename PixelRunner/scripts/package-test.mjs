@@ -43,7 +43,6 @@ function getIncludedEntries(version, channel, hardened, networkPanel) {
     "app.html",
     "sound-player.html",
     "style.css",
-    "app.css",
     "icons",
     "assets",
     "pages",
@@ -242,6 +241,7 @@ const REQUIRED_RELEASE_FILES = [
   "manifest.json",
   "index.html",
   "app.html",
+  "dist/app.css",
   "dist/app.bundle.js",
   "dist/core.bundle.js",
   "dist/host.bundle.js"

@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -47,7 +48,7 @@ assert.equal(normalizeTheme({ style: "glass" }).glass, true, "glass UI style ena
 const [html, settingsSource, css] = await Promise.all([
   readFile(path.join(rootDir, "app.html"), "utf8"),
   readFile(path.join(rootDir, "src", "webview", "settings.js"), "utf8"),
-  readFile(path.join(rootDir, "app.css"), "utf8")
+  readAppStyles()
 ]);
 
 const htmlStyles = [...html.matchAll(/data-theme-style="([^"]+)"/g)].map((match) => match[1]);

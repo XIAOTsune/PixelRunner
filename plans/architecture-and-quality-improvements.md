@@ -23,7 +23,8 @@
 - **P1 已完成本地验证**。`npm --prefix PixelRunner test` 自动发现并串行执行 46 个 Node 测试脚本，包含更新器和加固构建。依赖 Chrome 的图库测试使用 `npm --prefix PixelRunner run test:browser`。发版、PR 和推送到 `main` 的工作流共用 Node 测试入口。
 - **验收**。Windows 上通过干净安装、开发构建、dist 同步检查、46 个 UXP Node 脚本、25 项桌面端测试和 Chrome 图库测试。标准 UXP 发布 ZIP 的 35 个条目中未发现 PowerShell 脚本、私钥文件或签名页。GitHub Actions 尚未远程执行。
 - **P2 已完成本地验证**。Host 和 WebView 共用图片编解码和 Data URL 解析，更新器与 ComfyUI 复用 HTTP 超时处理。新增 `test-shared-utils.mjs`。`npm --prefix PixelRunner run check:static` 检查 UXP 源码与脚本，并对共享层、Host 桥接、WebView 运行时和任务调度器执行 JSDoc 类型检查。初始 ESLint 基线仅保留 23 个文件的 66 处 `no-unused-vars`，随重构逐步清理。
-- **待处理**。P3 保留原排期。下文保留评审时的问题描述和改进建议。
+- **P3 样式拆分已完成**。`src/styles/index.css` 按原层叠顺序导入 27 个模块，三端 WebView 构建产物的 CSS 哈希一致。标准 UXP ZIP 已验证包含 `dist/app.css`。桌面构建脚本在 Windows 执行，未验证 macOS 原生运行。
+- **待处理**。P3 的工作区、Photoshop 模块和渲染治理。下文保留评审时的问题描述和改进建议。
 
 ## P0：安全、合规与仓库卫生清理
 

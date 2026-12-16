@@ -1,3 +1,4 @@
+import { styleOptions } from "./styles.mjs";
 import { build, context } from "esbuild";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -29,6 +30,8 @@ const sharedOptions = {
   logLevel: "info",
   legalComments: releaseMode ? "none" : "eof"
 };
+
+const stylesConfig = { ...styleOptions, outfile: path.join(distDir, "app.css") };
 
 const coreConfig = {
   ...sharedOptions,
@@ -73,6 +76,8 @@ async function runBuild() {
   await mkdir(distDir, { recursive: true });
 
   if (watchMode) {
+    const stylesContext = await context(stylesConfig);
+    await stylesContext.watch();
     const coreContext = await context(coreConfig);
     const webviewContext = await context(webviewConfig);
     const hostContext = await context(hostConfig);
@@ -84,6 +89,7 @@ async function runBuild() {
   }
 
   await cleanBundleArtifacts();
+  await build(stylesConfig);
   await build(coreConfig);
   await build(webviewConfig);
   await build(hostConfig);

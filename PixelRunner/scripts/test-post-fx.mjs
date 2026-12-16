@@ -1,3 +1,4 @@
+import { readAppStyles } from "./styles.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { FILM_DEFAULTS, POST_FX_DEFAULTS, getFilmPresets, getPostFxEffects, normalizeFilmParams, normalizePostFxParams, renderFilmImageData, renderPostFxImageData } from "../src/webview/post-fx/renderer.js";
@@ -14,7 +15,7 @@ const webglSource = await readFile(new URL("../src/webview/post-fx/webgl-rendere
 const rendererSource = await readFile(new URL("../src/webview/post-fx/renderer.js", import.meta.url), "utf8");
 const webviewSource = await readFile(new URL("../src/webview/post-fx.js", import.meta.url), "utf8");
 const appSource = await readFile(new URL("../app.html", import.meta.url), "utf8");
-const styleSource = await readFile(new URL("../app.css", import.meta.url), "utf8");
+const styleSource = await readAppStyles();
 assert.match(webglSource, /getContext\("webgl2"/, "post FX exposes a WebGL2 renderer");
 assert.match(webglSource, /returnDataUrl === false/, "preview rendering can avoid PNG encode/readback");
 assert.match(webglSource, /grainNoise/, "WebGL grain uses mixed pixel noise");

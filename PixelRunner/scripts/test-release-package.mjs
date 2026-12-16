@@ -79,7 +79,7 @@ assert.ok(!getReleaseBuildArgs("fixture").includes("--network-panel"));
 assert.ok(getReleaseBuildArgs("fixture", { flavor: "hybrid" }).includes("hybrid"));
 
 function archiveFixture(nextManifest = manifest, hostBundle = "// standard UXP host") {
-  return ["manifest.json", "index.html", "app.html", "dist/app.bundle.js", "dist/core.bundle.js", "dist/host.bundle.js"]
+  return ["manifest.json", "index.html", "app.html", "dist/app.css", "dist/app.bundle.js", "dist/core.bundle.js", "dist/host.bundle.js"]
     .map((name) => ({ name, bytes: Buffer.from(name === "manifest.json" ? JSON.stringify(nextManifest) : name === "dist/host.bundle.js" ? hostBundle : "") }));
 }
 assert.doesNotThrow(() => assertReleaseArchiveSafety(archiveFixture()));
