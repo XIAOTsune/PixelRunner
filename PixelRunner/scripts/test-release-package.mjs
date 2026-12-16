@@ -79,7 +79,7 @@ assert.ok(!getReleaseBuildArgs("fixture").includes("--network-panel"));
 assert.ok(getReleaseBuildArgs("fixture", { flavor: "hybrid" }).includes("hybrid"));
 
 function archiveFixture(nextManifest = manifest, hostBundle = "// standard UXP host") {
-  return ["manifest.json", "Adobe域名拦截.ps1", "index.html", "app.html", "dist/app.bundle.js", "dist/core.bundle.js", "dist/host.bundle.js"]
+  return ["manifest.json", "index.html", "app.html", "dist/app.bundle.js", "dist/core.bundle.js", "dist/host.bundle.js"]
     .map((name) => ({ name, bytes: Buffer.from(name === "manifest.json" ? JSON.stringify(nextManifest) : name === "dist/host.bundle.js" ? hostBundle : "") }));
 }
 assert.doesNotThrow(() => assertReleaseArchiveSafety(archiveFixture()));
@@ -95,6 +95,11 @@ const hybridFiles = [...archiveFixture(hybridManifest),
   { name: "win/x64/pixelrunner-network.uxpaddon", bytes: Buffer.alloc(0) },
   { name: "win/x64/PixelRunnerNetworkHelper.exe", bytes: Buffer.alloc(0) }];
 assert.doesNotThrow(() => assertReleaseArchiveSafety(hybridFiles, hybrid));
+for (const [files, flavor] of [[archiveFixture(), standard], [hybridFiles, hybrid]]) {
+  for (const name of ["Adobe域名拦截.ps1", "assets/other.PS1"]) {
+    assert.throws(() => assertReleaseArchiveSafety([...files, { name, bytes: Buffer.alloc(0) }], flavor), /禁止的敏感文件/);
+  }
+}
 assert.throws(() => assertReleaseArchiveSafety(hybridFiles.slice(0, -1), hybrid), /缺少原生联网助手/);
 
 // Check every release caller as well as the resolver; never invoke a packager here.

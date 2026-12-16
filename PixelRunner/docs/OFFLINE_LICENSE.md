@@ -47,11 +47,11 @@ unlocking all supported features:
 ```powershell
 npm run build:personal-license-issuer -- `
   --private-key-file C:\Users\Developer\.pixelrunner\keys\pixelrunner-ed25519-private.pem `
-  --out .\像素起子激活码生成器.html `
-  --allow-embedded-private-key
+  --out C:\Users\Developer\.pixelrunner\keys\像素起子激活码生成器.html
 ```
 
-The explicit final flag is required because this output embeds the private key.
+Both paths must be outside the entire repository. Choose a new output file in
+a private directory. The builder embeds the key and refuses to overwrite files.
 Treat that HTML as a high-sensitivity personal signing device: do not commit,
 sync, send, publish, include it in a release, or open it on an untrusted
 computer. The build script still requires the source PEM to be outside the

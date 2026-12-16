@@ -40,3 +40,8 @@ for (const relativePath of versionFiles) {
 }
 
 console.log(`Release version synchronized to ${version}.`);
+
+const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+if (!readme.split(/\r?\n/).includes(`## 下载像素起子 ${version}`)) {
+  console.warn(`发布 v${version} 后，请按 update-manifest.json 更新 README.md 的下载版本和链接。`);
+}
