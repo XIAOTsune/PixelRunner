@@ -119,7 +119,7 @@ body[data-theme-style="business"] .workspace-input-card textarea.field-input { l
 #viewWorkspace .workspace-third-party-copy .workspace-quick-count { flex-shrink: 1; }
 #viewWorkspace .workspace-third-party-copy .workspace-app-name { flex-shrink: 0; }
 
-/* Image wells: room for an unoccluded preview, a much smaller empty state. */
+/* Image wells: overlay the controls and let the photo size the preview. */
 #viewWorkspace .image-binding-card.image-capture-field-card { padding: 0; border: none; box-shadow: none; background: transparent; }
 #viewWorkspace .image-capture-stage { border-radius: 7px; border-width: 1px; }
 #viewWorkspace .image-capture-stage-empty { min-height: 138px; background-color: var(--accent-wash); }
@@ -131,10 +131,18 @@ body[data-theme-style="business"] .workspace-input-card textarea.field-input { l
 #viewWorkspace .image-capture-local-btn { bottom: 7px; right: 7px; }
 #viewWorkspace .image-capture-stage .mini-btn { min-height: 26px; font-size: 11px; padding: 0 8px; }
 #viewWorkspace .image-capture-settings-btn { width: auto; gap: 4px; }
-#viewWorkspace .image-capture-stage-filled, #viewWorkspace .image-capture-preview { min-height: 0; }
-#viewWorkspace .image-capture-preview { padding: 39px 0; background-color: #18181a; }
-#viewWorkspace .image-capture-preview img { height: clamp(116px, 21vh, 260px); max-height: none; }
-#viewWorkspace .image-capture-stage:has(.image-capture-settings-popover:not([hidden])) { min-height: 152px; }
+#viewWorkspace .image-capture-stage-filled { min-height: 0; }
+#viewWorkspace .image-capture-preview { height: auto; min-height: 0; border-radius: 0; }
+#viewWorkspace .image-capture-preview img {
+  min-height: 116px;
+  max-height: clamp(300px, 48vh, 480px);
+  object-fit: cover;
+}
+#viewWorkspace .image-capture-stage-filled :is(.image-capture-corner-label, .mini-btn) {
+  background-color: rgba(var(--surface-rgb), 0.88);
+}
+#viewWorkspace .image-capture-stage:has(.image-capture-settings-popover:not([hidden])),
+#viewWorkspace .image-capture-settings-popover:not([hidden]) + .image-capture-preview img { min-height: 152px; }
 .optional-reference { border: 1px dashed var(--control-edge); border-radius: 6px; }
 .optional-reference summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 8px 10px; }
 .optional-reference summary:hover { color: var(--accent); }
