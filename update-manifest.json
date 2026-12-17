@@ -2,28 +2,28 @@
   "schemaVersion": 1,
   "version": "3.1.9",
   "tag": "v3.1.9",
-  "publishedAt": "2026-12-17T13:58:56.357Z",
+  "publishedAt": "2026-12-17T14:03:37.915Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.9",
-  "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。\n\n• 捕获预览图铺满卡片，图片名称和操作按钮浮在图上，去掉了四周的黑边。预览随图片比例调整，不影响原图。",
+  "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。\n\n• 捕获预览图铺满卡片，图片名称和操作按钮浮在图上，去掉了四周的黑边。预览高度随面板调整，紧凑布局下更省空间。预览居中裁切，不影响原图。",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
       "name": "PixelRunner-Desktop-3.1.9d-macOS.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-macOS.zip",
-      "size": 11155169,
-      "sha256": "141be2b3e2f7ad5fd35dbc5a55b82bffec77802f1f410e59d57e79484ad008f4"
+      "size": 11155185,
+      "sha256": "571bb6524030965c9672e171c6f563b6b24d85ff87d686f1c353e72103a5a407"
     },
     "desktop-win": {
       "name": "PixelRunner-Desktop-3.1.9d-Windows.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip",
-      "size": 11397094,
-      "sha256": "f78c0af2d1b4d294ca4a5e39b9039b9f8d38550e1228dcc759124379ce551249"
+      "size": 11397111,
+      "sha256": "8008db790f79449ec22c93a900ca5727903629e432f3ddb6982792c257d4fa5f"
     },
     "uxp-standard": {
       "name": "PixelRunner-UXP-3.1.9.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-UXP-3.1.9.zip",
-      "size": 10358706,
-      "sha256": "3fcdc87daef5026afba8aceaea9e431385399ae069302c4a51074c2a6de48293"
+      "size": 10358722,
+      "sha256": "95f1e61278efee0aaba8db13719bc50f30ad81525f7e48e4ce8495fa7f1ad6fb"
     }
   }
 }
