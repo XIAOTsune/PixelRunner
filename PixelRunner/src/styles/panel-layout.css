@@ -135,7 +135,7 @@ body[data-theme-style="business"] .workspace-input-card textarea.field-input { l
 #viewWorkspace .image-capture-preview { height: auto; min-height: 0; border-radius: 0; }
 #viewWorkspace .image-capture-preview img {
   min-height: 116px;
-  max-height: clamp(300px, 48vh, 480px);
+  max-height: clamp(116px, 21vh, 180px);
   object-fit: cover;
 }
 #viewWorkspace .image-capture-stage-filled :is(.image-capture-corner-label, .mini-btn) {
@@ -221,6 +221,7 @@ body[data-theme-style="business"] .workspace-input-card textarea.field-input { l
 body.compact-layout #viewWorkspace .dynamic-form { gap: 7px; }
 body.compact-layout .panel-main :is(.workspace-input-card,.workspace-app-card,.tool-studio-grid .surface-card,.settings-grid .surface-card) { padding: 5px 7px; }
 body.compact-layout #viewWorkspace .image-capture-stage-empty:not(:has(.image-capture-settings-popover:not([hidden]))) { min-height: 112px; }
+body.compact-layout #viewWorkspace .image-capture-preview img { max-height: clamp(116px, 17vh, 144px); }
 body.compact-layout .capture-symbol { display: none; }
 body.compact-layout .panel-main .field-input:not(textarea) { min-height: 29px; padding-block: 3px; }
 body.compact-layout #viewSettings .settings-collapse-summary { min-height: 31px; }
