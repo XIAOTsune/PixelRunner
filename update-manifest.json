@@ -2,28 +2,28 @@
   "schemaVersion": 1,
   "version": "3.1.9",
   "tag": "v3.1.9",
-  "publishedAt": "2026-12-16T15:25:44.721Z",
+  "publishedAt": "2026-12-17T13:58:56.357Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.9",
-  "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。",
+  "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。\n\n• 捕获预览图铺满卡片，图片名称和操作按钮浮在图上，去掉了四周的黑边。预览随图片比例调整，不影响原图。",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
       "name": "PixelRunner-Desktop-3.1.9d-macOS.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-macOS.zip",
-      "size": 11155143,
-      "sha256": "4b36725dd9b77c8008af6d04944b0cb81dee7723648f45bbee7e7c89c04ed1d8"
+      "size": 11155169,
+      "sha256": "141be2b3e2f7ad5fd35dbc5a55b82bffec77802f1f410e59d57e79484ad008f4"
     },
     "desktop-win": {
       "name": "PixelRunner-Desktop-3.1.9d-Windows.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip",
-      "size": 11397067,
-      "sha256": "f5cfe54288d22e2511a7bb65faa3304046c064861c779cd7804e1ca0c3d3d0cd"
+      "size": 11397094,
+      "sha256": "f78c0af2d1b4d294ca4a5e39b9039b9f8d38550e1228dcc759124379ce551249"
     },
     "uxp-standard": {
       "name": "PixelRunner-UXP-3.1.9.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-UXP-3.1.9.zip",
-      "size": 10358681,
-      "sha256": "b73448cac28636296b0c5edfba9f39029c2c6444f28689d23702985809d14acc"
+      "size": 10358706,
+      "sha256": "3fcdc87daef5026afba8aceaea9e431385399ae069302c4a51074c2a6de48293"
     }
   }
 }
