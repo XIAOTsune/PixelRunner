@@ -64,32 +64,13 @@ import { html, trustedHtml } from "../shared/html.js";
       : "https://www.runninghub.cn/user-center/1981603181308289026";
   }
 
-  function readLocalCache(key, fallback) {
-    try {
-      if (typeof localStorage === "undefined") return fallback;
-      const raw = localStorage.getItem(key);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : fallback;
-    } catch (_) {
-      return fallback;
-    }
-  }
-
-  function writeLocalCache(key, value) {
-    try {
-      if (typeof localStorage === "undefined") return;
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (_) {}
-  }
-
   function getIoCacheKey(region, appId, locale = getLocale()) {
     return `${region}:${locale}:${String(appId || "").trim()}`;
   }
 
   function readIoCacheEntry(region, appId, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_IO_CACHE;
-    const store = readLocalCache(cacheKey, {});
+    const store = modules.panelPreferences.get(cacheKey) || {};
     const entry = store[getIoCacheKey(region, appId, locale)];
     if (!entry || typeof entry !== "object") return null;
     if (Date.now() - Number(entry.cachedAt || 0) > IO_CACHE_TTL_MS) return null;
@@ -98,7 +79,7 @@ import { html, trustedHtml } from "../shared/html.js";
 
   function writeIoCacheEntry(region, appId, meta, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_IO_CACHE;
-    const store = readLocalCache(cacheKey, {});
+    const store = modules.panelPreferences.get(cacheKey) || {};
     const key = getIoCacheKey(region, appId, locale);
     store[key] = {
       ioType: String(meta.ioType || "unknown"),
@@ -114,10 +95,10 @@ import { html, trustedHtml } from "../shared/html.js";
     const entries = Object.entries(store);
     if (entries.length > IO_CACHE_MAX_ENTRIES) {
       entries.sort((a, b) => Number(b[1]?.cachedAt || 0) - Number(a[1]?.cachedAt || 0));
-      writeLocalCache(cacheKey, Object.fromEntries(entries.slice(0, IO_CACHE_MAX_ENTRIES)));
+      modules.panelPreferences.save(cacheKey, Object.fromEntries(entries.slice(0, IO_CACHE_MAX_ENTRIES)));
       return;
     }
-    writeLocalCache(cacheKey, store);
+    modules.panelPreferences.save(cacheKey, store);
   }
 
   function getCreatorCacheKey(region, locale = getLocale()) {
@@ -126,7 +107,7 @@ import { html, trustedHtml } from "../shared/html.js";
 
   function readCreatorCache(region, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_LIST_CACHE;
-    const store = readLocalCache(cacheKey, {});
+    const store = modules.panelPreferences.get(cacheKey) || {};
     const entry = store[getCreatorCacheKey(region, locale)];
     if (!entry || !Array.isArray(entry.items)) return null;
     return {
@@ -137,7 +118,7 @@ import { html, trustedHtml } from "../shared/html.js";
 
   function writeCreatorCache(region, data, locale = getLocale()) {
     const cacheKey = modules.state.STORAGE_KEYS.DISCOVERY_LIST_CACHE;
-    const store = readLocalCache(cacheKey, {});
+    const store = modules.panelPreferences.get(cacheKey) || {};
     store[getCreatorCacheKey(region, locale)] = {
       creator: data.creator || null,
       items: Array.isArray(data.items) ? data.items : [],
@@ -145,7 +126,7 @@ import { html, trustedHtml } from "../shared/html.js";
       hasMore: Boolean(data.hasMore),
       cachedAt: Date.now()
     };
-    writeLocalCache(cacheKey, store);
+    modules.panelPreferences.save(cacheKey, store);
   }
 
   function applyCachedIoToItem(item, region, locale = getLocale()) {

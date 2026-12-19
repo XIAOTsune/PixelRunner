@@ -32,16 +32,20 @@
   <img src="docs/images/readme-overview.svg" width="100%" alt="像素起子在 Photoshop 中串起图像选区、AI 工作流、任务进度和结果回贴的界面示意图" />
 </p>
 
-## 下载像素起子 3.1.7
+## 下载像素起子 3.2.0
+
+下方链接对应已发布的 3.2.0。支持在插件内「检查更新 → 下载并校验」，解压后按包内说明安装。发布沿用无签名的 v1 更新清单，无需配置更新密钥。SHA-256 用于校验下载文件是否与清单一致，不证明发布者身份。
+
+如需为自己的分支发布更新，请在构建前修改 `PixelRunner/src/shared/updater-config.js` 中的 `UPDATER_REPO_OWNER` 和 `UPDATER_REPO_NAME`，使它们与发布仓库一致。
 
 选择你习惯的运行方式。桌面浮窗版提供独立联网助手，UXP 版以 Photoshop 插件面板运行。
 
-- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.1.7d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-Windows.zip)
-- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.1.7d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-macOS.zip)
-- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.1.7 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-UXP-3.1.7.zip)
+- **Windows 桌面版** · Windows 10 / 11，x64　[下载 3.2.0d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip)
+- **macOS 桌面版** · Apple Silicon / Intel　[下载 3.2.0d 安装包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-macOS.zip)
+- **Photoshop UXP 面板** · Photoshop 26.0+　[下载 3.2.0 插件包](https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-UXP-3.2.0.zip)
 
 <p align="center">
-  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.7">版本说明</a>
+  <a href="https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.0">版本说明</a>
   &nbsp; · &nbsp;
   <a href="https://github.com/XIAOTsune/PixelRunner/releases">所有版本</a>
   &nbsp; · &nbsp;
@@ -78,6 +82,8 @@
 - **快速辅助** 包含社交平台比例切图、观察层、中性灰、高低频、饱和度观察层和常用滤镜修复。
 - **本地处理** 可直接使用当前文档或本地图片。部分创意工具需要本机离线授权。
 - **界面与提示音** 支持简体中文和 English、6 种界面风格、8 套配色、自定义背景图与提示音。
+
+仓库代码许可证为 [GPL-3.0-only](LICENSE)。官方构建的离线授权用于功能激活，发布时的混淆属于构建步骤，两者都不替代源代码许可证。分发时请一并核对对应源码、构建说明和第三方许可。
 
 部分本地创意工具需在设置中激活离线授权。离线授权不读取硬件序列号。社交平台切图与 Photoshop 原生图层辅助无需云端 AI 账号。
 
@@ -157,7 +163,7 @@ npm --prefix PixelRunner run check:static
 npm --prefix PixelRunner test
 ```
 
-`check:static` 依次运行 ESLint 和 TypeScript 的 JS 类型检查。ESLint 覆盖 UXP 的 `src` 与 `scripts`。旧文件的未使用变量按文件记录在 `PixelRunner/eslint-suppressions.json` 中，新增文件和超过基线的数量会触发报错。清理后在 `PixelRunner` 目录执行 `npm run lint -- --prune-suppressions` 缩减基线。类型检查范围见 `PixelRunner/tsconfig.json`。
+`check:static` 依次运行 ESLint 和 TypeScript 的 JS 类型检查。ESLint 覆盖 UXP 的 `src` 与 `scripts`。无历史忽略基线；除 `== null` / `!= null` 判空外使用严格相等，禁止 eval、字符串定时器和动态函数构造。类型检查范围见 `PixelRunner/tsconfig.json`。
 
 `npm --prefix PixelRunner test` 自动运行 `PixelRunner/scripts/` 中的 `test-*.mjs`，图库浏览器测试单独运行。安装 Chrome 后，执行 `npm --prefix PixelRunner run test:browser` 验证缩略图切换、缩放和焦点恢复。若 Chrome 安装在非默认位置，可将 `CHROME_PATH` 设为浏览器可执行文件的完整路径。
 

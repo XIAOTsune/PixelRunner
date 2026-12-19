@@ -1,3 +1,4 @@
+import { buildComfyLocalImage } from "./local-image.js";
 import { html, trustedHtml } from "../shared/html.js";
 import {
   DEFAULT_COMFYUI_URL,
@@ -1507,7 +1508,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       const showRefPicker = comfy.refPickerSlotKey === paramKey;
 
       return `
-        <div class="comfy-image-slot ${hasAsset ? "is-filled" : ""}" data-comfy-drop-key="${escapedKey}">
+        <div class="comfy-image-slot ${hasAsset ? "is-filled" : ""}" data-comfy-drop-key="${escapedKey}" data-reference-slot="${escapedKey}" data-filled="${hasAsset}" data-mask="${Boolean(widget.isMaskInput)}" tabindex="0" role="group" aria-label="${esc(widget.name || paramKey)}" title="${pickText("Ctrl / Cmd + V 粘贴图片，或拖入任务/画廊缩略图", "Ctrl / Cmd + V to paste, or drag a task or gallery thumbnail here")}">
           <div class="comfy-image-slot-preview">
             ${
               hasAsset && previewSrc
@@ -1873,7 +1874,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     `;
   }
 
-  function renderPanel() {
+  function renderPanel(section = "") {
     const comfy = getComfyState();
     const servers = normalizeComfyServerList(comfy.servers, comfy.url);
     comfy.servers = servers;
@@ -1919,6 +1920,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       })
       .join("");
 
+    if (section === "workflows") return workflowOptionsHtml;
     const categoryPillsHtml = categories.length > 1
       ? `<div class="comfy-category-pills" role="tablist">
            <button class="comfy-cat-pill ${activeCategory === "__all__" ? "is-active" : ""}" type="button" data-action="comfy-select-category" data-category="__all__">${esc(pickText("全部", "All"))} (${totalWorkflows})</button>
@@ -1972,6 +1974,7 @@ import { pickLocaleText } from "../shared/i18n.js";
              <p>${esc(totalCount > 0 ? pickText("可切换「全部」或清空搜索词查看全部 {total} 个节点。", "Switch to All or clear filter to inspect all {total} nodes.", { total: totalCount }) : pickText("该工作流没有暴露可编辑参数，仍可直接运行。", "This workflow has no editable widgets, but you can still run it."))}</p>
            </div>`
         : `<div class="comfy-nodes-list">${visibleNodes.map(renderNodeCard).join("")}</div>`;
+    if (section === "nodes") return { nodesHtml, count: visibleNodes.length };
 
     return `
       <div class="comfy-bridge-panel">
@@ -2058,7 +2061,7 @@ import { pickLocaleText } from "../shared/i18n.js";
           comfy.currentWorkflow
             ? `<section class="comfy-section comfy-params-section">
                  <div class="comfy-params-toolbar">
-                   <span class="comfy-section-title">${esc(pickText("开放参数", "Parameters"))} (${visibleNodes.length}/${totalCount})</span>
+                   <span class="comfy-section-title">${esc(pickText("开放参数", "Parameters"))} (<span id="comfyFilteredNodeCount">${visibleNodes.length}</span>/${totalCount})</span>
                    <div class="comfy-params-toolbar-right">
                      ${
                        keyCount > 0 && keyCount < totalCount
@@ -2075,7 +2078,7 @@ import { pickLocaleText } from "../shared/i18n.js";
                      }
                    </div>
                  </div>
-                 ${nodesHtml}
+                 <div id="comfyFilteredNodes">${nodesHtml}</div>
                </section>`
             : `<section class="comfy-section comfy-params-section">${nodesHtml}</section>`
         }
@@ -2875,20 +2878,15 @@ import { pickLocaleText } from "../shared/i18n.js";
 
       const localImgKey = target.getAttribute && target.getAttribute("data-comfy-local-image");
       if (localImgKey && target.files && target.files[0]) {
-        const file = target.files[0];
-        const reader = new FileReader();
-        reader.onload = () => {
-          comfy.imageAssets[localImgKey] = {
-            id: modules.runtime.createId("comfy-img"),
-            source: "local-file",
-            name: file.name || "local.png",
-            mimeType: file.type || "image/png",
-            dataUrl: String(reader.result || ""),
-            uploadDataUrl: String(reader.result || "")
-          };
+        const assets = comfy.imageAssets;
+        try {
+          const asset = await buildComfyLocalImage(target.files[0], modules.runtime.createId("comfy-img"));
+          if (assets !== comfy.imageAssets) return;
+          assets[localImgKey] = asset;
           refreshUI();
-        };
-        reader.readAsDataURL(file);
+        } catch (error) {
+          modules.ui.logToWorkspace(error.message, "error");
+        }
         return;
       }
 
@@ -2926,25 +2924,18 @@ import { pickLocaleText } from "../shared/i18n.js";
       const target = event.target;
       if (!target) return;
 
+      // Keep the composing input mounted, including its native IME selection.
       if (target.id === "comfyWorkflowSearchInput") {
         comfy.workflowSearch = target.value || "";
-        refreshUI();
-        const nextInput = document.getElementById("comfyWorkflowSearchInput");
-        if (nextInput) {
-          nextInput.focus();
-          nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
-        }
+        const select = container.querySelector("#comfyWorkflowSelect");
+        if (select) select.innerHTML = select.options[0].outerHTML + renderPanel("workflows");
         return;
       }
-
       if (target.id === "comfyNodeSearchInput") {
         comfy.nodeSearch = target.value || "";
-        refreshUI();
-        const nextInput = document.getElementById("comfyNodeSearchInput");
-        if (nextInput) {
-          nextInput.focus();
-          nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
-        }
+        const { nodesHtml, count } = renderPanel("nodes");
+        container.querySelector("#comfyFilteredNodes").innerHTML = nodesHtml;
+        container.querySelector("#comfyFilteredNodeCount").textContent = String(count);
         return;
       }
 

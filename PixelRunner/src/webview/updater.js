@@ -14,15 +14,14 @@ import {
   const DEFAULT_PREFS = Object.freeze({
     autoCheck: true,
     lastCheckedAt: 0,
-    skippedVersion: "",
-    customManifestUrl: ""
+    skippedVersion: ""
   });
 
   const updaterState = {
     initialized: false,
     checking: false,
     downloading: false,
-    currentVersion: normalizeSemver(typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion) || "3.1.2",
+    currentVersion: normalizeSemver(typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion) || manifestVersion,
     displayVersion: typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion,
     flavor: normalizeBuildFlavor(typeof PIXELRUNNER_BUILD_FLAVOR === "string" ? PIXELRUNNER_BUILD_FLAVOR : "uxp-standard"),
     prefs: { ...DEFAULT_PREFS },
@@ -70,8 +69,6 @@ import {
         return pickText("正在校验安装包完整性 (SHA-256)…", "Verifying package integrity (SHA-256)…");
       case "writing":
         return pickText("正在写入本地安装包…", "Saving package to disk…");
-      case "launching":
-        return pickText("正在启动自动更新程序…", "Launching auto-updater…");
       case "done":
         return pickText("更新包准备完成", "Update package ready");
       case "error":
@@ -191,8 +188,7 @@ import {
     return {
       autoCheck: source.autoCheck !== false,
       lastCheckedAt: Number.isFinite(Number(source.lastCheckedAt)) ? Math.max(0, Number(source.lastCheckedAt)) : 0,
-      skippedVersion: normalizeSemver(source.skippedVersion || ""),
-      customManifestUrl: String(source.customManifestUrl || "").trim()
+      skippedVersion: normalizeSemver(source.skippedVersion || "")
     };
   }
 
@@ -285,8 +281,6 @@ import {
     syncVersionTexts();
     const autoCheckEl = modules.runtime.getById("settingsAutoCheckUpdateInput");
     if (autoCheckEl) autoCheckEl.checked = updaterState.prefs.autoCheck !== false;
-    const mirrorEl = modules.runtime.getById("settingsUpdateMirrorUrlInput");
-    if (mirrorEl) mirrorEl.value = updaterState.prefs.customManifestUrl || "";
     const checkBtn = modules.runtime.getById("btnCheckUpdate");
     if (checkBtn) checkBtn.disabled = updaterState.checking;
   }
@@ -321,7 +315,7 @@ import {
     if (pkgEl) {
       if (pkg) {
         const sizeText = formatBytes(pkg.size);
-        const verifyText = pkg.sha256 ? pickText("下载后自动校验完整性", "Auto integrity check") : pickText("官方安全直链", "Official HTTPS download");
+        const verifyText = pickText("下载后自动校验完整性", "Auto integrity check");
         pkgEl.textContent = `${pkg.name}${sizeText ? `（${sizeText}）` : ""} · ${verifyText}`;
       } else {
         pkgEl.textContent = pickText(
@@ -338,7 +332,7 @@ import {
         : null;
       downloadBtn.textContent = updaterState.downloading
         ? (pct != null ? pickText(`正在更新 ${pct}%…`, `Updating ${pct}%…`) : pickText("正在下载并校验...", "Downloading & verifying..."))
-        : pickText("下载并自动更新", "Download & Auto-Update");
+        : pickText("下载并校验", "Download & Verify");
     }
     const closeBtn = modules.runtime.getById("updateModalClose");
     if (closeBtn) closeBtn.disabled = updaterState.downloading;
@@ -406,9 +400,6 @@ import {
       const result = await modules.runtime.callHost(
         "updater.check",
         [{
-          currentVersion: updaterState.currentVersion,
-          flavor: updaterState.flavor,
-          customManifestUrl: updaterState.prefs.customManifestUrl,
           timeoutMs: silent ? 6000 : 10000
         }],
         { timeoutMs: 45000 }
@@ -480,7 +471,7 @@ import {
     };
     renderUpdateModal();
     setModalStatus(
-      pickText("正在下载并校验安装包，完成后将自动启动更新程序...", "Downloading and verifying package; installer will launch automatically..."),
+      pickText("正在下载并校验安装包…", "Downloading and verifying package…"),
       "info"
     );
 
@@ -489,11 +480,7 @@ import {
         "updater.downloadPackage",
         [{
           url: pkg.url,
-          fileName: pkg.name,
-          expectedSize: Number(pkg.size) || 0,
-          expectedSha256: pkg.sha256 || "",
-          autoInstall: true,
-          timeoutMs: 300000
+          expectedSha256: pkg.sha256
         }],
         { timeoutMs: 320000 }
       );
@@ -503,11 +490,10 @@ import {
         setModalStatus(pickText("已取消下载。", "Download cancelled."), "warn");
         return;
       }
+      if (!downloaded?.verified) throw new Error(pickText("未能验证安装包。", "Package verification failed."));
       updaterState.lastDownload = downloaded;
       const sizeText = formatBytes(downloaded.byteLength);
-      const verifyNote = downloaded.verified
-        ? pickText("SHA-256 校验通过", "SHA-256 verified")
-        : pickText("下载完成", "Downloaded");
+      const verifyNote = pickText("SHA-256 校验通过", "SHA-256 verified");
       updaterState.progress = {
         visible: true,
         phase: "done",
@@ -517,31 +503,13 @@ import {
         speedBytesPerSec: 0,
         indeterminate: false,
         state: "success",
-        label: downloaded.autoInstallLaunched
-          ? pickText("下载完成，自动更新程序已启动", "Downloaded · Auto-updater launched")
-          : pickText("安装包已下载并校验完成", "Package downloaded & verified"),
+        label: pickText("安装包已下载并校验完成", "Package downloaded & verified"),
         metaText: `${verifyNote}${sizeText ? ` · ${sizeText}` : ""}`
       };
       renderUpdateProgress();
-      if (downloaded.autoInstallLaunched) {
-        setModalStatus(
-          pickText(
-            `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，自动更新程序已启动！请先在系统授权提示中点「是」，再保存图片并关闭 Photoshop，关闭后会自动覆盖升级到原位置并询问是否重新打开 Photoshop。`,
-            `${verifyNote}${sizeText ? ` (${sizeText})` : ""}. Auto-updater launched! Approve UAC, save your work, and close Photoshop to finish upgrading automatically.`
-          ),
-          "success"
-        );
-      } else if (downloaded.autoInstallCancelled) {
-        setModalStatus(
-          pickText(
-            `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，但未获得管理员权限，自动安装未启动。你可重新点击「下载并自动更新」并允许授权，或点击「打开保存位置」手动解压安装。`,
-            `${verifyNote}${sizeText ? ` (${sizeText})` : ""}, but administrator permission was cancelled. Retry auto-update or open the folder to install manually.`
-          ),
-          "warn"
-        );
-      } else {
+      {
         const installGuide = updaterState.flavor.startsWith("desktop-")
-          ? pickText("请关闭 Photoshop，完整解压后运行安装脚本即可升级（所有资料会自动保留）。", "Close Photoshop, unzip completely, and run the installer to upgrade (all data is preserved).")
+          ? pickText("请备份资料、关闭 Photoshop，完整解压后按包内说明安装。", "Back up your data, close Photoshop, extract the archive and follow the installation instructions.")
           : pickText("请解压 ZIP 并替换插件目录后重启 Photoshop。", "Unzip and replace the plugin folder, then restart Photoshop.");
         setModalStatus(
           `${verifyNote}${sizeText ? `（${sizeText}）` : ""}：${downloaded.filePath || downloaded.fileName}。${installGuide}`,
@@ -617,13 +585,6 @@ import {
         void savePrefs({ autoCheck: Boolean(autoCheckEl.checked) });
       });
     }
-    const mirrorEl = runtime.getById("settingsUpdateMirrorUrlInput");
-    if (mirrorEl) {
-      mirrorEl.addEventListener("change", () => {
-        void savePrefs({ customManifestUrl: String(mirrorEl.value || "").trim() });
-      });
-    }
-
     const closeBtn = runtime.getById("updateModalClose");
     const backdrop = runtime.getById("updateModalBackdrop");
     if (closeBtn) closeBtn.addEventListener("click", () => { if (!updaterState.downloading) setModalOpen(false); });

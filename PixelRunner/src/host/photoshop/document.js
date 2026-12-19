@@ -1,3 +1,4 @@
+import { checkedBatchPlay } from "./commands.js";
 import { ensureDeps } from "./deps.js";
 
 // All pixels crossing the Photoshop/WebView/remote-image boundary use this
@@ -124,7 +125,7 @@ export async function resolveDocumentFormat(info, action) {
   if (!channelDepths.includes(info.bitsPerChannel)) missing.push("depth");
   if (!missing.length) return true;
   try {
-    const replies = await action.batchPlay(missing.map(property => ({
+    const replies = await checkedBatchPlay(action, missing.map(property => ({
       _obj: "get",
       _target: [{ _property: property }, { _ref: "document", _id: info.documentId }],
       _options: { dialogOptions: "dontDisplay" }
@@ -200,7 +201,7 @@ export async function selectBoundsForMask(doc, action, bounds) {
   for (const side of ["left", "top", "right", "bottom"]) {
     rectangle[side] = { _unit: "pixelsUnit", _value: bounds[side] };
   }
-  const [reply] = await action.batchPlay([{
+  const [reply] = await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "channel", _property: "selection" }],
     to: rectangle,
@@ -262,7 +263,7 @@ export async function activateDocument(app, action, documentId) {
   }
 
   if (action && typeof action.batchPlay === "function") {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "select",
       _target: [{ _ref: "document", _id: targetId }]
     }], {});

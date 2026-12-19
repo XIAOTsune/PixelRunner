@@ -17,6 +17,12 @@
   gap: 6px;
 }
 
+.detail-output-row,
+.detail-output-row .freq-sep-method-modes,
+.detail-output-row .inline-actions {
+  flex-wrap: wrap;
+}
+
 .freq-sep-method-modes .mini-btn.active {
   border-color: var(--accent, #22d3ee);
   color: var(--accent, #22d3ee);

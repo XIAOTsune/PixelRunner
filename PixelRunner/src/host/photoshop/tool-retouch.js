@@ -1,3 +1,4 @@
+import { checkedBatchPlay } from "./commands.js";
 import { ensureSelectionExists } from "./document.js";
 import { assertBatchPlaySucceeded } from "./commands.js";
 import { pickLocaleText, t } from "../../shared/i18n.js";
@@ -178,7 +179,7 @@ export async function ensureLayerVisible(action, layer) {
     return;
   } catch (_) {}
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "show",
       null: [{ _ref: "layer", _id: Number(layer.id) }],
       _options: { dialogOptions: "dontDisplay" }
@@ -435,7 +436,7 @@ export async function setLayerVisible(action, layer, visible) {
     return;
   } catch (_) {}
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: nextVisible ? "show" : "hide",
       null: [{ _ref: "layer", _id: Number(layer.id) }],
       _options: { dialogOptions: "dontDisplay" }
@@ -445,7 +446,7 @@ export async function setLayerVisible(action, layer, visible) {
 
 async function setActiveLayerLabelColor(action, colorName = OBSERVER_LAYER_LABEL_COLOR) {
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "set",
       _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
       to: {
@@ -459,7 +460,7 @@ async function setActiveLayerLabelColor(action, colorName = OBSERVER_LAYER_LABEL
 
 export async function resetDefaultColors(action, { whiteForeground = false } = {}) {
   try {
-    await action.batchPlay([
+    await checkedBatchPlay(action, [
       {
         _obj: "reset",
         _target: [{ _ref: "color", _property: "colors" }],

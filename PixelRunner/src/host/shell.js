@@ -75,7 +75,7 @@ export async function resolveTutorialPath() {
 export async function openExternalUrl(args = []) {
   const [url, developerText] = Array.isArray(args) ? args : [];
   const targetUrl = String(url || "").trim();
-  if (!targetUrl) throw new Error("Missing url");
+  if (!/^https?:\/\/[^\s/?#@\\]+(?:[/?#][^\s\\]*)?$/i.test(targetUrl)) throw new Error("Invalid external HTTP(S) URL");
 
   const { shell } = getUxpModule();
   if (!shell || typeof shell.openExternal !== "function") {

@@ -1,5 +1,5 @@
 import { activateDocument, getDocumentInfo } from "./document.js";
-import { assertBatchPlaySucceeded } from "./commands.js";
+import { assertBatchPlaySucceeded, checkedBatchPlay } from "./commands.js";
 
 export function buildToolCommandResponse(actionName, app, message, extra = {}) {
   return {
@@ -88,7 +88,7 @@ export function isBatchPlayErrorResult(result) {
 }
 
 export async function makeEmptyPixelLayer(action, layerName) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "make",
     _target: [{ _ref: "layer" }],
     using: {
@@ -236,7 +236,7 @@ export async function createTransparentTempDocument(app, action, name, size, res
     } catch (_) {}
   }
 
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "make",
     new: { _class: "document" },
     using: {
@@ -263,7 +263,7 @@ export async function duplicateDocument(app, action, docRef, name, mergeLayers =
   }
 
   await ensureActiveDocumentRef(app, action, docRef, `Duplicate document ${name}`);
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "duplicate",
     _target: [{ _ref: "document", _id: Number(docRef && docRef.id) }],
     name,
@@ -292,7 +292,7 @@ export async function resizeDocumentToLongEdge(action, docRef, maxEdge) {
   if (typeof docRef.resizeImage === "function") {
     await docRef.resizeImage(targetWidth, targetHeight);
   } else {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "imageSize",
       _target: [{ _ref: "document", _id: Number(docRef.id) }],
       width: { _unit: "pixelsUnit", _value: targetWidth },
@@ -312,7 +312,7 @@ export async function resizeDocumentToSize(action, docRef, width, height) {
   if (typeof docRef.resizeImage === "function") {
     await docRef.resizeImage(targetWidth, targetHeight);
   } else {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "imageSize",
       _target: [{ _ref: "document", _id: Number(docRef.id) }],
       width: { _unit: "pixelsUnit", _value: targetWidth },
@@ -339,7 +339,7 @@ export function getDocumentBitDepth(doc) {
 export async function normalizeWorkingDocumentBitDepth(action, docRef) {
   const bitDepth = getDocumentBitDepth(docRef);
   if (!bitDepth || bitDepth <= 16) return bitDepth || 0;
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "convertMode",
     depth: 16,
     merge: false
@@ -348,7 +348,7 @@ export async function normalizeWorkingDocumentBitDepth(action, docRef) {
 }
 
 export async function applyExposureIsolation(action, exposure, gammaCorrection) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "exposure",
     presetKind: {
       _enum: "presetKindType",
@@ -361,7 +361,7 @@ export async function applyExposureIsolation(action, exposure, gammaCorrection) 
 }
 
 export async function applyHueSaturation(action, saturation) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "hueSaturation",
     presetKind: {
       _enum: "presetKindType",
@@ -378,7 +378,7 @@ export async function applyHueSaturation(action, saturation) {
 }
 
 export async function applyVibrance(action, vibrance, saturation) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "vibrance",
     vibrance,
     saturation
@@ -386,7 +386,7 @@ export async function applyVibrance(action, vibrance, saturation) {
 }
 
 export async function applyLevelsOutput(action, outputMax) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "levels",
     presetKind: {
       _enum: "presetKindType",
@@ -405,7 +405,7 @@ export async function applyLevelsOutput(action, outputMax) {
 }
 
 export async function applyCompositeLevels(action, inputBlack, inputWhite, gamma = 1, outputBlack = 0, outputWhite = 255) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "levels",
     presetKind: {
       _enum: "presetKindType",
@@ -426,7 +426,7 @@ export async function applyCompositeLevels(action, inputBlack, inputWhite, gamma
 }
 
 export async function setActiveLayerStyle(action, opacity, blendModeValue) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
     to: {
@@ -438,7 +438,7 @@ export async function setActiveLayerStyle(action, opacity, blendModeValue) {
 }
 
 export async function renameActiveLayer(action, layerName) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
     to: {
@@ -449,23 +449,15 @@ export async function renameActiveLayer(action, layerName) {
 }
 
 export async function selectRelativeLayer(action, ordinal) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "select",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: ordinal }],
     makeVisible: false
   }], {});
 }
 
-async function selectLayerByName(action, layerName) {
-  await action.batchPlay([{
-    _obj: "select",
-    _target: [{ _ref: "layer", _name: layerName }],
-    makeVisible: false
-  }], {});
-}
-
 export async function selectLayerById(action, layerId) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "select",
     _target: [{ _ref: "layer", _id: layerId }],
     makeVisible: false
@@ -526,23 +518,9 @@ export async function runOnDocument(app, action, docRef, label, operation) {
   return result;
 }
 
-async function deleteActiveLayer(action) {
-  await action.batchPlay([{
-    _obj: "delete",
-    _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }]
-  }], {});
-}
-
-export async function deleteLayerByName(action, layerName) {
-  try {
-    await selectLayerByName(action, layerName);
-    await deleteActiveLayer(action);
-  } catch (_) {}
-}
-
 export async function deleteLayerById(action, layerId) {
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "delete",
       _target: [{ _ref: "layer", _id: layerId }]
     }], {});
@@ -567,7 +545,7 @@ export function getBoundsCenter(bounds) {
 }
 
 export async function transformLayerScale(action, layerId, scaleXPercent, scaleYPercent) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: layerId }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -578,7 +556,7 @@ export async function transformLayerScale(action, layerId, scaleXPercent, scaleY
 }
 
 export async function transformLayerOffset(action, layerId, dx, dy) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: layerId }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -591,7 +569,7 @@ export async function transformLayerOffset(action, layerId, dx, dy) {
 }
 
 export async function clearSelection(action) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "channel", _property: "selection" }],
     to: { _enum: "ordinal", _value: "none" }
@@ -599,14 +577,14 @@ export async function clearSelection(action) {
 }
 
 export async function selectChannel(action, channel) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "select",
     _target: [{ _ref: "channel", _enum: "channel", _value: channel }]
   }], {});
 }
 
 export async function mergeVisibleLayers(action) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "mergeVisible"
   }], {});
 }

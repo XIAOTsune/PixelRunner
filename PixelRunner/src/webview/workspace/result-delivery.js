@@ -1,3 +1,4 @@
+import { normalizeDetailTransferOutputMode } from "../../shared/detail-mode.js";
 import { getNativeCloudErrorHint } from "../../shared/runninghub-error-hints.js";
 import { stageBlobForPlacement, cachePanelResult } from "../placement-transfer.js";
 import { isTaskPlacementRetryable, isTaskTargetDocumentUnavailable, getLocalResultPreview,
@@ -152,96 +153,85 @@ export function createResultDelivery({
   async function autoPlaceTaskOutputs(result, payload, options = {}) {
     const multiOutputs = Array.isArray(result && result.outputs) ? result.outputs : [];
     const allowDuplicatePlacement = options.allowDuplicatePlacement === true || (result && result.allowDuplicatePlacement === true);
-    if (multiOutputs.length > 1) {
-      let lastResponse = null;
-      let placedCount = 0;
-      const placedIndices = [];
-      const failures = [];
-      const baseTaskId = String((result && result.taskId) || "").trim();
-      for (let index = 0; index < multiOutputs.length; index += 1) {
-        const item = multiOutputs[index];
-        if (!hasResultReference(item)) {
-          failures.push(`第${index + 1}张缺少原图`);
-          continue;
-        }
-        let response;
-        try {
-          response = await autoPlaceResult({
-            ...result,
-            outputUrl: String(item.outputUrl || "").trim(),
-            dataUrl: String(item.dataUrl || "").trim(),
-            filePath: String(item.filePath || "").trim(),
-            previewDataUrl: getLocalResultPreview(item),
-            outputIndex: index,
-            resultImage: item.resultImage || null,
-            placementJobKey: baseTaskId ? `task:${baseTaskId}::output-${index + 1}` : "",
-            allowDuplicatePlacement,
-            layerNameSuffix: `#${index + 1}`
-          });
-        } catch (error) {
-          if (isAutoPlacementBlockedError(error) || isAutoPlacementTargetDocumentError(error)) throw error;
-          failures.push(`第${index + 1}张：${getAutoPlacementErrorMessage(error)}`);
-          continue;
-        }
-        if (response && response.queued) return response;
-        if (response && response.placed) {
-          placedCount += 1;
-          placedIndices.push(index);
+    const splitGrid = multiOutputs.length <= 1 && !isNewApiMidjourneyImageTask(payload) &&
+      String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split" && Boolean(result?.dataUrl);
+    const slices = splitGrid ? await splitMidjourneyFourGridDataUrl(result.dataUrl) : [];
+    if (multiOutputs.length <= 1 && slices.length !== 4) {
+      return autoPlaceResult(allowDuplicatePlacement ? { ...result, allowDuplicatePlacement: true } : result);
+    }
+
+    // One in-flight image per task. Both retry queues carry this cursor, not the generation payload.
+    return runPlacementBatch({
+      result, items: slices.length ? slices : multiOutputs, split: slices.length > 0,
+      sourceName: resolveMultiOutputSourceName(payload), allowDuplicatePlacement,
+      index: 0, placedIndices: [], failures: []
+    });
+  }
+
+  async function runPlacementBatch(batch, resumedResponse = null) {
+    const { result, items, split, placedIndices, failures, allowDuplicatePlacement } = batch;
+    const taskId = String(result.taskId || "").trim();
+    let lastResponse = null;
+    for (; batch.index < items.length; batch.index += 1) {
+      const index = batch.index;
+      const item = items[index];
+      if (!allowDuplicatePlacement && item?.placed) {
+        placedIndices.push(index);
+        continue;
+      }
+      if (!hasResultReference(item)) {
+        failures.push(`第${index + 1}张缺少原图`);
+        continue;
+      }
+      let response;
+      try {
+        // The queued image has already been placed by the retry worker. Never send it twice.
+        response = resumedResponse || await autoPlaceResult({
+          ...result,
+          outputUrl: String(item.outputUrl || item.url || "").trim(),
+          dataUrl: String(item.dataUrl || "").trim(),
+          filePath: String(item.filePath || "").trim(),
+          previewDataUrl: getLocalResultPreview(item),
+          cachedResult: item.cachedResult === true,
+          outputIndex: index,
+          resultImage: item.resultImage || null,
+          placementJobKey: taskId ? `task:${taskId}::${split ? "slice" : "output"}-${index + 1}` : "",
+          allowDuplicatePlacement,
+          layerNameSuffix: split ? item.layerNameSuffix : `#${index + 1}`,
+          placementBatch: batch
+        });
+        resumedResponse = null;
+      } catch (error) {
+        if (isAutoPlacementBlockedError(error) || isAutoPlacementTargetDocumentError(error)) throw error;
+        failures.push(`第${index + 1}张：${getAutoPlacementErrorMessage(error)}`);
+        continue;
+      }
+      if (response?.queued) return { ...response, message: `已贴回 ${placedIndices.length}/${items.length} 张。${response.message}` };
+      if (response?.placed) {
+        placedIndices.push(index);
+        if (!split) {
           const current = findAutoPlacementTask(result);
-          if (current && current.outputs && current.outputs[index]) {
+          if (current?.outputs?.[index]) {
             upsertRunningTask({
               taskId: current.taskId,
               outputs: current.outputs.map((out, i) => (i === index ? { ...out, placed: true } : out))
             });
-            const galleryItem = modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function"
-              ? modules.resultGallery.findItemByTaskId(baseTaskId, index)
-              : null;
-            if (galleryItem) modules.resultGallery.markItemReturned(galleryItem.id, true);
           }
+          const galleryItem = modules.resultGallery?.findItemByTaskId?.(taskId, index);
+          if (galleryItem) modules.resultGallery.markItemReturned?.(galleryItem.id, true);
         }
-        lastResponse = response;
       }
-      if (failures.length) {
-        throw new Error(`已贴回 ${placedCount}/${multiOutputs.length} 张。${failures.join("；")}`);
-      }
-      if (placedCount > 1) {
-        const sourceName = resolveMultiOutputSourceName(payload);
-        modules.ui.logToWorkspace(`${sourceName} 返回了 ${multiOutputs.length} 张结果图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`, "success");
-      }
-      return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
+      lastResponse = response;
     }
-
-    const shouldSplitGrid = !isNewApiMidjourneyImageTask(payload) && String(payload?.inputs?.splitGrid || "").trim().toLowerCase() === "split";
-    if (shouldSplitGrid && String(result && result.dataUrl || "").trim()) {
-      const slices = await splitMidjourneyFourGridDataUrl(result.dataUrl);
-      if (slices.length === 4) {
-        let lastResponse = null;
-        let placedCount = 0;
-        const baseTaskId = String((result && result.taskId) || "").trim();
-        for (let idx = 0; idx < slices.length; idx += 1) {
-          const slice = slices[idx];
-          const response = await autoPlaceResult({
-            ...result,
-            outputUrl: "",
-            filePath: "",
-            dataUrl: slice.dataUrl,
-            resultImage: null,
-            placementJobKey: baseTaskId ? `task:${baseTaskId}::slice-${idx + 1}` : "",
-            allowDuplicatePlacement,
-            layerNameSuffix: slice.layerNameSuffix
-          });
-          if (response && response.queued) return response;
-          if (response && response.placed) placedCount += 1;
-          lastResponse = response;
-        }
-        if (placedCount > 0) {
-          modules.ui.logToWorkspace(`已将 Midjourney 四宫格自动拆分为 ${placedCount} 个独立图层并贴回 Photoshop。`, "success");
-        }
-        return lastResponse ? { ...lastResponse, placedCount } : lastResponse;
-      }
+    const placedCount = placedIndices.length;
+    if (failures.length) throw new Error(`已贴回 ${placedCount}/${items.length} 张。${failures.join("；")}`);
+    if (placedCount === items.length) {
+      const message = split
+        ? `已将 Midjourney 四宫格自动拆分为 ${placedCount} 个独立图层并贴回 Photoshop。`
+        : `${batch.sourceName} 返回了 ${items.length} 张结果图，已全部贴回 Photoshop（共 ${placedCount} 个图层）。`;
+      modules.ui.logToWorkspace(message, "success");
     }
-
-    return autoPlaceResult(allowDuplicatePlacement ? { ...result, allowDuplicatePlacement: true } : result);
+    return lastResponse ? { ...lastResponse, placedCount, placedIndices } : lastResponse;
   }
 
   function buildAutoPlacementHostRequest(result) {
@@ -662,13 +652,50 @@ export function createResultDelivery({
     return queued;
   }
 
+  async function finishQueuedPlacement(prepared, response) {
+    const { taskId, placementBatch } = prepared;
+    if (placementBatch && response?.placed) {
+      response = await runPlacementBatch(placementBatch, response);
+    }
+    if (response?.queued) {
+      upsertRunningTask({
+        taskId,
+        status: response.phase === "download" ? "downloading" : "placing",
+        detail: response.message,
+        placementErrorType: response.phase === "download" ? "result-download" : "photoshop-busy"
+      });
+      return;
+    }
+    if (!response?.placed) throw new Error("Photoshop 未返回有效的贴回确认");
+    const task = findAutoPlacementTask(prepared);
+    const patch = {
+      taskId,
+      status: "succeeded",
+      detail: placementBatch
+        ? `任务已完成，并已自动贴回 ${response.placedCount} 张结果到 Photoshop。`
+        : `任务已完成，并已自动贴回 Photoshop${response.documentId ? ` 文档 #${response.documentId}` : ""}${getAutoPlacementFusionSuffix(prepared, response.blendMatch)}。`,
+      placementRetryable: false,
+      placementErrorType: "",
+      placementRetryAt: 0,
+      placementRetryCount: 0,
+      finishedAt: Date.now()
+    };
+    if (placementBatch || task?.outputs?.length <= 1) {
+      patch.galleryPlaced = true;
+      if (task?.outputs?.length === 1) patch.outputs = [{ ...task.outputs[0], placed: true }];
+      modules.resultGallery?.markTaskReturned?.(taskId, true);
+      if (task?.provider === "comfyui") modules.comfyui?.markTaskResultsReturned?.(taskId);
+    }
+    upsertRunningTask(patch);
+  }
+
   async function flushPendingResultDownloads() {
     if (resultDownloadProcessing || pendingResultDownloads.size === 0 || !modules.runtime.isPluginRuntime() || runState.captureInProgress) return;
     resultDownloadProcessing = true;
     try {
       for (const [taskId, queued] of Array.from(pendingResultDownloads.entries())) {
         if (runState.captureInProgress) break;
-        if (Number(queued.nextRetryAt || 0) > Date.now()) continue;
+        if (pendingResultDownloads.get(taskId) !== queued || Number(queued.nextRetryAt || 0) > Date.now()) continue;
         let downloadCompleted = false;
         try {
           upsertRunningTask({
@@ -681,7 +708,9 @@ export function createResultDelivery({
             placementRetryCount: queued.attempts
           });
           const refreshed = await refreshAutoPlacementResultReference(queued);
+          if (pendingResultDownloads.get(taskId) !== queued) continue;
           const prepared = await cacheAutoPlacementResult(refreshed);
+          if (pendingResultDownloads.get(taskId) !== queued) continue;
           downloadCompleted = true;
           pendingResultDownloads.delete(taskId);
           upsertRunningTask({
@@ -694,32 +723,7 @@ export function createResultDelivery({
             placementRetryCount: 0
           });
           const response = await autoPlaceResult(prepared);
-          if (response && response.queued) {
-            upsertRunningTask({
-              taskId,
-              remoteTaskId: taskId,
-              status: response.phase === "download" ? "downloading" : "placing",
-              detail: response.message || "返图暂未成功，稍后会自动继续。",
-              placementErrorType: response.phase === "download" ? "result-download" : "photoshop-busy"
-            });
-            continue;
-          }
-          upsertRunningTask({
-            taskId,
-            remoteTaskId: taskId,
-            status: "succeeded",
-            detail: response && response.documentId
-              ? `任务已完成，并已自动贴回 Photoshop 文档 #${response.documentId}${getAutoPlacementFusionSuffix(prepared, response.blendMatch)}。`
-              : "任务已完成，并已自动贴回 Photoshop。",
-            placementRetryable: false,
-            placementErrorType: "",
-            placementRetryAt: 0,
-            placementRetryCount: 0,
-            cachedResult: false,
-            filePath: prepared.cachedResult ? "" : prepared.filePath,
-            resultImage: prepared.cachedResult ? null : prepared.resultImage,
-            finishedAt: Date.now()
-          });
+          await finishQueuedPlacement(prepared, response);
         } catch (error) {
           if (downloadCompleted) {
             markAutoPlacementFailed(taskId, error, {
@@ -728,6 +732,7 @@ export function createResultDelivery({
             });
             continue;
           }
+          if (pendingResultDownloads.get(taskId) !== queued) continue;
           if (isAutoPlacementTargetDocumentError(error)) {
             markAutoPlacementFailed(taskId, error, { retryable: false, errorType: "target-document" });
             continue;
@@ -799,38 +804,12 @@ export function createResultDelivery({
     try {
       for (const [taskId, queued] of Array.from(pendingAutoPlacements.entries())) {
         if (runState.captureInProgress) break;
-        if (Number(queued.nextRetryAt || 0) > Date.now()) continue;
+        if (pendingAutoPlacements.get(taskId) !== queued || Number(queued.nextRetryAt || 0) > Date.now()) continue;
+        let response;
         try {
-          const response = await callAutoPlacementHost(queued);
-          if (!response || response.placed !== true) {
-            throw new Error("Photoshop 未返回有效的贴回确认");
-          }
-          const keepGrayLayer = Boolean(queued && queued.sourceDocument && queued.sourceDocument.relightGrayLayer === true);
-          const fusionResponse = !keepGrayLayer && modules.blendMatch && typeof modules.blendMatch.applyAutoPlacementFusion === "function"
-            ? await modules.blendMatch.applyAutoPlacementFusion(response, queued)
-            : null;
-          pendingAutoPlacements.delete(taskId);
-          markLastResultPlaced(queued);
-          if (response && response.document) modules.state.state.currentDocumentInfo = response.document;
-          upsertRunningTask({
-            taskId,
-            remoteTaskId: taskId,
-            status: "succeeded",
-            detail:
-              response && response.documentId
-                ? `任务已完成，并已在 Photoshop 空闲后自动贴回文档 #${response.documentId}${getAutoPlacementFusionSuffix(queued, fusionResponse)}。`
-                : "任务已完成，并已在 Photoshop 空闲后自动贴回。",
-            placementRetryable: false,
-            placementErrorType: "",
-            placementRetryAt: 0,
-            placementRetryCount: 0,
-            cachedResult: false,
-            filePath: queued.cachedResult ? "" : queued.filePath,
-            resultImage: queued.cachedResult ? null : queued.resultImage,
-            finishedAt: Date.now()
-          });
-          logTask(taskId, "place", `返图已恢复执行并贴回 Photoshop：${taskId}`, "success");
+          response = await autoPlaceResult(queued, { retryingPlacement: true });
         } catch (error) {
+          if (pendingAutoPlacements.get(taskId) !== queued) continue;
           if (isAutoPlacementBlockedError(error)) {
             const blockedAttempts = Number(queued.blockedAttempts || 0) + 1;
             const blockedSince = Number(queued.blockedSince || 0) || Date.now();
@@ -866,6 +845,14 @@ export function createResultDelivery({
           }
           const message = error && error.message ? error.message : String(error || "自动贴回 Photoshop 失败");
           markAutoPlacementFailed(taskId, message, { retryable: false });
+          continue;
+        }
+        if (pendingAutoPlacements.get(taskId) !== queued) continue;
+        pendingAutoPlacements.delete(taskId);
+        try {
+          await finishQueuedPlacement(queued, response);
+        } catch (error) {
+          markAutoPlacementFailed(taskId, error);
         }
       }
     } finally {
@@ -1009,7 +996,7 @@ export function createResultDelivery({
           }, retryOptions);
         }
       }
-      if (isAutoPlacementBlockedError(error)) {
+      if (!options.retryingPlacement && isAutoPlacementBlockedError(error)) {
         const queued = queueAutoPlacement(preparedResult);
         const retryMessage = error && error.message ? error.message : String(error || "自动贴回 Photoshop 暂不可用");
         return {
@@ -1052,7 +1039,7 @@ export function createResultDelivery({
     const autoDetailEnabled = modules.state?.state?.settings?.autoDetailTransferEnabled === true;
     if (!keepGrayLayer && autoDetailEnabled && modules.runtime.isPluginRuntime()) {
       const blurRadius = Math.min(30, Math.max(1, Number(modules.state.state.settings.autoDetailTransferRadius) || 5));
-      const outputMode = modules.state.state.settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
+      const outputMode = normalizeDetailTransferOutputMode(modules.state.state.settings.autoDetailTransferOutputMode);
       const detailTargetLayerId =
         fusionResponse && fusionResponse.ok && Number(fusionResponse.layerId) > 0
           ? Number(fusionResponse.layerId)

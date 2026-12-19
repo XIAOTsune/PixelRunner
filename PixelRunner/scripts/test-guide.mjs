@@ -27,7 +27,8 @@ for (const lessons of [zh, en]) {
   const steps = id => lessons.find(item => item.id === id).steps;
   const channel = steps("mj")[0].text;
   assert.match(channel, /已适配麦光|supported on Maiguang/);
-  assert.match(channel, /暂未适配墨墨|not yet on Momo/);
+  assert.match(channel, /和墨墨 Momo|and Momo/);
+  assert.match(steps("mj")[2].check, /上传到墨墨图床|uploaded to Momo/);
   for (const id of ["capture", "generation-failed"]) {
     const resolution = steps(id).find(step => step.action === "toggle-capture-resolution");
     const visible = `${resolution.text} ${resolution.check}`;
@@ -52,18 +53,21 @@ if (process.argv.includes("--browser")) {
   try {
     const page = join(dir, "test.html");
     const url = pathToFileURL(realpathSync("app.html")).href;
-    writeFileSync(page, `<!doctype html><meta charset="utf-8">
-      <script>localStorage.setItem("pixelrunner.guide.v1", JSON.stringify({split: 2}))</script>
-      <iframe width="320" height="560" src="${url}"></iframe>
-      <script>window.onload = () => setTimeout(async () => {
-        try { await (${checkGuide.toString()})(${JSON.stringify(zh.map(l => [l.id, l.steps.length]))});
-          document.body.textContent = "guide passed"; }
-        catch (e) { document.body.textContent = e.stack; }
-      }, 500)</script>`);
-    const output = execFileSync(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking",
-      "--allow-file-access-from-files", "--virtual-time-budget=2500", `--user-data-dir=${join(dir, "profile")}`,
-      "--dump-dom", pathToFileURL(page).href], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
-    assert.ok(output.includes("<body>guide passed</body>"), output.slice(-1500));
+    // Reuse only the isolated browser profile, not the previous page or JS heap.
+    for (const check of [checkGuide, checkRestoredPreferences]) {
+      writeFileSync(page, `<!doctype html><meta charset="utf-8">
+        ${check === checkGuide ? '<script>localStorage.setItem("pixelrunner.guide.v1", JSON.stringify({split: 2}))</script>' : ""}
+        <iframe width="320" height="560" src="${url}"></iframe>
+        <script>window.onload = () => setTimeout(async () => {
+          try { await (${check.toString()})(${JSON.stringify(zh.map(l => [l.id, l.steps.length]))});
+            document.body.textContent = "guide passed"; }
+          catch (e) { document.body.textContent = e.stack; }
+        }, 500)</script>`);
+      const output = execFileSync(chrome, ["--headless=new", "--no-first-run", "--disable-background-networking",
+        "--allow-file-access-from-files", "--virtual-time-budget=2500", `--user-data-dir=${join(dir, "profile")}`,
+        "--dump-dom", pathToFileURL(page).href], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "pipe"] });
+      assert.ok(output.includes("<body>guide passed</body>"), output.slice(-1500));
+    }
     console.log("Guide browser checks passed.");
   } finally {
     if (dirname(realpathSync(dir)) === parent) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -219,4 +223,19 @@ async function checkGuide(topics) {
   click("btnRun");
   await settle();
   check(doc.activeElement.dataset.formKey === "subject", "Focus missing field");
+}
+
+function checkRestoredPreferences(topics) {
+  const check = (ok, label) => { if (!ok) throw new Error(label); };
+  const reloaded = document.querySelector("iframe").contentDocument;
+  const byId = id => reloaded.getElementById(id);
+  check(byId("compactLayout").checked && reloaded.body.classList.contains("compact-layout"), "Restore compact layout");
+  byId("tabTools").click();
+  const splitter = byId("btnOpenImageSplitter");
+  check(splitter.closest("section").querySelector(".tool-star").getAttribute("aria-pressed") === "true", "Restore favorite");
+  byId("toolRecent").click();
+  check(splitter.offsetHeight && !byId("btnObserver").offsetHeight, "Restore recent tools");
+  byId("btnDonateTools").click();
+  byId("btnOpenGuide").click();
+  check(byId("guideSummary").textContent.includes(`${topics.length}/${topics.length}`), "Restore completed lessons");
 }

@@ -1,7 +1,26 @@
 export function assertBatchPlaySucceeded(result, label) {
-  const first = Array.isArray(result) ? result[0] : null;
-  if (first && first._obj === "error" && Number(first.result) !== 0) {
-    throw new Error(first.message || `${label} failed`);
+  const error = Array.isArray(result) && result.find(item => item?._obj === "error");
+  if (error) throw new Error(error.message || `${label} failed`);
+}
+
+export async function checkedBatchPlay(action, descriptors, options = {}) {
+  const result = await action.batchPlay(descriptors, options);
+  assertBatchPlaySucceeded(result, descriptors.map(item => item._obj).join(", "));
+  return result;
+}
+
+// Only commit the document's history state when the entire operation succeeds.
+export async function withHistory(execution, documentID, name, operation) {
+  const control = execution?.hostControl;
+  if (!control?.suspendHistory || !control.resumeHistory || !documentID) return operation();
+  const id = await control.suspendHistory({ documentID, name });
+  let commit = false;
+  try {
+    const result = await operation();
+    commit = true;
+    return result;
+  } finally {
+    await control.resumeHistory(id, commit);
   }
 }
 

@@ -1,6 +1,5 @@
 import nacl from "tweetnacl";
 import {
-  LICENSE_FEATURES,
   base64UrlEncode,
   canonicalizeLicensePayload,
   createActivationCode,

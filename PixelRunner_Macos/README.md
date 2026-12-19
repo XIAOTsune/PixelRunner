@@ -1,6 +1,6 @@
 # 像素起子 macOS 桌面版
 
-版本 `3.1.0d`，随原版 `PixelRunner/manifest.json` 自动同步，`d` 表示桌面版。项目采用 **Photoshop UXP Hybrid + Objective-C++ + Cocoa/WKWebView**，目标支持 macOS 12+、Photoshop 26.0+，同时构建 Apple Silicon 和 Intel 原生组件。
+版本 `3.2.0d`，随原版 `PixelRunner/manifest.json` 自动同步，`d` 表示桌面版。项目采用 **Photoshop UXP Hybrid + Objective-C++ + Cocoa/WKWebView**，目标支持 macOS 12+、Photoshop 26.0+，同时构建 Apple Silicon 和 Intel 原生组件。
 
 当前交付的是源码与构建流程。已在 Windows 完成 UI 构建、JavaScript 测试、原版资料解析器测试和安装脚本静态检查；**尚未使用 Apple SDK 编译，未在 Mac/Photoshop 中运行，也未完成 Developer ID 签名或 Apple 公证。** 源码交接 ZIP 不能直接安装为插件。需要 Mac 继续编译及验收，编译中可能还有 SDK 或真实 UXP ABI 兼容问题需要处理。
 
@@ -27,7 +27,7 @@ Photoshop UXP（取图、选区、蒙版、回贴、工具、授权）
 
 数据文件采用 AES-256-CBC + HMAC-SHA256，密钥保存在当前用户的 macOS 钥匙串中，保存时进行文件锁、临时写入、原子替换和上一份备份。钥匙串不可用时明确报错，不回退到明文。卸载不删除数据文件、钥匙串或用户生成图片；手动删除用户目录、钥匙串项或重装系统仍可能导致数据不可恢复。加密文件不能直接当成跨设备资料包。
 
-首次启动只读导入原版 `com.tsune.pixelrunner` 的资料，优先当前 PS 大版本，再查找其他已安装版本的用户存储。合并应用、提示词及 API 档案，保留桌面版已有修改，不复制原版授权码与安装身份。之后两边独立保存，不实时同步。读取失败时保留桌面版已有数据并提示，下次启动继续重试。
+首次启动只读导入原版 `com.tsune.pixelrunner` 的资料，优先当前 PS 大版本，再查找其他已安装版本的用户存储。合并应用、提示词及 API 档案，保留桌面版已有修改，已有有效桌面授权优先；否则仅在原版授权签名与其安装身份校验通过时成对导入。两边均未激活且桌面缺少有效安装身份时，可沿用原版的有效安装身份。仅能导入旧存储中的资料，无法读取标准面板已转存到 UXP secureStorage 的密钥，需要在桌面版重新填写。之后两边独立保存，不实时同步。读取失败时保留桌面版已有数据并提示，下次启动继续重试。
 
 Mac 上的原版存储布局按 Adobe UXP 目录与现有解析格式实现；实际 Mac 数据迁移、钥匙串授权、PS 升级后的访问仍需实测。
 
@@ -75,8 +75,8 @@ GitHub Actions 的全平台发布和独立 Mac 构建均使用 ad hoc 签名。�
 Mac 完成构建、签名和验收后，分发：
 
 ```text
-PixelRunner-Desktop-3.1.0d-macOS.zip
-  PixelRunner-Desktop-3.1.0d-macOS/
+PixelRunner-Desktop-3.2.0d-macOS.zip
+  PixelRunner-Desktop-3.2.0d-macOS/
     mac_点我安装.command
     mac_卸载（保留资料）.command
     先看这里－安装说明.txt

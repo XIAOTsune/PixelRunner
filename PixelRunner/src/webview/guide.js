@@ -1,6 +1,5 @@
 import { guideLessons } from "./guide-lessons.js";
 
-const PROGRESS_KEY = "pixelrunner.guide.v2";
 // Maps old step indexes (including the completion sentinel) to expanded lessons.
 const LEGACY_STEPS = {
   observe: [0, 2, 3], "first-image": [0, 2, 3, 4, 5, 8, 10, 11, 13],
@@ -8,19 +7,17 @@ const LEGACY_STEPS = {
   gallery: [0, 2, 3, 4], license: [0, 1, 3]
 };
 
-function readProgress(lessons) {
+function readProgress(lessons, modules) {
+  const key = modules.state.STORAGE_KEYS.GUIDE_PROGRESS;
+  const latest = modules.panelPreferences.get(key);
+  const saved = latest ?? modules.runtime.readJsonText(modules.runtime.readBrowserStorage("pixelrunner.guide.v1"), null);
   const progress = {};
-  try {
-    const latest = localStorage.getItem(PROGRESS_KEY);
-    const saved = JSON.parse(latest ?? localStorage.getItem("pixelrunner.guide.v1") ?? "{}");
-    for (const { id, steps } of lessons) {
-      let index = saved?.[id];
-      if (!latest && LEGACY_STEPS[id]) index = LEGACY_STEPS[id][index];
-      if (Number.isInteger(index) && index >= 0 && index <= steps.length) progress[id] = index;
-    }
-  } catch {
-    // Storage can be unavailable in an embedded panel. Keep progress in memory.
+  for (const { id, steps } of lessons) {
+    let index = saved?.[id];
+    if (!latest && LEGACY_STEPS[id]) index = LEGACY_STEPS[id][index];
+    if (Number.isInteger(index) && index >= 0 && index <= steps.length) progress[id] = index;
   }
+  if (!latest && saved) modules.panelPreferences.save(key, progress);
   return progress;
 }
 
@@ -38,8 +35,10 @@ export function bindGuide(modules) {
   const help = byId("guideHelp");
   const previous = byId("guidePrevious");
   const next = byId("guideNext");
+  if (![catalog, search, group, list, dock, instruction, body, fold, help, previous, next,
+    ...["btnOpenGuide", "guideClose", "guideIndex", "guideLocate", "guideExit"].map(id => byId(id))].every(Boolean)) return;
   let lessons = guideLessons(modules.i18n.pickLocaleText);
-  const progress = readProgress(lessons);
+  const progress = readProgress(lessons, modules);
   let current = null;
   let index = 0;
   let highlight = null;
@@ -50,11 +49,7 @@ export function bindGuide(modules) {
     // The step after the last one marks completion. Reviewing keeps that mark.
     if (progress[current.id] === current.steps.length) return;
     progress[current.id] = index;
-    try {
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
-    } catch {
-      // Continue the session even if storage is disabled or full.
-    }
+    modules.panelPreferences.save(modules.state.STORAGE_KEYS.GUIDE_PROGRESS, progress);
   }
 
   function fillGroups() {

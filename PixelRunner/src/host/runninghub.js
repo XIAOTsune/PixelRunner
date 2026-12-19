@@ -267,60 +267,6 @@ function normalizeInputValue(input, value) {
   return value;
 }
 
-function buildNodeInfoList(app, inputValues) {
-  const inputs = Array.isArray(app && app.inputs) ? app.inputs : [];
-  const values = inputValues && typeof inputValues === "object" ? inputValues : {};
-
-  return inputs
-    .map((input, index) => {
-      const key = String((input && input.key) || "").trim() || `param_${index + 1}`;
-      const rawValue = values[key];
-      if (!isFilledInputValue(rawValue)) {
-        if (input && input.required && typeof rawValue !== "boolean") {
-          throw new Error(`Missing required input: ${input.label || input.name || key}`);
-        }
-        return null;
-      }
-
-      const fieldName = String((input && (input.fieldName || input.key || input.name)) || key).trim();
-      const payload = {
-        nodeId: input && input.nodeId ? input.nodeId : key,
-        fieldName,
-        fieldValue: normalizeInputValue(input, rawValue)
-      };
-
-      if (input && input.fieldType) payload.fieldType = input.fieldType;
-      if (input && input.fieldData !== undefined) payload.fieldData = input.fieldData;
-      return payload;
-    })
-    .filter(Boolean);
-}
-
-function buildNodeParams(app, inputValues) {
-  const inputs = Array.isArray(app && app.inputs) ? app.inputs : [];
-  const values = inputValues && typeof inputValues === "object" ? inputValues : {};
-  const nodeParams = {};
-
-  inputs.forEach((input, index) => {
-    const key = String((input && input.key) || "").trim() || `param_${index + 1}`;
-    const rawValue = values[key];
-    if (!isFilledInputValue(rawValue)) {
-      if (input && input.required && typeof rawValue !== "boolean") {
-        throw new Error(`Missing required input: ${input.label || input.name || key}`);
-      }
-      return;
-    }
-
-    const normalizedValue = normalizeInputValue(input, rawValue);
-    nodeParams[key] = normalizedValue;
-
-    const fieldName = String((input && (input.fieldName || input.name)) || "").trim();
-    if (fieldName && !(fieldName in nodeParams)) nodeParams[fieldName] = normalizedValue;
-  });
-
-  return nodeParams;
-}
-
 async function buildSubmissionInputs(app, inputValues, apiKey, settings = {}) {
   const inputs = Array.isArray(app && app.inputs) ? app.inputs : [];
   const values = inputValues && typeof inputValues === "object" ? inputValues : {};
@@ -330,7 +276,7 @@ async function buildSubmissionInputs(app, inputValues, apiKey, settings = {}) {
   const nodeParams = {};
   let safePlaceholderImageValue = "";
 
-  async function normalizeImageSubmission(input, rawValue, key) {
+  async function normalizeImageSubmission(input, rawValue) {
     const imageSubmission = classifyImageSubmissionValue(rawValue);
     if (imageSubmission.mode === "empty") return "";
     if (imageSubmission.mode === "upload") {
@@ -419,7 +365,7 @@ async function buildSubmissionInputs(app, inputValues, apiKey, settings = {}) {
       } else if (imageSubmission.mode === "upload") {
         normalizedValue = uploadedImageValues.has(key)
           ? uploadedImageValues.get(key)
-          : await normalizeImageSubmission(input, rawValue, key);
+          : await normalizeImageSubmission(input, rawValue);
         uploadedImageValues.set(key, normalizedValue);
       } else {
         normalizedValue = imageSubmission.value;
@@ -1599,17 +1545,6 @@ function extractBestFailureMessageText(value) {
     .map((item) => compactFailureText(item))
     .filter(Boolean);
   return messages.find((item) => !isGenericFailureMessage(item)) || messages[0] || "";
-}
-
-function isAbortLikeMessage(message) {
-  const text = String(message || "").trim().toLowerCase();
-  return (
-    text.includes("request aborted by user") ||
-    text.includes("signal is aborted") ||
-    text.includes("operation was aborted") ||
-    text.includes("the user aborted a request") ||
-    text.includes("aborterror")
-  );
 }
 
 const runninghubTaskQueryVersions = new Map();

@@ -7,7 +7,7 @@ import { hasResultReference, isThirdPartyRunPayload, isNewApiMidjourneyImageTask
 export function createTaskRunner({
   modules, getRunningTasks, logTask, restoreAntiModerationResult, setLastResult,
   getTaskMessageHttpStatus, normalizeTaskFailureMessage, getTaskFailureLabel,
-  hydrateTaskOutputPreviews, refreshThirdPartyAccountAndPatchTaskCharge,
+  hydrateTaskOutputPreviews, scheduleThirdPartyTaskChargeRefresh,
   scheduleAccountSummaryRefresh, collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
   recordResultToGallery, upsertRunningTask, autoPlaceTaskOutputs, markAutoPlacementFailed
 }) {
@@ -209,7 +209,7 @@ export function createTaskRunner({
     });
     hydrateTaskOutputPreviews(remoteTaskId, trackedOutputs);
     if (isThirdPartyRunPayload(payload)) {
-      await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
+      scheduleThirdPartyTaskChargeRefresh(remoteTaskId, payload);
     } else {
       scheduleAccountSummaryRefresh();
     }
@@ -429,7 +429,7 @@ export function createTaskRunner({
           });
           logTask(remoteTaskId, "tracking", failMessage, "error", statusResult);
           if (isThirdPartyRunPayload(payload)) {
-            await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
+            scheduleThirdPartyTaskChargeRefresh(remoteTaskId, payload);
           } else {
             scheduleAccountSummaryRefresh();
           }

@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 // 1. WebView integration: V3.1 settings, single-select cross-engine effects, and fused task-card gallery sync
 const storage = new Map();
 let comfyWriteLog = null;
-let workspaceRenders = 0;
 globalThis.window = {
   PixelRunnerModules: {},
   setTimeout: (fn) => {
@@ -28,6 +27,7 @@ assert.equal(normalizedDefault.autoReturnToPhotoshop, true);
 assert.equal(normalizedDefault.autoDetailTransferEnabled, false);
 assert.equal(normalizedDefault.autoDetailTransferRadius, 5);
 assert.equal(normalizedDefault.autoDetailTransferOutputMode, "merged");
+assert.equal(stateMod.normalizeSettings({ autoDetailTransferOutputMode: "compensation" }).autoDetailTransferOutputMode, "compensation");
 assert.equal(normalizedDefault.batchDrawCount, 1);
 
 const normalizedCustom = stateMod.normalizeSettings({
@@ -51,12 +51,13 @@ window.PixelRunnerModules.runtime = {
   escapeHtml: (s) => String(s || ""),
   createId: (p) => `${p}-test-${Math.random().toString(36).slice(2, 6)}`,
   getById: () => null,
+  storageGetItems: async keys => keys.map(k => storage.get(k) ?? null),
   storageGetItem: async (k) => storage.get(k) ?? null,
   storageSetItem: async (k, v) => { storage.set(k, String(v)); }
 };
 window.PixelRunnerModules.ui = { logToWorkspace: () => {} };
 window.PixelRunnerModules.workspace = {
-  renderWorkspace: () => { workspaceRenders += 1; },
+  renderWorkspace: () => {},
   renderTaskGalleryBar: () => {},
   updateRunButtonState: () => {},
   setModalOpen: () => {}
@@ -70,6 +71,8 @@ await import("../src/webview/third-party-effects.js");
 await import("../src/webview/result-gallery.js");
 
 const fx = window.PixelRunnerModules.thirdPartyEffects;
+await import("../src/webview/effect-catalog-entry.js");
+await fx.initialize();
 const gallery = window.PixelRunnerModules.resultGallery;
 
 // Focused single-preset cross-engine selection on RunningHub prompt field (no stacking)
@@ -135,7 +138,9 @@ assert.ok(!appHtml.includes('id="resultGalleryStrip"'), "standalone duplicate ga
 assert.ok(!appHtml.includes('id="effectPresetFooter"'), "multi-effect stack modal footer is removed");
 assert.ok(!appHtml.includes('id="btnGalleryViewGrid"'), "grid/single switcher removed from compare modal");
 assert.ok(appHtml.includes('id="resultGalleryModal"'), "app.html keeps streamlined compare modal");
-assert.ok(appHtml.includes("v3.1.0"), "app.html displays v3.1.0");
+const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
+const labels = [...appHtml.matchAll(/<!--desktop:version-->(.*?)<!--\/desktop:version-->/g)];
+assert.ok(labels.length && labels.every(([, label]) => label === `v${manifest.version}`), "app.html displays manifest version");
 
 // 3. Image completeness validation & truncated-download auto-retry (unexpected EOF guard)
 const { validateImageCompleteness, fetchBinaryWithMetadata } = await import("../src/host/photoshop/deps.js");

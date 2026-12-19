@@ -159,9 +159,10 @@ function sampleChannel(data, width, height, x, y, channel) {
 
 function buildBlurredMask(mask, width, height, radius) {
   const size = width * height;
-  const source = new Float32Array(mask);
+  const source = mask;
   const horizontal = new Float32Array(size);
-  const output = new Float32Array(size);
+  // Horizontal pass finishes before the vertical pass; reuse the mask for output.
+  const output = mask;
   const span = Math.max(1, Math.round(radius));
   const windowSize = span * 2 + 1;
   for (let y = 0; y < height; y += 1) {
@@ -192,7 +193,7 @@ function buildBlurredMask(mask, width, height, radius) {
 }
 
 export function normalizeFilmParams(input = {}) {
-  const source = input && typeof input === "object" ? input : {};
+  const source = /** @type {Record<string, unknown>} */ (input && typeof input === "object" ? input : {});
   const preset = String(source.preset || DEFAULT_FILM_PARAMS.preset);
   const presetValues = PRESETS[preset] || {};
   const merged = { ...DEFAULT_FILM_PARAMS, ...presetValues, ...source };
@@ -267,9 +268,9 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
           b = sampleChannel(source, width, height, x + dx * shift, y + dy * shift, 2) / 255;
         }
       }
-      let linearR = srgbLut[source[index]] * exposure;
+      let linearR = srgbLut[Math.round(r * 255)] * exposure;
       let linearG = srgbLut[source[index + 1]] * exposure;
-      let linearB = srgbLut[source[index + 2]] * exposure;
+      let linearB = srgbLut[Math.round(b * 255)] * exposure;
       const linearLuma = linearR * 0.2126 + linearG * 0.7152 + linearB * 0.0722;
       const shadowMask = 1 - smoothstep(0.08, 0.58, linearLuma);
       const highlightMask = smoothstep(0.56, 1, linearLuma);
@@ -310,7 +311,7 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
   if (haloMask) {
     const pixelCount = width * height;
     const haloRadius = Math.max(1, Math.round(params.halationRadius * Math.min(width, height) / 1200));
-    const blurred = pixelCount <= 9000000 ? buildBlurredMask(haloMask, width, height, haloRadius) : haloMask;
+    const blurred = buildBlurredMask(haloMask, width, height, haloRadius);
     const haloStrength = params.halation / 100 * amount * 0.34;
     for (let index = 0; index < pixelCount; index += 1) {
       const offset = index * 4;
@@ -411,7 +412,7 @@ function normalizeEffectType(value) {
 }
 
 export function normalizePostFxParams(input = {}) {
-  const source = input && typeof input === "object" ? input : {};
+  const source = /** @type {Record<string, unknown>} */ (input && typeof input === "object" ? input : {});
   const film = normalizeFilmParams(source);
   const effectType = normalizeEffectType(source.effectType || source.type);
   return {

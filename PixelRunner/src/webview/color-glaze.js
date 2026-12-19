@@ -1,5 +1,12 @@
+import { createRenderWorker } from "./render-worker.js";
+import { tileConcurrency } from "./tile-pool.js";
+import { glazeDispatch } from "./glaze-dispatch.js";
+import tileWorker from "./glaze-tile.worker.js";
+import { renderDiagnostics } from "../shared/render-trace.js";
+import glazeWorker from "./glaze.worker.js";
+import { renderGlazePreview } from "./glaze-preview.js";
 import { bindCanvasViewport } from "./canvas-viewport.js";
-import { buildGlazeAttention, compositeGlaze, glazeDefaults, glazeLayers, glazePadding, maxGlazeStrength, palettes, renderGlazeMask, renderGlazeTile, methods, tones } from "../shared/color-glaze.js";
+import { buildGlazeAttention, glazeDefaults, glazeLayers, maxGlazeStrength, palettes, methods, tones } from "../shared/color-glaze.js";
 import { imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
 
 export function bindColorGlaze(modules) {
@@ -16,6 +23,8 @@ export function bindColorGlaze(modules) {
   const guardKeys = ["whiteGuard"];
   let settings = glazeDefaults(), current = "light";
   let source = null, target = null, rendered = null, request = 0, timer;
+  const renderer = createRenderWorker(glazeWorker);
+  let generation = 0, cache = {};
   let previewRange = false;
   let applying = false, comparing = false, capturing = false;
 
@@ -52,47 +61,44 @@ export function bindColorGlaze(modules) {
     progress.hidden = false;
   }
 
-  function schedulePreview() {
+  function resetPreview() {
+    ++generation;
     clearTimeout(timer);
+    renderer.dispose();
+    cache = {};
+  }
+
+  function schedulePreview() {
     updateActions();
     if (!source || applying) return;
+    const job = ++generation;
+    clearTimeout(timer);
+    renderer.cancel();
     progress.hidden = true;
-    // Yield between strips so a new slider input can cancel the pending frame.
-    // Swap only complete frames, including while the original is held for comparison.
-    const { width, height, data } = source;
-    const { attention } = target;
-    if (previewRange) {
-      timer = setTimeout(() => {
-        rendered = new ImageData(renderGlazeMask(source, settings, current), width, height);
+    // Swap only complete frames, including while comparing with the original.
+    timer = setTimeout(async () => {
+      const started = Date.now();
+      const params = { settings, attention: target.attention, mask: previewRange ? current : null };
+      const update = fraction => showProgress(fraction, started, true);
+      try {
+        let pixels = await renderer.run(source, params, update);
+        if (job !== generation) return;
+        if (!pixels) {
+          pixels = await renderGlazePreview(source, params, async fraction => {
+            update(fraction);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            if (job !== generation) throw new Error("Superseded");
+          }, cache, 48);
+        }
+        if (job !== generation) return;
+        rendered = new ImageData(pixels, source.width, source.height);
         draw();
-      }, 0);
-      return;
-    }
-    const pad = glazePadding(width, height, settings);
-    const started = Date.now();
-    let top = 0, frame;
-    function renderStrip() {
-      frame ??= new ImageData(width, height);
-      const rows = Math.min(48, height - top);
-      const offset = top * width * 4;
-      const pixels = data.subarray(offset, offset + rows * width * 4);
-      const start = Math.max(0, top - pad), end = Math.min(height, top + rows + pad);
-      const layers = renderGlazeTile({
-        data: data.subarray(start * width * 4, end * width * 4), width, height: end - start, fullHeight: height,
-        attention, originY: start, crop: { x: 0, y: top - start, width, height: rows }
-      }, settings);
-      frame.data.set(compositeGlaze(pixels, layers), offset);
-      top += rows;
-      if (top < height) {
-        showProgress(top / height, started, true);
-        timer = setTimeout(renderStrip, 0);
-        return;
+      } catch (error) {
+        if (job === generation) get("Status").textContent = error.message;
+      } finally {
+        if (job === generation) progress.hidden = true;
       }
-      progress.hidden = true;
-      rendered = frame;
-      draw();
-    }
-    timer = setTimeout(renderStrip, 40);
+    }, previewRange ? 0 : 40);
   }
 
   function syncSliders() {
@@ -162,7 +168,7 @@ export function bindColorGlaze(modules) {
 
   async function capture() {
     const id = ++request;
-    clearTimeout(timer);
+    resetPreview();
     capturing = true;
     progress.hidden = true;
     comparing = previewRange = false;
@@ -202,7 +208,7 @@ export function bindColorGlaze(modules) {
   function close() {
     if (applying) return;
     ++request;
-    clearTimeout(timer);
+    resetPreview();
     comparing = previewRange = false;
     source = target = rendered = null;
     enableViewport(false);
@@ -213,17 +219,22 @@ export function bindColorGlaze(modules) {
   async function apply() {
     if (get("Apply").disabled || !target) return;
     applying = true;
-    clearTimeout(timer);
+    resetPreview();
     get("Controls").inert = true;
     for (const key of ["Reset", "Close"]) get(key).disabled = true;
     updateActions();
     const started = Date.now();
-    const onProgress = fraction => showProgress(fraction, started);
+    const workers = tileConcurrency(target.width, target.height);
+    const diagnostics = renderDiagnostics();
+    const dispatch = glazeDispatch(tileWorker, workers, runtime.callHost);
+    const onProgress = value => typeof value === "number" ? showProgress(value, started) : dispatch.receive(value);
     get("Status").textContent = "";
     onProgress(0);
     let success = false;
     try {
-      await runtime.callHost("photoshop.runToolAction", [{ action: "colorGlaze", ...target, settings }], { timeoutMs: 600000, onProgress });
+      const result = await runtime.callHost("photoshop.runToolAction", [{ action: "colorGlaze", ...target, settings, workers, diagnostics }],
+        { timeoutMs: 600000, onProgress });
+      if (diagnostics) console.info("[render/glaze]", { ...result.timings, workers, clickMs: Date.now() - started });
       get("Bar").value = 100;
       get("Percent").textContent = "100%";
       get("Stage").textContent = t("done");
@@ -236,6 +247,7 @@ export function bindColorGlaze(modules) {
       ui.logToWorkspace(error.message, "error");
     } finally {
       progress.hidden = true;
+      dispatch.dispose();
       applying = false;
       get("Controls").inert = false;
       for (const key of ["Reset", "Close"]) get(key).disabled = false;

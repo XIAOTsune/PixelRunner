@@ -1,5 +1,3 @@
-import { buildDenseMeshGrid, interpolateMeshOffset } from "./blend-match-warp.js";
-
 // Inverse sampling, in preview pixels. Fit stable features only. Lip and jaw
 // motion must not rotate the head or force it back to the original expression.
 const ANCHORS = [33, 133, 362, 263, 168, 6, 197, 4, 98, 327];
@@ -57,32 +55,6 @@ function fitSimilarity(ref, src) {
   return m;
 }
 
-// Only move a group when its members agree on the shift. No independent
-// pulling of the two mouth corners, narrowing the chin or changing eyelids.
-function groupCorrections(ref, src, m) {
-  const scale = Math.hypot(m.a, m.b);
-  const gapChange = (i, j) => Math.abs(distance(ref.p(i), ref.p(j)) * scale - distance(src.p(i), src.p(j)));
-  if (gapChange(13, 14) > 0.04 * ref.span || gapChange(61, 291) > 0.065 * ref.span) return [];
-  const groups = [];
-  for (const ids of [[61, 291, 0], [148, 152, 377]]) {
-    const shifts = ids.map(i => {
-      const q = project(m, ref.p(i));
-      return { x: src.p(i).x - q.x, y: src.p(i).y - q.y };
-    });
-    const avg = {
-      x: shifts.reduce((n, p) => n + p.x, 0) / shifts.length,
-      y: shifts.reduce((n, p) => n + p.y, 0) / shifts.length
-    };
-    const length = Math.hypot(avg.x, avg.y);
-    if (length < Math.max(0.85, 0.016 * ref.span) || length > 0.09 * ref.span ||
-        shifts.some(p => distance(p, avg) > 0.035 * ref.span)) continue;
-    const gain = Math.min(0.65, 0.035 * ref.span / length);
-    const origin = ids[1] === 152 ? ref.p(152) : center(ref.p(61), ref.p(291));
-    groups.push({ ...origin, dx: avg.x * gain, dy: avg.y * gain });
-  }
-  return groups;
-}
-
 function uniqueBest(scores) {
   const best = Math.min(...scores);
   return best <= 0.4 && scores.filter(s => s < best + 0.13).length === 1 ? scores.indexOf(best) : -1;
@@ -96,7 +68,6 @@ export function buildFaceAlignment(analysis, alignment, width, height) {
   if (!refs.length) return [];
   const sources = valid(analysis.source);
   const local = alignment.local?.applied ? alignment.local : null;
-  const mesh = local && buildDenseMeshGrid(local, width, height);
   const angle = -(alignment.sampleRotation || 0) * Math.PI / 180;
   const cos = Math.cos(angle), sin = Math.sin(angle);
   function globalMap(p) {
@@ -106,13 +77,6 @@ export function buildFaceAlignment(analysis, alignment, width, height) {
       x: width / 2 + (x * cos - y * sin) / (alignment.sampleScaleX || 1) + (alignment.sampleDx || 0),
       y: height / 2 + (x * sin + y * cos) / (alignment.sampleScaleY || 1) + (alignment.sampleDy || 0)
     };
-  }
-  function currentMap(p) {
-    const q = globalMap(p);
-    if (!mesh) return q;
-    const flow = interpolateMeshOffset(mesh, p.x, p.y);
-    const amount = local.strength || 0.58;
-    return { x: q.x + flow.dx * amount, y: q.y + flow.dy * amount };
   }
   const scores = refs.map(r => sources.map(s =>
     distance(globalMap(r.mid), s.mid) / r.span + Math.abs(Math.log(r.span / s.span))
@@ -124,33 +88,33 @@ export function buildFaceAlignment(analysis, alignment, width, height) {
     const m = src && fitSimilarity(ref, src);
     const region = { x: ref.mid.x, y: ref.mid.y, rx: ref.w * 0.58, ry: ref.h * 0.56 };
     const threshold = Math.max(1, ref.span * 0.024);
-    const old = CHECK.map(k => currentMap(ref.p(k)));
-    const gridRisk = mesh && CHECK.some((k, a) => {
-      const base = globalMap(ref.p(k));
-      return distance(old[a], base) > threshold && old.some((q, b) => {
-        const other = globalMap(ref.p(CHECK[b]));
-        return Math.hypot(q.x - other.x - old[a].x + base.x, q.y - other.y - old[a].y + base.y) > threshold;
-      });
-    });
-    // Missing/ambiguous match: only suppress a risky non-rigid mesh.
+    // Never fit expression or jaw changes. The ellipse replaces all local
+    // mesh motion, even when the global fit already places the eyes well.
+    const stretch = alignment.applied && (alignment.sampleScaleX || 1) !== (alignment.sampleScaleY || 1);
+    const protect = () => {
+      if (stretch) {
+        // Preserve the global mapping of the face center but not its aspect change.
+        const scale = 1 / Math.sqrt((alignment.sampleScaleX || 1) * (alignment.sampleScaleY || 1));
+        const a = cos * scale, b = sin * scale, q = globalMap(ref.mid);
+        faces.push({ ...region, protect: true, a, b, tx: q.x - a * region.x + b * region.y, ty: q.y - b * region.x - a * region.y });
+      } else if (local) faces.push({ ...region, protect: true });
+    };
     if (!m || refs.some(other => ref !== other && distance(ref.mid, other.mid) < (ref.w + other.w) * 0.6)) {
-      if (gridRisk) faces.push({ ...region, protect: true });
+      protect();
       return;
     }
-    const groups = groupCorrections(ref, src, m);
-    const errors = CHECK.map((k, n) => distance(old[n], src.p(k)));
-    const fitted = CHECK.map(k => distance(project(m, ref.p(k)), src.p(k)));
-    const rms = values => Math.sqrt(values.reduce((s, e) => s + e * e, 0) / values.length);
-    // Avoid chasing sub-pixel detection jitter or replacing a better grid.
-    const gain = rms(errors) - rms(fitted);
-    if (gain < threshold * 0.3 && !(gridRisk && gain >= 0) && !(groups.length && gain >= 0)) return;
-    if (!gridRisk && rms(errors) <= threshold && !groups.length) return;
+    const rms = map => Math.sqrt(ANCHORS.reduce((sum, k) => sum + distance(map(ref.p(k)), src.p(k)) ** 2, 0) / ANCHORS.length);
+    const before = rms(globalMap);
+    if (before <= threshold || before - rms(p => project(m, p)) < threshold * 0.3) {
+      protect();
+      return;
+    }
     // Keep the transition band wide relative to displacement to avoid folds.
-    if (CHECK.some((k, n) => distance(old[n], project(m, ref.p(k))) > 0.38 * ref.span)) {
-      if (gridRisk) faces.push({ ...region, protect: true });
+    if (CHECK.some(k => distance(globalMap(ref.p(k)), project(m, ref.p(k))) > 0.38 * ref.span)) {
+      protect();
       return;
     }
-    faces.push({ ...region, ...m, groups, radius: ref.span * 0.66 });
+    faces.push({ ...region, ...m });
   });
   return faces;
 }

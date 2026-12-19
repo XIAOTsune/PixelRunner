@@ -1,3 +1,6 @@
+import { renderDiagnostics, renderTrace } from "../shared/render-trace.js";
+import { createRenderWorker } from "./render-worker.js";
+import oilWorker from "./oil.worker.js";
 import { bindCanvasViewport } from "./canvas-viewport.js";
 import { renderOilPainting } from "./oil-renderer.js";
 import { getFullBounds, imageDataToBlob, imageToImageData, loadImage, resolveCapturedImageSource } from "./effect-image.js";
@@ -7,14 +10,17 @@ const modules = (window.PixelRunnerModules = window.PixelRunnerModules || {});
 const t = (key, params) => modules.i18n.t(`tools.oil.${key}`, params);
 const allowed = () => modules.license.requireFeature("oilPainting");
 
-async function capture(preview) {
+async function capture(preview, trace) {
   const { callHost } = modules.runtime;
   const method = preview ? "photoshop.captureLicensedOilPaintingSource" : "photoshop.captureLicensedOilPaintingPreview";
   const captured = await callHost(method, [{
     expectedDocumentId: preview?.id, ignoreSelection: true, maxDimension: 1152,
-    captureFormat: "png", allowChunkedTransfer: true
+    captureFormat: "png", allowChunkedTransfer: true, diagnostics: !!trace
   }], { timeoutMs: 180000 });
+  trace?.mark("captureRoundTrip");
+  if (trace) trace.values.capture = captured.timings;
   const resolved = await resolveCapturedImageSource(callHost, captured);
+  trace?.mark("downloadAndBase64");
   try {
     const image = await loadImage(resolved.url);
     const id = Number(captured.documentId);
@@ -23,24 +29,33 @@ async function capture(preview) {
         bounds.bottom !== preview.bounds.bottom || image.naturalWidth !== bounds.right || image.naturalHeight !== bounds.bottom))) {
       throw new Error(t("changed"));
     }
-    return { id, bounds, source: imageToImageData(image) };
+    trace?.mark("decode");
+    const source = imageToImageData(image);
+    trace?.mark("imageData");
+    return { id, bounds, source, historyId: captured.historyId };
   } finally {
     resolved.revoke();
   }
 }
 
-async function place(full, painting, style) {
+async function place(full, painting, style, trace) {
   const { callHost } = modules.runtime;
-  const staged = await stageBlobForPlacement(callHost, await imageDataToBlob(painting));
+  const png = await imageDataToBlob(painting, "image/png", trace);
+  if (trace) trace.values.outputBytes = png.size;
+  const staged = await stageBlobForPlacement(callHost, png);
+  trace?.mark("base64AndUpload");
   try {
     if (!allowed()) return false;
-    await callHost("photoshop.placeLicensedOilPaintingResult", [{
+    const placed = await callHost("photoshop.placeLicensedOilPaintingResult", [{
+      oilSource: { width: full.bounds.right, height: full.bounds.bottom, historyId: full.historyId }, diagnostics: !!trace,
       ...staged, mimeType: "image/png", targetDocumentId: full.id, sourceDocumentId: full.id,
       targetBounds: full.bounds, fitMode: "stretch", preserveCanvasBounds: true,
       anchorTransparentCanvas: true, preferTransformBounds: false, applyMask: false,
       opacity: 100, blendMode: "normal",
       layerName: `PixelRunner · ${modules.i18n.t("tools.cards.oilPainting.title")} · ${t(style)}`
     }], { timeoutMs: 180000 });
+    trace?.mark("placeRoundTrip");
+    if (trace) trace.values.placement = placed?.timings;
     return true;
   } finally {
     if (staged.transferId) {
@@ -58,6 +73,8 @@ function bindActions() {
   const styles = [...modal.querySelectorAll("[data-oil-style]")];
   const colors = [...modal.querySelectorAll("[data-oil-color]")];
   const sliders = [...modal.querySelectorAll("[data-oil-param]")];
+  const renderer = createRenderWorker(oilWorker);
+  let cache = {};
   let style = "veil", colorMode = "original";
   let preview = null, painting = null, original = false;
   let generation = 0, timer = 0, open = false, applying = false;
@@ -90,21 +107,26 @@ function bindActions() {
     apply.disabled = !painting || applying;
   }
 
-  async function render(source, job) {
+  async function render(source, job, trace) {
     const params = { style, colorMode };
     for (const slider of sliders) params[slider.dataset.oilParam] = Number(slider.value);
+    const update = progress => message(t("painting", { percent: Math.floor(progress * 100) }));
+    const pixels = await renderer.run(source, params, update, !applying, trace);
+    if (job !== generation) throw new Error("Superseded");
+    if (pixels) return new ImageData(pixels, source.width, source.height);
+    if (trace) trace.values.fallback = true;
     const result = await renderOilPainting(source, params, async progress => {
-      message(t("painting", { percent: Math.floor(progress * 100) }));
+      update(progress);
       await new Promise(resolve => setTimeout(resolve, 0));
       if (job !== generation) throw new Error("Superseded");
-    });
+    }, applying ? null : cache, trace);
     return new ImageData(result.data, result.width, result.height);
   }
 
   function schedule(delay = 130) {
-    sync();
-    if (!preview || applying) return;
+    if (!preview || applying) return sync();
     clearTimeout(timer);
+    renderer.cancel();
     const job = ++generation;
     painting = null;
     sync();
@@ -127,6 +149,8 @@ function bindActions() {
 
   function clear() {
     generation++;
+    renderer.dispose();
+    cache = {};
     clearTimeout(timer);
     painting = preview = null;
     canvas.width = canvas.height = 1;
@@ -158,18 +182,21 @@ function bindActions() {
 
   apply.addEventListener("click", async () => {
     if (!painting || applying || !allowed()) return;
+    const trace = renderTrace(renderDiagnostics());
     applying = true;
     recapture.disabled = true;
     sync();
     try {
       message(t("capture"));
-      const full = await capture(preview);
-      const output = await render(full.source, generation);
+      const full = await capture(preview, trace);
+      const output = await render(full.source, generation, trace);
+      trace?.mark("outputImageData");
       message(t("placing"));
-      if (await place(full, output, style)) message(t("done", { full: `${output.width}×${output.height}` }));
+      if (await place(full, output, style, trace)) message(t("done", { full: `${output.width}×${output.height}` }));
     } catch (error) {
       message(error.message, true);
     } finally {
+      if (trace) console.info("[render/oil]", { ...trace.values, clickMs: trace.total() });
       applying = recapture.disabled = false;
       sync();
     }
@@ -182,7 +209,7 @@ function bindActions() {
     colorMode = button.dataset.oilColor;
     schedule(0);
   });
-  for (const slider of sliders) slider.addEventListener("input", () => schedule());
+  for (const slider of sliders) slider.addEventListener("input", () => schedule(slider.dataset.oilParam === "amount" ? 40 : 130));
   el("oilReset").addEventListener("click", () => {
     colorMode = "original";
     for (const slider of sliders) slider.value = slider.defaultValue;
@@ -190,12 +217,12 @@ function bindActions() {
   });
   compare.addEventListener("click", () => { original = !original; display(); });
   recapture.addEventListener("click", readPreview);
-  el("btnOpenOilPainting").addEventListener("click", () => {
+  function openModal() {
     if (open || !allowed()) return;
     open = true;
     modules.workspace.setModalOpen(modal.id, true);
     void readPreview();
-  });
+  }
   function close() {
     if (!open || applying) return;
     open = false;
@@ -205,6 +232,7 @@ function bindActions() {
   el("oilClose").addEventListener("click", close);
   el("oilBackdrop").addEventListener("click", close);
   document.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
+  return openModal;
 }
 
 modules.oilPainting = { bindActions };

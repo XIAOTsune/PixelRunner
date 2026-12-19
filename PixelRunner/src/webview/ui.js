@@ -1,3 +1,4 @@
+import { normalizeDetailTransferOutputMode } from "../shared/detail-mode.js";
 import { bindColorGlaze } from "./color-glaze.js";
 import { createWorkspaceLog } from "./workspace-log.js";
 
@@ -658,7 +659,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
     let glowSliderDragging = false;
     let glowDragPreviewRaf = 0;
     let glowDragKickoffTimer = 0;
-    let glowDragStartedAt = 0;
     let glowGpuFastPathAvailable = true;
     const GLOW_PROCESS_DIMENSION = 1000;
     const GLOW_INTERACTIVE_PROCESS_DIMENSION = GLOW_PROCESS_DIMENSION;
@@ -758,7 +758,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
 
     const updateGlowLabels = () => {
       const state = readGlowState();
-      const thresholdSlider = readGlowSlider(glowThresholdInput, GLOW_DEFAULTS.threshold, 0, 100);
       const opticalStyle = isOpticalGlowStyle(state.style);
       const thresholdLabel = opticalStyle ? "触发阈值" : "阈值";
       if (glowStrengthValue) glowStrengthValue.textContent = `${getGlowStyleLabel(state.style)} ${state.strength}%`;
@@ -924,12 +923,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
         throw new Error("未能捕获当前 Photoshop 图像用于 CPU 辉光。");
       }
       return captured;
-    };
-
-    const clearGlowPreviewLayer = async () => {
-      try {
-        await runtime.callHost("photoshop.runToolAction", [{ action: "glowPreviewCancel" }], { timeoutMs: 30000 });
-      } catch (_) {}
     };
 
     const clearInlineGlowPreview = () => {
@@ -1413,7 +1406,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
     const stopSliderDragging = () => {
       if (!glowSliderDragging) return;
       glowSliderDragging = false;
-      glowDragStartedAt = 0;
       if (glowDragKickoffTimer) {
         clearTimeout(glowDragKickoffTimer);
         glowDragKickoffTimer = 0;
@@ -1436,7 +1428,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
           glowRefinePreviewTimer = 0;
         }
         glowSliderDragging = true;
-        glowDragStartedAt = performance.now();
       });
       input.addEventListener("pointerup", stopSliderDragging);
       input.addEventListener("pointercancel", stopSliderDragging);
@@ -1981,7 +1972,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
     });
     document.querySelectorAll("[data-detail-transfer-output]").forEach((button) => {
       button.addEventListener("click", () => {
-        detailTransferOutputMode = button.getAttribute("data-detail-transfer-output") === "grouped" ? "grouped" : "merged";
+        detailTransferOutputMode = normalizeDetailTransferOutputMode(button.getAttribute("data-detail-transfer-output"));
         syncDetailTransferControls();
       });
     });

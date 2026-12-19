@@ -1,3 +1,4 @@
+import { withHistory } from "./commands.js";
 import { applyGlobalAndLocalWarp } from "../../shared/blend-match-warp.js";
 import { activateDocument, getDocumentInfo } from "./document.js";
 import { ensureDeps } from "./deps.js";
@@ -125,330 +126,332 @@ export async function blendMatchActiveLayer(payload = {}, context) {
     : t("host.layers.blendMatchOpAlignColor", undefined, pickLocaleText("对齐与校色", "Align & Match"));
   const config = getBlendMatchConfig(payload);
 
-  return core.executeAsModal(async () => {
+  return core.executeAsModal(async execution => {
     const document = payload.documentId
       ? await activateDocument(app, action, Number(payload.documentId))
       : context.document;
-    const logs = [];
-    const timing = createTimingRecorder();
-    const docInfo = getDocumentInfo(document);
-    if (isUnsupportedBitsPerChannel(docInfo)) {
-      throw buildUnsupportedBitsError(docInfo);
-    }
-    if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
-      throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
-    }
-    const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
-    if (requestedLayerId > 0) {
-      await selectLayerById(action, requestedLayerId);
-    }
-    const sourceLayer = getActiveLayer(app);
-    const sourceLayerId = getLayerId(sourceLayer);
-    if (requestedLayerId && sourceLayerId !== requestedLayerId) throw Error("本次返图图层已不可用。");
-    if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
-    if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
-      throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
-    }
-
-    const sourceLayerName = getLayerName(sourceLayer);
-    const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
-    const previewCacheKey = buildBlendMatchPreviewCacheKey(document.id, sourceLayerId, sourceBounds, config, docInfo);
-    const fullDocumentTarget = isFullDocumentBounds(sourceBounds, docInfo);
-    const resultLayerName = t(
-      "host.layers.blendMatchResult",
-      { op: operationLabel, source: sourceLayerName },
-      pickLocaleText("像素起子 {op} - {source}", "PixelRunner {op} - {source}", { op: operationLabel, source: sourceLayerName })
-    ).slice(0, 240);
-    logs.push(`[${operationLabel}] 开始分析图层：${sourceLayerName}。`);
-    logs.push(`[${operationLabel}] 区域 ${sourceBounds.left},${sourceBounds.top} - ${sourceBounds.right},${sourceBounds.bottom}；${colorCorrectionOnly ? "仅执行明度与色彩校正，不执行像素对齐。" : "内部颜色匹配与像素级精确对齐。"}`);
-
-    let sourceWasVisible = true;
-    try {
-      sourceWasVisible = sourceLayer.visible !== false;
-    } catch (_) {}
-
-    let sourceSample = null;
-    let referenceSample = null;
-    let restoredVisibility = false;
-    let activePlan = null;
-    let cachedPlanUsed = false;
-    let previewSampleCacheUsed = false;
-    let cachedPlanValidation = { ok: false, reason: "not-requested" };
-    const requestedPreviewCacheKey = String(payload.previewCacheKey || "");
-    const requestedPlanId = String(payload.planId || payload.blendMatchPlanId || "");
-    const resolvedPlan = resolveBlendMatchCachedPlan({
-      planId: requestedPlanId,
-      previewCacheKey: requestedPreviewCacheKey,
-      expectedPreviewCacheKey: previewCacheKey,
-      sampleHash: String(payload.sampleHash || ""),
-      documentId: document.id,
-      layerId: sourceLayerId,
-      bounds: sourceBounds,
-      config
-    });
-    const previewCache = resolvedPlan.validation.ok ? resolvedPlan.entry : null;
-    const staleIdentityOrSample = new Set([
-      "document-mismatch",
-      "layer-mismatch",
-      "bounds-mismatch",
-      "preview-cache-key-mismatch",
-      "sample-mismatch"
-    ]).has(resolvedPlan.validation.reason);
-    const previewSampleCache = !previewCache && !staleIdentityOrSample && resolvedPlan.entry && resolvedPlan.entry.sourceSample && resolvedPlan.entry.referenceSample
-      ? resolvedPlan.entry
-      : null;
-
-    if (previewCache && previewCache.sourceSample && previewCache.referenceSample) {
-      sourceSample = previewCache.sourceSample;
-      referenceSample = previewCache.referenceSample;
-      activePlan = resolvedPlan.plan;
-      cachedPlanUsed = true;
-      cachedPlanValidation = resolvedPlan.validation;
-      timing.mark("复用 BlendMatchPlan", {
-        planId: activePlan && activePlan.planId || "",
-        width: sourceSample.width,
-        height: sourceSample.height
-      });
-      logs.push(`[对齐与校色] Apply 复用 BlendMatchPlan：planId ${activePlan.planId}，source/reference ${sourceSample.width}x${sourceSample.height}。`);
-    } else if (previewSampleCache) {
-      sourceSample = previewSampleCache.sourceSample;
-      referenceSample = previewSampleCache.referenceSample;
-      previewSampleCacheUsed = true;
-      cachedPlanValidation = resolvedPlan.validation;
-      timing.mark("复用预览 raw sample", {
-        reason: cachedPlanValidation.reason || "",
-        width: sourceSample.width,
-        height: sourceSample.height
-      });
-      logs.push(`[对齐与校色] Apply 未复用完整 plan：${cachedPlanValidation.reason}；已复用预览 raw sample cache，直接补建 CPU BlendMatchPlan，未重新 Photoshop 采样。`);
-    } else {
-      cachedPlanValidation = resolvedPlan.validation;
-      if (requestedPlanId || requestedPreviewCacheKey) {
-        logs.push(`[对齐与校色] Apply 未复用预览 plan：${cachedPlanValidation.reason}；将重新采样并用 CPU 重新分析。`);
-      } else {
-        logs.push("[对齐与校色] Apply 未收到预览 plan；将采样并用 CPU 分析。");
+    return withHistory(execution, document.id, `像素起子 ${operationLabel}`, async () => {
+      const logs = [];
+      const timing = createTimingRecorder();
+      const docInfo = getDocumentInfo(document);
+      if (isUnsupportedBitsPerChannel(docInfo)) {
+        throw buildUnsupportedBitsError(docInfo);
       }
+      if (payload.expectedDocumentId && Number(payload.expectedDocumentId) !== Number(document.id)) {
+        throw new Error(pickLocaleText("当前文档已切换，请刷新预览。", "Document changed. Refresh the preview."));
+      }
+      const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
+      if (requestedLayerId > 0) {
+        await selectLayerById(action, requestedLayerId);
+      }
+      const sourceLayer = getActiveLayer(app);
+      const sourceLayerId = getLayerId(sourceLayer);
+      if (requestedLayerId && sourceLayerId !== requestedLayerId) throw Error("本次返图图层已不可用。");
+      if (!(sourceLayerId > 0)) throw new Error("请先选中一张 AI 返图图层。");
+      if (payload.expectedLayerId && Number(payload.expectedLayerId) !== sourceLayerId) {
+        throw new Error(pickLocaleText("当前图层已切换，请刷新预览。", "Layer changed. Refresh the preview."));
+      }
+
+      const sourceLayerName = getLayerName(sourceLayer);
+      const sourceBounds = clampBoundsToDocument(parseLayerBounds(sourceLayer && sourceLayer.bounds), docInfo);
+      const previewCacheKey = buildBlendMatchPreviewCacheKey(document.id, sourceLayerId, sourceBounds, config, docInfo);
+      const fullDocumentTarget = isFullDocumentBounds(sourceBounds, docInfo);
+      const resultLayerName = t(
+        "host.layers.blendMatchResult",
+        { op: operationLabel, source: sourceLayerName },
+        pickLocaleText("像素起子 {op} - {source}", "PixelRunner {op} - {source}", { op: operationLabel, source: sourceLayerName })
+      ).slice(0, 240);
+      logs.push(`[${operationLabel}] 开始分析图层：${sourceLayerName}。`);
+      logs.push(`[${operationLabel}] 区域 ${sourceBounds.left},${sourceBounds.top} - ${sourceBounds.right},${sourceBounds.bottom}；${colorCorrectionOnly ? "仅执行明度与色彩校正，不执行像素对齐。" : "内部颜色匹配与像素级精确对齐。"}`);
+
+      let sourceWasVisible = true;
       try {
-        const saved = payload.referenceSample;
-        const edge = saved ? Math.min(768, Math.max(saved.width, saved.height)) : 768;
-        sourceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false, false, sourceLayerId);
-        timing.mark("source 采样", { width: sourceSample.width, height: sourceSample.height });
-        await selectLayerById(action, sourceLayerId);
+        sourceWasVisible = sourceLayer.visible !== false;
+      } catch (_) {}
 
-        if (saved) referenceSample = referenceFromCapture(saved, sourceBounds, sourceSample);
-        else {
-          await setLayerVisible(action, sourceLayerId, false);
-          referenceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false);
-        }
-        timing.mark("reference 采样", { width: referenceSample.width, height: referenceSample.height });
-
-        await setLayerVisible(action, sourceLayerId, sourceWasVisible);
-        timing.mark("恢复图层");
-        restoredVisibility = true;
-        logs.push(`[对齐与校色] 采样完成：source/reference ${sourceSample.width}x${sourceSample.height}。`);
-      } finally {
-        if (!restoredVisibility) {
-          try {
-            await setLayerVisible(action, sourceLayerId, sourceWasVisible);
-            logs.push("[对齐与校色] 异常回滚：已恢复返图图层可见性。");
-          } catch (_) {}
-        }
-      }
-    }
-
-    const sourceStats = sourceSample.stats;
-    const referenceStats = referenceSample.stats;
-    if (!activePlan) {
-      activePlan = buildCpuBlendMatchPlanFromSamples({
-        existingAlignment: reusableGeometry(previewSampleCache?.plan, config, payload.sampleHash),
-        faceAnalysis: payload.sampleHash === buildBlendMatchSampleHash(sourceSample, referenceSample) ? payload.faceAnalysis : null,
-        logs,
+      let sourceSample = null;
+      let referenceSample = null;
+      let restoredVisibility = false;
+      let activePlan = null;
+      let cachedPlanUsed = false;
+      let previewSampleCacheUsed = false;
+      let cachedPlanValidation = { ok: false, reason: "not-requested" };
+      const requestedPreviewCacheKey = String(payload.previewCacheKey || "");
+      const requestedPlanId = String(payload.planId || payload.blendMatchPlanId || "");
+      const resolvedPlan = resolveBlendMatchCachedPlan({
+        planId: requestedPlanId,
+        previewCacheKey: requestedPreviewCacheKey,
+        expectedPreviewCacheKey: previewCacheKey,
+        sampleHash: String(payload.sampleHash || ""),
         documentId: document.id,
         layerId: sourceLayerId,
-        layerName: sourceLayerName,
         bounds: sourceBounds,
+        config
+      });
+      const previewCache = resolvedPlan.validation.ok ? resolvedPlan.entry : null;
+      const staleIdentityOrSample = new Set([
+        "document-mismatch",
+        "layer-mismatch",
+        "bounds-mismatch",
+        "preview-cache-key-mismatch",
+        "sample-mismatch"
+      ]).has(resolvedPlan.validation.reason);
+      const previewSampleCache = !previewCache && !staleIdentityOrSample && resolvedPlan.entry && resolvedPlan.entry.sourceSample && resolvedPlan.entry.referenceSample
+        ? resolvedPlan.entry
+        : null;
+
+      if (previewCache && previewCache.sourceSample && previewCache.referenceSample) {
+        sourceSample = previewCache.sourceSample;
+        referenceSample = previewCache.referenceSample;
+        activePlan = resolvedPlan.plan;
+        cachedPlanUsed = true;
+        cachedPlanValidation = resolvedPlan.validation;
+        timing.mark("复用 BlendMatchPlan", {
+          planId: activePlan && activePlan.planId || "",
+          width: sourceSample.width,
+          height: sourceSample.height
+        });
+        logs.push(`[对齐与校色] Apply 复用 BlendMatchPlan：planId ${activePlan.planId}，source/reference ${sourceSample.width}x${sourceSample.height}。`);
+      } else if (previewSampleCache) {
+        sourceSample = previewSampleCache.sourceSample;
+        referenceSample = previewSampleCache.referenceSample;
+        previewSampleCacheUsed = true;
+        cachedPlanValidation = resolvedPlan.validation;
+        timing.mark("复用预览 raw sample", {
+          reason: cachedPlanValidation.reason || "",
+          width: sourceSample.width,
+          height: sourceSample.height
+        });
+        logs.push(`[对齐与校色] Apply 未复用完整 plan：${cachedPlanValidation.reason}；已复用预览 raw sample cache，直接补建 CPU BlendMatchPlan，未重新 Photoshop 采样。`);
+      } else {
+        cachedPlanValidation = resolvedPlan.validation;
+        if (requestedPlanId || requestedPreviewCacheKey) {
+          logs.push(`[对齐与校色] Apply 未复用预览 plan：${cachedPlanValidation.reason}；将重新采样并用 CPU 重新分析。`);
+        } else {
+          logs.push("[对齐与校色] Apply 未收到预览 plan；将采样并用 CPU 分析。");
+        }
+        try {
+          const saved = payload.referenceSample;
+          const edge = saved ? Math.min(768, Math.max(saved.width, saved.height)) : 768;
+          sourceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false, false, sourceLayerId);
+          timing.mark("source 采样", { width: sourceSample.width, height: sourceSample.height });
+          await selectLayerById(action, sourceLayerId);
+
+          if (saved) referenceSample = referenceFromCapture(saved, sourceBounds, sourceSample);
+          else {
+            await setLayerVisible(action, sourceLayerId, false);
+            referenceSample = await captureCompositeSample(imaging, document, sourceBounds, edge, false);
+          }
+          timing.mark("reference 采样", { width: referenceSample.width, height: referenceSample.height });
+
+          await setLayerVisible(action, sourceLayerId, sourceWasVisible);
+          timing.mark("恢复图层");
+          restoredVisibility = true;
+          logs.push(`[对齐与校色] 采样完成：source/reference ${sourceSample.width}x${sourceSample.height}。`);
+        } finally {
+          if (!restoredVisibility) {
+            try {
+              await setLayerVisible(action, sourceLayerId, sourceWasVisible);
+              logs.push("[对齐与校色] 异常回滚：已恢复返图图层可见性。");
+            } catch (_) {}
+          }
+        }
+      }
+
+      const sourceStats = sourceSample.stats;
+      const referenceStats = referenceSample.stats;
+      if (!activePlan) {
+        activePlan = buildCpuBlendMatchPlanFromSamples({
+          existingAlignment: reusableGeometry(previewSampleCache?.plan, config, payload.sampleHash),
+          faceAnalysis: payload.sampleHash === buildBlendMatchSampleHash(sourceSample, referenceSample) ? payload.faceAnalysis : null,
+          logs,
+          documentId: document.id,
+          layerId: sourceLayerId,
+          layerName: sourceLayerName,
+          bounds: sourceBounds,
+          config,
+          previewCacheKey,
+          sourceSample,
+          referenceSample,
+          alignmentConfig: config,
+          timing
+        });
+        storeBlendMatchPreviewCache(previewCacheKey, {
+          sourceSample: cloneSampleForPreviewCache(sourceSample),
+          referenceSample: cloneSampleForPreviewCache(referenceSample),
+          alignment: getPlanAlignment(activePlan),
+          plan: activePlan,
+          planId: activePlan.planId
+        });
+        logs.push(`[对齐与校色] Apply 已重建 CPU BlendMatchPlan：planId ${activePlan.planId}。`);
+      }
+      const alignment = getPlanAlignment(activePlan) || { applied: false, dx: 0, dy: 0, confidence: 0, reason: "missing-plan-alignment" };
+      ensurePlanColorStats(activePlan, sourceSample, referenceSample);
+      const colorPlanResolution = resolveBlendMatchColorPlan({
+        plan: activePlan,
         config,
-        previewCacheKey,
         sourceSample,
         referenceSample,
-        alignmentConfig: config,
-        timing
-      });
-      storeBlendMatchPreviewCache(previewCacheKey, {
-        sourceSample: cloneSampleForPreviewCache(sourceSample),
-        referenceSample: cloneSampleForPreviewCache(referenceSample),
-        alignment: getPlanAlignment(activePlan),
-        plan: activePlan,
-        planId: activePlan.planId
-      });
-      logs.push(`[对齐与校色] Apply 已重建 CPU BlendMatchPlan：planId ${activePlan.planId}。`);
-    }
-    const alignment = getPlanAlignment(activePlan) || { applied: false, dx: 0, dy: 0, confidence: 0, reason: "missing-plan-alignment" };
-    ensurePlanColorStats(activePlan, sourceSample, referenceSample);
-    const colorPlanResolution = resolveBlendMatchColorPlan({
-      plan: activePlan,
-      config,
-      sourceSample,
-      referenceSample,
-      alignment,
-      logs,
-      timing
-    });
-    const colorPlan = colorPlanResolution.colorPlan;
-    const corrections = colorPlanResolution.corrections || getPlanCorrections(activePlan) || buildCorrections(sourceStats, referenceStats, config);
-    const colorProfile = colorPlanResolution.colorProfile;
-    timing.mark(cachedPlanUsed ? "使用缓存 plan 对齐/颜色" : "使用新建 plan 对齐/颜色", {
-      applied: Boolean(alignment.applied),
-      confidence: Number((Number(alignment.confidence) || 0).toFixed(3)),
-      reason: alignment.reason || "",
-      localApplied: Boolean(alignment.localDeformation),
-      localRejected: Boolean(alignment.local && alignment.local.rejected),
-      localReason: alignment.local && alignment.local.reason || "",
-      cachedPlan: cachedPlanUsed,
-      planId: activePlan && activePlan.planId || "",
-      colorPlan: colorPlanResolution.reused ? "reused" : colorPlanResolution.rebuilt ? "rebuilt" : "fallback",
-      colorReason: colorPlanResolution.validation && colorPlanResolution.validation.reason || ""
-    });
-    logs.push(`[对齐与校色] Apply plan 状态：cachedPlan=${cachedPlanUsed ? "true" : "false"}，sampleCache=${previewSampleCacheUsed ? "true" : "false"}，reason=${cachedPlanValidation.reason || "new-analysis"}，planId=${activePlan.planId}。`);
-    if (alignment.backend === "webgl2") {
-      const shared = alignment.sharedMask || {};
-      logs.push(`[对齐与校色] Apply 复用可信 WebGL2 plan：planId=${activePlan.planId}，shared=${formatRatioPercent(shared.sharedRatio)}，excluded=${formatRatioPercent(shared.excludedRatio)}；未执行 CPU shadow search。`);
-    } else {
-      logs.push("[对齐与校色] Apply 使用 CPU fallback BlendMatchPlan；WebGL2 plan 不可用或未达可信门槛。");
-    }
-    logs.push(`[对齐与校色] Apply ColorPlan 状态：${colorPlanResolution.reused ? "reused" : colorPlanResolution.rebuilt ? "rebuilt" : "fallback"}，reason=${colorPlanResolution.validation.reason}，method=${colorPlan && colorPlan.method || "legacy-corrections"}。`);
-    if (config.alignmentEnabled) {
-      if (alignment.applied) {
-        logs.push(`[对齐与校色] 像素级精确对齐：dx ${alignment.dx}px，dy ${alignment.dy}px，scale ${Number(alignment.scaleXPercent || 100).toFixed(2)}%/${Number(alignment.scaleYPercent || 100).toFixed(2)}%，置信 ${alignment.confidence.toFixed(2)}。`);
-      } else {
-        logs.push(`[对齐与校色] 像素级精确对齐已跳过：${alignment.reason}。`);
-      }
-      if (alignment.modelChoice && alignment.modelChoice.rejectedAffine) {
-        logs.push(`[对齐与校色] 对齐模型：纯平移优先，已拒绝弱仿射缩放/旋转；平移分 ${formatFixed(alignment.modelChoice.translationScore, 4)}，仿射分 ${formatFixed(alignment.modelChoice.affineScore, 4)}，增益 ${formatFixed(alignment.modelChoice.affineGain, 4)}，要求 ${formatFixed(alignment.modelChoice.minAffineGain, 4)}。`);
-      }
-      if (alignment.search && Number(alignment.search.coarseStep) > 1) {
-        logs.push(`[对齐与校色] 大偏移搜索：采样半径 ${alignment.search.sampleOffset}px，粗搜步长 ${alignment.search.coarseStep}px，已精修到 1px。`);
-      }
-      if (alignment.localDeformation) {
-        const validation = alignment.local && alignment.local.validation;
-        const validationText = validation
-          ? `，验证提升 ${formatFixed(validation.scoreGain, 4)}（全局 ${formatFixed(validation.globalScore, 4)} -> 局部 ${formatFixed(validation.localScore, 4)}）`
-          : "";
-        logs.push(`[对齐与校色] 局部对齐：${alignment.local.validTiles}/${alignment.local.totalTiles}，最大 ${alignment.local.maxDistance.toFixed(2)}px${validationText}。`);
-      } else if (alignment.local && alignment.local.rejected) {
-        const validation = alignment.local.validation || {};
-        logs.push(`[对齐与校色] 局部对齐验证回退：${validation.reason || alignment.local.reason}，提升 ${formatFixed(validation.scoreGain, 4)}，要求 ${formatFixed(validation.minGain, 4)}；保留全局对齐。`);
-      }
-    }
-
-    await selectLayerById(action, sourceLayerId);
-    let resultLayer = null;
-    let resultLayerId = 0;
-    let pixelResult = null;
-
-    try {
-      const { storage } = await ensureDeps();
-      timing.mark("加载依赖");
-      pixelResult = await createInternalBlendMatchResult({
-        app,
-        action,
-        imaging,
-        document,
-        storage,
-        sourceLayerId,
-        sourceBounds,
-        resultLayerName,
         alignment,
-        alignmentSample: sourceSample,
-        config,
-        corrections,
-        colorPlan,
-        colorProfile,
-        referenceSample,
-        fullDocumentTarget,
         logs,
         timing
       });
-      resultLayer = pixelResult.layer;
-      resultLayerId = pixelResult.layerId;
-    } catch (error) {
-      logs.push(`[对齐与校色] 插件内部融合未完成：${error.message || "未知错误"}。已回退为复制返图图层，不执行 Photoshop 颜色调整。`);
-      await activateDocument(app, action, Number(document.id));
-      await selectLayerById(action, sourceLayerId);
-      await duplicateActiveLayer(action, resultLayerName);
-      timing.mark("fallback 复制图层");
-      resultLayer = getActiveLayer(app);
-      resultLayerId = getLayerId(resultLayer);
-      pixelResult = {
-        width: 0,
-        height: 0,
-        color: null,
-        alignment: null,
-        forceOpaque: false,
-        fallbackCopy: true
-      };
-    }
-    if (!(resultLayerId > 0)) throw new Error("对齐与校色结果层创建失败。");
-    logs.push(`[${operationLabel}] 结果层：${resultLayerName}。`);
+      const colorPlan = colorPlanResolution.colorPlan;
+      const corrections = colorPlanResolution.corrections || getPlanCorrections(activePlan) || buildCorrections(sourceStats, referenceStats, config);
+      const colorProfile = colorPlanResolution.colorProfile;
+      timing.mark(cachedPlanUsed ? "使用缓存 plan 对齐/颜色" : "使用新建 plan 对齐/颜色", {
+        applied: Boolean(alignment.applied),
+        confidence: Number((Number(alignment.confidence) || 0).toFixed(3)),
+        reason: alignment.reason || "",
+        localApplied: Boolean(alignment.localDeformation),
+        localRejected: Boolean(alignment.local && alignment.local.rejected),
+        localReason: alignment.local && alignment.local.reason || "",
+        cachedPlan: cachedPlanUsed,
+        planId: activePlan && activePlan.planId || "",
+        colorPlan: colorPlanResolution.reused ? "reused" : colorPlanResolution.rebuilt ? "rebuilt" : "fallback",
+        colorReason: colorPlanResolution.validation && colorPlanResolution.validation.reason || ""
+      });
+      logs.push(`[对齐与校色] Apply plan 状态：cachedPlan=${cachedPlanUsed ? "true" : "false"}，sampleCache=${previewSampleCacheUsed ? "true" : "false"}，reason=${cachedPlanValidation.reason || "new-analysis"}，planId=${activePlan.planId}。`);
+      if (alignment.backend === "webgl2") {
+        const shared = alignment.sharedMask || {};
+        logs.push(`[对齐与校色] Apply 复用可信 WebGL2 plan：planId=${activePlan.planId}，shared=${formatRatioPercent(shared.sharedRatio)}，excluded=${formatRatioPercent(shared.excludedRatio)}；未执行 CPU shadow search。`);
+      } else {
+        logs.push("[对齐与校色] Apply 使用 CPU fallback BlendMatchPlan；WebGL2 plan 不可用或未达可信门槛。");
+      }
+      logs.push(`[对齐与校色] Apply ColorPlan 状态：${colorPlanResolution.reused ? "reused" : colorPlanResolution.rebuilt ? "rebuilt" : "fallback"}，reason=${colorPlanResolution.validation.reason}，method=${colorPlan && colorPlan.method || "legacy-corrections"}。`);
+      if (config.alignmentEnabled) {
+        if (alignment.applied) {
+          logs.push(`[对齐与校色] 像素级精确对齐：dx ${alignment.dx}px，dy ${alignment.dy}px，scale ${Number(alignment.scaleXPercent || 100).toFixed(2)}%/${Number(alignment.scaleYPercent || 100).toFixed(2)}%，置信 ${alignment.confidence.toFixed(2)}。`);
+        } else {
+          logs.push(`[对齐与校色] 像素级精确对齐已跳过：${alignment.reason}。`);
+        }
+        if (alignment.modelChoice && alignment.modelChoice.rejectedAffine) {
+          logs.push(`[对齐与校色] 对齐模型：纯平移优先，已拒绝弱仿射缩放/旋转；平移分 ${formatFixed(alignment.modelChoice.translationScore, 4)}，仿射分 ${formatFixed(alignment.modelChoice.affineScore, 4)}，增益 ${formatFixed(alignment.modelChoice.affineGain, 4)}，要求 ${formatFixed(alignment.modelChoice.minAffineGain, 4)}。`);
+        }
+        if (alignment.search && Number(alignment.search.coarseStep) > 1) {
+          logs.push(`[对齐与校色] 大偏移搜索：采样半径 ${alignment.search.sampleOffset}px，粗搜步长 ${alignment.search.coarseStep}px，已精修到 1px。`);
+        }
+        if (alignment.localDeformation) {
+          const validation = alignment.local && alignment.local.validation;
+          const validationText = validation
+            ? `，验证提升 ${formatFixed(validation.scoreGain, 4)}（全局 ${formatFixed(validation.globalScore, 4)} -> 局部 ${formatFixed(validation.localScore, 4)}）`
+            : "";
+          logs.push(`[对齐与校色] 局部对齐：${alignment.local.validTiles}/${alignment.local.totalTiles}，最大 ${alignment.local.maxDistance.toFixed(2)}px${validationText}。`);
+        } else if (alignment.local && alignment.local.rejected) {
+          const validation = alignment.local.validation || {};
+          logs.push(`[对齐与校色] 局部对齐验证回退：${validation.reason || alignment.local.reason}，提升 ${formatFixed(validation.scoreGain, 4)}，要求 ${formatFixed(validation.minGain, 4)}；保留全局对齐。`);
+        }
+      }
 
-    if (config.createBackupLayer) {
+      await selectLayerById(action, sourceLayerId);
+      let resultLayer = null;
+      let resultLayerId = 0;
+      let pixelResult = null;
+
       try {
-        await setLayerVisible(action, sourceLayerId, false);
-        timing.mark("隐藏备份层");
-        logs.push("[对齐与校色] 原返图图层已隐藏保留为备份。");
+        const { storage } = await ensureDeps();
+        timing.mark("加载依赖");
+        pixelResult = await createInternalBlendMatchResult({
+          app,
+          action,
+          imaging,
+          document,
+          storage,
+          sourceLayerId,
+          sourceBounds,
+          resultLayerName,
+          alignment,
+          alignmentSample: sourceSample,
+          config,
+          corrections,
+          colorPlan,
+          colorProfile,
+          referenceSample,
+          fullDocumentTarget,
+          logs,
+          timing
+        });
+        resultLayer = pixelResult.layer;
+        resultLayerId = pixelResult.layerId;
       } catch (error) {
-        logs.push(`[对齐与校色] 原图层备份隐藏失败：${error.message || "未知错误"}。`);
+        logs.push(`[对齐与校色] 插件内部融合未完成：${error.message || "未知错误"}。已回退为复制返图图层，不执行 Photoshop 颜色调整。`);
+        await activateDocument(app, action, Number(document.id));
+        await selectLayerById(action, sourceLayerId);
+        await duplicateActiveLayer(action, resultLayerName);
+        timing.mark("fallback 复制图层");
+        resultLayer = getActiveLayer(app);
+        resultLayerId = getLayerId(resultLayer);
+        pixelResult = {
+          width: 0,
+          height: 0,
+          color: null,
+          alignment: null,
+          forceOpaque: false,
+          fallbackCopy: true
+        };
+      }
+      if (!(resultLayerId > 0)) throw new Error("对齐与校色结果层创建失败。");
+      logs.push(`[${operationLabel}] 结果层：${resultLayerName}。`);
+
+      if (config.createBackupLayer) {
+        try {
+          await setLayerVisible(action, sourceLayerId, false);
+          timing.mark("隐藏备份层");
+          logs.push("[对齐与校色] 原返图图层已隐藏保留为备份。");
+        } catch (error) {
+          logs.push(`[对齐与校色] 原图层备份隐藏失败：${error.message || "未知错误"}。`);
+        }
+        await selectLayerById(action, resultLayerId);
+      }
+
+      let featherApplied = false;
+      if (fullDocumentTarget && pixelResult && pixelResult.forceOpaque) {
+        logs.push("[对齐与校色] 整画布不透明，跳过羽化蒙版。");
+        timing.mark("跳过羽化蒙版");
+      } else {
+        featherApplied = await applyFeatherBestEffort(action, config.featherRadius, logs, docInfo);
+        timing.mark("羽化蒙版", { applied: featherApplied });
       }
       await selectLayerById(action, resultLayerId);
-    }
+      await selectCompositeChannelBestEffort(action, docInfo);
+      timing.mark("选择结果层");
+      timing.logTo(logs);
 
-    let featherApplied = false;
-    if (fullDocumentTarget && pixelResult && pixelResult.forceOpaque) {
-      logs.push("[对齐与校色] 整画布不透明，跳过羽化蒙版。");
-      timing.mark("跳过羽化蒙版");
-    } else {
-      featherApplied = await applyFeatherBestEffort(action, config.featherRadius, logs, docInfo);
-      timing.mark("羽化蒙版", { applied: featherApplied });
-    }
-    await selectLayerById(action, resultLayerId);
-    await selectCompositeChannelBestEffort(action, docInfo);
-    timing.mark("选择结果层");
-    timing.logTo(logs);
-
-    return {
-      ok: true,
-      action: "blendMatch",
-      document: getDocumentInfo(app.activeDocument),
-      message: `${operationLabel}完成：${sourceLayerName} -> ${resultLayerName}`,
-      logs,
-      layerId: resultLayerId,
-      sourceLayerId,
-      layerName: resultLayerName,
-      bounds: sourceBounds,
-      config,
-      stats: {
-        source: sourceStats,
-        reference: referenceStats
-      },
-      corrections,
-      alignment,
-      planId: activePlan ? activePlan.planId : "",
-      previewCacheKey,
-      cachedPlan: cachedPlanUsed,
-      previewSampleCacheUsed,
-      planValidation: cachedPlanValidation,
-      pixelPipeline: {
-        used: true,
-        version: "internal-unified",
-        width: pixelResult ? pixelResult.width : 0,
-        height: pixelResult ? pixelResult.height : 0,
-        color: pixelResult ? pixelResult.color : null,
-        colorPlan: pixelResult ? pixelResult.colorPlan : null,
-        alignment: pixelResult ? pixelResult.alignment : null,
-        timings: timing.entries()
-      },
-      featherApplied
-    };
+      return {
+        ok: true,
+        action: "blendMatch",
+        document: getDocumentInfo(app.activeDocument),
+        message: `${operationLabel}完成：${sourceLayerName} -> ${resultLayerName}`,
+        logs,
+        layerId: resultLayerId,
+        sourceLayerId,
+        layerName: resultLayerName,
+        bounds: sourceBounds,
+        config,
+        stats: {
+          source: sourceStats,
+          reference: referenceStats
+        },
+        corrections,
+        alignment,
+        planId: activePlan ? activePlan.planId : "",
+        previewCacheKey,
+        cachedPlan: cachedPlanUsed,
+        previewSampleCacheUsed,
+        planValidation: cachedPlanValidation,
+        pixelPipeline: {
+          used: true,
+          version: "internal-unified",
+          width: pixelResult ? pixelResult.width : 0,
+          height: pixelResult ? pixelResult.height : 0,
+          color: pixelResult ? pixelResult.color : null,
+          colorPlan: pixelResult ? pixelResult.colorPlan : null,
+          alignment: pixelResult ? pixelResult.alignment : null,
+          timings: timing.entries()
+        },
+        featherApplied
+      };
+    });
   }, {
     commandName: `像素起子 ${operationLabel}`
   });
@@ -877,7 +880,9 @@ export async function hydrateBlendMatchPreviewPlan(payload = {}, context) {
   const effectiveGpuSeed = payloadGpuSeed && payloadSeedTrust === "hint-only" && gpuSeedPreviewMatch
     ? payloadGpuSeed
     : null;
-  logs.push(`[对齐与校色] CPU hydrate gpuSeed=${payloadGpuSeed ? "true" : "false"}，previewCacheKeyMatch=${gpuSeedPreviewMatch ? "true" : "false"}，seedTrust=${payloadSeedTrust || "none"}，seedCandidates=${payloadSeedCandidates.length}。`);
+  if (payloadGpuSeed) {
+    logs.push(`[对齐与校色] CPU hydrate gpuSeed=true，previewCacheKeyMatch=${gpuSeedPreviewMatch ? "true" : "false"}，seedTrust=${payloadSeedTrust || "none"}，seedCandidates=${payloadSeedCandidates.length}。`);
+  }
   if (payloadGpuSeed && !effectiveGpuSeed) {
     logs.push(`[对齐与校色] GPU seed 未进入 CPU fast path：${payloadSeedTrust !== "hint-only" ? "seed-trust-not-hint-only" : !gpuSeedPreviewMatch ? "preview-cache-key-mismatch" : "seed-unusable"}；将完整 CPU fallback。`);
   }

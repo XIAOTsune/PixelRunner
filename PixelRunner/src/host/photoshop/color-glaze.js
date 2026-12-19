@@ -1,3 +1,4 @@
+import { renderTrace } from "../../shared/render-trace.js";
 import { glazeLayers, glazePadding, normalizeGlaze, renderGlazeTile } from "../../shared/color-glaze.js";
 import { pickLocaleText as text } from "../../shared/i18n.js";
 import { getDocumentInfo, resolveDocumentFormat, STANDARD_PIXEL_COLOR_PROFILE } from "./document.js";
@@ -35,68 +36,110 @@ function checkCancelled(execution) {
   if (execution.isCancelled) throw Error(text("已取消藏色。", "Color glaze cancelled."));
 }
 
-async function writeTiles(imaging, info, layers, settings, attention, execution, onProgress) {
+async function writeTiles(imaging, info, layers, settings, attention, execution, onProgress, trace) {
   const { documentId: documentID, width: fullWidth, height: fullHeight } = info;
   const side = 768, pad = glazePadding(fullWidth, fullHeight, settings);
-  for (let top = 0; top < fullHeight; top += side) {
-    for (let left = 0; left < fullWidth; left += side) {
-      checkCancelled(execution);
-      const tile = { left, top, right: Math.min(fullWidth, left + side), bottom: Math.min(fullHeight, top + side) };
-      // Report only completed tiles, including skipped transparent crops.
-      const done = top * fullWidth + (tile.bottom - top) * left;
-      if (done) onProgress?.(done / (fullWidth * fullHeight));
-      const read = {
-        left: Math.max(0, left - pad), top: Math.max(0, top - pad),
-        right: Math.min(fullWidth, tile.right + pad), bottom: Math.min(fullHeight, tile.bottom + pad)
+  const channel = onProgress?.channel;
+  const queue = [];
+  async function readTile(tile) {
+    const { left, top } = tile;
+    const read = {
+      left: Math.max(0, left - pad), top: Math.max(0, top - pad),
+      right: Math.min(fullWidth, tile.right + pad), bottom: Math.min(fullHeight, tile.bottom + pad)
+    };
+    trace?.mark("schedule");
+    const { imageData, sourceBounds, level } = await getSrgb8Pixels(imaging, {
+      documentID, sourceBounds: read, applyAlpha: false
+    });
+    trace?.mark("getPixels");
+    try {
+      const { width, height, components } = imageData;
+      if (!width || !height) return null;
+      const data = await imageData.getData({ chunky: true });
+      trace?.mark("getData");
+      const bounds = sourceBounds || read;
+      const right = bounds.right ?? bounds.left + bounds.width;
+      const bottom = bounds.bottom ?? bounds.top + bounds.height;
+      if (level > 0 || ![3, 4].includes(components) || data.length !== width * height * components ||
+          bounds.left < read.left || bounds.top < read.top || right > read.right || bottom > read.bottom ||
+          width !== right - bounds.left || height !== bottom - bounds.top) {
+        throw Error(text("藏色需要原尺寸 RGB 像素。", "Native RGB pixels are required for color glaze."));
+      }
+      // Photoshop may trim transparent margins, including the entire output crop.
+      const targetBounds = { left: Math.max(left, bounds.left), top: Math.max(top, bounds.top) };
+      const crop = {
+        x: targetBounds.left - bounds.left, y: targetBounds.top - bounds.top,
+        width: Math.min(tile.right, right) - targetBounds.left,
+        height: Math.min(tile.bottom, bottom) - targetBounds.top
       };
-      const { imageData, sourceBounds, level } = await getSrgb8Pixels(imaging, {
-        documentID, sourceBounds: read, applyAlpha: false
-      });
-      try {
-        const { width, height, components } = imageData;
-        if (!width || !height) continue;
-        const data = await imageData.getData({ chunky: true });
-        const bounds = sourceBounds || read;
-        const right = bounds.right ?? bounds.left + bounds.width;
-        const bottom = bounds.bottom ?? bounds.top + bounds.height;
-        if (level > 0 || ![3, 4].includes(components) || data.length !== width * height * components ||
-            bounds.left < read.left || bounds.top < read.top || right > read.right || bottom > read.bottom ||
-            width !== right - bounds.left || height !== bottom - bounds.top) {
-          throw Error(text("藏色需要原尺寸 RGB 像素。", "Native RGB pixels are required for color glaze."));
+      if (crop.width <= 0 || crop.height <= 0) return null;
+      // Own the fallback bytes across imageData.dispose and asynchronous writes.
+      let owned = data;
+      if (channel && !channel.disabled) {
+        try { owned = data.slice(); }
+        catch { channel.close(); } // Compute synchronously before disposing the borrowed pixels.
+      }
+      const input = { data: owned, width, height, components, crop, fullWidth, fullHeight,
+        attention, originX: bounds.left, originY: bounds.top };
+      trace?.mark("ownInput");
+      const remote = channel?.run(input, settings, layers.length, trace);
+      const local = remote ? null : renderGlazeTile(input, settings, null, trace);
+      return { input, targetBounds, remote, local };
+    } finally {
+      imageData.dispose();
+    }
+  }
+  async function flush() {
+    const { job, fraction } = queue.shift();
+    if (job) {
+      const { input, targetBounds, remote, local } = job;
+      const { crop } = input;
+      trace?.mark("dispatch");
+      const poll = remote && setInterval(() => { if (execution.isCancelled) channel.close(); }, 100);
+      let result;
+      try { result = local || await remote; }
+      finally { if (poll) clearInterval(poll); }
+      checkCancelled(execution);
+      trace?.mark("workerWait");
+      const buffers = result || renderGlazeTile(input, settings, null, trace);
+      if (!remote || !result) trace?.add("hostTiles", 1);
+      for (const [index, buffer] of buffers.entries()) {
+        checkCancelled(execution);
+        const pixels = await imaging.createImageDataFromBuffer(buffer, {
+          width: crop.width, height: crop.height, components: 4, chunky: true, colorSpace: "RGB", colorProfile: STANDARD_PIXEL_COLOR_PROFILE
+        });
+        trace?.mark("createImageData");
+        try {
+          await imaging.putPixels({ documentID, layerID: layers[index].id, imageData: pixels, targetBounds, replace: false });
+          trace?.mark("putPixels");
+        } finally {
+          pixels.dispose();
         }
-        // Photoshop may trim transparent margins, including the entire output crop.
-        const targetBounds = { left: Math.max(left, bounds.left), top: Math.max(top, bounds.top) };
-        const crop = {
-          x: targetBounds.left - bounds.left, y: targetBounds.top - bounds.top,
-          width: Math.min(tile.right, right) - targetBounds.left,
-          height: Math.min(tile.bottom, bottom) - targetBounds.top
-        };
-        if (crop.width <= 0 || crop.height <= 0) continue;
-        const buffers = renderGlazeTile({
-          data, width, height, components, crop, fullWidth, fullHeight,
-          attention, originX: bounds.left, originY: bounds.top
-        }, settings);
-        for (const [index, buffer] of buffers.entries()) {
-          checkCancelled(execution);
-          const pixels = await imaging.createImageDataFromBuffer(buffer, {
-            width: crop.width, height: crop.height, components: 4, chunky: true, colorSpace: "RGB", colorProfile: STANDARD_PIXEL_COLOR_PROFILE
-          });
-          try {
-            await imaging.putPixels({ documentID, layerID: layers[index].id, imageData: pixels, targetBounds, replace: false });
-          } finally {
-            pixels.dispose();
-          }
-        }
-      } finally {
-        imageData.dispose();
-        execution.reportProgress?.({ value: (top * fullWidth + (tile.bottom - top) * tile.right) / (fullWidth * fullHeight) });
       }
     }
+    execution.reportProgress?.({ value: fraction });
+    if (fraction < 1) onProgress?.(fraction);
+  }
+  try {
+    for (let top = 0; top < fullHeight; top += side) {
+      for (let left = 0; left < fullWidth; left += side) {
+        checkCancelled(execution);
+        const tile = { left, top, right: Math.min(fullWidth, left + side), bottom: Math.min(fullHeight, top + side) };
+        const job = await readTile(tile);
+        const fraction = (top * fullWidth + (tile.bottom - top) * tile.right) / (fullWidth * fullHeight);
+        queue.push({ job, fraction });
+        while (queue.length >= (channel && !channel.disabled ? channel.size : 1)) await flush();
+      }
+    }
+    while (queue.length) await flush();
+  } finally {
+    channel?.close();
   }
 }
 
 export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
   const { core, action, constants, imaging } = photoshop;
+  const trace = renderTrace(payload.diagnostics);
   const settings = normalizeGlaze(payload.settings);
   const specs = glazeLayers(settings);
   if (!specs.length) throw Error(text("请至少开启一个有强度的区域。", "Enable a tone range with nonzero strength."));
@@ -108,6 +151,7 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
       throw Error(text("文档或尺寸已变化，请刷新预览。", "The document or its size changed. Refresh the preview."));
     }
     await assertColorGlazeFormat(info, action);
+    trace?.mark("document");
     const history = await execution.hostControl.suspendHistory({ documentID: doc.id, name });
     let commit = false;
     try {
@@ -134,7 +178,8 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
           await helpers.moveLayerRelative(layers[i], layers[i - 1], constants, "PLACEBEFORE");
         }
       }
-      await writeTiles(imaging, info, layers, settings, payload.attention, execution, helpers.onProgress);
+      trace?.mark("layersGroup");
+      await writeTiles(imaging, info, layers, settings, payload.attention, execution, helpers.onProgress, trace);
       helpers.onProgress?.(1);
       for (const observer of observers) observer.visible = true;
       group.visible = true;
@@ -147,10 +192,12 @@ export async function applyColorGlaze(payload, { photoshop, app }, helpers) {
         await helpers.resetDefaultColors(action, { whiteForeground: true });
       }
       checkCancelled(execution);
+      trace?.mark("visibilityMask");
       commit = true;
-      return { ok: true, groupId: group.id, layerCount: layers.length };
+      return { ok: true, groupId: group.id, layerCount: layers.length, ...(trace && { timings: trace.values }) };
     } finally {
       await execution.hostControl.resumeHistory(history, commit);
+      trace?.mark("history");
     }
   }, { commandName: name });
 }

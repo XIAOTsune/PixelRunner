@@ -177,15 +177,9 @@ export function faceOffsetAt(faces, x, y, globalDx = 0, globalDy = 0) {
     const t = Math.min(1, (FACE_EDGE - Math.sqrt(r2)) / (FACE_EDGE - 1));
     const weight = t * t * (3 - 2 * t);
     let u = globalDx, v = globalDy;
-    if (!face.protect) {
+    if (Number.isFinite(face.a)) {
       u = (face.a - 1) * x - face.b * y + face.tx;
       v = face.b * x + (face.a - 1) * y + face.ty;
-      for (const group of face.groups) {
-        const d = ((x - group.x) ** 2 + (y - group.y) ** 2) / (face.radius ** 2);
-        const influence = Math.max(0, 1 - d) ** 2;
-        u += group.dx * influence;
-        v += group.dy * influence;
-      }
     }
     dx += u * weight;
     dy += v * weight;

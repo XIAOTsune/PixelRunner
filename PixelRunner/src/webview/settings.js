@@ -1,3 +1,4 @@
+import { validateRunningHubApiKey } from "../shared/runninghub-key.js";
 import { html, renderOption } from "../shared/html.js";
 
 (function initSettingsModule(global) {
@@ -1859,18 +1860,18 @@ import { html, renderOption } from "../shared/html.js";
   }
 
   async function loadSettingsSnapshot() {
-    const apiKey = String((await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.API_KEY)) || "").trim();
-    const rawSettings = modules.runtime.readJsonText(await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.SETTINGS), {});
-    const rawApiProfiles = modules.runtime.readJsonText(await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.API_PROFILES), null);
-    const rawThirdPartySettings = modules.runtime.readJsonText(
-      await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_SETTINGS),
-      null
-    );
-    const rawThirdPartyApiKey = await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_GRS_API_KEY);
-    const rawGeminiApiKeys = modules.runtime.readJsonText(
-      await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_GEMINI_API_KEYS),
-      {}
-    );
+    const k = modules.state.STORAGE_KEYS;
+    const keys = [k.API_KEY, k.SETTINGS, k.API_PROFILES, k.THIRD_PARTY_SETTINGS, k.THIRD_PARTY_GRS_API_KEY, k.THIRD_PARTY_GEMINI_API_KEYS, k.LOCALE,
+      ...(modules.panelPreferences?.keys || [])];
+    const [key, settings, profiles, thirdPartyValue, rawThirdPartyApiKey, geminiKeys, localeValue, ...preferences] = modules.runtime.storageGetItems
+      ? await modules.runtime.storageGetItems(keys)
+      : await Promise.all(keys.map(item => modules.runtime.storageGetItem(item)));
+    await modules.panelPreferences?.hydrate(preferences);
+    const apiKey = String(key || "").trim();
+    const rawSettings = modules.runtime.readJsonText(settings, {});
+    const rawApiProfiles = modules.runtime.readJsonText(profiles, null);
+    const rawThirdPartySettings = modules.runtime.readJsonText(thirdPartyValue, null);
+    const rawGeminiApiKeys = modules.runtime.readJsonText(geminiKeys, {});
     const legacyThirdParty = rawSettings && rawSettings.thirdParty && typeof rawSettings.thirdParty === "object" ? rawSettings.thirdParty : {};
     const storedThirdParty = rawThirdPartySettings && typeof rawThirdPartySettings === "object" ? rawThirdPartySettings : {};
     const legacyGrs = legacyThirdParty.grs && typeof legacyThirdParty.grs === "object" ? legacyThirdParty.grs : {};
@@ -1922,7 +1923,7 @@ import { html, renderOption } from "../shared/html.js";
       null;
     modules.state.state.apiProfiles = migratedProfiles;
     modules.state.state.activeApiProfileId = activeProfile ? activeProfile.id : "";
-    const savedLocaleRaw = String((await modules.runtime.storageGetItem(modules.state.STORAGE_KEYS.LOCALE)) || "").trim();
+    const savedLocaleRaw = String((localeValue) || "").trim();
     const resolvedLocale = savedLocaleRaw || (rawSettings && rawSettings.locale) || modules.state.DEFAULT_SETTINGS.locale;
     return modules.state.normalizeSettings({
       apiKey: activeProfile ? activeProfile.apiKey : "",
@@ -1956,6 +1957,7 @@ import { html, renderOption } from "../shared/html.js";
   }
 
   async function saveSettingsSnapshot(settings) {
+    validateRunningHubApiKey(settings?.apiKey);
     const normalized = modules.state.normalizeSettings(settings);
     const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
     const apiProfileState = readApiProfilesFromUi(normalized);
@@ -2072,7 +2074,7 @@ import { html, renderOption } from "../shared/html.js";
       hasApiKey: Boolean(snapshot.apiKey)
     });
 
-    await refreshAccountSummary({ apiKey: snapshot.apiKey, quiet: true });
+    void refreshAccountSummary({ apiKey: snapshot.apiKey, quiet: true }).catch(() => {});
   }
 
   function bindAppManagerControls() {

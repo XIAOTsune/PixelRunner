@@ -1,14 +1,15 @@
+import { checkedBatchPlay } from "./commands.js";
 import { parseLayerBounds, getActiveLayer, getLayerId } from "./blend-match-common.js";
 
 export async function setLayerVisible(action, layerId, visible) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: visible ? "show" : "hide",
     _target: [{ _ref: "layer", _id: Number(layerId) }]
   }], {});
 }
 
 export async function selectLayerById(action, layerId) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "select",
     _target: [{ _ref: "layer", _id: Number(layerId) }],
     makeVisible: false
@@ -16,7 +17,7 @@ export async function selectLayerById(action, layerId) {
 }
 
 async function transformLayerScale(action, layerId, scaleXPercent, scaleYPercent) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: Number(layerId) }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -28,7 +29,7 @@ async function transformLayerScale(action, layerId, scaleXPercent, scaleYPercent
 }
 
 async function transformLayerOffset(action, layerId, dx, dy) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: Number(layerId) }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -119,7 +120,7 @@ function parseTransformBounds(transform) {
 async function getActivePlacedLayerTransformBounds(action) {
   if (!action || typeof action.batchPlay !== "function") return null;
   try {
-    const result = await action.batchPlay([{
+    const result = await checkedBatchPlay(action, [{
       _obj: "get",
       _target: [
         { _property: "smartObjectMore" },
@@ -175,7 +176,7 @@ async function placePngBufferAsLayer(app, action, storage, buffer, targetBounds,
   try {
     await tempFile.write(buffer, { format: formats.binary });
     const sessionToken = await fs.createSessionToken(tempFile);
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "placeEvent",
       null: { _path: sessionToken, _kind: "local" },
       freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -202,7 +203,7 @@ async function deleteLayerByIdBestEffort(action, layerId) {
   const id = Number(layerId) || 0;
   if (!(id > 0)) return false;
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "delete",
       _target: [{ _ref: "layer", _id: id }],
       _options: { dialogOptions: "dontDisplay" }
@@ -215,7 +216,7 @@ async function deleteLayerByIdBestEffort(action, layerId) {
 
 async function rasterizeActiveLayerBestEffort(action) {
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "rasterizeLayer",
       _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
       _options: { dialogOptions: "dontDisplay" }
@@ -227,7 +228,7 @@ async function rasterizeActiveLayerBestEffort(action) {
 }
 
 export async function duplicateActiveLayer(action, layerName) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "duplicate",
     _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
     name: layerName
@@ -257,7 +258,7 @@ export async function placeAlignedPngResult(app, action, storage, pngBuffer, sou
 }
 
 async function setSelectionFromActiveLayerTransparency(action) {
-  await action.batchPlay([
+  await checkedBatchPlay(action, [
     {
       _obj: "set",
       _target: [{ _ref: "channel", _property: "selection" }],
@@ -267,7 +268,7 @@ async function setSelectionFromActiveLayerTransparency(action) {
 }
 
 async function clearSelection(action) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "channel", _property: "selection" }],
     to: { _enum: "ordinal", _value: "none" }
@@ -275,7 +276,7 @@ async function clearSelection(action) {
 }
 
 async function makeMaskFromCurrentSelection(action) {
-  await action.batchPlay([
+  await checkedBatchPlay(action, [
     {
       _obj: "make",
       new: { _class: "channel" },
@@ -286,7 +287,7 @@ async function makeMaskFromCurrentSelection(action) {
 }
 
 async function contractSelection(action, radius) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "contract",
     by: { _unit: "pixelsUnit", _value: radius },
     selectionModifyEffectAtCanvasBounds: false
@@ -294,7 +295,7 @@ async function contractSelection(action, radius) {
 }
 
 async function featherSelection(action, radius) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "feather",
     radius: { _unit: "pixelsUnit", _value: radius }
   }], {});
@@ -333,7 +334,7 @@ export async function selectCompositeChannelBestEffort(action, docInfo = null) {
   const mode = String(docInfo && docInfo.mode || "").toLowerCase();
   const channelName = mode.includes("cmyk") ? "CMYK" : mode.includes("gray") ? "gray" : "RGB";
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "select",
       _target: [{ _ref: "channel", _enum: "channel", _value: channelName }],
       makeVisible: false

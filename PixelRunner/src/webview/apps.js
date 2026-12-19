@@ -2,6 +2,8 @@ import { draftStore } from "./draft-store.js";
 
 (function initAppsModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
+  const attemptedPreviews = new Map();
+  let previewAccount = "";
   let appPreviewHydrationRunning = false;
   const imagesOnDisk = draftStore("pixelrunner-app-input-images");
   const imageFallback = new Map();
@@ -210,14 +212,15 @@ import { draftStore } from "./draft-store.js";
 
   function getAppPreviewImage(app) {
     if (!app || typeof app !== "object") return "";
-    return String(app.previewImage || app.thumbnail || app.preview || app.cover || app.coverUrl || app.image || app.imageUrl || app.icon || "").trim();
+    const url = String(app.previewImage || app.thumbnail || app.preview || app.cover || app.coverUrl || app.image || app.imageUrl || app.icon || "").trim();
+    return /^(?:https?:\/\/[^/\s]+|data:image\/(?:png|jpe?g|gif|webp|avif);base64,|blob:|(?:\.\/)?assets\/)/i.test(url) ? url : "";
   }
 
   function getCurrentRunningHubRegion() {
     return modules.state.normalizeRunningHubRegion(modules.state.state.settings.runningHubRegion);
   }
 
-  function getPreferredParsedAppName(value, region = getCurrentRunningHubRegion()) {
+  function getPreferredParsedAppName(value) {
     const name = String(value || "").trim();
     return name;
   }
@@ -235,21 +238,33 @@ import { draftStore } from "./draft-store.js";
     const apiKey = String(state.settings.apiKey || "").trim();
     const region = getCurrentRunningHubRegion();
     if (!apiKey) return;
+    if (previewAccount !== apiKey) {
+      attemptedPreviews.clear();
+      previewAccount = apiKey;
+    }
+    for (const [key, expires] of attemptedPreviews) if (expires <= Date.now()) attemptedPreviews.delete(key);
     const candidates = getRegionApps()
       .filter((app) => app && String(app.appId || "").trim() && !getAppPreviewImage(app))
-      .slice(0, 24);
+      .filter(app => !attemptedPreviews.has(`${region}:${app.appId}`))
+      .slice(0, 4);
     if (candidates.length === 0) return;
 
     appPreviewHydrationRunning = true;
     let changed = false;
     try {
       for (const app of candidates) {
+        const key = `${region}:${app.appId}`;
+        if (attemptedPreviews.has(key)) continue;
+        if (getCurrentRunningHubRegion() !== region || apiKey !== String(state.settings.apiKey || "").trim()) break;
+        if (attemptedPreviews.size >= 256) attemptedPreviews.delete(attemptedPreviews.keys().next().value);
+        attemptedPreviews.set(key, Date.now() + 5 * 60 * 1000);
         try {
           const result = await modules.runtime.callHost(
             "runninghub.fetchAppPreview",
             [{ appId: app.appId, apiKey, region }],
             { timeoutMs: 12000 }
           );
+          if (getCurrentRunningHubRegion() !== region || apiKey !== String(state.settings.apiKey || "").trim()) break;
           const previewImage = getAppPreviewImage(result);
           if (!previewImage) continue;
           app.previewImage = previewImage;
@@ -257,7 +272,7 @@ import { draftStore } from "./draft-store.js";
           if ((!String(app.name || "").trim() || /^应用\s+\d+$/.test(String(app.name || ""))) && result && result.name) app.name = String(result.name).trim();
           app.updatedAt = Date.now();
           changed = true;
-        } catch (_) {}
+        } catch (_) { break; }
       }
 
       if (changed) {
@@ -278,12 +293,6 @@ import { draftStore } from "./draft-store.js";
       return `<div class="${className} is-empty" aria-hidden="true"><span>${label || "AI"}</span></div>`;
     }
     return `<div class="${className}" aria-hidden="true"><img src="${runtime.escapeHtml(image)}" alt="" loading="lazy" data-app-preview-image /><span>${label || "AI"}</span></div>`;
-  }
-
-  function getAppDescriptionSummary(app) {
-    const text = String((app && app.description) || "").trim().replace(/\s+/g, " ");
-    if (!text) return "";
-    return text.length > 46 ? `${text.slice(0, 46)}...` : text;
   }
 
   function showAppPickerView(view) {
@@ -335,18 +344,18 @@ import { draftStore } from "./draft-store.js";
     const messageEl = runtime.getById("appPickerConfirmMessage");
     const confirmButton = runtime.getById("btnConfirmAppPickerAction");
     const cancelButton = runtime.getById("btnCancelAppPickerConfirm");
-    if (titleEl) titleEl.textContent = confirm.title || "确认操作";
-    if (messageEl) runtime.setSummaryStatus(messageEl, confirm.message || "确定继续吗？", confirm.status || "warn");
-    if (confirmButton) confirmButton.textContent = confirm.confirmText || "确认";
-    if (cancelButton) cancelButton.textContent = confirm.cancelText || "取消";
+    if (titleEl) titleEl.textContent = confirm.title || pickText("确认操作", "Confirm action");
+    if (messageEl) runtime.setSummaryStatus(messageEl, confirm.message || pickText("确定继续吗？", "Continue?"), confirm.status || "warn");
+    if (confirmButton) confirmButton.textContent = confirm.confirmText || pickText("确认", "Confirm");
+    if (cancelButton) cancelButton.textContent = confirm.cancelText || pickText("取消", "Cancel");
   }
 
   function openPickerConfirm(config = {}) {
     modules.state.state.appPickerConfirm = {
-      title: String(config.title || "确认操作"),
-      message: String(config.message || "确定继续吗？"),
-      confirmText: String(config.confirmText || "确认"),
-      cancelText: String(config.cancelText || "取消"),
+      title: String(config.title || pickText("确认操作", "Confirm action")),
+      message: String(config.message || pickText("确定继续吗？", "Continue?")),
+      confirmText: String(config.confirmText || pickText("确认", "Confirm")),
+      cancelText: String(config.cancelText || pickText("取消", "Cancel")),
       status: String(config.status || "warn"),
       onConfirm: typeof config.onConfirm === "function" ? config.onConfirm : null,
       onCancel: typeof config.onCancel === "function" ? config.onCancel : null,
@@ -362,9 +371,9 @@ import { draftStore } from "./draft-store.js";
       return true;
     }
     openPickerConfirm({
-      title: "放弃未保存修改",
-      message: "当前应用编辑视图里有未保存修改，确定放弃这些内容吗？",
-      confirmText: "放弃修改",
+      title: pickText("放弃未保存修改", "Discard unsaved changes"),
+      message: pickText("当前应用编辑视图里有未保存修改，确定放弃这些内容吗？", "Discard unsaved changes to this app?"),
+      confirmText: pickText("放弃修改", "Discard changes"),
       returnView: "editor",
       onConfirm: () => {
         modules.state.state.appPickerEditorSnapshot = getPickerEditorDraft();
@@ -376,10 +385,10 @@ import { draftStore } from "./draft-store.js";
 
   function analyzeAppInputsText(text) {
     const marker = String(text || "").trim();
-    if (!marker) return { normalized: [], summary: "当前应用还没有输入结构。", status: "info" };
+    if (!marker) return { normalized: [], summary: pickText("当前应用还没有输入结构。", "No input schema yet."), status: "info" };
 
     const parsed = JSON.parse(marker);
-    if (!Array.isArray(parsed)) throw new Error("输入结构必须是 JSON 数组");
+    if (!Array.isArray(parsed)) throw new Error(pickText("输入结构必须是 JSON 数组", "The input schema must be a JSON array."));
 
     const normalized = modules.state.normalizeAppInputs(parsed);
     const imageCount = normalized.filter((item) => item.type === "image" || item.type === "file").length;
@@ -399,7 +408,7 @@ import { draftStore } from "./draft-store.js";
       summary:
         normalized.length > 0
           ? `已识别 ${normalized.length} 个输入项，其中必填 ${requiredCount} 个、选填 ${optionalCount} 个、图像 ${imageCount} 个、提示词 ${promptCount} 个、选项 ${selectCount} 个、布尔 ${booleanCount} 个。${previewKeys ? `字段预览：${previewKeys}${normalized.length > 5 ? "等" : ""}。` : ""}`
-          : "已解析输入结构，但暂未识别到可用字段。",
+          : pickText("已解析输入结构，但暂未识别到可用字段。", "The schema contains no usable fields."),
       status: normalized.length > 0 ? "success" : "info"
     };
   }
@@ -564,8 +573,8 @@ import { draftStore } from "./draft-store.js";
     const sortInput = modules.runtime.getById("appManagerSortInput");
     if (sortInput) sortInput.value = "manual";
     await saveAppsToStorage(apps);
-    modules.runtime.setSummaryStatus(modules.runtime.getById("savedAppsSummary"), "应用顺序已同步到本地设置。", "success");
-    modules.ui.logToWorkspace("应用卡片顺序已保存。", "success");
+    modules.runtime.setSummaryStatus(modules.runtime.getById("savedAppsSummary"), pickText("应用顺序已同步到本地设置。", "App order saved locally."), "success");
+    modules.ui.logToWorkspace(pickText("应用卡片顺序已保存。", "App order saved."), "success");
     return true;
   }
 
@@ -588,7 +597,7 @@ import { draftStore } from "./draft-store.js";
     const quickEntryButton = `<button class="picker-item picker-item-special app-picker-special-card ${state.workspaceMode === "quick" ? "active" : ""}" type="button" data-action="select-quick-mode"><span class="picker-item-title">快捷入口</span><span class="picker-item-meta"><span>框选后点击即跑</span><span>${modules.runtime.escapeHtml(String(state.quickEntries.length || 0))} 个入口</span></span></button>`;
     const thirdPartyButton = getThirdPartyPickerButton();
     const comfyUiButton = getComfyUiPickerButton();
-    const specialApps = `<div class="app-picker-special-grid" aria-label="特殊应用">${quickEntryButton}${comfyUiButton}${thirdPartyButton}</div>`;
+    const specialApps = `<div class="app-picker-special-grid" aria-label="${pickText("特殊应用", "Special apps")}">${quickEntryButton}${comfyUiButton}${thirdPartyButton}</div>`;
 
     if (visibleApps.length === 0) {
       listEl.innerHTML =
@@ -601,7 +610,7 @@ import { draftStore } from "./draft-store.js";
     listEl.innerHTML = specialApps + visibleApps
       .map((app) => {
         const isActive = state.workspaceMode === "app" && state.currentApp && String(state.currentApp.id) === String(app.id);
-        return `<article class="picker-item app-picker-card app-picker-tile is-draggable ${isActive ? "active" : ""}" draggable="true" data-app-id="${runtime.escapeHtml(String(app.id || ""))}"><button class="app-picker-card-main" type="button" value="${runtime.escapeHtml(String(app.id || ""))}" data-action="select-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}">${renderAppThumb(app)}<span class="picker-item-title">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</span><span class="picker-item-meta">${runtime.escapeHtml(modules.state.getAppDisplayId(app))}</span></button><div class="app-picker-card-actions"><button class="mini-btn app-picker-icon-btn" type="button" data-action="edit-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="编辑应用" aria-label="编辑应用">✎</button><button class="mini-btn app-picker-icon-btn" type="button" data-action="delete-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="删除应用" aria-label="删除应用">⌫</button></div></article>`;
+        return `<article class="picker-item app-picker-card app-picker-tile is-draggable ${isActive ? "active" : ""}" draggable="true" data-app-id="${runtime.escapeHtml(String(app.id || ""))}"><button class="app-picker-card-main" type="button" value="${runtime.escapeHtml(String(app.id || ""))}" data-action="select-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}">${renderAppThumb(app)}<span class="picker-item-title">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</span><span class="picker-item-meta">${runtime.escapeHtml(modules.state.getAppDisplayId(app))}</span></button><div class="app-picker-card-actions"><button class="mini-btn app-picker-icon-btn" type="button" data-action="edit-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("编辑应用", "Edit app")}" aria-label="${pickText("编辑应用", "Edit app")}">✎</button><button class="mini-btn app-picker-icon-btn" type="button" data-action="delete-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("删除应用", "Delete app")}" aria-label="${pickText("删除应用", "Delete app")}">⌫</button></div></article>`;
       })
       .join("");
   }
@@ -726,7 +735,7 @@ import { draftStore } from "./draft-store.js";
     modules.workspace.renderWorkspace();
     renderSavedAppsList();
     renderAppPickerList();
-    if (!options.quiet) modules.ui.logToWorkspace("当前应用已清空，请重新选择应用。", "warn");
+    if (!options.quiet) modules.ui.logToWorkspace(pickText("当前应用已清空，请重新选择应用。", "Current app cleared. Select another app."), "warn");
   }
 
   function setCurrentThirdPartyApp(options = {}) {
@@ -795,7 +804,7 @@ import { draftStore } from "./draft-store.js";
     if (firstRegionApp && !options.preserveEmpty) return setCurrentAppById(firstRegionApp.id, { quiet: true, preserveWorkspaceMode: true });
 
     modules.workspace.renderWorkspace();
-    if (!options.quiet) modules.ui.logToWorkspace("当前还没有可用的已保存应用。", "warn");
+    if (!options.quiet) modules.ui.logToWorkspace(pickText("当前还没有可用的已保存应用。", "No saved apps available."), "warn");
   }
 
   async function refreshWorkspaceApps(options = {}) {
@@ -849,7 +858,7 @@ import { draftStore } from "./draft-store.js";
     if (runtime.getById("appPickerEditorInputsInput")) runtime.getById("appPickerEditorInputsInput").value = safeApp ? JSON.stringify(safeApp.inputs || [], null, 2) : "[]";
 
     renderPickerAppInputsSummary(runtime.getById("appPickerEditorInputsInput")?.value || "[]");
-    setPickerEditorStatus(safeApp ? `正在编辑应用：${modules.state.getAppDisplayName(safeApp)}` : "输入应用 ID 或链接后解析，确认名称后保存。", "info");
+    setPickerEditorStatus(safeApp ? `正在编辑应用：${modules.state.getAppDisplayName(safeApp)}` : pickText("输入应用 ID 或链接后解析，确认名称后保存。", "Parse an app ID or link, confirm its name, then save."), "info");
     modules.state.state.appPickerEditorSnapshot = getPickerEditorDraft();
   }
 
@@ -883,8 +892,8 @@ import { draftStore } from "./draft-store.js";
     const runtime = modules.runtime;
     const appId = normalizeAppId(runtime.getById("appPickerEditorAppIdInput")?.value || "");
     const name = String(runtime.getById("appPickerEditorNameInput")?.value || "").trim();
-    if (!appId) throw new Error("请先填写应用 ID");
-    if (!name) throw new Error("请先填写应用名称");
+    if (!appId) throw new Error(pickText("请先填写应用 ID", "Enter an app ID first."));
+    if (!name) throw new Error(pickText("请先填写应用名称", "Enter an app name first."));
 
     return {
       id: modules.state.state.appPickerEditingAppId || runtime.createId("app"),

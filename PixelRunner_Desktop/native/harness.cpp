@@ -83,7 +83,8 @@ int main(){
         const auto state=nlohmann::json::parse(getWindowStatus());if(!state["error"].get<std::string>().empty())throw std::runtime_error(state["error"].get<std::string>());
         const auto messages=nlohmann::json::parse(takeWindowMessages());for(const auto& item:messages){
           auto request=nlohmann::json::parse(item.get<std::string>());
-          if(mode=="preview"&&request.value("type","")=="pixelrunner.webview.ready"){previewReady=true;if(argc>3)captureWindowPreview(argv[3]);std::printf("preview ready\n");std::fflush(stdout);continue;}
+          if(request.value("type","")=="pixelrunner.webview.failed")throw std::runtime_error(request.value("message","WebView init failed"));
+            if(mode=="preview"&&request.value("type","")=="pixelrunner.webview.ready"){previewReady=true;if(argc>3)captureWindowPreview(argv[3]);std::printf("preview ready\n");std::fflush(stdout);continue;}
           if(request.value("type","")=="pixelrunner.test.ready"||mode=="workspace"&&request.value("type","")=="pixelrunner.webview.ready"){
             closeWindow();
             if(nlohmann::json::parse(getWindowStatus())["visible"].get<bool>())throw std::runtime_error("Window did not hide");
@@ -102,6 +103,13 @@ int main(){
             const auto method=request.value("method","");const auto args=request.value("args",nlohmann::json::array());
             if(method=="test.error")throw std::runtime_error(args.at(0).get<std::string>());
             if(method=="storage.getItem"){const auto key=args.at(0).get<std::string>();result=storage.count(key)?storage[key]:nlohmann::json(nullptr);}
+            else if(method=="storage.getItems"){
+              result=nlohmann::json::array();
+              for(const auto& name:args.at(0)){
+                const auto key=name.get<std::string>();
+                result.push_back(storage.count(key)?storage[key]:nlohmann::json(nullptr));
+              }
+            }
             else if(method=="storage.setItem"){storage[args.at(0).get<std::string>()]=args.at(1);result=true;}
             else if(method=="photoshop.getActiveDocumentInfo")result={{"ok",false},{"hasActiveDocument",false}};
             postWindowMessage(nlohmann::json{{"id",request["id"]},{"result",result},{"error",nullptr}}.dump());

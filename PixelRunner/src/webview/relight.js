@@ -1,17 +1,20 @@
-import {prepareSurface, renderLights, compileLighting, toLightMap} from "./relight-render.js";
+import { createPhotoQueue } from "./relight-photo.js";
+import photoWorker from "./relight-photo.worker.js";
+import { loadRelightMeshes } from "./relight-preview.js";
+import {surfaceDimensions, prepareSurface, renderLights, compileLighting, toLightMap} from "./relight-render.js";
 import {modelNames} from "./relight-model-preview.js";
 import {createRig, coordinates, setCoordinates, drawPresetThumbnails} from "./relight-rig.js";
 import {stageBlobForPlacement} from "./placement-transfer.js";
 import {fixtures, textures, sceneDefaults, weatherNames, renderNames, kelvinColor} from "./relight-scene.js";
 
-function bind() {
+export function bindRelight() {
   const modules = window.PixelRunnerModules;
   const workspace = modules.workspace;
   const $ = suffix => document.getElementById("relight" + suffix);
   const dialog = $("Dialog");
   const canvas = $("Canvas");
   const ctx = canvas.getContext("2d");
-  let surface, frame, sourceAsset, requestId = 0, drawRequest = 0, nextLight = 1;
+  let surface, sourceAsset, requestId = 0, drawRequest = 0, nextLight = 1;
   let sourceKind = "default", loadedFromField, manual = false, ambient = 32, selected, dragging;
   let imageInputs = [], promptInputs = [];
   const lastApplied = new Map();
@@ -19,7 +22,9 @@ function bind() {
   let scene={...sceneDefaults};
   let view="rig", modelId="head", modelEdited=false;
   let sourceImage = null, writing = false;
-  const rig = createRig($("Rig"), {getLights:()=>lights, getSurface:()=>surface, getModel:()=>modelId,
+  let pendingPresets = [], stopPresets;
+  let modelRequest = 0, modelReady = false;
+  const rig = createRig($("Rig"), {canRender:()=>dialog.open && modelReady, getLights:()=>lights, getSurface:()=>surface, getModel:()=>modelId,
     getSelected:()=>selected, getAmbient:()=>ambient,getScene:()=>scene,
     onSelect:light=>{selected=light;syncControls();rig.draw();},
     onMove:()=>{updateHandles();syncControls();refresh();}});
@@ -35,18 +40,26 @@ function bind() {
   }
   new ResizeObserver(sizeStage).observe($("Stage").parentElement);
 
+  const photo = createPhotoQueue(photoWorker, (source, map, pixels) => {
+    if (dialog.open && surface === source && view === (map ? "map" : "photo")) {
+      ctx.putImageData(new ImageData(pixels, source.w, source.h), 0, 0);
+    }
+  });
   function scheduleDraw() {
-    if (drawRequest || !dialog.open) return;
+    if (!dialog.open) return;
+    if (view === "rig") return rig.requestDraw();
+    if (drawRequest) return;
     drawRequest = requestAnimationFrame(() => {
       drawRequest = 0;
       if (!dialog.open || !surface) return;
-      if(view==="rig") {rig.draw();return;}
-      if(view==="original") frame.data.set(surface.base);
-      else {
-        renderLights(surface, lights, ambient, frame,scene);
-        if(view==="map") toLightMap(frame,surface.base);
+      if(view==="rig") return;
+      if (view === "original") {
+        ctx.putImageData(new ImageData(surface.base, surface.w, surface.h), 0, 0);
+      } else {
+        photo.request(surface, {
+          lights: lights.map(light => ({ ...light })), ambient, scene: { ...scene }, map: view === "map"
+        });
       }
-      ctx.putImageData(frame, 0, 0);
     });
   }
   function compile() {
@@ -63,12 +76,14 @@ function bind() {
   function useSurface(image, asset, name, kind) {
     // Angles in the rig stay fixed when switching between a portrait and a landscape.
     const vectors = surface && lights.map(light=>coordinates(light,surface));
-    surface = prepareSurface(image);
+    // The model-only view needs the original coordinate ratios, not a
+    // synthetic photo, normal map or depth field.
+    surface = image ? prepareSurface(image) : surfaceDimensions(null);
     vectors?.forEach((v,i)=>setCoordinates(lights[i],surface,v.azimuth,v.elevation,v.distance));
     sourceImage = image;
     canvas.width = surface.w;
     canvas.height = surface.h;
-    frame = ctx.createImageData(surface.w, surface.h);
+    photo.dispose();
     sourceAsset = asset;
     sourceKind = kind;
     $("Source").title = $("Source").textContent = name;
@@ -114,12 +129,14 @@ function bind() {
     }
   }
   function showView() {
+    if (view === "rig" || view === "original") photo.dispose();
     for(const button of $("View").children) {
       button.setAttribute("aria-pressed",String(button.dataset.view===view));
       button.disabled=!sourceImage && button.dataset.view!=="rig";
       button.title=button.disabled ? "请先打开图片或读取画布" : "";
     }
     $("Rig").hidden = view!=="rig";
+    if(view!=="rig")rig.dispose();
     $("Stage").hidden = view==="rig";
     $("Handles").hidden = view!=="photo";
     $("Home").hidden = view!=="rig";
@@ -367,14 +384,37 @@ function bind() {
     status("");
     useSurface(null, null, modelNames[modelId]+"白模", kind);
   }
+  async function prepareModel() {
+    const request = ++modelRequest;
+    const en = modules.i18n.getLocale() === "en";
+    $("ModelStatus").hidden = false;
+    $("ModelRetry").hidden = true;
+    $("ModelMessage").textContent = en ? "Loading 3D models…" : "正在加载布光模型…";
+    try {
+      await loadRelightMeshes();
+    } catch (_) {
+      if (request !== modelRequest || !dialog.open) return;
+      $("ModelMessage").textContent = en ? "Could not load 3D models." : "布光模型加载失败。";
+      $("ModelRetry").textContent = en ? "Retry" : "重试";
+      $("ModelRetry").hidden = false;
+      return;
+    }
+    if (request !== modelRequest || !dialog.open) return;
+    modelReady = true;
+    $("ModelStatus").hidden = true;
+    if (pendingPresets.length && !stopPresets) stopPresets = drawPresetThumbnails(pendingPresets);
+    if (view === "rig") rig.requestDraw();
+  }
+  $("ModelRetry").onclick = prepareModel;
   function open() {
     loadTargets();
     if (!dialog.open) dialog.showModal();
     if (!surface) {
       chooseSphere("default");
-      createQuickPresets();
+      pendingPresets = createQuickPresets();
       loadPreset();
     } else showView();
+    void prepareModel();
     status("");
     $("Capture").hidden = !modules.runtime.isPluginRuntime();
     $("Place").hidden = Boolean(window.pixelRunnerDesktop) || $("Capture").hidden;
@@ -382,7 +422,6 @@ function bind() {
     sizeStage();
     scheduleDraw();
   }
-  for (const el of document.querySelectorAll("[data-open-relight]")) el.addEventListener("click", open);
   $("Close").onclick = () => dialog.close();
   $("ImageSlot").onchange = () => {
     if (sourceKind === "workspace" || sourceKind === "default") useWorkspaceImage(true);
@@ -463,7 +502,18 @@ function bind() {
     refresh();
   };
   handles.addEventListener("lostpointercapture", () => { dragging = null; });
-  dialog.addEventListener("close", () => { dragging = null; });
+  dialog.addEventListener("close", () => {
+    if(dialog.open)return;
+    ++modelRequest;
+    ++requestId;
+    $("Apply").disabled = false;
+    dragging = null;
+    cancelAnimationFrame(drawRequest);
+    drawRequest = 0;
+    photo.dispose();
+    rig.dispose();
+    stopPresets?.();stopPresets=null;
+  });
   handles.onkeydown = event => {
     const deltas = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]};
     const delta = deltas[event.key];
@@ -552,7 +602,7 @@ function bind() {
     });
   }
   function createQuickPresets() {
-    const entries=["soft","split","rim","portrait"].map(id=>{
+    return ["soft","split","rim","portrait"].map(id=>{
       const button=document.createElement("button"), thumbnail=document.createElement("canvas");
       button.type="button";
       button.dataset.preset=id;
@@ -562,7 +612,6 @@ function bind() {
       $("QuickPresets").append(button);
       return {canvas:thumbnail,lights:presetLights(presets[id],{sx:1,sy:1}),ambient:presets[id].ambient};
     });
-    drawPresetThumbnails(entries);
   }
   function loadPreset() {
     const value=$("Preset").value, preset=presets[value] || savedRigs[selectedPreset()];
@@ -712,6 +761,5 @@ function bind() {
     modules.ui.setActiveView("tabWorkspace");
     modules.ui.logToWorkspace(sourceAsset ? "已填入重打光原图和提示词，可点击「开始运行」。" : "已填入布光提示词。可在工作台选择原图后开始运行。", "info");
   };
+  return open;
 }
-
-window.PixelRunnerModules.relight = {bind};

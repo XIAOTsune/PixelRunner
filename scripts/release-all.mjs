@@ -9,17 +9,17 @@
  *   2) 升级版本号并本地打包：
  *      node ./scripts/release-all.mjs --version 3.1.2
  *
- *   3) 升级版本号 + 本地打包 + 提交推送 main + 推送 v3.1.2 标签自动触发 GitHub Actions 全平台发版：
+ *   3) 审核并手动提交版本变更后，重新打包 + 推送 main + 推送 v3.1.2 标签自动触发 GitHub Actions 全平台发版：
  *      node ./scripts/release-all.mjs --version 3.1.2 --ci --notes "更新说明..."
  *
  * 参数说明：
  *   --version, -v <X.Y.Z>   目标三段式版本号（留空则沿用 manifest.json 当前版本）
  *   --skip-tests            跳过测试（不推荐）
- *   --push                  提交变更并推送到 GitHub origin/main
- *   --ci, --publish         在 --push 基础上创建/更新带更新说明的 vX.Y.Z 标签并推送，自动触发云端全平台发版 CI
+ *   --push                  仅将已提交的干净工作树推送到 GitHub origin/main
+ *   --ci, --publish         在 --push 基础上创建带更新说明的 vX.Y.Z 标签并推送，自动触发云端全平台发版 CI
  *   --notes <text>          本次发版的中文更新说明（会写入 git tag，自动同步到 GitHub Release 与插件在线更新弹窗）
- *   --message, -m <text>    自定义 git commit 提交信息
  */
+import { syncAppVersion } from "./sync-app-version.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -41,7 +41,6 @@ function parseArgs(argv) {
     push: false,
     ci: false,
     notes: "",
-    message: ""
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -60,10 +59,8 @@ function parseArgs(argv) {
       opts.notes = String(argv[++i] || "").trim();
     } else if (arg.startsWith("--notes=")) {
       opts.notes = arg.slice("--notes=".length).trim();
-    } else if (arg === "--message" || arg === "-m") {
-      opts.message = String(argv[++i] || "").trim();
-    } else if (arg.startsWith("--message=")) {
-      opts.message = arg.slice("--message=".length).trim();
+    } else if (arg === "--message" || arg === "-m" || arg.startsWith("--message=")) {
+      throw new Error("不再自动提交，请审核后手动提交。");
     }
   }
   return opts;
@@ -127,6 +124,13 @@ function main() {
     throw new Error(`无效版本号：${targetVersion}（请使用类似 3.1.2 的三段式版本号）`);
   }
 
+  function requireCleanTree() {
+    const status = spawnSync("git", ["status", "--porcelain"], { cwd: ROOT_DIR, encoding: "utf8" });
+    if (status.status !== 0 || status.stdout.trim()) throw new Error("请先审核并提交所有变更（包括版本号）再发布。");
+  }
+  if (opts.push && opts.skipTests) throw new Error("发布不能跳过测试");
+  if (opts.push && targetVersion !== currentVersion) throw new Error("请先单独执行 --version 并审核提交，再使用 --ci 或 --push");
+  if (opts.push) requireCleanTree();
   const releaseTag = `v${targetVersion}`;
   console.log(`PixelRunner 全版本一键打包目标版本：V${targetVersion}${opts.ci ? `（完成后自动触发云端 CI 发版 ${releaseTag}）` : ""}`);
 
@@ -148,26 +152,17 @@ function main() {
     }
   }
 
+  syncAppVersion(PLUGIN_DIR, targetVersion);
+
   // 1. Build dev bundles & verify sync + tests
   runStep("构建开发包 (build.mjs)", process.execPath, ["./scripts/build.mjs"], PLUGIN_DIR);
   runStep("校验 dist 同步 (check-dist-sync.mjs)", process.execPath, ["./scripts/check-dist-sync.mjs"], PLUGIN_DIR);
   if (!opts.skipTests) {
-    runStep("运行 UXP 发布架构与权限测试", process.execPath, ["./scripts/test-release-package.mjs"], PLUGIN_DIR);
-    runStep("运行 UXP 发布兼容构建测试", process.execPath, ["./scripts/test-release-compat.mjs"], PLUGIN_DIR);
-    runStep("运行 UXP 宿主网络测试", process.execPath, ["./scripts/test-uxp-network.mjs"], PLUGIN_DIR);
-    runStep("运行多语言校验 (test-i18n.mjs)", process.execPath, ["./scripts/test-i18n.mjs"], PLUGIN_DIR);
-    runStep("运行第三方 Gemini 配置测试", process.execPath, ["./scripts/test-third-party-gemini-config.mjs"], PLUGIN_DIR);
-    runStep("运行 GRS 配置测试", process.execPath, ["./scripts/test-grs-config.mjs"], PLUGIN_DIR);
-    runStep("运行 ComfyUI 桥接测试", process.execPath, ["./scripts/test-comfyui-bridge.mjs"], PLUGIN_DIR);
-    runStep("运行任务卡状态测试", process.execPath, ["./scripts/test-task-card-status.mjs"], PLUGIN_DIR);
-    runStep("运行在线更新测试", process.execPath, ["./scripts/test-updater.mjs"], PLUGIN_DIR);
-    runStep("运行 V3.1 回归测试", process.execPath, ["./scripts/test-v31-demo.mjs"], PLUGIN_DIR);
-    const desktopTests = fs.readdirSync(path.join(DESKTOP_DIR, "tests"))
-      .filter((name) => name.endsWith(".test.mjs"))
-      .map((name) => path.join("tests", name));
-    if (desktopTests.length > 0) {
-      runStep("运行桌面版核心单元测试", process.execPath, ["--test", ...desktopTests], DESKTOP_DIR);
-    }
+    const npm = (args, dir) => runStep(`${path.basename(dir)}: npm ${args.join(" ")}`,
+      process.platform === "win32" ? "cmd.exe" : "npm",
+      process.platform === "win32" ? ["/d", "/s", "/c", "npm", ...args] : args, dir);
+    npm(["run", "check:static"], PLUGIN_DIR);
+    for (const dir of [PLUGIN_DIR, DESKTOP_DIR, MACOS_DIR]) npm(["test"], dir);
   }
 
   // 2. Package Standard UXP Release (Manifest 5 + Photoshop UXP networking)
@@ -202,31 +197,23 @@ function main() {
     MACOS_DIR
   );
 
-  // 5. Optional git commit, push to origin/main, and push tag to trigger full-platform CI release
+  // 5. Optional push to origin/main, and push tag to trigger full-platform CI release
   if (opts.push) {
-    const statusRes = spawnSync("git", ["status", "--porcelain"], { cwd: ROOT_DIR, encoding: "utf8" });
-    const hasChanges = Boolean(String(statusRes.stdout || "").trim());
-    if (hasChanges) {
-      const commitMsg = opts.message || `release: build and publish ${releaseTag}`;
-      runStep("暂存变更 (git add)", "git", ["add", "-A"], ROOT_DIR);
-      runStep("提交变更 (git commit)", "git", ["commit", "-m", commitMsg], ROOT_DIR);
-    } else {
-      console.log("\n==> 工作区无新增未提交变更，直接推送到 GitHub");
-    }
+    requireCleanTree();
     runStep("推送代码到 GitHub (git push origin HEAD:main)", "git", ["push", "origin", "HEAD:main"], ROOT_DIR);
 
     if (opts.ci) {
       const tagNotes = opts.notes || `PixelRunner ${releaseTag} 正式发布`;
       runStep(
-        `创建/更新发布标签 ${releaseTag}（附带更新说明）`,
+        `创建发布标签 ${releaseTag}（附带更新说明）`,
         "git",
-        ["tag", "-a", "-f", releaseTag, "-m", tagNotes],
+        ["tag", "-a", releaseTag, "-m", tagNotes],
         ROOT_DIR
       );
       runStep(
         `推送标签触发 GitHub Actions 全平台发版 CI (${releaseTag})`,
         "git",
-        ["push", "origin", `refs/tags/${releaseTag}`, "--force"],
+        ["push", "origin", `refs/tags/${releaseTag}`],
         ROOT_DIR
       );
     }

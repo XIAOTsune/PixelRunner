@@ -64,9 +64,9 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   async function confirmDiscardTemplateChanges() {
     if (!isTemplateEditorDirty()) return true;
     return showTemplateConfirmDialog({
-      title: "放弃未保存修改",
-      message: "当前模板编辑区里有未保存修改，确定放弃这些内容吗？",
-      submitLabel: "放弃修改",
+      title: pickBundleText("放弃未保存修改", "Discard unsaved changes"),
+      message: pickBundleText("当前模板编辑区里有未保存修改，确定放弃这些内容吗？", "Discard the unsaved changes to this preset?"),
+      submitLabel: pickBundleText("放弃修改", "Discard changes"),
       tone: "warn"
     });
   }
@@ -97,7 +97,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
 
   function getTemplatePreview(content, maxChars = 48) {
     const text = String(content || "").replace(/\s+/g, " ").trim();
-    if (!text) return "暂无内容预览";
+    if (!text) return pickBundleText("暂无内容预览", "No preview available");
     const preview = Array.from(text).slice(0, Math.max(1, Number(maxChars) || 48)).join("");
     return preview.length < text.length ? `${preview}...` : preview;
   }
@@ -137,8 +137,8 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     const cancelEl = modules.runtime.getById("templateFormCancel");
     const cardEl = document.querySelector("#templateFormModal .template-form-card");
 
-    if (titleEl) titleEl.textContent = config.title || "提示词预设";
-    if (kickerEl) kickerEl.textContent = config.kicker || "工作台";
+    if (titleEl) titleEl.textContent = config.title || pickBundleText("提示词预设", "Prompt presets");
+    if (kickerEl) kickerEl.textContent = config.kicker || pickBundleText("工作台", "Workspace");
     if (messageEl) {
       const message = String(config.message || "").trim();
       messageEl.hidden = !message;
@@ -147,10 +147,10 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     }
     if (bodyEl) bodyEl.innerHTML = config.bodyHtml || "";
     if (submitEl) {
-      submitEl.textContent = config.submitLabel || "保存";
+      submitEl.textContent = config.submitLabel || pickBundleText("保存", "Save");
       submitEl.dataset.tone = config.tone || "";
     }
-    if (cancelEl) cancelEl.textContent = config.cancelLabel || "取消";
+    if (cancelEl) cancelEl.textContent = config.cancelLabel || pickBundleText("取消", "Cancel");
     if (cardEl) cardEl.dataset.mode = config.mode || "form";
   }
 
@@ -190,33 +190,27 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   function buildPresetFormBody({ title = "", content = "", categoryId = getDefaultCategoryId() } = {}) {
     return `
       <label class="field">
-        <span class="field-label">预设名称</span>
-        <input class="field-input" type="text" data-template-form-field="title" value="${modules.runtime.escapeHtml(title)}" placeholder="例如：自然磨皮" />
+        <span class="field-label">${pickBundleText("预设名称", "Preset name")}</span>
+        <input class="field-input" type="text" data-template-form-field="title" value="${modules.runtime.escapeHtml(title)}" placeholder="${pickBundleText("例如：自然磨皮", "Example: Natural skin smoothing")}" />
       </label>
       <label class="field">
-        <span class="field-label">所属分类</span>
+        <span class="field-label">${pickBundleText("所属分类", "Category")}</span>
         <select class="field-input" data-template-form-field="categoryId">${getCategoryOptionsMarkup(categoryId)}</select>
       </label>
       <label class="field">
-        <span class="field-label">提示词内容</span>
-        <textarea class="field-input field-textarea" rows="8" data-template-form-field="content" placeholder="输入提示词内容">${modules.runtime.escapeHtml(content)}</textarea>
+        <span class="field-label">${pickBundleText("提示词内容", "Prompt")}</span>
+        <textarea class="field-input field-textarea" rows="8" data-template-form-field="content" placeholder="${pickBundleText("输入提示词内容", "Enter your prompt")}">${modules.runtime.escapeHtml(content)}</textarea>
       </label>
     `;
   }
 
-  function buildNameFormBody({ label = "名称", value = "", placeholder = "" } = {}) {
+  function buildNameFormBody({ label = pickBundleText("名称", "Name"), value = "", placeholder = "" } = {}) {
     return `
       <label class="field">
         <span class="field-label">${modules.runtime.escapeHtml(label)}</span>
         <input class="field-input" type="text" data-template-form-field="name" value="${modules.runtime.escapeHtml(value)}" placeholder="${modules.runtime.escapeHtml(placeholder)}" />
       </label>
     `;
-  }
-
-  function buildActionMenuBody(actions = []) {
-    return `<div class="template-action-menu">${actions
-      .map((action) => `<button class="template-action-menu-item ${action.tone ? `is-${modules.runtime.escapeHtml(action.tone)}` : ""}" type="button" data-template-form-menu-action="${modules.runtime.escapeHtml(action.id)}"><span>${modules.runtime.escapeHtml(action.label)}</span>${action.hint ? `<small>${modules.runtime.escapeHtml(action.hint)}</small>` : ""}</button>`)
-      .join("")}</div>`;
   }
 
   function getPickerInlineMenu() {
@@ -1536,14 +1530,6 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
       regions: modules.state.RUNNINGHUB_REGIONS,
       normalizeRegion: modules.state.normalizeRunningHubRegion
     });
-  }
-
-  function parseImportedTemplatesText(text) {
-    let parsed = JSON.parse(String(text || "").trim());
-    if (parsed && typeof parsed === "object" && Array.isArray(parsed.templates)) parsed = parsed.templates;
-    const templates = normalizeTemplateListWithFallback(parsed);
-    if (templates.length === 0) throw new Error("没有解析到可导入的模板");
-    return templates;
   }
 
   async function importTransferPackageText(rawText, options = {}) {

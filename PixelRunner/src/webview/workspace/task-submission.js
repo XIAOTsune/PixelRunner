@@ -2,7 +2,7 @@ import { samplePlacementReference } from "../placement-reference.js";
 import { isEnglish } from "../../shared/i18n.js";
 import { getThirdPartyGenerationTimeoutMs, GRS_UPLOAD_REQUEST_TIMEOUT_MS } from "../../shared/third-party-timeout.js";
 import { grayInstruction } from "../relight-scene.js";
-import { getMidjourneyProtocol, getMomoMidjourneyReferenceLinks } from "../../shared/gemini-config.js";
+import { getMidjourneyProtocol, getMomoMidjourneyReferenceLinks, getMomoVersionOptions } from "../../shared/gemini-config.js";
 import { isThirdPartyRunPayload, isNewApiMidjourneyImageTask, isComfyRunPayload, getTaskProviderLabel,
   getThirdPartyHostMethod } from "./task-model.js";
 
@@ -13,10 +13,10 @@ export function createTaskSubmission({
   restoreAntiModerationResult, getCurrentBatchDrawCount, updateRunButtonState, clearLastResult,
   setLastResult, captureSourceDocumentInfo, pendingAutoPlacements, autoPlaceTaskOutputs,
   markAutoPlacementFailed, isPromptField, hasImageAsset, getDocumentCanvasBounds,
-  getImageAssetPreviewSrc, normalizePayloadInputs, getMomoVersionOptions,
+  getImageAssetPreviewSrc, normalizePayloadInputs,
   collectFormValuesFromDom, resolveSourceDocumentFromImageInputs, validateRunPayload,
   refreshThirdPartyAccountSummary, getThirdPartyAccountSnapshot,
-  refreshThirdPartyAccountAndPatchTaskCharge, scheduleAccountSummaryRefresh,
+  scheduleThirdPartyTaskChargeRefresh, scheduleAccountSummaryRefresh,
   normalizeTaskFailureMessage, getTaskFailureLabel, hydrateTaskOutputPreviews,
   isTransientTaskErrorMessage, registerMomoTask, stopTaskStatusTracking, startTaskStatusTracking,
   collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload, recordResultToGallery,
@@ -71,7 +71,7 @@ export function createTaskSubmission({
       resolutionInput.options = capabilities.resolutions;
     }
     if (capabilities.midjourneyProtocol === "maiguang-mj") {
-      state.formValues.hd = capabilities.defaultHd || "false";
+      if (state.formValues.hd == null || state.formValues.hd === "") state.formValues.hd = capabilities.defaultHd ?? "false";
     }
 
     const currentRatio = String(state.formValues.aspectRatio || "").trim();
@@ -594,7 +594,7 @@ export function createTaskSubmission({
         });
         logTask(remoteTaskId, "run", failedMessage, "error", pollResult);
         if (isThirdPartyTask) {
-          await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
+          scheduleThirdPartyTaskChargeRefresh(remoteTaskId, payload);
         } else if (!isComfyTask) {
           scheduleAccountSummaryRefresh();
         } else if (modules.comfyui && typeof modules.comfyui.onTaskEnded === "function") {
@@ -661,7 +661,7 @@ export function createTaskSubmission({
       });
       hydrateTaskOutputPreviews(remoteTaskId, taskOutputs);
       if (isThirdPartyTask) {
-        await refreshThirdPartyAccountAndPatchTaskCharge(remoteTaskId, payload);
+        scheduleThirdPartyTaskChargeRefresh(remoteTaskId, payload);
       } else if (!isComfyTask) {
         scheduleAccountSummaryRefresh();
       }

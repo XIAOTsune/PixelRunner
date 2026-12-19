@@ -1,3 +1,5 @@
+import { createDetailCompensation } from "./detail-compensation.js";
+import { normalizeDetailTransferOutputMode } from "../../shared/detail-mode.js";
 import { ensureSelectionExists, getSelectionBounds, selectBoundsForMask } from "./document.js";
 import { copyDetailTiles, detailRegion } from "./detail-region.js";
 import { assertBatchPlaySucceeded } from "./commands.js";
@@ -146,7 +148,7 @@ export async function runDetailTool(actionName, payload, app, document, action, 
     case "detailTransfer": {
       const blurRadius = clampNumber(payload.blurRadius ?? payload.radius, 1, 30, 5);
       const detailStrength = clampNumber(payload.detailStrength ?? payload.strength, 10, 100, 100);
-      const outputMode = String(payload.outputMode || "merged").trim().toLowerCase() === "grouped" ? "grouped" : "merged";
+      const outputMode = normalizeDetailTransferOutputMode(payload.outputMode);
       const requestedLayerId = Number(payload.layerId || payload.targetLayerId) || 0;
       if (requestedLayerId > 0) {
         if (!findDocumentLayerById(document, requestedLayerId)) throw Error("本次细节迁移的返图图层已不可用。");
@@ -180,6 +182,20 @@ export async function runDetailTool(actionName, payload, app, document, action, 
       const canTileCopy = Boolean(imaging && typeof imaging.getPixels === "function" && typeof imaging.putPixels === "function");
       const manualSelection = payload.layerId ? null : getSelectionBounds(document);
       const region = canTileCopy ? detailRegion(document, targetLayer, payload.targetBounds || manualSelection, blurRadius) : null;
+      if (outputMode === "compensation") {
+        const resultLayerId = await createDetailCompensation({
+          document, action, constants, imaging, execution, stack, bounds: region?.bounds,
+          radius: blurRadius, strength: detailStrength, selectionChannel: payload.detailSelectionChannel,
+          useSelection: Boolean(manualSelection)
+        });
+        const message = resultLayerId
+          ? pickLocaleText("已创建细节补偿层，原 AI 图层保持不变。", "Created a clipped detail layer. The AI layer is unchanged.")
+          : pickLocaleText("未检测到需要补偿的纹理，已保留原图层。", "No missing texture detected. The original layer is unchanged.");
+        return buildToolCommandResponse(actionName, app, message, {
+          outputMode, blurRadius, detailStrength, sourceLayerId, resultLayerId, bitDepth,
+          skipped: !resultLayerId, frequencyMethod: "multiband-residual"
+        });
+      }
       const wasTargetVisible = targetLayer.visible !== false;
       const hiddenAboveLayers = stack.visibleLayersAbove;
 

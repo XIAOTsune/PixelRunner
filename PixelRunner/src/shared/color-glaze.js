@@ -69,7 +69,12 @@ const ease = v => v * v * (3 - 2 * v);
 const mix = (a, b, t) => a + (b - a) * t;
 const luma = (r, g, b) => r * 0.299 + g * 0.587 + b * 0.114;
 
-const smooth = (low, high, v) => ease(clamp((v - low) / (high - low)));
+function smooth(low, high, v) {
+  const t = (v - low) / (high - low);
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t * t * (3 - 2 * t);
+}
 
 // The threshold is the 50% point. Narrow the feather near black and white so
 // even a small selected range can reach full coverage at the corresponding end.
@@ -136,10 +141,10 @@ export function glazePadding(width, height, settings) {
 // separate so RGB hidden in transparent pixels can never tint their neighbors.
 // On the outer source pass, store luma variance in the spare fourth channel.
 // The two smoothing passes instead need the unchanged center alpha.
-function average(data, width, height, components, radius, variance = false) {
+function average(data, width, height, components, radius, variance = false, reuse) {
   const squares = variance ? new Float64Array(width) : null;
   const columns = new Float64Array(width * 4);
-  const result = new Float32Array(width * height * 4);
+  const result = reuse || new Float32Array(width * height * 4);
   function addRow(y, sign) {
     for (let i = y * width * components, x = 0; x < columns.length; x += 4, i += components) {
       const a = sign * (components === 4 ? data[i + 3] : 255);
@@ -302,9 +307,9 @@ function temperature(palette, sign, bias = 0) {
   return weight ? [sumU / weight, sumV / weight] : null;
 }
 
-function colorChanges(source, mean, center, tone, key) {
-  const { data, components, emphasis } = source;
-  const changes = new Float32Array(mean.length);
+function colorChanges(source, mean, center, tone, key, blur, reuse) {
+  const { data, components, emphasis, width, height, crop } = source;
+  const changes = reuse ? reuse.fill(0) : new Float32Array(mean.length);
   const palette = tone.colors.map(paletteVector);
   const warm = temperature(palette, 1), cool = temperature(palette, -1);
   const pearl = tone.mode === "pearl";
@@ -322,134 +327,146 @@ function colorChanges(source, mean, center, tone, key) {
   const isLight = key === "light";
   const accentStrength = (pearl ? 0.92 : 0.75) * Math.sqrt(contrast);
   const curveBase = tone.method === "curves" ? 0.1 : 0;
-  for (let i = 0, p = 0; p < mean.length; i += components, p += 4) {
-    const alpha = components === 4 ? data[i + 3] : 255;
-    if (!alpha) continue;
-    const r = data[i], g = data[i + 1], b = data[i + 2];
-    const y = luma(r, g, b), u = b - y, v = r - y;
-    const dr = r - mean[p], dg = g - mean[p + 1], db = b - mean[p + 2];
-    const dy = luma(dr, dg, db);
-    const gapU = db - dy, gapV = dr - dy;
-    const residual = Math.abs(dy) + 0.55 * Math.max(Math.abs(gapU), Math.abs(gapV));
-    // A small patch that stands out from its surround is a better place
-    // for an accent than isolated grain. Compare both light and color so
-    // a fold can still read when its two sides have the same luma.
-    const patchR = center[p] - mean[p], patchB = center[p + 2] - mean[p + 2];
-    const patchY = luma(patchR, center[p + 1] - mean[p + 1], patchB);
-    const structure = Math.abs(patchY) + 0.65 * Math.max(Math.abs(patchB - patchY), Math.abs(patchR - patchY));
-    // Suppress isolated glints in shadows and on pale surfaces. For pearl
-    // accents require both the pixel and its patch to be light, so a dark
-    // contour cannot inherit the sheen of the background.
-    const patchLuma = y - dy + patchY;
-    const spread = Math.max(r, g, b) - Math.min(r, g, b);
-    const pale = pearl ? smooth(124, 202, Math.min(y, patchLuma)) * (1 - smooth(16, 40, spread)) : 0;
-    const grain = smooth(4, 20, Math.abs(dy - patchY)) * (1 - smooth(32, 75, patchLuma) + 0.72 * pale);
-    const focus = smooth(1.5, 12 - 4 * pale, structure) * smooth(2, 9 - 4 * pale, residual) * (1 - grain);
-    const fine = 0.45 * smooth(6, 22, residual) + 0.55 * smooth(12, 40, residual);
-    const turn = mix(fine * (1 - 0.8 * grain), 1, focus);
-    const shade = 1 - smooth(35, 135, y);
-    changes[p + 2] = dy;
-    changes[p + 3] = alpha;
-    // Give pale highlights a base glaze even on smooth surfaces. Fade it
-    // out on colored backgrounds so a sky gradient does not pick up bands.
-    const highlight = isLight ? smooth(126, 240, y) : 0;
-    const base = highlight * (1 - smooth(20, 48, spread));
-    if (!turn && !shade && !curveBase && !base) continue;
-    const vivid = smooth(66, 135, spread);
-    const edge = smooth(32, 76, residual);
-    // Farther from a silhouette, the residual can look like a soft fold.
-    // High local standard deviation still reveals the boundary there.
-    const boundary = center === mean ? 0 : smooth(13 * 13, 32 * 32, mean[p + 3]);
-    // Give continuous shapes priority over grain, especially near black.
-    const reliefGain = (0.85 + 1.35 * focus) * (1 - 0.26 * pale) *
-      (1 - 0.88 * boundary) * mix(0.22, 1, smooth(12, 60, patchLuma));
-    const strength = emphasis ? emphasis[p / 4] : 1;
-    const energy = strength * (curveBase + 0.29 * shade + 0.39 * base + turn * reliefGain) *
-      (0.2 + richness * 1.1) * smooth(0, 40, y) * (1 - 0.94 * vivid) * (1 - 0.72 * edge);
-    // A softened Hard Mix with the inverted neighborhood. At 14% opacity
-    // its signed contribution is about +/-18 levels per channel.
-    const hr = hardMix(dr), hg = hardMix(dg), hb = hardMix(db);
-    const hy = luma(hr, hg, hb), cy = luma(curve[r], curve[g], curve[b]);
-    const du = mix(curve[b] - cy, hb - hy, contrast);
-    const dv = mix(curve[r] - cy, hr - hy, contrast);
-    const relief = mix(dy, patchY, 0.35 * focus + 0.58 * pale);
-    const turnWave = hardMix(relief);
-    const wave = mix(cy, mix(hy, turnWave, pale), contrast);
-    const phase = (isLight ? 0.18 : 0.78) + 0.31 * wave + (v - u) / 310;
-    const pos = (phase - Math.floor(phase)) * palette.length;
-    const index = Math.floor(pos), t = ease(pos - index);
-    const a = palette[index], c = palette[(index + 1) % palette.length];
-    // Keep the two tone layers in phase on a fold, even in the midtones
-    // where both masks taper off. Soft surfaces retain the palette cycle.
-    const accent = accentStrength * smooth(5 - 3 * focus, 14 - 5 * focus, Math.abs(relief));
-    const direction = relief > 0 ? warm : cool;
-    let pu = mix(a[0], c[0], t), pv = mix(a[1], c[1], t);
-    if (direction && accent) {
-      let su = direction[0], sv = direction[1];
-      if (pale && warm && cool) {
-        // Let broad reflected light tint a whole ridge consistently.
-        const coolLight = smooth(-12, 12, (mean[p + 2] - mean[p]) * (1 - boundary));
-        const from = relief > 0 ? rose : aqua;
-        const to = relief > 0 ? aqua : violet;
-        const blend = relief > 0 ? 0.65 * coolLight : 0.22 + 0.72 * coolLight;
-        su = mix(su, mix(from[0], to[0], blend), pale);
-        sv = mix(sv, mix(from[1], to[1], blend), pale);
+  // The outer halo is needed for the means, not for the color transform.
+  // Only two blur passes can carry a displacement back into the crop.
+  const left = Math.max(0, crop.x - 2 * blur), right = Math.min(width, crop.x + crop.width + 2 * blur);
+  const bottom = Math.min(height, crop.y + crop.height + 2 * blur);
+  for (let row = Math.max(0, crop.y - 2 * blur); row < bottom; row++) {
+    const end = row * width + right;
+    for (let offset = row * width + left; offset < end; offset++) {
+      const i = offset * components, p = offset * 4;
+      const alpha = components === 4 ? data[i + 3] : 255;
+      if (!alpha) continue;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const y = luma(r, g, b), u = b - y, v = r - y;
+      const dr = r - mean[p], dg = g - mean[p + 1], db = b - mean[p + 2];
+      const dy = luma(dr, dg, db);
+      const gapU = db - dy, gapV = dr - dy;
+      const residual = Math.abs(dy) + 0.55 * Math.max(Math.abs(gapU), Math.abs(gapV));
+      // A small patch that stands out from its surround is a better place
+      // for an accent than isolated grain. Compare both light and color so
+      // a fold can still read when its two sides have the same luma.
+      const patchR = center[p] - mean[p], patchB = center[p + 2] - mean[p + 2];
+      const patchY = luma(patchR, center[p + 1] - mean[p + 1], patchB);
+      const structure = Math.abs(patchY) + 0.65 * Math.max(Math.abs(patchB - patchY), Math.abs(patchR - patchY));
+      // Suppress isolated glints in shadows and on pale surfaces. For pearl
+      // accents require both the pixel and its patch to be light, so a dark
+      // contour cannot inherit the sheen of the background.
+      const patchLuma = y - dy + patchY;
+      const spread = Math.max(r, g, b) - Math.min(r, g, b);
+      const pale = pearl ? smooth(124, 202, Math.min(y, patchLuma)) * (1 - smooth(16, 40, spread)) : 0;
+      const grain = smooth(4, 20, Math.abs(dy - patchY)) * (1 - smooth(32, 75, patchLuma) + 0.72 * pale);
+      const focus = smooth(1.5, 12 - 4 * pale, structure) * smooth(2, 9 - 4 * pale, residual) * (1 - grain);
+      const fine = 0.45 * smooth(6, 22, residual) + 0.55 * smooth(12, 40, residual);
+      const turn = mix(fine * (1 - 0.8 * grain), 1, focus);
+      const shade = 1 - smooth(35, 135, y);
+      changes[p + 2] = dy;
+      changes[p + 3] = alpha;
+      // Give pale highlights a base glaze even on smooth surfaces. Fade it
+      // out on colored backgrounds so a sky gradient does not pick up bands.
+      const highlight = isLight ? smooth(126, 240, y) : 0;
+      const base = highlight * (1 - smooth(20, 48, spread));
+      if (!turn && !shade && !curveBase && !base) continue;
+      const vivid = smooth(66, 135, spread);
+      const edge = smooth(32, 76, residual);
+      // Farther from a silhouette, the residual can look like a soft fold.
+      // High local standard deviation still reveals the boundary there.
+      const boundary = center === mean ? 0 : smooth(13 * 13, 32 * 32, mean[p + 3]);
+      // Give continuous shapes priority over grain, especially near black.
+      const reliefGain = (0.85 + 1.35 * focus) * (1 - 0.26 * pale) *
+        (1 - 0.88 * boundary) * mix(0.22, 1, smooth(12, 60, patchLuma));
+      const strength = emphasis ? emphasis[p / 4] : 1;
+      const energy = strength * (curveBase + 0.29 * shade + 0.39 * base + turn * reliefGain) *
+        (0.2 + richness * 1.1) * smooth(0, 40, y) * (1 - 0.94 * vivid) * (1 - 0.72 * edge);
+      // A softened Hard Mix with the inverted neighborhood. At 14% opacity
+      // its signed contribution is about +/-18 levels per channel.
+      const cy = luma(curve[r], curve[g], curve[b]);
+      let du = curve[b] - cy, dv = curve[r] - cy, wave = cy, relief = 0, turnWave = 0;
+      if (contrast) {
+        const hr = hardMix(dr), hg = hardMix(dg), hb = hardMix(db);
+        const hy = luma(hr, hg, hb);
+        du = mix(du, hb - hy, contrast);
+        dv = mix(dv, hr - hy, contrast);
+        relief = mix(dy, patchY, 0.35 * focus + 0.58 * pale);
+        turnWave = hardMix(relief);
+        wave = mix(cy, mix(hy, turnWave, pale), contrast);
       }
-      pu = mix(pu, su, accent);
-      pv = mix(pv, sv, accent);
-    }
-    // Rotate and extend the sampled color. Let the palette steer the turn
-    // and supply a small amount of chroma when the source has little hue.
-    const chroma = Math.sqrt(u * u + v * v);
-    const steer = ((pv + dv) * u - (pu + du) * v) / (chroma + 16);
-    // Shift the two sides of a fold in opposite directions. Keep the sign of
-    // the turn separate from the RGB curve so pale highlights retain color.
-    const tilt = (0.54 - 0.48 * shade) * contrast * turnWave;
-    const swing = energy * (pearl ? 0.86 : 0.52) * (0.64 * steer + 0.68 * wave + tilt);
-    // Soft-limit the rotation to one radian, even at maximum richness.
-    const angle = swing / Math.sqrt(1 + swing * swing);
-    const boost = 1 + energy * (0.34 + 0.16 * shade) * (1 - smooth(50, 150, chroma));
-    const cos = Math.cos(angle) * boost, sin = Math.sin(angle) * boost;
-    const tint = (pearl ? 42 : 30) * (1 - smooth(8, 64, chroma));
-    changes[p] = u * (cos - 1) - v * sin + energy * (18 * du + tint * pu);
-    changes[p + 1] = v * (cos - 1) + u * sin + energy * (18 * dv + tint * pv);
+      const phase = (isLight ? 0.18 : 0.78) + 0.31 * wave + (v - u) / 310;
+      const pos = (phase - Math.floor(phase)) * palette.length;
+      const index = Math.floor(pos), t = ease(pos - index);
+      const a = palette[index], c = palette[(index + 1) % palette.length];
+      // Keep the two tone layers in phase on a fold, even in the midtones
+      // where both masks taper off. Soft surfaces retain the palette cycle.
+      const accent = accentStrength * smooth(5 - 3 * focus, 14 - 5 * focus, Math.abs(relief));
+      const direction = relief > 0 ? warm : cool;
+      let pu = mix(a[0], c[0], t), pv = mix(a[1], c[1], t);
+      if (direction && accent) {
+        let su = direction[0], sv = direction[1];
+        if (pale && warm && cool) {
+          // Let broad reflected light tint a whole ridge consistently.
+          const coolLight = smooth(-12, 12, (mean[p + 2] - mean[p]) * (1 - boundary));
+          const from = relief > 0 ? rose : aqua;
+          const to = relief > 0 ? aqua : violet;
+          const blend = relief > 0 ? 0.65 * coolLight : 0.22 + 0.72 * coolLight;
+          su = mix(su, mix(from[0], to[0], blend), pale);
+          sv = mix(sv, mix(from[1], to[1], blend), pale);
+        }
+        pu = mix(pu, su, accent);
+        pv = mix(pv, sv, accent);
+      }
+      // Rotate and extend the sampled color. Let the palette steer the turn
+      // and supply a small amount of chroma when the source has little hue.
+      const chroma = Math.sqrt(u * u + v * v);
+      const steer = ((pv + dv) * u - (pu + du) * v) / (chroma + 16);
+      // Shift the two sides of a fold in opposite directions. Keep the sign of
+      // the turn separate from the RGB curve so pale highlights retain color.
+      const tilt = (0.54 - 0.48 * shade) * contrast * turnWave;
+      const swing = energy * (pearl ? 0.86 : 0.52) * (0.64 * steer + 0.68 * wave + tilt);
+      // Soft-limit the rotation to one radian, even at maximum richness.
+      const angle = swing / Math.sqrt(1 + swing * swing);
+      const boost = 1 + energy * (0.34 + 0.16 * shade) * (1 - smooth(50, 150, chroma));
+      const cos = Math.cos(angle) * boost, sin = Math.sin(angle) * boost;
+      const tint = (pearl ? 42 : 30) * (1 - smooth(8, 64, chroma));
+      changes[p] = u * (cos - 1) - v * sin + energy * (18 * du + tint * pu);
+      changes[p + 1] = v * (cos - 1) + u * sin + energy * (18 * dv + tint * pv);
 
-    // Keep strong pearl accents translucent on light neutrals. Ease only
-    // large chroma excursions and preserve the chosen hue direction.
-    if (pale) {
-      const squared = (changes[p] ** 2 + changes[p + 1] ** 2) / (40 * 40);
-      const soften = mix(1, 1 / Math.sqrt(Math.sqrt(1 + squared * squared)), pale);
-      changes[p] *= soften;
-      changes[p + 1] *= soften;
-    }
+      // Keep strong pearl accents translucent on light neutrals. Ease only
+      // large chroma excursions and preserve the chosen hue direction.
+      if (pale) {
+        const squared = (changes[p] ** 2 + changes[p + 1] ** 2) / (40 * 40);
+        const soften = mix(1, 1 / Math.sqrt(Math.sqrt(1 + squared * squared)), pale);
+        changes[p] *= soften;
+        changes[p + 1] *= soften;
+      }
 
-    // Borrow reflected color for grays, fading out across silhouettes or
-    // large chroma jumps. The local mean already excludes transparent RGB.
-    if (chroma >= 24 && y >= 130) continue;
-    // At a boundary use more of the smaller patch's reflected hue to
-    // keep the far side of the edge from dyeing neutral surfaces.
-    const nearU = u - gapU + boundary * (patchB - patchY);
-    const nearV = v - gapV + boundary * (patchR - patchY);
-    const nearby = Math.sqrt(nearU * nearU + nearV * nearV);
-    const trust = smooth(3, 18, nearby) * (1 - smooth(24, 54, Math.sqrt(gapU * gapU + gapV * gapV)));
-    if (chroma < 24 && trust && edge < 1) {
-      const reflect = ambient * trust * (1 - edge) * (1 - smooth(4, 24, chroma)) * 0.78;
-      const scale = energy * (pearl ? 34 : 24) / Math.max(14, nearby);
-      changes[p] = mix(changes[p], scale * nearU, reflect);
-      changes[p + 1] = mix(changes[p + 1], scale * nearV, reflect);
+      // Borrow reflected color for grays, fading out across silhouettes or
+      // large chroma jumps. The local mean already excludes transparent RGB.
+      if (chroma >= 24 && y >= 130) continue;
+      // At a boundary use more of the smaller patch's reflected hue to
+      // keep the far side of the edge from dyeing neutral surfaces.
+      const nearU = u - gapU + boundary * (patchB - patchY);
+      const nearV = v - gapV + boundary * (patchR - patchY);
+      const nearby = Math.sqrt(nearU * nearU + nearV * nearV);
+      const trust = smooth(3, 18, nearby) * (1 - smooth(24, 54, Math.sqrt(gapU * gapU + gapV * gapV)));
+      if (chroma < 24 && trust && edge < 1) {
+        const reflect = ambient * trust * (1 - edge) * (1 - smooth(4, 24, chroma)) * 0.78;
+        const scale = energy * (pearl ? 34 : 24) / Math.max(14, nearby);
+        changes[p] = mix(changes[p], scale * nearU, reflect);
+        changes[p + 1] = mix(changes[p + 1], scale * nearV, reflect);
+      }
+      // When a dark surface and its surroundings agree in hue, retain the
+      // saturation gain but ease the component perpendicular to its own hue.
+      if (y >= 130 || chroma <= 4) continue;
+      const alignment = (u * nearU + v * nearV) / Math.max(1, chroma * nearby);
+      const match = trust * smooth(0.4, 0.94, alignment);
+      const anchor = ambient * smooth(4, 16, chroma) * (1 - smooth(65, 130, y));
+      const tangent = (u * changes[p + 1] - v * changes[p]) / (chroma * chroma);
+      // Soft-limit big swings without flattening slight warm/cool variations.
+      const limit = mix(0.44, 0.17, Math.max(match, edge));
+      const correct = anchor * tangent * (1 - limit / Math.sqrt(limit * limit + tangent * tangent));
+      changes[p] += correct * v;
+      changes[p + 1] -= correct * u;
     }
-    // When a dark surface and its surroundings agree in hue, retain the
-    // saturation gain but ease the component perpendicular to its own hue.
-    if (y >= 130 || chroma <= 4) continue;
-    const alignment = (u * nearU + v * nearV) / Math.max(1, chroma * nearby);
-    const match = trust * smooth(0.4, 0.94, alignment);
-    const anchor = ambient * smooth(4, 16, chroma) * (1 - smooth(65, 130, y));
-    const tangent = (u * changes[p + 1] - v * changes[p]) / (chroma * chroma);
-    // Soft-limit big swings without flattening slight warm/cool variations.
-    const limit = mix(0.44, 0.17, Math.max(match, edge));
-    const correct = anchor * tangent * (1 - limit / Math.sqrt(limit * limit + tangent * tangent));
-    changes[p] += correct * v;
-    changes[p + 1] -= correct * u;
   }
   return changes;
 }
@@ -457,24 +474,47 @@ function colorChanges(source, mean, center, tone, key) {
 // The source includes the halo. crop is relative to its top-left corner.
 // Store the color-mode result directly, so normal layers and preview agree.
 export function renderGlazeTile({ data, width, height, components = 4, fullWidth = width, fullHeight = height,
-  originX = 0, originY = 0, attention, crop = { x: 0, y: 0, width, height } }, settings) {
+  originX = 0, originY = 0, attention, crop = { x: 0, y: 0, width, height } }, settings, cache = null, trace = null) {
   const output = [];
-  const emphasis = attentionForTile(attention, width, height, fullWidth, fullHeight, originX, originY);
-  let mean, center, lastRadius;
+  // Work planes belong to this tile, never to the preview cache. Reuse
+  // both blur destinations and the two fully overwritten source filters.
+  let emphasis, mean, center, lastRadius, raw, intermediate, blurred;
   for (const key of tones) {
     const tone = settings[key];
     if (!activeStrength(settings, key)) continue;
     const { local, blur } = radii(Math.max(fullWidth, fullHeight), tone);
-    if (lastRadius !== local) {
-      mean = average(data, width, height, components, local, true);
-      // Both filters read the original pixels, so only the outer one
-      // contributes to tile padding. Reuse them across matching tones.
-      center = local === 1 ? mean : average(data, width, height, components, Math.round(local / 4));
-      lastRadius = local;
+    // Preview owns a cache per immutable source strip. Mask, sparkle and
+    // opacity controls change the composite but not the color displacement.
+    const signature = cache && JSON.stringify([tone.mode, tone.method, tone.colors, tone.richness, local, blur]);
+    const hit = cache && cache[key]?.signature === signature;
+    let changes;
+    if (!hit) {
+      if (emphasis === undefined) emphasis = attentionForTile(attention, width, height, fullWidth, fullHeight, originX, originY);
+      trace?.mark("attention");
+      if (lastRadius !== local) {
+        mean = average(data, width, height, components, local, true, mean);
+        // Both filters read the original pixels, so only the outer one
+        // contributes to tile padding. Reuse them across matching tones.
+        center = local === 1 ? mean : average(data, width, height, components, Math.round(local / 4), false, center === mean ? null : center);
+        lastRadius = local;
+      }
+      trace?.mark("meansVariance");
+      raw = colorChanges({ data, components, emphasis, width, height, crop }, mean, center, tone, key, blur, raw);
+      trace?.mark(`${key}Color`);
+      changes = raw;
+      if (blur) {
+        intermediate = average(raw, width, height, 4, blur, false, intermediate);
+        blurred = average(intermediate, width, height, 4, blur, false, blurred);
+        changes = blurred;
+      }
+      trace?.mark("blur");
+      if (cache) {
+        // Retain only the crop, at the precision used by the final mix.
+        const count = crop.width * crop.height;
+        cache[key] = { signature, uv: new Float64Array(count * 2), delta: new Float32Array(count) };
+      }
     }
-    const raw = colorChanges({ data, components, emphasis }, mean, center, tone, key);
-    let changes = raw;
-    if (blur) for (let n = 0; n < 2; n++) changes = average(changes, width, height, 4, blur);
+    const saved = cache?.[key];
     const layer = new Uint8Array(crop.width * crop.height * 4);
     output.push(layer);
     // Keep the selection and source alpha intact. Beyond full opacity,
@@ -488,14 +528,29 @@ export function renderGlazeTile({ data, width, height, components = 4, fullWidth
       for (let x = 0; x < crop.width; x++, o += 4) {
         const offset = (crop.y + y) * width + crop.x + x, i = offset * components, p = offset * 4;
         const r = data[i], g = data[i + 1], b = data[i + 2], lum = luma(r, g, b);
-        const weight = coverage(r, g, b, lum / 255) * changes[p + 3] * opacity;
-        if (weight < 0.5) continue;
-        const target = Math.min(255, Math.max(0, lum + changes[p + 2] * 0.18));
+        const weight = coverage(r, g, b, lum / 255) * (components === 4 ? data[i + 3] : 255) * opacity;
+        if (weight < 0.5 && (!saved || hit)) continue;
+        let delta, shiftU, shiftV;
+        if (hit) {
+          delta = saved.delta[o / 4];
+          shiftU = saved.uv[o / 2];
+          shiftV = saved.uv[o / 2 + 1];
+        } else {
+          delta = changes[p + 2];
+          // Restore local color where the blur crosses a fold or silhouette.
+          const detail = smooth(3, 28, Math.abs(raw[p + 2] - delta));
+          shiftU = mix(changes[p], raw[p], detail);
+          shiftV = mix(changes[p + 1], raw[p + 1], detail);
+          if (saved) {
+            saved.delta[o / 4] = delta;
+            saved.uv[o / 2] = shiftU;
+            saved.uv[o / 2 + 1] = shiftV;
+            if (weight < 0.5) continue;
+          }
+        }
+        const target = Math.min(255, Math.max(0, lum + delta * 0.18));
         const u = b - lum, v = r - lum, square = u * u + v * v;
-        // When the blur crosses a fold or silhouette, its signed lightness
-        // residual diverges from the center. Restore local color on that edge.
-        const detail = smooth(3, 28, Math.abs(raw[p + 2] - changes[p + 2]));
-        const du = boost * mix(changes[p], raw[p], detail), dv = boost * mix(changes[p + 1], raw[p + 1], detail);
+        const du = boost * shiftU, dv = boost * shiftV;
         // A complementary tint can cancel the sampled color. Limit the inward
         // component after smoothing, leaving the hue rotation free to vary.
         const radial = (u * du + v * dv) / Math.max(1, square);
@@ -509,12 +564,13 @@ export function renderGlazeTile({ data, width, height, components = 4, fullWidth
         layer[o + 2] = Math.round(target + db * gain);
         layer[o + 3] = Math.round(weight);
         if (glints) {
-          const glint = smooth(62 - tone.sparkle * 0.54, 96, changes[p + 2]);
+          const glint = smooth(62 - tone.sparkle * 0.54, 96, delta);
           glints[o] = glints[o + 1] = glints[o + 2] = 255;
           glints[o + 3] = Math.round(weight * glint * 0.6);
         }
       }
     }
+    trace?.mark(`${key}MaskGlintsOutput`);
   }
   return output;
 }

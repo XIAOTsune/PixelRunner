@@ -419,7 +419,7 @@ function mockHost({ failWrite, cancel, failMask, properties, trim } = {}) {
   function run(overrides, onProgress) {
     return runToolActionByName({ action: "colorGlaze", documentId: 20, width: 770, height: 2, settings: defaults, ...overrides }, { photoshop, app, document: doc }, onProgress);
   }
-  return { doc, photoshop, run, buffers, writes, history, resources, commands, progress };
+  return { execution, doc, photoshop, run, buffers, writes, history, resources, commands, progress };
 }
 
 {
@@ -539,5 +539,63 @@ for (const [mode, bitsPerChannel, message] of [["CMYKColor", 8, /CMYK/], ["RGB",
   assert.deepEqual(host.history, []);
   assert.deepEqual(host.writes, []);
   assert(host.doc.layers[0].visible);
+}
+// Resolve the second tile first; a failed remote job must be recomputed once in Host.
+for (const mode of ["reverse", "fallback", "cancel", "failWrite"]) {
+  const host = mockHost({ failWrite: mode === "failWrite" });
+  const progress = () => {};
+  let first, closed = false;
+  progress.channel = {
+    size: 2,
+    run(input, settings) {
+      return new Promise(resolve => {
+        if (!first) first = resolve;
+        else {
+          resolve(renderGlazeTile(input, settings));
+          if (mode === "cancel") host.execution.isCancelled = true;
+          else setTimeout(() => first(mode === "fallback" ? null : renderGlazeTile(firstInput, settings)), 5);
+        }
+        firstInput ||= input;
+      });
+    },
+    close() { closed = true; first?.(null); }
+  };
+  let firstInput;
+  const result = host.run({ diagnostics: true }, progress);
+  if (mode === "cancel" || mode === "failWrite") {
+    await assert.rejects(result, mode === "cancel" ? /取消|cancel/ : /write failed/);
+    assert.deepEqual(host.history, [false]);
+    if (mode === "cancel") assert.deepEqual(host.writes, []);
+  } else {
+    const { timings } = await result;
+    assert.equal(timings.hostTiles || 0, mode === "fallback" ? 1 : 0);
+    assert.deepEqual(host.writes, [0,768].flatMap(x => [4,5,6].map(id => [id,x,0])));
+    assert.deepEqual(host.history, [true]);
+  }
+  assert(closed);
+  assert.equal(host.resources.size, 0);
+}
+// A failed fallback copy must not send pixels owned by Photoshop to an async job.
+{
+  const host = mockHost();
+  const { getPixels } = host.photoshop.imaging;
+  host.photoshop.imaging.getPixels = args => {
+    const pixels = getPixels(args);
+    const data = pixels.imageData.getData();
+    data.slice = () => { throw new RangeError("allocation denied"); };
+    pixels.imageData.getData = () => data;
+    return pixels;
+  };
+  const progress = () => {};
+  progress.channel = {
+    size: 2, disabled: false,
+    close() { this.disabled = true; },
+    run() { assert(this.disabled); return null; }
+  };
+  const { timings } = await host.run({ diagnostics: true }, progress);
+  assert.equal(timings.hostTiles, 2);
+  assert.deepEqual(host.history, [true]);
+  assert.equal(host.writes.length, 6);
+  assert.equal(host.resources.size, 0);
 }
 console.log("Color glaze tests passed");

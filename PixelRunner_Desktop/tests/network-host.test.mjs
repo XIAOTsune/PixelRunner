@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { compileFunction, runInNewContext } from "node:vm";
+import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
-import fs from "node:fs/promises";
-import path from "node:path";
 
 // Exercise each product entry, so a shared adapter's optional fallback cannot
 // accidentally enable Photoshop networking in either desktop product.
@@ -12,27 +10,27 @@ for (const [platform, productRoot] of [
   ["Windows", new URL("../", import.meta.url)],
   ["macOS", new URL("../../PixelRunner_Macos/", import.meta.url)]
 ]) {
-  test(`${platform} desktop entry uses helper HTTP and WebSocket, including helper failure`, async () => {
-    // Evaluate only the actual build script's adapter declaration. Importing the
-    // whole script would write product output; duplicating it would hide drift.
-    const buildSource = await fs.readFile(new URL("scripts/build.mjs", productRoot), "utf8");
-    const adapterStart = buildSource.indexOf("const hostAdapter=");
-    const adapterEnd = buildSource.indexOf("const settingsAdapter=");
-    assert.ok(adapterStart >= 0 && adapterEnd > adapterStart);
-    const hostAdapter = compileFunction(`${buildSource.slice(adapterStart, adapterEnd)};return hostAdapter;`,
-      ["fs", "path", "root", "shared"])(fs, path, fileURLToPath(productRoot),
-      fileURLToPath(new URL("../../PixelRunner/", import.meta.url)));
+  test(`${platform} desktop entry tracks document visibility and uses helper HTTP and WebSocket, including helper failure`, async () => {
     const { outputFiles: [host] } = await build({
       entryPoints: [fileURLToPath(new URL("src/host/main.js", productRoot))], bundle: true, write: false, format: "iife",
-      plugins: [hostAdapter],
       external: ["photoshop", "uxp", "pixelrunner-window.uxpaddon"]
     });
     let entries, tick, failure;
     const messages = [], requests = [], socketRequests = [], closed = [];
+    const windowStatus = { open: true, ready: true, visible: true, error: "" };
+    const snapshots = [];
+    let listener, reads = 0;
+    const photoshop = {
+      app: { version: "26.0.0", get activeDocument() { reads++; return { id: 4, title: "Desktop", width: 8, height: 6 }; } },
+      action: {
+        addNotificationListener(events, fn) { listener = fn; },
+        removeNotificationListener(events, fn) { assert.equal(fn, listener); listener = null; }
+      }
+    };
     const addon = {
-      showWindow() {}, closeWindow() {}, postWindowMessage() {},
+      showWindow() {}, closeWindow() {}, postWindowMessage(text) { snapshots.push(JSON.parse(text)); },
       takeWindowMessages() { return JSON.stringify(messages.splice(0).map((message) => JSON.stringify(message))); },
-      getWindowStatus() { return '{"error":""}'; },
+      getWindowStatus() { return JSON.stringify(windowStatus); },
       startHttp() { assert.fail("Desktop must not use Photoshop in-process HTTP"); },
       startHelperHttp(input) {
         const request = JSON.parse(input);
@@ -62,7 +60,7 @@ for (const [platform, productRoot] of [
           entrypoints: { setup(value) { entries = value; } },
           storage: { localFileSystem: { async getPluginFolder() { return { nativePath: "test-plugin" }; } } }
         };
-        if (name === "photoshop") return { app: { version: "26.0.0" } };
+        if (name === "photoshop") return photoshop;
         if (name === "pixelrunner-window.uxpaddon") return addon;
         throw new Error(`Unexpected module: ${name}`);
       }
@@ -71,6 +69,28 @@ for (const [platform, productRoot] of [
     runInNewContext(host.text, context);
     try {
       await entries.commands.openWorkspace();
+      messages.push({ type: "pixelrunner.webview.ready" });
+      tick();
+      assert.equal(snapshots.at(-1).type, "pixelrunner.ps.documentChanged");
+      assert.equal(snapshots.at(-1).documentId, 4);
+      windowStatus.visible = false;
+      tick();
+      listener("open");
+      tick();
+      assert.equal(reads, 1);
+      windowStatus.visible = true;
+      tick();
+      tick();
+      assert.equal(reads, 2, "reopen refreshes once, drain loop does not poll Photoshop");
+      messages.push({ type: "pixelrunner.webview.failed", message: "render error" });
+      tick();
+      await new Promise(resolve => setImmediate(resolve));
+      tick();
+      assert.equal(listener, null);
+      assert.equal(reads, 2, "native ready flag alone cannot reactivate a failed view");
+      messages.push({ type: "pixelrunner.webview.ready" });
+      tick();
+      assert.equal(reads, 3);
       for (const url of ["https://api.example.test/task", "https://cdn.example.test/result.png"]) {
         const pending = context.fetch(url);
         tick();
@@ -99,7 +119,8 @@ for (const [platform, productRoot] of [
       }
       assert.equal(requests.length, 5, "helper errors never replay a POST through Photoshop");
     } finally {
-      entries?.plugin.destroy();
+      await entries?.plugin.destroy();
+      assert.equal(listener, null);
     }
   });
 }

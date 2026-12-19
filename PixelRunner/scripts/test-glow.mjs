@@ -459,7 +459,6 @@ assert.equal(starSource.starSources.length, 2, "two independent highlights must 
 assert.ok(Math.abs(starSource.starSources[0].x - 28) < 1 && Math.abs(starSource.starSources[1].x - 36) < 1, "source centers must remain stable");
 const starBlur = modules.glowPyramidBlur.buildMultiScaleGlow(starSource.sourceLayer, starParams);
 assert.equal(starBlur.starSources.length, 2, "geometry must emit one cross per source");
-const centerIndex = 32 * 96 + 28;
 const horizontal = starBlur.glowLayer.r[32 * 96 + 35];
 const diagonal = starBlur.glowLayer.r[35 * 96 + 31];
 assert.ok(horizontal > diagonal * 1.15, "Cross-Star must favor its horizontal and vertical axes");

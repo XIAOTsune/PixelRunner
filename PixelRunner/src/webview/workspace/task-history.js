@@ -84,7 +84,7 @@ export function createTaskHistory({
       queueMode: String(patch.queueMode || "").trim(),
       appName: String(patch.appName || "").trim(),
       status: hasOwn("status") ? String(patch.status || "running").trim() || "running" : undefined,
-      detail: String(patch.detail || "").trim(),
+      detail: hasOwn("detail") ? String(patch.detail || "").trim() : existing?.detail || "",
       errorMessage: String(patch.errorMessage || "").trim(),
       platformErrorMessage: hasOwn("platformErrorMessage") ? String(patch.platformErrorMessage || "").trim() : undefined,
       errorCode: hasOwn("errorCode") ? (patch.errorCode == null || patch.errorCode === "" ? null : patch.errorCode) : undefined,
@@ -102,8 +102,8 @@ export function createTaskHistory({
       accountSnapshot: hasOwn("accountSnapshot")
         ? (patch.accountSnapshot && typeof patch.accountSnapshot === "object" ? { ...patch.accountSnapshot } : null)
         : undefined,
-      failureCode: String(patch.failureCode || "").trim(),
-      failureLabel: String(patch.failureLabel || "").trim(),
+      failureCode: hasOwn("failureCode") ? String(patch.failureCode || "").trim() : existing?.failureCode || "",
+      failureLabel: hasOwn("failureLabel") ? String(patch.failureLabel || "").trim() : existing?.failureLabel || "",
       placementRetryable: hasOwn("placementRetryable") ? patch.placementRetryable !== false : undefined,
       placementErrorType: hasOwn("placementErrorType") ? String(patch.placementErrorType || "").trim() : undefined,
       placementRetryAt: hasOwn("placementRetryAt") ? Math.max(0, Number(patch.placementRetryAt) || 0) : undefined,

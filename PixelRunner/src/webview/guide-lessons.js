@@ -55,8 +55,8 @@ export function guideLessons(pick) {
       ["检查张数。点橙框里的数字，直到显示 ×1。", "先只试一张。多张可能分开计费。", "如果数字是灰色的，当前模式可能限制了张数。先核对实际显示的数量。"],
       ["Click the batch number until it reads ×1.", "Start with one image. Multiple outputs may cost extra.", "A disabled count can be fixed by the current mode. Check the displayed number before running."], { action: "quick-cycle-batch" }),
     step("btnRun",
-      ["这一步会上传素材，可能扣费。确认有权上传并接受费用后，只点一次「开始运行」。", "下方出现任务卡就等它完成。只想了解流程，可直接点「下一步」。", "按钮是灰色？检查星号项和图片缩略图，等应用解析完成。提交过就不要连点。"],
-      ["Running uploads inputs and may cost money. Click Run once only if authorized and comfortable with the cost.", "Wait for the task card. To just read along, click Next without running.", "Disabled? Check starred fields and thumbnails and wait for parsing. Avoid repeat submissions."]),
+      ["这一步会上传素材，可能扣费。确认有权上传并接受费用后，只点一次「开始运行」。", "也可在提示词框按 Ctrl / Cmd + Enter 提交。只想了解流程，可直接点「下一步」。", "按钮是灰色？检查星号项和图片缩略图，等应用解析完成。提交过就不要连点。"],
+      ["Running uploads inputs and may cost money. Click Run once only if authorized and comfortable with the cost.", "Or press Ctrl / Cmd + Enter in the prompt. To just read along, click Next without running.", "Disabled? Check starred fields and thumbnails and wait for parsing. Avoid repeat submissions."]),
     step("runningTaskList",
       ["保持原文档打开。任务完成后，点结果小图，拖动分割线对比前后。", "放大看杂物是否消失、背景纹理是否连贯。", "还在排队或下载？继续等。超时先到服务方查原任务，避免重复扣费。"],
       ["Keep the source open. Click the finished thumbnail and drag the divider to compare.", "Zoom in. Is the object gone and the background continuous?", "If queued or downloading, wait. After a timeout check the original job before paying for another run."], { inside: "resultGalleryModalStage" }),
@@ -122,16 +122,16 @@ export function guideLessons(pick) {
       ["点「切换 → 第三方 API」，选模型并写描述。图生图还要加照片。", "第三方服务可能波动。某个模型一直不出图？确认原任务失败后，试试其他同类模型。", "先查原任务和扣费记录，避免重复提交。换模型后再核对费用、参数和图片上传权限。"],
       ["Use Switch → Third-party API. Choose a model, describe the image and add a photo for edits.", "Third-party services can be unreliable. If a model keeps failing, confirm the job failed before trying a similar model.", "Check job status and charges to avoid duplicates. Review cost, settings and upload permission before running."], { inside: "appPickerList" })
   ], "GRS Aji Momo Maiguang Gemini OpenAI NewAPI GPT 自定义 API 中转");
-  lesson(services, "mj", "麦光 Midjourney 文生图与参考图", "Midjourney with Maiguang", [
+  lesson(services, "mj", "麦光与墨墨 Midjourney 文生图与参考图", "Midjourney with Maiguang and Momo", [
     step("thirdPartyProviderControl",
-      ["Midjourney 已适配麦光 Maiguang，暂未适配墨墨 Momo。选「NewAPI / OpenAI / Gemini → 麦光」。", "填麦光密钥，点「刷新模型」。在「默认生图模型」选 Midjourney 型号，点「保存第三方设置」。", "只有墨墨密钥？请先用墨墨的其他模型。麦光需要自己的密钥。"],
-      ["Midjourney is supported on Maiguang, but not yet on Momo. Choose NewAPI / OpenAI / Gemini → Maiguang.", "Enter your Maiguang key and refresh models. Select a Midjourney model as the default for images and save settings.", "Only have a Momo key? Use another Momo model. Maiguang needs its own key."]),
+      ["Midjourney 已适配麦光 Maiguang 和墨墨 Momo。在「NewAPI / OpenAI / Gemini」下选择密钥对应的渠道。", "填入密钥，点「刷新模型」。在「默认生图模型」选 Midjourney 型号，点「保存第三方设置」。", "墨墨请选择 midjourney。如果列表中没有该模型，请确认密钥的模型权限。"],
+      ["Midjourney is supported on Maiguang and Momo. Under NewAPI / OpenAI / Gemini, choose the provider that issued your key.", "Enter the key and refresh models. Select a Midjourney model as the default for images and save settings.", "For Momo, select midjourney. If it is missing, check whether your key can access the model."]),
     step("btnOpenAppPicker",
-      ["点「切换 → 第三方 API」，核对工作台上显示的麦光和 Midjourney 型号。", "在提示词框试写“雨夜的花店，暖色橱窗，街道倒影”。", "没灵感时按主体、环境、光线的顺序各写一句。"],
-      ["Use Switch → Third-party API. Check that the workspace shows Maiguang and your Midjourney model.", "Try “Flower shop on a rainy night, warm window light, street reflections.”", "Describe a subject, setting and lighting in order."], { inside: "appPickerList" }),
+      ["点「切换 → 第三方 API」，核对工作台上的渠道和 Midjourney 型号。", "在提示词框试写“雨夜的花店，暖色橱窗，街道倒影”。", "墨墨支持 Relax 和 Fast 两种速度，提交前请核对速度和费用。"],
+      ["Use Switch → Third-party API. Check the provider and Midjourney model in the workspace.", "Try “Flower shop on a rainy night, warm window light, street reflections.”", "Momo offers Relax and Fast. Check the speed and cost before submitting."], { inside: "appPickerList" }),
     step("workspaceInputArea",
-      ["只想用文字生图？留空「参考图 1」。想借用构图，就在这里捕获或导入照片。", "用参考图时先看缩略图，确认允许上传。核对比例、出图张数和费用后再运行。", "不同型号的选项会有差异。第一次可以保留默认参数，只写提示词试试。"],
-      ["For text alone, leave Reference 1 empty. To guide composition, capture or import a photo there.", "Check the thumbnail and upload permission. Review aspect ratio, image count and cost before running.", "Options vary by model. For a first try, keep the defaults and use a text prompt alone."])
+      ["纯文字生图无需参考图。使用墨墨时，展开「参考图」，选择构图、风格、角色或空间深度（V9），再捕获、导入或粘贴公网图片链接。", "开始生成时，本地参考图会上传到墨墨图床。请先确认允许上传，再核对缩略图和费用。", "墨墨支持 JPEG、PNG、WebP，每张不超过 20 MiB。签名链接有效期为 24 小时。"],
+      ["References are optional. For Momo, select composition, style, character or depth (V9) under References, then capture, import or paste a public image URL.", "When you start generation, local references are uploaded to Momo. Check upload permission, thumbnails and cost first.", "Momo accepts JPEG, PNG and WebP up to 20 MiB each. Signed links last 24 hours."])
   ], "MJ V9 V8 墨墨 Momo 麦光 Maiguang Midjunry Midjounry");
   lesson(services, "comfy", "连接 ComfyUI 并运行工作流", "Connect and run ComfyUI", [
     step("btnOpenAppPicker",
@@ -156,8 +156,8 @@ export function guideLessons(pick) {
       ["在 PS 框选要修改的地方，再点主图「捕获图像」。", "核对缩略图和来源。要整张图，先用「选择 → 取消选择」再捕获。", "改了图片或重画选区，插件里的旧缩略图不会跟着更新。请重新捕获。"],
       ["Select an area in PS and click Capture on the main image.", "Check preview and source. For the full canvas use Select → Deselect before capturing.", "Capture again after editing the image or selection. The thumbnail is a snapshot."], { action: "capture-field-image" }),
     step("workspaceInputArea",
-      ["需要参考图时，在另一个图片栏点「本地」选文件。", "主图和参考图各占一栏。只有一张图可以跳过。", "只有一个栏时不要覆盖主图。先换支持多图的应用。"],
-      ["To add a reference, use Local in another image slot.", "Main and reference images occupy separate slots. Skip for one photo.", "If there is only one slot, switch to a multi-image app first."], { action: "select-local-image" }),
+      ["在另一个图片栏点「本地」选文件，或把任务卡、画廊的缩略图拖进去。", "也可以在文本框外按 Ctrl / Cmd + V 粘贴图片。默认填入首个空栏，聚焦指定栏则会替换。", "只有一个栏时不要覆盖主图。先换支持多图的应用。"],
+      ["Use Local in another slot, or drag a task or gallery thumbnail into it.", "Outside text fields, Ctrl / Cmd + V fills the first empty slot. Focus a slot to replace its image.", "If there is only one slot, switch to a multi-image app first."], { action: "select-local-image" }),
     step("workspaceInputArea",
       ["Banana 3 系列遇到大图容易生图失败。点捕获框右上角「清空」左边的滑杆图标。", "在「捕获分辨率」选 4K，看到 4K 标记后，重新捕获或导入大图。", "4K 把输入图长边限制在 4096 像素以内。已有图片不会自动缩小，出图分辨率也不会改变。"],
       ["Large inputs can cause Banana 3 models to fail. Click the sliders left of Clear at the top right of the capture box.", "Choose 4K under Capture resolution. When the 4K badge appears, capture or import the image again.", "4K limits the longest input edge to 4096 pixels. Existing images and output resolution stay unchanged."], { action: "toggle-capture-resolution" })
@@ -359,8 +359,8 @@ export function guideLessons(pick) {
       ["记下当前版本，点「检查更新」。", "查看版本和更新说明。安装前保存 PS 文档，等当前任务完成。", "如果只是想查版本，这里就可以停下。"],
       ["Note the installed version and check for updates.", "Read the notes. Save PS documents and finish tasks before installing.", "For a version check only, stop here."]),
     step("btnOpenReleasesPage",
-      ["自动更新不可用时，再打开下载页。", "选与当前系统和插件版本类型对应的安装包。", "按包内说明操作，重新打开插件后核对版本号。"],
-      ["Open the releases page if automatic updating is unavailable.", "Match your system and plugin edition.", "Follow the package instructions and verify the version after reopening."])
+      ["可直接点「下载并校验」，也可打开发布页下载。", "选与当前系统和插件版本类型对应的安装包。", "按包内说明操作，重新打开插件后核对版本号。"],
+      ["Choose Download & Verify, or open the releases page.", "Match your system and plugin edition.", "Follow the package instructions and verify the version after reopening."])
   ], "升级 下载 安装");
 
   const help = pick("常见问题排查", "Troubleshooting");
@@ -394,8 +394,8 @@ export function guideLessons(pick) {
       ["Banana 3 用了超大图？点捕获框右上角「清空」左侧的滑杆，选「捕获分辨率 → 4K」。", "看到 4K 标记后，重新捕获或导入大图。原来的缩略图不会自动缩小。", "只用文字或图片已经很小？直接看下一步。4K 限制的是输入图长边，出图尺寸不用改。"],
       ["Using a large image with Banana 3? Click the sliders left of Clear and choose Capture resolution → 4K.", "Once the 4K badge appears, capture or import the image again. Existing images won’t resize automatically.", "Text only or already using a small image? Skip this step. The limit affects input dimensions only."], { action: "toggle-capture-resolution" }),
     step("workspaceInputArea",
-      ["第三方服务可能波动。某个模型反复失败时，打开工作台的「模型」，换一个同样支持当前用途的模型。", "确认模型名已变化，再检查提示词、参考图、尺寸和费用。确认无误后只提交一次。", "没有其他型号？回「设置 → 第三方支持」刷新模型。用 Midjourney 请选麦光，墨墨暂未适配。"],
-      ["Third-party services can fluctuate. If one model keeps failing, choose another for the same task under Model in the workspace.", "Check the new model name, prompt, references, size and price. Submit only once.", "No other models? Refresh the list in Settings → Third-Party Providers. For Midjourney use Maiguang. Momo is not supported for it yet."])
+      ["第三方服务可能波动。某个模型反复失败时，打开工作台的「模型」，换一个同样支持当前用途的模型。", "确认模型名已变化，再检查提示词、参考图、尺寸和费用。确认无误后只提交一次。", "没有其他型号？回「设置 → 第三方支持」刷新模型。Midjourney 可选麦光或墨墨。"],
+      ["Third-party services can fluctuate. If one model keeps failing, choose another for the same task under Model in the workspace.", "Check the new model name, prompt, references, size and price. Submit only once.", "No other models? Refresh the list in Settings → Third-Party Providers. For Midjourney, choose Maiguang or Momo."])
   ], "模型跑不出来 跑不动 切换模型 换模型 第三方API 大图 图片太大 Banana3 Nano Banana 3 4K switch models");
   lesson(help, "missing-result", "任务完成却没回贴，返图在哪里？", "Completed but no image in PS?", [
     step("runningTaskList",

@@ -1,3 +1,4 @@
+import { withHistory } from "./commands.js";
 import { activateDocument, ensureSelectionExists } from "./document.js";
 import { applyColorGlaze } from "./color-glaze.js";
 import { readFaceAssetChunk, blendMatchActiveLayer, hydrateBlendMatchPreviewPlan, previewBlendMatchActiveLayer,
@@ -109,9 +110,8 @@ export async function runToolActionByName(payload, context, onProgress) {
       }
     }, { commandName: "像素起子 · 细节迁移" });
   }
-  return core.executeAsModal(async () => {
-    return runModalToolAction(actionName, payload, app, document, action, constants);
-  }, {
-    commandName: `PixelRunner Tool: ${actionName}`
-  });
+  const commandName = `PixelRunner Tool: ${actionName}`;
+  return core.executeAsModal(execution => withHistory(execution, document.id, commandName,
+    () => runModalToolAction(actionName, payload, app, document, action, constants)
+  ), { commandName });
 }

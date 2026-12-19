@@ -25,9 +25,9 @@ export const DEFAULT_BLEND_MATCH_CONFIG = {
   previewMaxEdge: 512
 };
 
-export const BLEND_MATCH_PLAN_VERSION = 2;
+export const BLEND_MATCH_PLAN_VERSION = 3;
 
-export const BLEND_MATCH_COLOR_PLAN_VERSION = 1;
+export const BLEND_MATCH_COLOR_PLAN_VERSION = 2;
 
 export function clampNumber(value, min, max, fallback) {
   const parsed = Number(value);

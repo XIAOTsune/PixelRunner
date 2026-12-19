@@ -1,3 +1,6 @@
+import { makeThumbnail } from "./gallery-previews.js";
+import { bindInputShortcuts } from "./workspace/input-shortcuts.js";
+import { normalizeDetailTransferOutputMode } from "../shared/detail-mode.js";
 import { createSubmissionQueue, isLocalQueuedTask, isTaskRemoteCompleteStatus, isTaskTerminalStatus } from "./task-scheduler.js";
 import { normalizeRunningHubErrorCode } from "../shared/runninghub-error-hints.js";
 import { isEnglish, pickLocaleText, t } from "../shared/i18n.js";
@@ -20,6 +23,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   const MODAL_CLOSE_ANIMATION_MS = 180;
   const submissions = createSubmissionQueue();
   let quickMorePopoverOpen = false;
+  let hasPendingImageImport = () => false;
   const runState = { runButtonCooldownUntil: 0, captureInProgress: false, preparingSubmission: false };
 
   // History depends on the runner and delivery queues. Resolve it only when a task changes.
@@ -35,7 +39,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     getImageAssetPreviewSrc, buildImageInputPayloadValue, normalizePayloadInputs,
     pushCapturedAsset, clearImageInputValue, logImageCaptureTrace, captureAndAssignToInput,
     buildLocalImageAsset, applyLocalImageFile, handleLocalImageFile, renderImageInputArea,
-    formatPromptLengthHint, getMomoVersionOptions, syncNewApiMidjourneyVersionFields,
+    formatPromptLengthHint, syncNewApiMidjourneyVersionFields,
     syncNewApiMidjourneyReferenceFields, renderAppFields, captureWorkspaceFormSnapshot,
     restoreWorkspaceFormSnapshot, collectFormValuesFromDom, resolveSourceDocumentFromImageInputs,
     fieldLabel, isRequiredInput, isMissingRequiredValue, validateRunPayload, validateAppValues
@@ -48,7 +52,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     normalizeTaskChargeValue, getTaskDurationLabel, getTaskCostLabel, hasTaskChargeValue,
     getTaskFailureLabel, normalizeProgressChannel, refreshRunningHubProgress,
     getRunningHubProgressMarkup, getTaskPlatformDurationLabel, ensureTaskTickerState,
-    getTaskPlatformErrorDetails, extractTaskPreviewItems, hydrateTaskOutputPreviews,
+    getTaskPlatformErrorDetails, hydrateTaskOutputPreviews,
     syncRunningTaskListDom, renderRunningTaskList
   } = createTaskCardsView({
     modules, getRunningTasks, getActiveRunningTasks, resolveTempPreviewSrc,
@@ -59,7 +63,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   const {
     getCurrentThirdPartyAccountPayload, renderWorkspaceAccountSummary,
     refreshThirdPartyAccountSummary, getThirdPartyAccountSnapshot,
-    refreshThirdPartyAccountAndPatchTaskCharge, refreshPendingRunningHubTaskCharge,
+    scheduleThirdPartyTaskChargeRefresh, refreshPendingRunningHubTaskCharge,
     scheduleAccountSummaryRefresh
   } = createAccount({
     modules, getRunningTasks, hasTaskChargeValue,
@@ -83,12 +87,12 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   });
 
   const {
-    syncAllTasksToGallery, collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
+    collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
     recordResultToGallery, placeGalleryItem, restoreTaskIntoGallery,
-    placeSucceededTaskOutputById, placeSucceededTaskById, applyGalleryItemAsInput
+    placeSucceededTaskOutputById, placeSucceededTaskById
   } = createGallery({
-    modules, getRunningTasks, renderWorkspace, captureSourceDocumentInfo, getImageAssetPreviewSrc,
-    extractTaskPreviewItems, upsertRunningTask,
+    modules, getRunningTasks, captureSourceDocumentInfo, getImageAssetPreviewSrc,
+    upsertRunningTask,
     autoPlaceTaskOutputs, markAutoPlacementFailed, autoPlaceResult
   });
 
@@ -98,7 +102,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   } = createTaskRunner({
     modules, getRunningTasks, logTask, restoreAntiModerationResult, setLastResult,
     getTaskMessageHttpStatus, normalizeTaskFailureMessage, getTaskFailureLabel,
-    hydrateTaskOutputPreviews, refreshThirdPartyAccountAndPatchTaskCharge,
+    hydrateTaskOutputPreviews, scheduleThirdPartyTaskChargeRefresh,
     scheduleAccountSummaryRefresh, collectPrimaryInputPreviewSrc,
     extractPromptSummaryFromPayload, recordResultToGallery,
     upsertRunningTask, autoPlaceTaskOutputs,
@@ -121,14 +125,14 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   } = createTaskSubmission({
     modules, RUN_BUTTON_COOLDOWN_MS, runState, submissions, getActiveRunningTasks,
     getLocalQueuedTasks, isLocalQueueEnabled, getMaxConcurrentTasks, canAcceptQueuedSubmission,
-    isRunCooldownActive, logTask, resolveHostImageSrcForAntiModeration,
+    isRunCooldownActive, logTask, resolveHostImageSrcForAntiModeration: resolveResultImage,
     restoreAntiModerationResult, getCurrentBatchDrawCount, updateRunButtonState, clearLastResult,
     setLastResult, captureSourceDocumentInfo, pendingAutoPlacements, autoPlaceTaskOutputs,
     markAutoPlacementFailed, isPromptField, hasImageAsset, getDocumentCanvasBounds,
-    getImageAssetPreviewSrc, normalizePayloadInputs, getMomoVersionOptions,
+    getImageAssetPreviewSrc, normalizePayloadInputs,
     collectFormValuesFromDom, resolveSourceDocumentFromImageInputs, validateRunPayload,
     refreshThirdPartyAccountSummary, getThirdPartyAccountSnapshot,
-    refreshThirdPartyAccountAndPatchTaskCharge, scheduleAccountSummaryRefresh,
+    scheduleThirdPartyTaskChargeRefresh, scheduleAccountSummaryRefresh,
     normalizeTaskFailureMessage, getTaskFailureLabel, hydrateTaskOutputPreviews,
     isTransientTaskErrorMessage, registerMomoTask, stopTaskStatusTracking,
     startTaskStatusTracking, collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
@@ -280,46 +284,37 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     return bytes;
   }
 
+  let taskThumbnailTimer = 0;
+  function refreshTaskThumbnails() {
+    if (taskThumbnailTimer || !modules.runtime.getById("runningTaskList")) return;
+    taskThumbnailTimer = setTimeout(() => {
+      taskThumbnailTimer = 0;
+      syncRunningTaskListDom(modules.runtime.getById("runningTaskList"), getRunningTasks());
+    }, 80);
+  }
+
   async function resolveTempPreviewSrc(filePath, mimeType = "image/png") {
     if (!filePath || !modules.runtime || typeof modules.runtime.callHost !== "function" || !modules.runtime.isPluginRuntime()) {
       return "";
     }
-    const response = await modules.runtime.callHost("thirdParty.gemini.readTempPreview", [{ filePath, mimeType }], { timeoutMs: 30000 });
-    if (!response || !response.ok) return "";
-    if (String(response.dataUrl || "").trim()) return String(response.dataUrl).trim();
-    const transfer = response.transfer;
-    if (!transfer || !transfer.id || !transfer.totalChunks) return "";
-    const byteParts = [];
-    let completed = false;
+    const resolved = await resolveResultImage({ filePath, mimeType });
     try {
-      for (let index = 0; index < transfer.totalChunks; index += 1) {
-        const part = await modules.runtime.callHost("bridge.readTransferChunk", [{ transferId: transfer.id, index }], { timeoutMs: 60000 });
-        byteParts.push(decodeTransferChunkToUint8Array(part && part.chunk));
-      }
-      completed = true;
+      return resolved.src ? await makeThumbnail(resolved.src) : "";
     } finally {
-      if (!completed) {
-        void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: transfer.id }], { timeoutMs: 10000 }).catch(() => {});
-      }
+      resolved.revoke?.();
     }
-    if (typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-      const blob = new Blob(byteParts, { type: String(response.mimeType || mimeType || "image/png") });
-      return URL.createObjectURL(blob);
-    }
-    return "";
   }
 
-  async function resolveHostImageSrcForAntiModeration(item = {}) {
+  async function resolveResultImage(item = {}, isCurrent = () => true) {
     const entry = item && typeof item === "object" ? item : {};
     const directDataUrl = String(entry.dataUrl || "").trim();
-    if (/^data:image\//i.test(directDataUrl)) return { src: directDataUrl, revoke: null };
+    if (/^(?:data:image\/|blob:)/i.test(directDataUrl)) return { src: directDataUrl, revoke: null };
     const resultImg = entry.resultImage && typeof entry.resultImage === "object" ? entry.resultImage : null;
     if (resultImg && String(resultImg.base64 || "").trim()) {
       const mime = String(resultImg.mimeType || entry.mimeType || "image/png").trim() || "image/png";
       return { src: `data:${mime};base64,${String(resultImg.base64).trim()}`, revoke: null };
     }
     const previewUrl = String(entry.previewDataUrl || "").trim();
-    if (/^(?:data:image\/|blob:)/i.test(previewUrl)) return { src: previewUrl, revoke: null };
 
     const filePath = String(entry.filePath || "").trim();
     const outputUrl = String(entry.outputUrl || entry.url || "").trim();
@@ -339,6 +334,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
           let completed = false;
           try {
             for (let index = 0; index < transfer.totalChunks; index += 1) {
+              if (!isCurrent()) return { src: "", revoke: null };
               const part = await modules.runtime.callHost("bridge.readTransferChunk", [{ transferId: transfer.id, index }], { timeoutMs: 60000 });
               byteParts.push(decodeTransferChunkToUint8Array(part && part.chunk));
             }
@@ -348,11 +344,12 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
               void modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: transfer.id }], { timeoutMs: 10000 }).catch(() => {});
             }
           }
+          if (!isCurrent()) return { src: "", revoke: null };
           if (typeof Blob !== "undefined" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
             const blob = new Blob(byteParts, { type: String(response.mimeType || mimeType || "image/png") });
             const objectUrl = URL.createObjectURL(blob);
             return {
-              src: objectUrl,
+              src: objectUrl, blob,
               revoke: () => {
                 try { URL.revokeObjectURL(objectUrl); } catch (_) {}
               }
@@ -363,6 +360,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     }
 
     if (outputUrl) return { src: outputUrl, revoke: null };
+    if (/^(?:data:image\/|blob:)/i.test(previewUrl)) return { src: previewUrl, revoke: null };
     return { src: "", revoke: null };
   }
 
@@ -384,7 +382,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     }
 
     const restoreOne = async (entry) => {
-      const resolved = await resolveHostImageSrcForAntiModeration(entry);
+      const resolved = await resolveResultImage(entry);
       if (!resolved.src) return null;
       try {
         const restored = await modules.antiModeration.restoreImageSrc(resolved.src, metadata);
@@ -739,7 +737,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     const settings = modules.state.state.settings || {};
     const featherPx = Number(settings.generativeFillFeather ?? 36);
     const detailRadius = Number(settings.autoDetailTransferRadius) || 5;
-    const detailMode = settings.autoDetailTransferOutputMode === "grouped" ? "grouped" : "merged";
+    const detailMode = normalizeDetailTransferOutputMode(settings.autoDetailTransferOutputMode);
     const ratioOn = settings.ratioOffsetCorrectionEnabled === true;
     const queueOn = settings.localQueueEnabled === true;
     const antiModUnlocked = settings.antiModerationUnlocked === true;
@@ -798,11 +796,12 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
             <strong class="quick-pop-val">${detailRadius}px</strong>
           </span>
         </label>
-        <div class="quick-pop-row">
+        <div class="quick-pop-row detail-output-row">
           <span class="quick-pop-label">${runtime.escapeHtml(pickLocaleText("细节输出方式", "Detail Output"))}</span>
           <div class="inline-actions">
             <button class="mini-btn quick-pop-choice-btn ${detailMode === "grouped" ? "is-active" : ""}" aria-pressed="${detailMode === "grouped" ? "true" : "false"}" type="button" data-action="quick-set-detail-mode" data-detail-mode="grouped">${runtime.escapeHtml(pickLocaleText("分层组", "Grouped"))}</button>
             <button class="mini-btn quick-pop-choice-btn ${detailMode === "merged" ? "is-active" : ""}" aria-pressed="${detailMode === "merged" ? "true" : "false"}" type="button" data-action="quick-set-detail-mode" data-detail-mode="merged">${runtime.escapeHtml(pickLocaleText("合成新层", "Merged"))}</button>
+            <button class="mini-btn quick-pop-choice-btn ${detailMode === "compensation" ? "is-active" : ""}" aria-pressed="${detailMode === "compensation" ? "true" : "false"}" type="button" data-action="quick-set-detail-mode" data-detail-mode="compensation">${runtime.escapeHtml(pickLocaleText("补偿层", "Detail Layer"))}</button>
           </div>
         </div>
         <label class="quick-pop-check">
@@ -860,6 +859,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
   }
 
   function updateRunButtonState() {
+    const importingImage = hasPendingImageImport();
     const state = modules.state.state;
     const runButton = modules.runtime.getById("btnRun");
     const runPlusButton = modules.runtime.getById("btnRunPlus");
@@ -890,10 +890,13 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
 
     if (runButton) {
       runButton.hidden = false;
-      runButton.title = "";
-      runButton.disabled = runState.preparingSubmission || quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || runState.captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      const shortcut = pickLocaleText("提示词框内按 Ctrl / Cmd + Enter 提交", "Press Ctrl / Cmd + Enter in the prompt to run");
+      runButton.title = quickMode ? "" : shortcut;
+      runButton.disabled = importingImage || runState.preparingSubmission || quickMode || (comfyMode ? !hasComfyWorkflow : !hasCurrentApp) || runState.captureInProgress || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       if (quickMode) {
         runButton.textContent = t("workspace.run.clickQuickEntry", undefined, pickLocaleText("点击快捷入口运行", "Pick a Quick Action to run"));
+      } else if (importingImage) {
+        runButton.textContent = pickLocaleText("正在导入图片…", "Importing image…");
       } else if (runState.preparingSubmission && !runState.captureInProgress) {
         runButton.textContent = pickLocaleText("正在准备任务…", "Preparing task…");
       } else if (comfyMode) {
@@ -928,7 +931,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
       } else {
         const displayName = modules.state.getAppDisplayName(state.currentApp);
         const batchCount = getCurrentBatchDrawCount();
-        runButton.title = displayName;
+        runButton.title = `${displayName}\n${shortcut}`;
         const baseLabel = t("workspace.run.start", undefined, pickLocaleText("开始运行", "Run"));
         runButton.textContent = batchCount > 1 ? `${baseLabel} ×${batchCount}` : baseLabel;
       }
@@ -940,7 +943,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
       const isThirdPartyApp = modules.state.isThirdPartyApp(state.currentApp);
       const plusModeEnabled = state.settings && state.settings.plusModeEnabled === true;
       runPlusButton.hidden = !plusModeEnabled || comfyMode;
-      runPlusButton.disabled = Boolean(missingKey) || runState.preparingSubmission || quickMode || comfyMode || !hasCurrentApp || runState.captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
+      runPlusButton.disabled = importingImage || Boolean(missingKey) || runState.preparingSubmission || quickMode || comfyMode || !hasCurrentApp || runState.captureInProgress || isThirdPartyApp || (concurrencyReached && !localQueueEnabled) || cooldownActive;
       runPlusButton.title = isThirdPartyApp ? "Plus 模式仅适用于 RunningHub 应用" : "使用 Plus 模式运行（48G 显存）";
       runPlusButton.setAttribute(
         "aria-label",
@@ -1124,6 +1127,8 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     renderImageInputArea();
 
     if (dynamicInputContainer) {
+      // Keep the live hint across form rebuilds, outside collapsible reference slots.
+      const ratioHint = runtime.getById("psDocumentStatus");
       if (quickMode) {
         dynamicInputContainer.innerHTML = renderQuickEntriesPanel();
       } else if (comfyMode && modules.comfyui) {
@@ -1139,6 +1144,10 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
           syncNewApiMidjourneyVersionFields(dynamicInputContainer, state.formValues);
           syncNewApiMidjourneyReferenceFields(dynamicInputContainer, state.formValues);
         }
+      }
+      if (ratioHint && workspaceInputArea) {
+        const primary = dynamicInputContainer.querySelector(":scope > .dynamic-form > .image-field > .image-capture-field-card");
+        (primary?.querySelector(".image-capture-stage-note") || primary || workspaceInputArea).appendChild(ratioHint);
       }
     }
 
@@ -1463,9 +1472,8 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         ...(imageInput && asset ? { [String(imageInput.key || "")]: cloneCaptureAsset(asset) } : {})
       };
       if (app.newApiMidjourney) {
-        for (const [key, linksKey] of [
-          ["imageUrls", "imageUrlLinks"], ["styleUrls", "styleUrlLinks"], ["characterUrls", "characterUrlLinks"]
-        ]) {
+        for (const { key, linksKey } of MOMO_MJ_REFERENCES) {
+          if (key === linksKey) continue;
           const legacyUrl = entry.inputValues && entry.inputValues[key];
           if (typeof legacyUrl === "string" && /^https?:\/\//i.test(legacyUrl.trim())) {
             values[linksKey] = values[linksKey] || legacyUrl;
@@ -1723,7 +1731,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
 
       if (action === "quick-set-detail-mode") {
         event.preventDefault();
-        const mode = target.getAttribute("data-detail-mode") === "merged" ? "merged" : "grouped";
+        const mode = normalizeDetailTransferOutputMode(target.getAttribute("data-detail-mode"));
         if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
           await modules.settings.patchQuickSettings({ autoDetailTransferOutputMode: mode }, { quiet: true });
         }
@@ -1922,40 +1930,9 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     }
 
     if (dynamicInputContainer) {
-      let activeImageDropZone = null;
-      dynamicInputContainer.addEventListener("dragover", (event) => {
-        const zone = event.target && event.target.closest("[data-image-drop-zone='true']");
-        if (!zone || !event.dataTransfer || !Array.from(event.dataTransfer.types || []).includes("Files")) return;
-        event.preventDefault();
-        if (activeImageDropZone && activeImageDropZone !== zone) activeImageDropZone.classList.remove("is-drag-over");
-        activeImageDropZone = zone;
-        zone.classList.add("is-drag-over");
-        event.dataTransfer.dropEffect = "copy";
-      });
-
-      dynamicInputContainer.addEventListener("dragleave", (event) => {
-        const zone = event.target && event.target.closest("[data-image-drop-zone='true']");
-        if (!zone || (event.relatedTarget && zone.contains(event.relatedTarget))) return;
-        zone.classList.remove("is-drag-over");
-        if (activeImageDropZone === zone) activeImageDropZone = null;
-      });
-
-      dynamicInputContainer.addEventListener("drop", (event) => {
-        const zone = event.target && event.target.closest("[data-image-drop-zone='true']");
-        const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
-        if (!zone || !file) return;
-        event.preventDefault();
-        event.stopPropagation();
-        activeImageDropZone = null;
-        zone.classList.remove("is-drag-over");
-        const type = String(file.type || "").toLowerCase();
-        const extension = String(file.name || "").split(".").pop().toLowerCase();
-        const imageExtensions = new Set(["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"]);
-        if (!type.startsWith("image/") && !imageExtensions.has(extension)) {
-          modules.ui.logToWorkspace("请拖入图片文件（JPG、PNG、WebP、GIF、BMP 或 TIFF）。", "warn");
-          return;
-        }
-        void applyLocalImageFile(zone.getAttribute("data-form-key"), file);
+      hasPendingImageImport = bindInputShortcuts({
+        modules, container: dynamicInputContainer, runButton, hasVisibleModal,
+        getRunningTasks, resolveResultImage, onImportChange: updateRunButtonState
       });
 
       dynamicInputContainer.addEventListener("input", (event) => {
@@ -1992,7 +1969,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         if (modules.state.state.currentApp?.newApiMidjourney && ["model_version", "prompt", "depthReferenceUrl"].includes(key)) {
           syncNewApiMidjourneyVersionFields(dynamicInputContainer, modules.state.state.formValues);
         }
-        if (modules.state.state.currentApp?.newApiMidjourney && MOMO_MJ_REFERENCES.some(ref => ref.key === key)) {
+        if (modules.state.state.currentApp?.newApiMidjourney && MOMO_MJ_REFERENCES.some(ref => ref.linksKey === key)) {
           syncNewApiMidjourneyReferenceFields(dynamicInputContainer, modules.state.state.formValues);
         }
         if (modules.aiOptimize && typeof modules.aiOptimize.handleWorkspacePromptChange === "function") {
@@ -2374,12 +2351,13 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         const outputIndex = Math.max(0, Number(target.getAttribute("data-output-index")) || 0);
         const task = getRunningTasks().find((item) => String(item.taskId || "") === taskId);
         if (!task || !modules.resultGallery) return;
-        syncAllTasksToGallery();
+        // Reopen only the requested task; do not resurrect a cleared gallery.
+        const restored = restoreTaskIntoGallery(task);
         const item =
           (typeof modules.resultGallery.findItemByTaskId === "function"
             ? modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId, outputIndex) ||
               modules.resultGallery.findItemByTaskId(task.taskId, outputIndex)
-            : null) || restoreTaskIntoGallery(task);
+            : null) || restored;
         if (item) {
           modules.resultGallery.openModal(item.id);
         }
@@ -2606,7 +2584,8 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     placeGalleryItem,
     placeSucceededTaskById,
     restoreTaskIntoGallery,
-    applyGalleryItemAsInput,
+    resolveResultImage,
+    refreshTaskThumbnails,
     showLocalOriginal,
     formatPromptLengthHint,
     flushQueuedTasks,

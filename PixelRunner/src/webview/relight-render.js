@@ -2,13 +2,19 @@ import {applyScene, fixtures, scenePrompt, textureAt, textures} from "./relight-
 // Preview coordinates use the image center as origin, with +z pointing at the viewer.
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
-export function prepareSurface(image, maxDimension = 420) {
+export function surfaceDimensions(image, maxDimension = 420) {
   const width = image?.naturalWidth || 420;
   const height = image?.naturalHeight || 320;
   const scale = Math.min(1, maxDimension / Math.max(width, height));
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.round(height * scale));
-  const surface = {w, h, sx: w / Math.max(w, h), sy: h / Math.max(w, h),
+  return {w, h, sx: w / Math.max(w, h), sy: h / Math.max(w, h)};
+}
+
+export function prepareSurface(image, maxDimension = 420) {
+  const dimensions = surfaceDimensions(image, maxDimension);
+  const {w,h} = dimensions;
+  const surface = {...dimensions,
     normals: new Float32Array(w * h * 3), depth: new Float32Array(w * h),
     base: new Uint8ClampedArray(w * h * 4), sphere: !image};
   let relief;
@@ -119,6 +125,13 @@ export function renderLights(surface, lights, ambient, frame, scene) {
     }
   }
   applyScene(frame,base,w,h,scene);
+}
+
+export function renderPhotoFrame(surface, { lights, ambient, scene, map }) {
+  const frame = { data: new Uint8ClampedArray(surface.base.length) };
+  renderLights(surface, lights, ambient, frame, scene);
+  if (map) toLightMap(frame, surface.base);
+  return frame.data;
 }
 
 // Photoshop Linear Light adds twice the layer's deviation from neutral gray.

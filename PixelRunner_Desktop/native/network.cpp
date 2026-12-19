@@ -49,7 +49,7 @@ std::wstring helperPath() {
 
 class InheritedHandles {
 public:
-  explicit InheritedHandles(HANDLE (&handles)[2]) {
+  explicit InheritedHandles(HANDLE (&handles)[3]) {
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
     buffer.resize(bytes);
@@ -79,14 +79,18 @@ void runHelperRequest(const Json& input, Job& job, Json& response) {
     require(CreatePipe(&readOutput.value, &childOutput.value, &inheritable, 0), "Create helper response pipe");
     require(SetHandleInformation(writeInput.value, HANDLE_FLAG_INHERIT, 0), "Protect helper request pipe");
     require(SetHandleInformation(readOutput.value, HANDLE_FLAG_INHERIT, 0), "Protect helper response pipe");
-    HANDLE publicToChild[] = {childInput.value, childOutput.value};
+    HANDLE sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(sink != INVALID_HANDLE_VALUE, "Open helper diagnostic sink");
+    Handle childError(sink);
+    HANDLE publicToChild[] = {childInput.value, childOutput.value, childError.value};
     InheritedHandles inherit(publicToChild);
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdInput = childInput.value;
     startup.StartupInfo.hStdOutput = childOutput.value;
-    startup.StartupInfo.hStdError = childOutput.value;
+    startup.StartupInfo.hStdError = childError.value;
     startup.lpAttributeList = inherit.list;
 
     Handle lifetime(CreateJobObjectW(nullptr, nullptr));

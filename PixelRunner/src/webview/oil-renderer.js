@@ -75,8 +75,10 @@ async function colorSampler({ width, height, data }, style, strength, pixels, du
       sums[i + 3] += a;
     }
   }
-  for (let i = stride + 4; i < sums.length; i++) {
-    if (i % stride >= 4) sums[i] += sums[i - 4] + sums[i - stride] - sums[i - stride - 4];
+  for (let row = stride; row < sums.length; row += stride) {
+    for (let i = row + 4; i < row + stride; i++) {
+      sums[i] += sums[i - 4] + sums[i - stride] - sums[i - stride - 4];
+    }
   }
   const palette = histogram && nocturnePalette(histogram);
   if (palette) {
@@ -98,10 +100,21 @@ async function colorSampler({ width, height, data }, style, strength, pixels, du
     const y0 = Math.max(0, Math.floor((y - radius) / scale)) * stride;
     const y1 = Math.min(h, Math.ceil((y + radius) / scale)) * stride;
     if (x0 >= x1 || y0 >= y1) return false;
-    const sum = c => sums[y1 + x1 + c] - sums[y0 + x1 + c] - sums[y1 + x0 + c] + sums[y0 + x0 + c];
-    const a = sum(3);
+    // Single-cell dabs in the final pass can read the original byte values.
+    if (!strength && scale === 1 && x1 - x0 === 4 && y1 - y0 === stride) {
+      const p = y0 / stride * width * 4 + x0;
+      if (!data[p + 3]) return false;
+      rgb[0] = data[p]; rgb[1] = data[p + 1]; rgb[2] = data[p + 2];
+      return true;
+    }
+    // A tangent samples four rectangles per dab. Compute the corners once
+    // without allocating a channel closure on each sample.
+    const br = y1 + x1, tr = y0 + x1, bl = y1 + x0, tl = y0 + x0;
+    const a = sums[br + 3] - sums[tr + 3] - sums[bl + 3] + sums[tl + 3];
     if (!a) return false;
-    const r = sum(0) / a, g = sum(1) / a, b = sum(2) / a;
+    const r = (sums[br] - sums[tr] - sums[bl] + sums[tl]) / a;
+    const g = (sums[br + 1] - sums[tr + 1] - sums[bl + 1] + sums[tl + 1]) / a;
+    const b = (sums[br + 2] - sums[tr + 2] - sums[bl + 2] + sums[tl + 2]) / a;
     // Grade the pigment before painting. Even at zero strength the brush
     // still mixes neighbouring colours, deposits relief and catches light.
     if (!strength) {
@@ -340,10 +353,13 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
   const bend = target.curve(x, y, cos, sin, length, r, (random() - 0.5) * (0.84 - 0.56 * focus));
   const slant = (random() - 0.5) * 0.45;
   r *= (1 - 0.24 * focus) * (1 - 0.16 * pull);
-  const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.7;
-  const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.7;
-  const x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(width - 1, Math.ceil(x + rx));
-  const y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(height - 1, Math.ceil(y + ry));
+  // For |u| < 1 and |v| < 1 the across distance is at most r * (1 + |bend|).
+  // Round inward to the first/last pixel centers inside that bound.
+  const span = r * (1 + Math.abs(bend));
+  const rx = Math.abs(cos) * length + Math.abs(sin) * span;
+  const ry = Math.abs(sin) * length + Math.abs(cos) * span;
+  const x0 = Math.max(0, Math.ceil(x - rx)), x1 = Math.min(width - 1, Math.floor(x + rx));
+  const y0 = Math.max(0, Math.ceil(y - ry)), y1 = Math.min(height - 1, Math.floor(y + ry));
   // Small accents tint the underlying paint without cutting pits into it.
   const body = unit(r / (target.pixelScale * 4));
   const { hairs, tufts } = target;
@@ -376,12 +392,21 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
   const side = slant < 0 ? -1 : 1;
   const pressure = target.paste * body * (1 - 0.72 * focus) * visibility;
   const load = (0.55 + random() * 0.45) * (0.52 + unit(color[1] / 255)) * (0.32 + target.structure);
+  const edgeGain = 2.7 - softness * 1.6, dryGain = 0.42 + style.dry * 0.14;
+  const structure = 0.6 + target.structure, lightGain = 0.38 + 0.62 * body;
+  const pigment = body * texture, tintStrength = target.tintStrength;
+  if (target.kernel) return target.kernel.paint(
+    pixels.byteOffset, target.relief.byteOffset, hairs.byteOffset, width, x0, x1, y0, y1, x, y, cos, sin,
+    length, r, bend, span, count, slant, dry, softness, opacity, edgeGain, dryGain, tint, texture, structure,
+    lightGain, visibility, warmth, pigment, tintStrength, color[0], color[1], color[2], red, green, blue,
+    rim, target.thickness, load, pressure, side, body);
   for (let py = y0; py <= y1; py++) {
+    const along = (py - y) * sin, across = (py - y) * cos;
     for (let px = x0, i = py * width + x0; px <= x1; px++, i++) {
-      const u = ((px - x) * cos + (py - y) * sin) / length;
-      if (Math.abs(u) >= 1 || !pixels[i * 4 + 3]) continue;
-      const v = ((py - y) * cos - (px - x) * sin) / r - bend * u * u;
-      if (Math.abs(v) >= 1) continue;
+      const u = ((px - x) * cos + along) / length;
+      if (Math.abs(u) >= 1) continue;
+      const v = (across - (px - x) * sin) / r - bend * u * u;
+      if (Math.abs(v) >= 1 || !pixels[i * 4 + 3]) continue;
       const f = (v + 1) * 0.5 * count, j = Math.floor(f);
       const hair = hairs[j] + (hairs[j + 1] - hairs[j]) * (f - j);
       const tip = Math.abs(u) + slant * u * v - dry * hair * 0.18;
@@ -392,12 +417,12 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
       noise ^= noise >>> 16;
       const tooth = (Math.imul(noise, 0x85ebca6b) >>> 0) / 4294967296 - 0.5;
       const bristles = dry * (hair * 1.65 + tooth * 0.6 - 0.5);
-      const cover = opacity * unit(edge * (2.7 - softness * 1.6) + bristles) *
-        unit(1 - dry * (0.5 - hair) * (0.42 + style.dry * 0.14));
-      const light = (tint + texture * (hair * 17 + tooth * 4) * (0.6 + target.structure)) * (0.38 + 0.62 * body) * visibility;
+      const cover = opacity * unit(edge * edgeGain + bristles) * unit(1 - dry * (0.5 - hair) * dryGain);
+      if (!cover) continue;
+      const light = (tint + texture * (hair * 17 + tooth * 4) * structure) * lightGain * visibility;
       const p = i * 4;
       const drag = (1 - u) * (0.36 + hair * 0.36);
-      const tone = (warmth + body * texture * (hair * 12 + v * 6)) * visibility * target.tintStrength;
+      const tone = (warmth + pigment * (hair * 12 + v * 6)) * visibility * tintStrength;
       pixels[p] += (color[0] + light + tone + drag * red - pixels[p]) * cover;
       pixels[p + 1] += (color[1] + light + drag * green - pixels[p + 1]) * cover;
       pixels[p + 2] += (color[2] + light - tone + drag * blue - pixels[p + 2]) * cover;
@@ -429,7 +454,7 @@ function paintStroke(target, x, y, r, angle, color, opacity, accent) {
 // samples its own colour across the brush, then parts into finer dry strands.
 async function dryBrushPass(target, sample, tangent, brushSize, detail, due, pause) {
   const { width, height, pixels, brushScale, random } = target;
-  const pigment = new Float32Array(32 * 4);
+  const pigment = target.pigment || new Float32Array(32 * 4);
   const rgb = [];
   for (let pass = 0; pass < 2; pass++) {
     const radius = brushScale * (pass ? 7.5 : 16);
@@ -475,10 +500,16 @@ function sweepBrush(target, sample, x, y, radius, angle, detail, pigment, rgb) {
   }
   // The bristles fan out under pressure, then lift in separate bundles.
   const spread = 0.1 + random() * 0.16;
-  const rx = Math.abs(cos) * length + Math.abs(sin) * r * 1.46;
-  const ry = Math.abs(sin) * length + Math.abs(cos) * r * 1.46;
-  const x0 = Math.max(0, Math.floor(x - rx)), x1 = Math.min(width - 1, Math.ceil(x + rx));
-  const y0 = Math.max(0, Math.floor(y - ry)), y1 = Math.min(height - 1, Math.ceil(y + ry));
+  // Across distance is bounded by the spread plus the bend at either u² = 0 or 1.
+  // Round inward to the first/last pixel centers inside that bound.
+  const span = r * (1 + 0.46 * spread + Math.max(0, Math.abs(bend) - spread));
+  const rx = Math.abs(cos) * length + Math.abs(sin) * span;
+  const ry = Math.abs(sin) * length + Math.abs(cos) * span;
+  const x0 = Math.max(0, Math.ceil(x - rx)), x1 = Math.min(width - 1, Math.floor(x + rx));
+  const y0 = Math.max(0, Math.ceil(y - ry)), y1 = Math.min(height - 1, Math.floor(y + ry));
+  if (target.kernel) return target.kernel.sweep(
+    pixels.byteOffset, target.relief.byteOffset, hairs.byteOffset, width, x0, x1, y0, y1, x, y, cos, sin,
+    length, r, bend, span, count, spread, groups, pigment.byteOffset, skew, opacity, detail, pressure);
   for (let py = y0; py <= y1; py++) {
     for (let px = x0, p = (py * width + x0) * 4; px <= x1; px++, p += 4) {
       const u = ((px - x) * cos + (py - y) * sin) / length;
@@ -735,14 +766,21 @@ async function shade(target, source, amount, due, pause) {
   }
 }
 
-export async function renderOilPainting(source, params = {}, checkpoint) {
+export async function renderOilPainting(source, params = {}, checkpoint, cache = null, trace = null, workspace = null) {
   const { width, height, data } = source;
   if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1 || data.length !== width * height * 4) {
     throw new Error("Invalid RGBA image");
   }
-  const pixels = new Uint8ClampedArray(data);
-  const result = { width, height, data: pixels };
+  // Amount is applied only in shade(). Cache one unshaded preview, never the
+  // rounded final frame or the large sampling/guide closures.
+  const key = cache && JSON.stringify([params.style, params.colorMode, params.colorStrength,
+    params.detail, params.size, params.thickness, params.texture]);
+  const hit = cache && cache.source === source && cache.key === key;
   const amount = limit(params.amount, 1);
+  const pixels = workspace ? workspace.pixels : new Uint8ClampedArray(hit && amount ? cache.paint.pixels : data);
+  if (workspace) pixels.set(data);
+  trace?.mark("initialize");
+  const result = { width, height, data: pixels };
   if (!amount) return result;
   const style = Object.prototype.hasOwnProperty.call(OIL_STYLES, params.style) ? OIL_STYLES[params.style] : OIL_STYLES.veil;
   const night = style === OIL_STYLES.nocturne;
@@ -755,22 +793,28 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
     await checkpoint(progress);
     lastYield = Date.now();
   }
+  if (hit) {
+    await shade({ ...cache.paint, pixels }, data, amount, due, pause);
+    return result;
+  }
   // Calls without colour options retain the original preset grading.
   const strength = params.colorMode === "original" ? 0 : limit(params.colorStrength, 1);
   const palette = params.colorMode === "natural" ? naturalPalette : style;
   const sample = await colorSampler(source, palette, strength, pixels, due, pause);
+  trace?.mark("sampler");
   const detail = limit(params.detail, 0.5);
   const gilding = palette === OIL_STYLES.nocturne ? strength : 0;
   const { tangent, brushSize, curve } = await buildGuide(sample, width, height, detail, 1 - gilding, due, pause);
+  trace?.mark("guide");
   const size = limit(params.size, 0.5);
   const pixelScale = Math.max(width, height) / 1100;
   const scale = pixelScale * style.size * (0.55 + size * 0.9);
   const thickness = limit(params.thickness, 0);
   const target = {
-    width, height, pixels, style, random, useKnife, curve,
+    width, height, pixels, style, random, useKnife, curve, kernel: workspace?.kernel, pigment: workspace?.pigment,
     alignment: 0, coherence: 0, structure: 0, focus: 0, density: 0,
-    tufts: new Float32Array(32), hairs: new Float32Array(512), bank: new Float32Array(32),
-    relief: new Uint8ClampedArray(width * height),
+    tufts: new Float32Array(32), hairs: workspace?.hairs || new Float32Array(512), bank: new Float32Array(32),
+    relief: workspace?.relief || new Uint8ClampedArray(width * height),
     pixelScale, brushScale: scale,
     tintStrength: palette === naturalPalette ? strength * 0.2 : strength,
     gilding, guard: useKnife ? (1 - gilding) * (0.38 + 0.62 * detail) : 0,
@@ -784,6 +828,7 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
   // Radius and local size influence per pass. Keep a continuous ground and
   // full coverage from the final point, adapting the modelling passes most.
   const passes = [[38, 0], [18, 0.55], [8.5, 1], [4, 1], [1.85, 0.65], [0.92, 0]];
+  let strokes = 0;
   const rgb = [], broad = [];
   for (let pass = 0; pass < passes.length; pass++) {
     const [baseRadius, influence] = passes[pass];
@@ -837,12 +882,26 @@ export async function renderOilPainting(source, params = {}, checkpoint) {
         opacity *= 1 - unit(loss * (1 - detail) * (pass - 2) * 1.75) * (1 - accentWeight);
         if (opacity < 0.04) continue;
       }
+      const sampleTime = trace && (++strokes % 64 === 0);
+      const start = sampleTime ? trace.total() : 0;
       paintStroke(target, x, y, brush * (0.74 + random() * 0.52), angle, rgb, opacity, accentWeight);
+      if (sampleTime) trace.add("paintStrokeSample64", trace.total() - start);
     }
+    trace?.mark(`pass${pass + 1}`);
     if (radius <= 0.92) break;
   }
+  if (trace) trace.values.strokes = strokes;
   if (dryBrush) await dryBrushPass(target, sample, tangent, brushSize, detail, due, pause);
+  trace?.mark("dryBrush");
   if (useKnife && target.texture) await knifePass(target, sample, tangent, size, detail, due, pause);
+  trace?.mark("knife");
+  if (cache) {
+    cache.source = source;
+    cache.key = key;
+    cache.paint = { width, height, pixels: pixels.slice(), relief: target.relief, style,
+      texture: target.texture, thickness, pixelScale, useKnife };
+  }
   await shade(target, data, amount, due, pause);
+  trace?.mark("shade");
   return result;
 }

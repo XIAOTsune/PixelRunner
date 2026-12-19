@@ -53,13 +53,14 @@ export function arrayBufferToBase64(buffer) {
   let binary = "";
   const chunkSize = 0x8000;
   for (let index = 0; index < bytes.length; index += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunkSize));
   }
   return btoa(binary);
 }
 
 /** @param {string} base64 */
 export function base64ToUint8Array(base64) {
+  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(String(base64 || ""));
   const binary = atob(String(base64 || ""));
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);

@@ -1,3 +1,4 @@
+import { isSensitiveKey } from "../shared/storage-policy.js";
 import { escapeHtml } from "../shared/html.js";
 import { supportsCompactCapture, unpackCapture } from "../shared/capture-transfer.js";
 import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-contract.js";
@@ -53,12 +54,22 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
     }
   }
 
+  let onDocumentChanged;
+  function listenForDocumentChanges(listener) {
+    onDocumentChanged = listener;
+    ensureBridgeListener();
+  }
+
   function ensureBridgeListener() {
     if (bridgeState.listenerBound || typeof global === "undefined") return;
 
     global.addEventListener("message", (event) => {
       const payload = event && event.data;
       if (!payload || typeof payload !== "object") return;
+      if (payload.type === "pixelrunner.ps.documentChanged") {
+        onDocumentChanged?.(payload);
+        return;
+      }
       if (payload.type === "pixelrunner.native.notice" && typeof payload.message === "string") {
         modules.ui?.logToWorkspace(payload.message, "warn");
         return;
@@ -132,34 +143,24 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
     });
   }
 
+  const previewSecrets = new Map();
   async function storageGetItem(key, options = {}) {
-    const requireHost = options.requireHost === true;
-    if (isPluginRuntime()) {
-      try {
-        return await callHost("storage.getItem", [key]);
-      } catch (error) {
-        if (requireHost) throw error;
-        return readBrowserStorage(key);
-      }
-    }
+    if (isPluginRuntime()) return callHost("storage.getItem", [key]);
+    if (options.requireHost) throw new Error("当前不在 Photoshop 插件运行环境，无法访问授权存储");
+    return isSensitiveKey(key) ? previewSecrets.get(key) ?? null : readBrowserStorage(key);
+  }
 
-    if (requireHost) throw new Error("当前不在 Photoshop 插件运行环境，无法访问授权存储");
-    return readBrowserStorage(key);
+  async function storageGetItems(keys) {
+    if (isPluginRuntime()) return callHost("storage.getItems", [keys]);
+    return Promise.all(keys.map(key => storageGetItem(key)));
   }
 
   async function storageSetItem(key, value, options = {}) {
-    const requireHost = options.requireHost === true;
-    if (isPluginRuntime()) {
-      try {
-        return assertHostStorageWriteAcknowledged(await callHost("storage.setItem", [key, value]));
-      } catch (error) {
-        if (requireHost) throw error;
-        return writeBrowserStorage(key, value);
-      }
-    }
-
-    if (requireHost) throw new Error("当前不在 Photoshop 插件运行环境，无法写入授权存储");
-    return writeBrowserStorage(key, value);
+    if (isPluginRuntime()) return assertHostStorageWriteAcknowledged(await callHost("storage.setItem", [key, value]));
+    if (options.requireHost) throw new Error("当前不在 Photoshop 插件运行环境，无法写入授权存储");
+    if (!isSensitiveKey(key)) return writeBrowserStorage(key, value);
+    previewSecrets.set(key, String(value ?? ""));
+    return true;
   }
 
   function readJsonText(rawValue, fallback) {
@@ -192,7 +193,11 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       templates: scrub(Array.isArray(snapshot && snapshot.templates) ? snapshot.templates : []),
       templateCategories: scrub(Array.isArray(snapshot && snapshot.templateCategories) ? snapshot.templateCategories : []),
       quickEntries: scrub(Array.isArray(snapshot && snapshot.quickEntries) ? snapshot.quickEntries : []),
-      activePromptBundleId: String(snapshot && snapshot.activePromptBundleId || "")
+      activePromptBundleId: String(snapshot && snapshot.activePromptBundleId || ""),
+      panelPreferences: snapshot?.panelPreferences ? {
+        stars: scrub(snapshot.panelPreferences.stars),
+        compact: snapshot.panelPreferences.compact === true
+      } : undefined
     };
     const text = JSON.stringify(payload);
     JSON.parse(text);
@@ -212,7 +217,8 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
       templates: state.templates,
       templateCategories: state.templateCategories,
       quickEntries: state.quickEntries,
-      activePromptBundleId: state.activePromptBundleId
+      activePromptBundleId: state.activePromptBundleId,
+      panelPreferences: state.panelPreferences
     });
   }
 
@@ -491,8 +497,11 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
     escapeHtml,
     createId,
     postHostMessage,
+    listenForDocumentChanges,
     callHost,
+    readBrowserStorage,
     storageGetItem,
+    storageGetItems,
     storageSetItem,
     saveWorkspaceBackup,
     loadWorkspaceBackup,

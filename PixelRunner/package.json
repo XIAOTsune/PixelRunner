@@ -1,6 +1,6 @@
 {
   "name": "pixelrunner-uxp",
-  "version": "3.1.9",
+  "version": "3.2.0",
   "description": "A Photoshop UXP plugin that connects RunningHub image workflows with a practical retouching workspace.",
   "license": "GPL-3.0-only",
   "author": "XIAOTsune",
@@ -15,7 +15,7 @@
   "type": "module",
   "scripts": {
     "test": "node ./scripts/run-tests.mjs",
-    "test:browser": "node ./scripts/test-gallery-browser.mjs",
+    "test:browser": "node ./scripts/test-gallery-browser.mjs && node ./scripts/bench-startup-browser.mjs",
     "test:updater": "node ./scripts/test-updater.mjs",
     "test:release-hardened": "node ./scripts/test-release-hardened.mjs",
     "test:uxp-network": "node ./scripts/test-uxp-network.mjs",

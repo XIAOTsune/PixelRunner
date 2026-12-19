@@ -1,3 +1,7 @@
+import { readGalleryImage } from "../gallery-cache.js";
+import { checkedBatchPlay, withHistory } from "./commands.js";
+import { renderTrace } from "../../shared/render-trace.js";
+import { oilHistoryId, checkOilSource } from "./oil-source.js";
 import { arrayBufferToBase64 } from "../../shared/binary-base64.js";
 import {
   base64ToArrayBuffer,
@@ -317,7 +321,8 @@ async function parsePngInfo(buffer, scanAlphaBounds = true) {
 
 function sanitizePngInfo(pngInfo) {
   if (!pngInfo) return null;
-  const { _meta, ...safeInfo } = pngInfo;
+  const safeInfo = { ...pngInfo };
+  delete safeInfo._meta;
   return safeInfo;
 }
 
@@ -486,7 +491,7 @@ function parseTransformBounds(transform) {
 async function getActivePlacedLayerTransformBounds(action) {
   if (!action || typeof action.batchPlay !== "function") return null;
   try {
-    const result = await action.batchPlay([{
+    const result = await checkedBatchPlay(action, [{
       _obj: "get",
       _target: [
         { _property: "smartObjectMore" },
@@ -558,7 +563,7 @@ async function getSelectionPixels(imaging, options) {
 
 async function selectCompositeChannel(action) {
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "select",
       _target: [{ _ref: "channel", _enum: "channel", _value: "RGB" }],
       makeVisible: false,
@@ -569,7 +574,7 @@ async function selectCompositeChannel(action) {
 
 async function deleteChannelByName(action, channelName) {
   try {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "delete",
       _target: [{ _ref: "channel", _name: channelName }],
       _options: { dialogOptions: "dontDisplay" }
@@ -619,7 +624,7 @@ function rememberCleanedSelectionSnapshot(documentId, channelName) {
 
 async function createSelectionSnapshotChannel(action, documentId) {
   const channelName = `PixelRunner GF Snapshot ${Number(documentId) || 0} ${Date.now()} ${Math.random().toString(36).slice(2, 7)}`;
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "duplicate",
     _target: [{ _ref: "channel", _property: "selection" }],
     name: channelName,
@@ -656,7 +661,7 @@ async function captureSelectionMaskDataUrl(imaging, doc, sourceBounds, targetSiz
 
 async function createTemporarySelectionMaskLayer(action) {
   const layerName = `PixelRunner GF Mask ${Date.now()} ${Math.random().toString(36).slice(2, 7)}`;
-  const result = await action.batchPlay([{
+  const result = await checkedBatchPlay(action, [{
     _obj: "make",
     _target: [{ _ref: "contentLayer" }],
     using: {
@@ -678,7 +683,7 @@ async function createTemporarySelectionMaskLayer(action) {
   let layerId = Number(result && result[0] && result[0].layerID) || 0;
   let descriptor = layerId > 0 ? await getLayerDescriptorById(action, layerId) : null;
   if (String(descriptor && descriptor.name || "") !== layerName) {
-    const descriptorResult = await action.batchPlay([{
+    const descriptorResult = await checkedBatchPlay(action, [{
       _obj: "get",
       _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
       _options: { dialogOptions: "dontDisplay" }
@@ -694,7 +699,7 @@ async function createTemporarySelectionMaskLayer(action) {
 }
 
 async function getLayerDescriptorById(action, layerId) {
-  const result = await action.batchPlay([{
+  const result = await checkedBatchPlay(action, [{
     _obj: "get",
     _target: [{ _ref: "layer", _id: Number(layerId) }],
     _options: { dialogOptions: "dontDisplay" }
@@ -723,7 +728,7 @@ async function createTransparentMaskDocument(app, action, name, targetSize, reso
     }
   }
 
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "make",
     new: { _class: "document" },
     using: {
@@ -748,7 +753,7 @@ async function exportDocumentAsPng(storage, action, docRef, filePrefix = "pixelr
   const tempFile = await tempFolder.createFile(`${filePrefix}-${Date.now()}.png`, { overwrite: true });
   try {
     const sessionToken = await storage.localFileSystem.createSessionToken(tempFile);
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "save",
       as: {
         _obj: "PNGFormat",
@@ -1002,7 +1007,7 @@ async function closeDocumentWithoutSaving(action, docRef) {
     await docRef.closeWithoutSaving();
     return;
   }
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "close",
     _target: [{ _ref: "document", _id: Number(docRef.id) }],
     saving: { _enum: "yesNo", _value: "no" }
@@ -1040,7 +1045,7 @@ async function resizeDocumentToLongEdge(action, docRef, maxEdge) {
     return;
   }
 
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "imageSize",
     _target: [{ _ref: "document", _id: Number(docRef.id) }],
     width: { _unit: "pixelsUnit", _value: targetWidth },
@@ -1062,7 +1067,7 @@ async function exportDocumentAsJpeg(storage, action, docRef, quality, filePrefix
   const tempFile = await tempFolder.createFile(`${filePrefix}-${Date.now()}-${quality}.jpg`, { overwrite: true });
   try {
     const sessionToken = await storage.localFileSystem.createSessionToken(tempFile);
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "save",
       as: jpegDescriptor(quality),
       in: { _path: sessionToken, _kind: "local" },
@@ -1303,7 +1308,7 @@ async function buildImagingUploadAsset(imaging, documentId, sourceBounds, target
 }
 
 async function transformLayerScale(action, layerId, scaleXPercent, scaleYPercent) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: layerId }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -1314,7 +1319,7 @@ async function transformLayerScale(action, layerId, scaleXPercent, scaleYPercent
 }
 
 async function transformLayerOffset(action, layerId, dx, dy) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "transform",
     _target: [{ _ref: "layer", _id: layerId }],
     freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
@@ -1327,7 +1332,7 @@ async function transformLayerOffset(action, layerId, dx, dy) {
 }
 
 async function applyLayerMaskFromSelection(action) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "make",
     new: { _class: "channel" },
     at: { _ref: "channel", _enum: "channel", _value: "mask" },
@@ -1338,7 +1343,7 @@ async function applyLayerMaskFromSelection(action) {
 async function selectLayerById(action, layerId) {
   const id = Number(layerId);
   if (!(id > 0)) throw new Error("Placed layer is unavailable");
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "select",
     _target: [{ _ref: "layer", _id: id }],
     makeVisible: false,
@@ -1349,7 +1354,7 @@ async function selectLayerById(action, layerId) {
 async function deleteLayerById(action, layerId) {
   const id = Number(layerId);
   if (!(id > 0)) return;
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "delete",
     _target: [{ _ref: "layer", _id: id }],
     _options: { dialogOptions: "dontDisplay" }
@@ -1357,7 +1362,7 @@ async function deleteLayerById(action, layerId) {
 }
 
 async function loadSelectionFromActiveLayerTransparency(action) {
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "channel", _property: "selection" }],
     to: { _ref: "channel", _enum: "channel", _value: "transparencyEnum" },
@@ -1368,7 +1373,7 @@ async function loadSelectionFromActiveLayerTransparency(action) {
 async function loadSelectionFromChannel(action, channelName) {
   const name = String(channelName || "").trim();
   if (!name) throw new Error("Selection snapshot channel is missing");
-  await action.batchPlay([{
+  await checkedBatchPlay(action, [{
     _obj: "set",
     _target: [{ _ref: "channel", _property: "selection" }],
     to: { _ref: "channel", _name: name },
@@ -1383,7 +1388,7 @@ async function refineActiveSelection(doc, action, expansion, feather) {
     if (doc && doc.selection && typeof doc.selection.expand === "function") {
       await doc.selection.expand(expansionRadius);
     } else {
-      await action.batchPlay([{
+      await checkedBatchPlay(action, [{
         _obj: "expand",
         by: { _unit: "pixelsUnit", _value: expansionRadius },
         _options: { dialogOptions: "dontDisplay" }
@@ -1394,7 +1399,7 @@ async function refineActiveSelection(doc, action, expansion, feather) {
     if (doc && doc.selection && typeof doc.selection.feather === "function") {
       await doc.selection.feather(featherRadius);
     } else {
-      await action.batchPlay([{
+      await checkedBatchPlay(action, [{
         _obj: "feather",
         radius: { _unit: "pixelsUnit", _value: featherRadius },
         _options: { dialogOptions: "dontDisplay" }
@@ -1417,8 +1422,17 @@ export function buildPlaceSessionDescriptor(sessionToken) {
   };
 }
 
-async function placeSessionToken(action, sessionToken) {
-  await action.batchPlay([buildPlaceSessionDescriptor(sessionToken)], {});
+export async function placeSessionToken(action, sessionToken, app) {
+  const doc = app.activeDocument;
+  const previous = Array.from(doc.activeLayers || [], layer => Number(layer.id));
+  await checkedBatchPlay(action, [buildPlaceSessionDescriptor(sessionToken)], {});
+  const active = app.activeDocument;
+  const id = Number(active?.activeLayers?.[0]?.id);
+  if (active?.id !== doc.id || active.activeLayers?.length !== 1 ||
+      !Number.isSafeInteger(id) || id <= 0 || previous.includes(id)) {
+    throw new Error("Photoshop 未创建新的置入图层，已停止回贴。");
+  }
+  return id;
 }
 
 async function setActiveLayerStyle(action, options = {}) {
@@ -1437,7 +1451,7 @@ async function setActiveLayerStyle(action, options = {}) {
     descriptor.to.mode = { _enum: "blendMode", _value: blendMode };
   }
   if (!descriptor.to.opacity && !descriptor.to.mode) return;
-  await action.batchPlay([descriptor], {});
+  await checkedBatchPlay(action, [descriptor], {});
 }
 
 async function alignPlacedLayerToBounds(doc, action, targetBounds, options = {}) {
@@ -1589,6 +1603,7 @@ export async function deleteSelectionSnapshot(options = {}) {
 }
 
 async function captureDocumentPreviewInternal(options = {}) {
+  const trace = renderTrace(options.oilSource && options.diagnostics);
   console.log("[PixelRunner/Photoshop] captureDocumentPreview:start", options);
   const deps = await ensureDeps();
   const { photoshop } = deps;
@@ -1632,6 +1647,7 @@ async function captureDocumentPreviewInternal(options = {}) {
     ? { width: sourceWidth, height: sourceHeight }
     : getPreviewTargetSize(sourceWidth, sourceHeight, maxDimension, options.maxPixels);
   return core.executeAsModal(async () => {
+    let capturedOil;
     if (options.colorGlazePreview === true) await assertColorGlazeFormat(docInfo, action);
     const hiddenObservers = options.includeObserverLayers === true
       ? []
@@ -1770,6 +1786,7 @@ async function captureDocumentPreviewInternal(options = {}) {
           previewQuality = uploadAsset.quality;
         } else {
           const preserveAlpha = options.preservePreviewAlpha === true && captureFormat === "png";
+          trace?.mark("prepare");
           pixels = await getPixelsWithFallback(imaging, {
             documentID: Number(doc.id),
             sourceBounds: captureBounds,
@@ -1777,6 +1794,7 @@ async function captureDocumentPreviewInternal(options = {}) {
             componentSize: 8,
             applyAlpha: !preserveAlpha
           });
+          trace?.mark("getPixels");
           const actualWidth = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.width) || 0);
           const actualHeight = Math.max(1, Number(pixels && pixels.imageData && pixels.imageData.height) || 0);
           if (options.fullResolution === true && (actualWidth !== targetSize.width || actualHeight !== targetSize.height)) {
@@ -1796,6 +1814,7 @@ async function captureDocumentPreviewInternal(options = {}) {
             previewWidth = actualWidth;
             previewHeight = actualHeight;
           }
+          trace?.mark("encode");
           if (captureFormat === "png") previewQuality = 0;
         }
         if (!base64) throw new Error("Photoshop returned an empty capture payload");
@@ -1846,6 +1865,7 @@ async function captureDocumentPreviewInternal(options = {}) {
         uploadHardLimitBytes: uploadAsset.hardLimitBytes,
         compressionAttempts: uploadAsset.attempts
         };
+        if (options.oilSource) capturedOil = result;
         console.log("[PixelRunner/Photoshop] captureDocumentPreview:success", {
         documentId: result.documentId,
         width: result.width,
@@ -1870,6 +1890,11 @@ async function captureDocumentPreviewInternal(options = {}) {
     } finally {
       for (const observer of hiddenObservers) {
         await setLayerVisible(action, observer, true);
+      }
+      if (capturedOil) {
+        capturedOil.historyId = oilHistoryId(doc);
+        trace?.mark("restore");
+        if (trace) capturedOil.timings = trace.values;
       }
     }
   }, { commandName: "PixelRunner Capture Preview" });
@@ -1918,6 +1943,7 @@ function isUnexpectedEofError(error) {
 }
 
 export async function placeImageFromUrl(payload, runtime = {}) {
+  const trace = renderTrace(payload?.oilSource && payload.diagnostics);
   const options = payload && typeof payload === "object" ? payload : {};
   const url = String(options.url || "").trim();
   const dataUrl = String(options.dataUrl || "").trim();
@@ -1967,6 +1993,10 @@ export async function placeImageFromUrl(payload, runtime = {}) {
     sourceMimeType = parsed.mimeType;
   } else if (base64) {
     buffer = base64ToArrayBuffer(base64);
+  } else if (filePath.startsWith("gallery-cache:")) {
+    const cached = await readGalleryImage(storage, filePath);
+    buffer = cached.buffer;
+    sourceMimeType = cached.mimeType;
   } else if (filePath) {
     let localInvalidReason = "";
     try {
@@ -2163,168 +2193,195 @@ export async function placeImageFromUrl(payload, runtime = {}) {
   let placedLayerId = 0;
   let placedLayerName = null;
 
+  trace?.mark("receiveAndPrepare");
   const commitPlacement = async () => {
-    await core.executeAsModal(async () => {
-    const activeTargetDocument = await activateDocument(app, action, targetDocumentId);
-    const targetDocInfo = getDocumentInfo(activeTargetDocument || app.activeDocument);
-    const documentBounds = targetDocInfo && targetDocInfo.hasActiveDocument
-      ? {
-          left: 0,
-          top: 0,
-          right: Math.max(1, Number(targetDocInfo.width) || 1),
-          bottom: Math.max(1, Number(targetDocInfo.height) || 1)
-        }
-      : null;
-    let effectiveTargetBounds = targetBounds;
-    const isTransparentPngResult = Boolean(pngInfo && pngInfo.hasTransparency);
-    if (isTransparentPngResult && pngInfo && documentBounds && targetBounds) {
-      const targetSize = getBoundsSize(targetBounds);
-      const docSize = getBoundsSize(documentBounds);
-      if (dimensionsNearlyMatch(pngInfo.width, pngInfo.height, docSize.width, docSize.height)) {
-        effectiveTargetBounds = documentBounds;
-      } else if (dimensionsNearlyMatch(pngInfo.width, pngInfo.height, targetSize.width, targetSize.height)) {
-        effectiveTargetBounds = targetBounds;
+    trace?.mark("queue");
+    let snapshotDeleted = false;
+    await core.executeAsModal(async execution => {
+      const activeTargetDocument = await activateDocument(app, action, targetDocumentId);
+      const documentId = activeTargetDocument.id;
+      // Layer IDs are document-local, including when recovering from a failed mask.
+      function assertPlacementDocument() {
+        if (app.activeDocument?.id !== documentId) throw new Error("置入文档已切换，已停止回贴。");
       }
-    }
-    const isFullBoundsTarget = isFullDocumentBounds(effectiveTargetBounds, targetDocInfo);
-    const applyMask = options.applyMask !== false && (!isFullBoundsTarget || Boolean(selectionSnapshotChannelName || placementMaskSessionToken));
-    if (preserveCanvasBounds) {
-      placementMode = normalizedMode === "stretch"
-        ? "stretch"
-        : normalizedMode === "cover"
-          ? "cover"
-          : normalizedMode === "original" || normalizedMode === "pixel-perfect"
-            ? "original"
-            : "contain";
-    } else if (isFullBoundsTarget && normalizedMode === "stretch") {
-      // A full-document result must fill the document canvas even when the
-      // returned PNG has transparent margins or was rewritten with anchor
-      // pixels. Treating it as an "original" sized transparent result leaves
-      // small results at the placement origin instead of aligning the canvas.
-      placementMode = "stretch";
-    } else if (isTransparentPngResult && pngInfo && pngInfo.boundsAnchored && pngAlphaUsesPartialCanvas) {
-      placementMode = "original";
-    } else if (isTransparentPngResult && pngInfo && pngInfo.alphaBounds) {
-      placementMode = "transparent-png-canvas";
-    }
-    try {
-      await placeSessionToken(action, sessionToken);
-    } catch (error) {
-      const message = String(error && error.message ? error.message : error || "未知错误");
-      throw new Error(
-        `Photoshop 无法打开结果图（${resultFileType.extension.toUpperCase()}，${placementByteLength} 字节）：${message}`
-      );
-    }
-
-    if (effectiveTargetBounds) {
-      await alignPlacedLayerToBounds(activeTargetDocument || app.activeDocument, action, effectiveTargetBounds, {
-        mode: placementMode,
-        imageSize: pngInfo,
-        applyMask: applyMask && !selectionSnapshotChannelName && !placementMaskSessionToken,
-        preferTransformBounds: options.preferTransformBounds === false ? false : isTransparentPngResult
-      });
-      if (applyMask && !selectionSnapshotChannelName && !placementMaskSessionToken) appliedMaskMode = "bounds";
-    }
-
-    const resultLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-    const resultLayerId = Number(resultLayer && resultLayer.id) || 0;
-    if (applyMask && selectionSnapshotChannelName && resultLayerId > 0) {
-      try {
-        await loadSelectionFromChannel(action, selectionSnapshotChannelName);
-        await refineActiveSelection(activeTargetDocument || app.activeDocument, action, selectionMaskExpansion, selectionMaskFeather);
-        await selectLayerById(action, resultLayerId);
-        await applyLayerMaskFromSelection(action);
-        // Feathering is only for the result mask. Reload the original channel so
-        // the caller keeps the exact selection state it had before upscaling.
-        await loadSelectionFromChannel(action, selectionSnapshotChannelName);
-        if (await deleteChannelByName(action, selectionSnapshotChannelName)) {
-          rememberCleanedSelectionSnapshot(targetDocumentId, selectionSnapshotChannelName);
+      function assertPlacementLayer(id) {
+        assertPlacementDocument();
+        const layers = app.activeDocument.activeLayers;
+        if (layers?.length !== 1 || Number(layers[0].id) !== id) {
+          throw new Error("置入图层已切换，已停止回贴。");
         }
-        appliedMaskMode = "native-selection-snapshot";
-      } catch (error) {
-        try {
-          await loadSelectionFromChannel(action, selectionSnapshotChannelName);
-        } catch (_) {}
-        try {
-          if (await deleteChannelByName(action, selectionSnapshotChannelName)) {
-            rememberCleanedSelectionSnapshot(targetDocumentId, selectionSnapshotChannelName);
+        return layers[0];
+      }
+      return withHistory(execution, activeTargetDocument.id, "Place PixelRunner Result", async () => {
+        const targetDocInfo = getDocumentInfo(activeTargetDocument || app.activeDocument);
+        checkOilSource(options.oilSource, targetDocumentId, activeTargetDocument || app.activeDocument, targetDocInfo);
+        const documentBounds = targetDocInfo && targetDocInfo.hasActiveDocument
+          ? {
+              left: 0,
+              top: 0,
+              right: Math.max(1, Number(targetDocInfo.width) || 1),
+              bottom: Math.max(1, Number(targetDocInfo.height) || 1)
+            }
+          : null;
+        let effectiveTargetBounds = targetBounds;
+        const isTransparentPngResult = Boolean(pngInfo && pngInfo.hasTransparency);
+        if (isTransparentPngResult && pngInfo && documentBounds && targetBounds) {
+          const targetSize = getBoundsSize(targetBounds);
+          const docSize = getBoundsSize(documentBounds);
+          if (dimensionsNearlyMatch(pngInfo.width, pngInfo.height, docSize.width, docSize.height)) {
+            effectiveTargetBounds = documentBounds;
+          } else if (dimensionsNearlyMatch(pngInfo.width, pngInfo.height, targetSize.width, targetSize.height)) {
+            effectiveTargetBounds = targetBounds;
           }
-        } catch (_) {}
+        }
+        const isFullBoundsTarget = isFullDocumentBounds(effectiveTargetBounds, targetDocInfo);
+        const applyMask = options.applyMask !== false && (!isFullBoundsTarget || Boolean(selectionSnapshotChannelName || placementMaskSessionToken));
+        if (preserveCanvasBounds) {
+          placementMode = normalizedMode === "stretch"
+            ? "stretch"
+            : normalizedMode === "cover"
+              ? "cover"
+              : normalizedMode === "original" || normalizedMode === "pixel-perfect"
+                ? "original"
+                : "contain";
+        } else if (isFullBoundsTarget && normalizedMode === "stretch") {
+          // A full-document result must fill the document canvas even when the
+          // returned PNG has transparent margins or was rewritten with anchor
+          // pixels. Treating it as an "original" sized transparent result leaves
+          // small results at the placement origin instead of aligning the canvas.
+          placementMode = "stretch";
+        } else if (isTransparentPngResult && pngInfo && pngInfo.boundsAnchored && pngAlphaUsesPartialCanvas) {
+          placementMode = "original";
+        } else if (isTransparentPngResult && pngInfo && pngInfo.alphaBounds) {
+          placementMode = "transparent-png-canvas";
+        }
+        let resultLayerId;
         try {
-          await selectLayerById(action, resultLayerId);
-          await deleteLayerById(action, resultLayerId);
-        } catch (_) {}
-        throw new Error(`原生选区快照回贴失败：${error && error.message ? error.message : String(error)}`);
-      }
-    } else if (applyMask && placementMaskSessionToken && resultLayerId > 0 && effectiveTargetBounds) {
-      let maskLayerId = 0;
-      try {
-        await placeSessionToken(action, placementMaskSessionToken);
-        const maskLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-        maskLayerId = Number(maskLayer && maskLayer.id) || 0;
-        await alignPlacedLayerToBounds(activeTargetDocument || app.activeDocument, action, effectiveTargetBounds, {
-          mode: "stretch",
-          imageSize: placementMaskInfo,
-          applyMask: false,
-          preferTransformBounds: true
-        });
-        await loadSelectionFromActiveLayerTransparency(action);
-        await deleteLayerById(action, maskLayerId);
-        maskLayerId = 0;
-        await selectLayerById(action, resultLayerId);
-        await applyLayerMaskFromSelection(action);
-        appliedMaskMode = "selection-snapshot";
-      } catch (error) {
-        if (maskLayerId > 0) {
+          resultLayerId = await placeSessionToken(action, sessionToken, app);
+        } catch (error) {
+          const message = String(error && error.message ? error.message : error || "未知错误");
+          throw new Error(
+            `Photoshop 无法打开结果图（${resultFileType.extension.toUpperCase()}，${placementByteLength} 字节）：${message}`
+          );
+        }
+
+        if (effectiveTargetBounds) {
+          await alignPlacedLayerToBounds(activeTargetDocument || app.activeDocument, action, effectiveTargetBounds, {
+            mode: placementMode,
+            imageSize: pngInfo,
+            applyMask: applyMask && !selectionSnapshotChannelName && !placementMaskSessionToken,
+            preferTransformBounds: options.preferTransformBounds === false ? false : isTransparentPngResult
+          });
+          if (applyMask && !selectionSnapshotChannelName && !placementMaskSessionToken) appliedMaskMode = "bounds";
+        }
+
+        assertPlacementLayer(resultLayerId);
+        if (applyMask && selectionSnapshotChannelName && resultLayerId > 0) {
           try {
+            await loadSelectionFromChannel(action, selectionSnapshotChannelName);
+            await refineActiveSelection(activeTargetDocument || app.activeDocument, action, selectionMaskExpansion, selectionMaskFeather);
+            assertPlacementDocument();
+            await selectLayerById(action, resultLayerId);
+            assertPlacementLayer(resultLayerId);
+            await applyLayerMaskFromSelection(action);
+            // Feathering is only for the result mask. Reload the original channel so
+            // the caller keeps the exact selection state it had before upscaling.
+            await loadSelectionFromChannel(action, selectionSnapshotChannelName);
+            assertPlacementDocument();
+            snapshotDeleted = await deleteChannelByName(action, selectionSnapshotChannelName);
+            appliedMaskMode = "native-selection-snapshot";
+          } catch (error) {
+            assertPlacementDocument();
+            try {
+              await loadSelectionFromChannel(action, selectionSnapshotChannelName);
+            } catch (_) {}
+            assertPlacementDocument();
+            try {
+              await deleteChannelByName(action, selectionSnapshotChannelName);
+            } catch (_) {}
+            assertPlacementDocument();
+            try {
+              await deleteLayerById(action, resultLayerId);
+            } catch (_) {}
+            throw new Error(`原生选区快照回贴失败：${error && error.message ? error.message : String(error)}`);
+          }
+        } else if (applyMask && placementMaskSessionToken && resultLayerId > 0 && effectiveTargetBounds) {
+          let maskLayerId = 0;
+          try {
+            maskLayerId = await placeSessionToken(action, placementMaskSessionToken, app);
+            await alignPlacedLayerToBounds(activeTargetDocument || app.activeDocument, action, effectiveTargetBounds, {
+              mode: "stretch",
+              imageSize: placementMaskInfo,
+              applyMask: false,
+              preferTransformBounds: true
+            });
+            assertPlacementLayer(maskLayerId);
+            await loadSelectionFromActiveLayerTransparency(action);
+            assertPlacementLayer(maskLayerId);
             await deleteLayerById(action, maskLayerId);
-          } catch (_) {}
+            maskLayerId = 0;
+            assertPlacementDocument();
+            await selectLayerById(action, resultLayerId);
+            assertPlacementLayer(resultLayerId);
+            await applyLayerMaskFromSelection(action);
+            appliedMaskMode = "selection-snapshot";
+          } catch (error) {
+            assertPlacementDocument();
+            if (maskLayerId > 0) {
+              await deleteLayerById(action, maskLayerId);
+            }
+            assertPlacementDocument();
+            await selectLayerById(action, resultLayerId);
+            assertPlacementLayer(resultLayerId);
+            if (requirePlacementMask) {
+              try {
+                await deleteLayerById(action, resultLayerId);
+              } catch (_) {}
+              throw new Error(`不规则选区蒙版回贴失败：${error && error.message ? error.message : String(error)}`);
+            } else if (maskFallbackBounds) {
+              await selectBoundsForMask(activeTargetDocument || app.activeDocument, action, maskFallbackBounds);
+              assertPlacementLayer(resultLayerId);
+              await applyLayerMaskFromSelection(action);
+              appliedMaskMode = "bounds-fallback";
+            } else {
+              throw error;
+            }
+          }
         }
-        await selectLayerById(action, resultLayerId);
-        if (requirePlacementMask) {
+        assertPlacementLayer(resultLayerId);
+        await setActiveLayerStyle(action, {
+          opacity: options.opacity,
+          blendMode: options.blendMode
+        });
+        const activeResultLayer = assertPlacementLayer(resultLayerId);
+        placedLayerId = resultLayerId;
+        const requestedLayerName = String(options.layerName || "").trim();
+        if (requestedLayerName && activeResultLayer) {
           try {
-            await deleteLayerById(action, resultLayerId);
+            activeResultLayer.name = requestedLayerName;
           } catch (_) {}
-          throw new Error(`不规则选区蒙版回贴失败：${error && error.message ? error.message : String(error)}`);
-        } else if (maskFallbackBounds) {
-          await selectBoundsForMask(activeTargetDocument || app.activeDocument, action, maskFallbackBounds);
-          await applyLayerMaskFromSelection(action);
-          appliedMaskMode = "bounds-fallback";
-        } else {
-          throw error;
+          if (String(activeResultLayer.name || "").trim() !== requestedLayerName) {
+            try {
+              await checkedBatchPlay(action, [{
+                _obj: "set",
+                _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+                to: { _obj: "layer", name: requestedLayerName }
+              }], {});
+            } catch (_) {}
+          }
+          placedLayerName = String(activeResultLayer.name || requestedLayerName).trim() || requestedLayerName;
         }
-      }
-    }
-    await setActiveLayerStyle(action, {
-      opacity: options.opacity,
-      blendMode: options.blendMode
-    });
-    const activeResultLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
-    placedLayerId = Number(activeResultLayer && activeResultLayer.id) || 0;
-    const requestedLayerName = String(options.layerName || "").trim();
-    if (requestedLayerName && activeResultLayer) {
-      try {
-        activeResultLayer.name = requestedLayerName;
-      } catch (_) {}
-      if (String(activeResultLayer.name || "").trim() !== requestedLayerName) {
-        try {
-          await action.batchPlay([{
-            _obj: "set",
-            _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
-            to: { _obj: "layer", name: requestedLayerName }
-          }], {});
-        } catch (_) {}
-      }
-      placedLayerName = String(activeResultLayer.name || requestedLayerName).trim() || requestedLayerName;
-    }
-    if (restoreActiveLayerId > 0 && restoreActiveLayerId !== placedLayerId) {
-      try {
-        await selectLayerById(action, restoreActiveLayerId);
-      } catch (_) {
-        // A user may have removed the source layer while a remote result was in flight.
-      }
-    }
+        if (restoreActiveLayerId > 0 && restoreActiveLayerId !== placedLayerId) {
+          try {
+            await selectLayerById(action, restoreActiveLayerId);
+          } catch (_) {
+            // A user may have removed the source layer while a remote result was in flight.
+          }
+        }
+      });
     }, { commandName: "Place PixelRunner Result" });
+    // A history rollback restores the original channel; record only committed deletions.
+    if (snapshotDeleted) rememberCleanedSelectionSnapshot(targetDocumentId, selectionSnapshotChannelName);
 
     const layerName = placedLayerName;
     const activeLayer = app.activeDocument && app.activeDocument.activeLayers && app.activeDocument.activeLayers[0];
@@ -2354,6 +2411,8 @@ export async function placeImageFromUrl(payload, runtime = {}) {
       ? enqueuePhotoshopOperation(commitPlacement, { stage: "placing" })
       : commitPlacement());
     placementCompleted = true;
+    trace?.mark("place");
+    if (trace) response.timings = trace.values;
     return response;
   } catch (error) {
     if (isUnexpectedEofError(error) && url && options._eofRetried !== true) {

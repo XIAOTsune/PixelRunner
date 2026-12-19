@@ -23,27 +23,36 @@ await compile(["native/abi-harness.cpp","-O1","-o",abiExecutable]);
 console.log((await run([path.join(root,"out/plugin/win/x64/pixelrunner-window.uxpaddon")],abiExecutable)).trim());
 console.log((await run(["codec"])).trim());
 const dataRoot=await fs.mkdtemp(path.join(output,"user-data-test-"));
-assert.equal(JSON.parse(await run(["data-read",dataRoot])).exists,false);
-const savedData={rh_api_key:"private-native-test-key",rh_ai_apps_v2:'[{"id":"自定义应用"}]'};
-await run(["data-write",dataRoot],executable,JSON.stringify({entries:savedData}));
-assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
-assert.equal((await fs.readFile(path.join(dataRoot,"data.v1.dat"))).includes(Buffer.from(savedData.rh_api_key)),false);
-await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:'[{"id":"new-prompt"}]'}}));
-await assert.rejects(run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_api_key:12}})));
-assert.equal(JSON.parse(await run(["data-read",dataRoot])).entries.rh_api_key,savedData.rh_api_key);
-await fs.writeFile(path.join(dataRoot,"data.v1.dat"),"incomplete write");
-assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,true);
-assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
-await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:"[]"}}));
-assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,false);
-console.log("encrypted user data, process restart, failed write and backup recovery passed");
-const legacyRoot=await fs.mkdtemp(path.join(output,"legacy-test-")),legacyFixture=await createLegacyFixture(legacyRoot);
-const imported=JSON.parse(await run(["legacy-read",legacyRoot]));
-assert.deepEqual(Object.keys(imported.entries).sort(),Object.keys(legacyFixture.expected).sort());
-for(const [key,value]of Object.entries(legacyFixture.expected))assert.equal(createHash("sha256").update(imported.entries[key]).digest("hex"),createHash("sha256").update(value).digest("hex"),`Imported data mismatch: ${key}`);
-const originalBytes=await fs.readFile(path.join(legacyFixture.directory,"000001.ldb"));originalBytes[3]^=1;await fs.writeFile(path.join(legacyFixture.directory,"000001.ldb"),originalBytes);
-await assert.rejects(run(["legacy-read",legacyRoot]));
-console.log("original PS data import: Snappy table, fragmented log, deletion, manifest and checksum passed");
+try {
+  assert.equal(JSON.parse(await run(["data-read",dataRoot])).exists,false);
+  const savedData={rh_api_key:"private-native-test-key",rh_ai_apps_v2:'[{"id":"自定义应用"}]'};
+  await run(["data-write",dataRoot],executable,JSON.stringify({entries:savedData}));
+  assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
+  assert.equal((await fs.readFile(path.join(dataRoot,"data.v1.dat"))).includes(Buffer.from(savedData.rh_api_key)),false);
+  await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:'[{"id":"new-prompt"}]'}}));
+  await assert.rejects(run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_api_key:12}})));
+  assert.equal(JSON.parse(await run(["data-read",dataRoot])).entries.rh_api_key,savedData.rh_api_key);
+  await fs.writeFile(path.join(dataRoot,"data.v1.dat"),"incomplete write");
+  assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,true);
+  assert.deepEqual(JSON.parse(await run(["data-read",dataRoot])).entries,savedData);
+  await run(["data-write",dataRoot],executable,JSON.stringify({entries:{rh_prompt_templates:"[]"}}));
+  assert.equal(JSON.parse(await run(["data-read",dataRoot])).recovered,false);
+  console.log("encrypted user data, process restart, failed write and backup recovery passed");
+} finally {
+  await fs.rm(dataRoot, {recursive:true, force:true});
+}
+const legacyRoot=await fs.mkdtemp(path.join(output,"legacy-test-"));
+try {
+  const legacyFixture=await createLegacyFixture(legacyRoot);
+  const imported=JSON.parse(await run(["legacy-read",legacyRoot]));
+  assert.deepEqual(Object.keys(imported.entries).sort(),Object.keys(legacyFixture.expected).sort());
+  for(const [key,value]of Object.entries(legacyFixture.expected))assert.equal(createHash("sha256").update(imported.entries[key]).digest("hex"),createHash("sha256").update(value).digest("hex"),`Imported data mismatch: ${key}`);
+  const originalBytes=await fs.readFile(path.join(legacyFixture.directory,"000001.ldb"));originalBytes[3]^=1;await fs.writeFile(path.join(legacyFixture.directory,"000001.ldb"),originalBytes);
+  await assert.rejects(run(["legacy-read",legacyRoot]));
+  console.log("original PS data import: Snappy table, fragmented log, deletion, manifest and checksum passed");
+} finally {
+  await fs.rm(legacyRoot, {recursive:true, force:true});
+}
 const server=http.createServer((request,response)=>{const chunks=[];request.on("data",(chunk)=>chunks.push(chunk));request.on("end",()=>{const bytes=Buffer.concat(chunks);if(request.method!=="POST"||request.headers.authorization!=="Bearer native-test"||!bytes.equals(Buffer.from([0,1,128,255]))){response.writeHead(400);response.end("invalid");return;}response.setHeader("Content-Type","application/json");response.end(JSON.stringify({text:"原生网络验证 🎨"}));});});
 await new Promise((resolve)=>server.listen(0,"127.0.0.1",resolve));
 try{

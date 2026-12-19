@@ -893,8 +893,9 @@ try {
   const momoConfig = { channelId: "momo", apiUrl: "https://api.momoapi.icu", apiKey: "mj-key", selectedModel: "midjourney" };
   const momoArgs = [{ config: momoConfig, taskId: "task-status", inputs: { prompt: "test" } }];
   const mockResponse = body => async () => ({ ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify(body) });
-  // Public image links remain available as a fallback, while current capture slots serialize Base64 references.
-  const captured = { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", mimeType: "image/png" };
+  // Public links bypass the upload service; captures use the selected Momo endpoint.
+  const pngBase64 = Buffer.from(resultPng).toString("base64");
+  const captured = { dataUrl: `data:image/png;base64,${pngBase64}`, mimeType: "image/png" };
   const withReferences = {
     config: momoConfig,
     inputs: {
@@ -934,9 +935,66 @@ try {
   assert.equal(generated, 0);
   assert.equal((await submitThirdPartyGeminiTask([withReferences])).taskId, "four-roles");
   assert.equal(generated, 1);
+  const momoBackup = { ...momoConfig, apiUrl: "https://api1.momoapi.icu" };
+  const captureInputs = {
+    prompt: "umbrella", speed: "fast", model_version: "9",
+    imageUrls: { uploadBase64: pngBase64, dataUrl: "preview", mimeType: "image/jpeg" },
+    imageUrlLinks: "https://cdn.example/extra.png", styleUrls: captured,
+    characterUrls: { base64: pngBase64 }, depthImage: captured
+  };
+  const originalInputs = JSON.stringify(captureInputs);
+  const signed = index => `https://cdn.example/upload/${index}.png?e=123&s=a%2Fb+c%3D&x=1`;
+  const urlRef = source_url => ({ source_type: "url", source_url });
+  let uploaded = 0;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers.Authorization, "Bearer mj-key");
+    if (url === `${momoBackup.apiUrl}/v1/uploads`) {
+      assert.equal(options.redirect, "error");
+      assert.ok(!Object.keys(options.headers).some(key => key.toLowerCase() === "content-type"));
+      assert.ok(options.body instanceof FormData);
+      const file = options.body.get("file");
+      assert.equal(file.type, "image/png");
+      assert.equal(file.name, "reference.png");
+      assert.deepEqual(new Uint8Array(await file.arrayBuffer()), resultPng);
+      return mockResponse({ url: signed(++uploaded) })();
+    }
+    generated++;
+    assert.equal(url, `${momoBackup.apiUrl}/v1/images/generations?async=true`);
+    assert.doesNotMatch(options.body, /mj-key|rh-upload-key|base64|iVBOR/);
+    const body = JSON.parse(options.body);
+    assert.equal(body.speed, "fast");
+    assert.equal(body.prompt, `umbrella --dref ${signed(4)}`);
+    assert.deepEqual(body.image_prompts, [urlRef(signed(1)), urlRef(captureInputs.imageUrlLinks)]);
+    assert.deepEqual(body.style_references, [urlRef(signed(2))]);
+    assert.deepEqual(body.character_references, [urlRef(signed(3))]);
+    return mockResponse({ task_id: "momo-uploads" })();
+  };
+  const submitCaptures = (inputs = captureInputs, config = momoBackup) => submitThirdPartyGeminiTask([{ config, inputs }]);
+  await assert.rejects(submitCaptures({ ...captureInputs, depthImage: { base64: "aW52YWxpZA==" } }), /PNG/);
+  await assert.rejects(submitCaptures({ ...captureInputs, speed: "turbo" }), /速度/);
+  await assert.rejects(submitCaptures({ ...captureInputs, prompt: "umbrella --v 7" }), /V9/);
+  const tooLarge = "AAAA".repeat(Math.ceil((20 * 1024 * 1024 + 1) / 3));
+  await assert.rejects(submitCaptures({ ...captureInputs, characterUrls: { base64: tooLarge } }), /20 MiB/);
+  await assert.rejects(submitCaptures(captureInputs, { ...momoBackup, apiUrl: "https://relay.example.com" }), /官方线路/);
+  assert.equal(uploaded, 0, "validate all inputs before uploading any file");
+  assert.equal((await submitCaptures()).taskId, "momo-uploads");
+  assert.equal(uploaded, 4);
+  assert.equal(generated, 2, "four uploads followed by one paid generation");
+  assert.equal(JSON.stringify(captureInputs), originalInputs);
+  for (const response of [
+    { ...await mockResponse({ error: { message: "rejected" } })(), ok: false, status: 422 },
+    await mockResponse({ url: "http://localhost/private" })(), await mockResponse({})()
+  ]) {
+    const calls = [];
+    globalThis.fetch = async url => { calls.push(url); return response; };
+    await assert.rejects(submitCaptures(), /上传失败，未提交生图/);
+    assert.deepEqual(calls, [`${momoBackup.apiUrl}/v1/uploads`]);
+  }
+  // Custom OpenAI-compatible MJ relays retain their inline Base64 protocol.
   globalThis.fetch = async (url, options) => {
     generated++;
-    assert.equal(String(url), "https://api.momoapi.icu/v1/images/generations?async=true");
+    assert.equal(String(url), "https://relay.example.com/v1/images/generations?async=true");
     assert.equal(options.headers.Authorization, "Bearer mj-key");
     assert.doesNotMatch(options.body, /mj-key|rh-upload-key/);
     const body = JSON.parse(options.body);
@@ -944,17 +1002,17 @@ try {
     assert.deepEqual(body.image_prompts, [{ source_type: "base64", source_url: captured.dataUrl }]);
     assert.deepEqual(body.style_references, [{ source_type: "base64", source_url: captured.dataUrl }]);
     assert.deepEqual(body.character_references, [{ source_type: "base64", source_url: captured.dataUrl }]);
-    return mockResponse({ task_id: "momo-base64-v82" })();
+    return mockResponse({ task_id: "custom-base64-v82" })();
   };
-  const capturedMomo = await submitThirdPartyGeminiTask([{
-    config: momoConfig,
+  const capturedCustom = await submitThirdPartyGeminiTask([{
+    config: { ...momoConfig, channelId: "custom", apiUrl: "https://relay.example.com" },
     inputs: {
       model: "midjourney", prompt: "umbrella", speed: "relax", model_version: "8.2",
       imageUrls: captured, styleUrls: captured, characterUrls: captured
     }
   }]);
-  assert.equal(capturedMomo.taskId, "momo-base64-v82");
-  assert.equal(generated, 2, "one captured reference request makes one paid generation submission");
+  assert.equal(capturedCustom.taskId, "custom-base64-v82");
+  assert.equal(generated, 3, "one captured reference request makes one paid generation submission");
   globalThis.fetch = mockResponse({ status: "pending" });
   await assert.rejects(submitThirdPartyGeminiTask(momoArgs), /task_id.*扣费/);
   globalThis.fetch = mockResponse({ error: { message: "Test error" } });
@@ -965,7 +1023,6 @@ try {
   assert.doesNotMatch(JSON.stringify(denied), /mj-key/);
 
   globalThis.fetch = async (url, options = {}) => {
-    const requestUrl = String(url);
     assert.equal(options.headers.Authorization === "Bearer account-key" || options.headers.Authorization === undefined, true);
     if (String(url).endsWith("/api/status")) {
       return {
@@ -1659,7 +1716,7 @@ assert.deepEqual(midjourneyApp.inputs.filter(input => input.group === "mj-basic"
   ["model", "model_version", "aspectRatio", "speed"]);
 assert.equal(midjourneyApp.inputs.some(input => input.type === "image"), true);
 assert.deepEqual(midjourneyApp.inputs.filter(input => input.group === "mj-references").map(input => input.key),
-  ["imageUrls", "imageUrlLinks", "styleUrls", "styleUrlLinks", "characterUrls", "characterUrlLinks", "depthReferenceUrl", "imageWeight"]);
+  ["imageUrls", "imageUrlLinks", "styleUrls", "styleUrlLinks", "characterUrls", "characterUrlLinks", "depthImage", "depthReferenceUrl", "imageWeight"]);
 for (const [key, value] of Object.entries({
   model: "midjourney", speed: "relax", aspectRatio: "1:1", model_version: "9", quality: "standard",
   style: "vivid", stylize: "100", chaos: "0", weird: "0", imageWeight: "1", qualityValue: ""
@@ -1702,6 +1759,7 @@ stateModule.state.thirdPartySettings = stateModule.normalizeThirdPartySettings({
 });
 const customOpenAiMidjourneyApp = stateModule.getThirdPartyApp();
 assert.equal(customOpenAiMidjourneyApp.newApiMidjourney, true);
+assert.ok(!customOpenAiMidjourneyApp.inputs.some(input => input.key === "depthImage"));
 assert.equal(customOpenAiMidjourneyApp.inputs.find(input => input.key === "imageUrls").type, "image");
 assert.ok(customOpenAiMidjourneyApp.inputs.some(input => input.key === "imageUrlLinks"));
 
@@ -2259,6 +2317,7 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     const googleListed = await listThirdPartyGeminiModels([{
       config: { channelId: "google", apiUrl: "https://generativelanguage.googleapis.com", apiKey: "AIza-official" }
     }]);
+    assert.equal(googleListPages, 1, "the second page is requested once");
     assert.equal(googleListed.source, "gemini");
     assert.deepEqual(googleListed.endpoints, { openai: false, gemini: true, pricing: false });
     assert.deepEqual(googleListed.imageModels, ["gemini-nano-banana-3"]);

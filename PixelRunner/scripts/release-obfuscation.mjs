@@ -62,8 +62,11 @@ function getReleaseObfuscationOptions(bundleKind) {
   };
 }
 
+export function obfuscateCoreSource(source, bundleKind) {
+  return obfuscate(source, getReleaseObfuscationOptions(bundleKind)).getObfuscatedCode();
+}
+
 export async function obfuscateReleaseBundle(bundlePath, bundleKind) {
   const source = await readFile(bundlePath, "utf8");
-  const result = obfuscate(source, getReleaseObfuscationOptions(bundleKind));
-  await writeFile(bundlePath, result.getObfuscatedCode(), "utf8");
+  await writeFile(bundlePath, obfuscateCoreSource(source, bundleKind), "utf8");
 }

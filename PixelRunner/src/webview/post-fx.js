@@ -731,8 +731,6 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   function bindActions() {
     if (state.bound) return;
     state.bound = true;
-    const openButton = getById("btnOpenPostFxPanel");
-    if (openButton) openButton.addEventListener("click", () => void openModal());
     ["postFxModalClose", "postFxBackdrop", "btnPostFxCancel"].forEach((id) => {
       const node = getById(id);
       if (node) node.addEventListener("click", closeModal);

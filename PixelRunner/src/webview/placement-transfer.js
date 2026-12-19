@@ -1,5 +1,6 @@
 // Limit each WebView-to-host message to roughly 2 MiB of base64.
-const UPLOAD_CHUNK_BYTES = 1536 * 1024;
+import { arrayBufferToBase64 } from "../shared/binary-base64.js";
+import { RENDER_CHUNK_BYTES as UPLOAD_CHUNK_BYTES } from "../shared/render-transfer.js";
 
 // When Photoshop's HTTP response is damaged, ask the embedded browser for
 // the exact original URL it can display. Never substitute its thumbnail.
@@ -38,31 +39,20 @@ export async function cachePanelResult(callHost, payload, timeoutMs, browserFetc
   }
 }
 
-function encodeUint8ArrayToBase64(bytes) {
-  const chunkSize = 0x8000;
-  const parts = [];
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const slice = bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize));
-    parts.push(String.fromCharCode.apply(null, slice));
-  }
-  return btoa(parts.join(""));
-}
-
 export async function stageBlobForPlacement(callHost, blob, mimeType = "image/png", onProgress) {
-  const arrayBuffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(arrayBuffer);
-  if (!bytes.byteLength) throw new Error("返图图像数据为空");
-  if (bytes.byteLength < UPLOAD_CHUNK_BYTES) {
-    return {
-      dataUrl: `data:${mimeType};base64,${encodeUint8ArrayToBase64(bytes)}`,
-      transferId: ""
-    };
+  // Keep only the current chunk materialized outside the browser's Blob store.
+  const stream = blob.size >= UPLOAD_CHUNK_BYTES && typeof blob.slice === "function";
+  const bytes = stream ? null : new Uint8Array(await blob.arrayBuffer());
+  const totalBytes = stream ? blob.size : bytes.byteLength;
+  if (!totalBytes) throw new Error("返图图像数据为空");
+  if (totalBytes < UPLOAD_CHUNK_BYTES) {
+    return { dataUrl: `data:${mimeType};base64,${arrayBufferToBase64(bytes)}`, transferId: "" };
   }
-  const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / UPLOAD_CHUNK_BYTES));
+  const totalChunks = Math.ceil(totalBytes / UPLOAD_CHUNK_BYTES);
   const created = await callHost("bridge.createUploadTransfer", [{
     mimeType,
     totalChunks,
-    totalBytes: bytes.byteLength
+    totalBytes
   }], { timeoutMs: 30000 });
   const transferId = String(created && created.transferId || "").trim();
   if (!transferId) throw new Error("无法初始化大图分片传输会话");
@@ -70,8 +60,8 @@ export async function stageBlobForPlacement(callHost, blob, mimeType = "image/pn
     for (let index = 0; index < totalChunks; index += 1) {
       if (typeof onProgress === "function") onProgress(index + 1, totalChunks);
       const start = index * UPLOAD_CHUNK_BYTES;
-      const slice = bytes.subarray(start, Math.min(bytes.byteLength, start + UPLOAD_CHUNK_BYTES));
-      const chunk = encodeUint8ArrayToBase64(slice);
+      const end = Math.min(totalBytes, start + UPLOAD_CHUNK_BYTES);
+      const chunk = arrayBufferToBase64(stream ? await blob.slice(start, end).arrayBuffer() : bytes.subarray(start, end));
       await callHost("bridge.appendUploadTransferChunk", [{
         transferId,
         index,

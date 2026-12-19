@@ -354,7 +354,7 @@
   },
   "detailTransfer": {
     "title": "细节迁移",
-    "desc": "选中 AI 生成的图层后执行：提取其下方原始图层的高频细节，与当前 AI 图层的低频光影色彩合成新图层（不破坏原有图层）。",
+    "desc": "选中 AI 图层，从下方原图提取纹理。选「补偿层」只补回缺失的细节，可随时隐藏或调整不透明度。",
     "radius": "细节分离半径",
     "radiusPreset": "常用档位",
     "presetFine": "精细 3px",
@@ -363,6 +363,7 @@
     "strength": "高频细节强度",
     "outputMode": "输出方式",
     "outputMerged": "合成新图层",
+    "outputCompensation": "补偿层",
     "outputGrouped": "保留分层组",
     "hint": "半径越小越只保留皮肤毛孔、发丝等细微纹理；半径过大可能把原图旧结构一起带回。建议优先使用 3–8px。",
     "apply": "执行细节迁移"

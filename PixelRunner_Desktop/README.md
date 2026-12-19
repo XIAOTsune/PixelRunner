@@ -1,6 +1,6 @@
 # 像素起子桌面版 · Windows 原生浮窗
 
-版本 `3.1.0d`，与原版插件 `3.1.0` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 30px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
+版本 `3.2.0d`，与原版插件 `3.2.0` 同步，后缀 `d` 表示桌面版。构建时自动读取原版 `PixelRunner/manifest.json`；Adobe manifest 与 npm 内部版本保留数字格式，界面、日志和安装包名称使用带 `d` 的版本。本目录采用 **UXP Hybrid + C++ + Microsoft WebView2**。窗口使用 32px 单行标题栏，取消系统标题栏，保留拖动、边缘缩放、置顶、最小化和最大化。
 
 打开方式与一般 PS 插件相同：先启动 Photoshop，从插件菜单打开像素起子。主界面显示在 Windows 浮窗中，界面与原生组件直接传递消息，无需打开 UXP WebView，也无需选择连接文件夹。
 
@@ -9,7 +9,7 @@
 需要 Windows 10/11 x64、Photoshop 26.0+、Microsoft Edge WebView2 Runtime。
 
 1. 保存图片并关闭 Photoshop。
-2. 完整解压 `PixelRunner-Desktop-3.1.0d-Windows.zip`，不要在压缩包内直接运行。
+2. 完整解压 `PixelRunner-Desktop-3.2.0d-Windows.zip`，不要在压缩包内直接运行。
 3. 右键 **安装像素起子（右键以管理员身份运行）.cmd**，选择「以管理员身份运行」，在系统授权窗口选择「是」。普通双击也会自动请求系统授权。
 4. 选择要安装的 Photoshop，点击「安装到这里」。
 5. 重新打开 Photoshop，选择 **增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台**。
@@ -57,16 +57,16 @@ Photoshop
 - 整份资料使用 Windows DPAPI 当前用户加密；原子替换前保留 `data.v1.bak`，主文件异常时尝试恢复上一份有效备份。
 - 升级、脚本卸载和重新安装不删除该目录。在同一电脑、同一 Windows 用户下可继续使用。删除 Windows 用户目录或手动删除该目录仍会失去资料；加密文件不能直接复制到另一台电脑使用。
 - 首次启动自动读取原版 `com.tsune.pixelrunner` 的 UXP 用户存储，优先当前 PS 版本；没有资料时再查找其他 PS 大版本。
-- 自动合并应用、提示词、API 档案和设置。桌面版已有修改优先，API 档案按密钥及区域去重，并修正重复档案 ID；不复制原版的授权码和安装身份。
+- 自动合并应用、提示词、API 档案和设置。桌面版已有修改优先，API 档案按密钥及区域去重，并修正重复档案 ID；已有有效桌面授权优先；否则仅在原版授权签名与其安装身份校验通过时成对导入。两边均未激活且桌面缺少有效安装身份时，可沿用原版的有效安装身份。仅能导入旧存储中的资料，无法读取标准面板已转存到 UXP secureStorage 的密钥，需要在桌面版重新填写。
 - 导入只读取原版，不修改其资料。导入成功后记住状态，以后两边独立保存，不实时同步；没有找到原版时下次启动继续检查。读取暂时失败时显示提示，已有桌面版资料仍可使用。
 - 旧桌面版 UXP 存储会保留兼容副本。用户资料写入失败会明确报错，不会悄悄改存到浏览器而显示成功。
 
 ## 发给用户的文件
 
-直接分发 `out/PixelRunner-Desktop-3.1.0d-Windows.zip`。它包含：
+直接分发 `out/PixelRunner-Desktop-3.2.0d-Windows.zip`。它包含：
 
 ```text
-PixelRunner-Desktop-3.1.0d-Windows/
+PixelRunner-Desktop-3.2.0d-Windows/
   安装像素起子（右键以管理员身份运行）.cmd
   卸载像素起子（保留资料）.cmd
   先看这里－安装说明.txt
@@ -92,8 +92,8 @@ npm run package:win
 `setup:native` 获取微软官方 WebView2 SDK 和 nlohmann/json 头文件。原生 DLL 通过 Zig 编译为 x64 Windows；可通过环境变量 `PIXELRUNNER_ZIG` 指定其他兼容 Zig 编译器。
 
 - `out/plugin/`：可加载的插件目录，含 manifest、UI、UXP bundle、原生 addon 和 WebView2Loader.dll。
-- `out/PixelRunner-Desktop-3.1.0d-Windows.zip`：发给用户的压缩包。
-- `out/PixelRunner-Desktop-3.1.0d-Windows/`：压缩包对应目录。
+- `out/PixelRunner-Desktop-3.2.0d-Windows.zip`：发给用户的压缩包。
+- `out/PixelRunner-Desktop-3.2.0d-Windows/`：压缩包对应目录。
 - `.tools/`：本机 SDK 和下载缓存，不进版本控制。
 - `.build/`：原生编译缓存和验证程序，不进入安装包。
 

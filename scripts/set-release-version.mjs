@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { syncAppVersion } from "./sync-app-version.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +40,7 @@ for (const relativePath of versionFiles) {
   if (output !== source) fs.writeFileSync(filePath, output, "utf8");
 }
 
+syncAppVersion(path.join(root, "PixelRunner"), version);
 console.log(`Release version synchronized to ${version}.`);
 
 const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");

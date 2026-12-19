@@ -1,31 +1,20 @@
 import { pickLocaleText as text } from "../shared/i18n.js";
 
-// Only UI preferences and stable tool button IDs are saved, never searches or input values.
-const key = "pixelrunner.panel.v1";
-function readPreferences() {
-  try {
-    const data = JSON.parse(localStorage.getItem(key));
-    if (Array.isArray(data?.stars) && Array.isArray(data?.recent)) return data;
-  } catch { /* Storage can be unavailable in a WebView. */ }
-  return { stars: [], recent: [] };
-}
-
-export function bindPanelNavigation() {
-  const prefs = readPreferences();
-  const save = () => {
-    try { localStorage.setItem(key, JSON.stringify(prefs)); } catch { /* Session only. */ }
-  };
+export function bindPanelNavigation(modules) {
+  const prefs = modules.state.state.panelPreferences;
+  const save = (backup) => modules.panelPreferences.save(modules.state.STORAGE_KEYS.PANEL_PREFERENCES, prefs, { backup });
   const compact = document.getElementById("compactLayout");
-  compact.checked = prefs.compact === true;
-  document.body.classList.toggle("compact-layout", compact.checked);
-  compact.addEventListener("change", () => {
-    document.body.classList.toggle("compact-layout", compact.checked);
+  if (compact) compact.checked = prefs.compact === true;
+  document.body.classList.toggle("compact-layout", compact?.checked === true);
+  compact?.addEventListener("change", () => {
+    document.body.classList.toggle("compact-layout", compact?.checked === true);
     prefs.compact = compact.checked;
-    save();
+    save(true);
   });
   document.querySelectorAll(".settings-jumps button").forEach(button => {
     button.addEventListener("click", () => {
       const target = document.getElementById(button.dataset.jump);
+      if (!target) return;
       if (target.matches("details")) target.open = true;
       (target.querySelector("summary") || target).focus({ preventScroll: true });
       target.scrollIntoView({ block: "start" });
@@ -37,6 +26,7 @@ export function bindPanelNavigation() {
   const favorites = document.getElementById("toolFavorites");
   const recent = document.getElementById("toolRecent");
   const empty = document.getElementById("toolNoResults");
+  if (!tools || !search || !favorites || !recent || !empty) return;
   let filter = "";
   const items = [];
   for (const row of tools.querySelectorAll(".tool-studio-grid > section, .image-splitter-tool-card, .tool-item")) {
@@ -52,12 +42,12 @@ export function bindPanelNavigation() {
     items.push({ row, name, id, star });
     star.addEventListener("click", () => {
       prefs.stars = prefs.stars.includes(id) ? prefs.stars.filter(item => item !== id) : [...prefs.stars, id];
-      save();
+      save(true);
       refresh();
     });
     action.addEventListener("click", () => {
       prefs.recent = [id, ...prefs.recent.filter(item => item !== id)].slice(0, 6);
-      save();
+      save(false);
       if (filter === "recent") refresh();
     });
   }

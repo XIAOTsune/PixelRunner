@@ -215,7 +215,6 @@
     // Strength should add optical energy without turning the extracted source into a white matte.
     const strengthDrive = Math.pow(strengthRatio, 1.22);
     // Radius should mostly move energy outward into halo instead of boosting local white.
-    const spreadEnergyCompensation = 1 - spreadRatio * 0.12 - spreadAir * 0.04;
     const radiusEnergyDamping = 1 / (1 + lensArea * 1.55);
     // Physical mapping: strength=0 should produce zero emitted glow energy.
     const strengthEnergyBoost = strengthDrive * 8.2;

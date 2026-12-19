@@ -364,7 +364,20 @@
   }
 }
 
+.ps-document-ratio {
+  align-self: flex-end;
+  margin-inline-start: auto;
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
 .image-capture-stage-note {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  align-items: baseline;
   color: var(--muted);
   font-size: 10px;
   line-height: 1.3;

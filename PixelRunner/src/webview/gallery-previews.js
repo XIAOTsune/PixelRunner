@@ -1,0 +1,113 @@
+import { MAX_THUMBNAIL_CHARS } from "../shared/gallery-limits.js";
+
+// Only the selected, full-size image may own an object URL. Cards and thumbnails
+// can outlive the modal (and one another), so they only receive small data URLs.
+export async function makeThumbnail(src) {
+  const image = new Image();
+  if (/^https?:/i.test(src)) image.crossOrigin = "anonymous";
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Preview timeout")), 15000);
+      image.onload = () => { clearTimeout(timeout); resolve(); };
+      image.onerror = () => { clearTimeout(timeout); reject(new Error("Preview unavailable")); };
+      image.src = src;
+    });
+    const longest = Math.max(image.naturalWidth, image.naturalHeight);
+    if (longest <= 320 && src.length <= MAX_THUMBNAIL_CHARS && /^data:image\/(png|jpeg|webp);base64,/i.test(src)) return src;
+    const canvas = document.createElement("canvas");
+    for (const size of [320, 220, 128, 80]) {
+      const scale = Math.min(1, size / longest);
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      const thumb = canvas.toDataURL("image/webp", size === 320 ? 0.82 : 0.7);
+      if (thumb.length <= MAX_THUMBNAIL_CHARS) return thumb;
+    }
+    return "";
+  } finally {
+    image.onload = image.onerror = null;
+    image.removeAttribute("src");
+  }
+}
+
+// Bound simultaneous decodes. Replacing/deleting a queued item drops its source
+// immediately; an already running decode must still match its job on completion.
+export function createThumbnailQueue(onReady) {
+  const jobs = new Map();
+  let active = 0;
+  async function decode(item, job) {
+    if (typeof job.src !== "function") return makeThumbnail(job.src);
+    const isCurrent = () => jobs.get(item) === job;
+    const resolved = await job.src(isCurrent);
+    try {
+      return isCurrent() && resolved.src ? await makeThumbnail(resolved.src) : "";
+    } finally {
+      resolved.revoke?.();
+    }
+  }
+  function pump() {
+    for (const [item, job] of jobs) {
+      if (active >= 2) return;
+      if (job.started) continue;
+      job.started = true;
+      active++;
+      // A CDN without CORS may still allow display in an ordinary <img>.
+      // Never pin a failed full-size data URL or a borrowed blob as a thumbnail.
+      void decode(item, job).catch(() => typeof job.src === "string" && /^https?:/i.test(job.src) ? job.src : "").then(src => {
+        if (jobs.get(item) !== job) return;
+        jobs.delete(item);
+        if (!src) return;
+        item.thumbnailSrc = src;
+        onReady(item);
+      }).finally(() => {
+        active--;
+        pump();
+      });
+    }
+  }
+  return {
+    schedule(item, src) {
+      jobs.delete(item);
+      if (!src || typeof Image === "undefined") return;
+      jobs.set(item, { src, started: false });
+      pump();
+    },
+    cancel(item) { jobs.delete(item); }
+  };
+}
+
+// A single owner instead of a per-card URL cache. Selection, removal, grid
+// mode and modal close all retire the same lease, including in-flight reads.
+export function createStagePreview(resolveImage, syncImage) {
+  let current = null;
+  function release() {
+    if (!current) return;
+    clearTimeout(current.timer);
+    current.resolved?.revoke?.();
+    current = null;
+  }
+  function show(item, image) {
+    if (current?.item !== item) {
+      release();
+      const lease = { item, image, resolved: null, timer: 0 };
+      current = lease;
+      if (item.filePath && !item.dataUrl) {
+        // Don't start a host transfer for every intermediate arrow-key press.
+        lease.timer = setTimeout(async () => {
+          const isCurrent = () => current === lease;
+          try {
+            const resolved = await resolveImage(item, isCurrent);
+            if (!isCurrent()) return resolved?.revoke?.();
+            lease.resolved = resolved;
+            if (resolved?.src) syncImage(lease.image, resolved.src);
+          } catch {
+            // A temporary file may have expired. Keep the preview visible.
+          }
+        }, 80);
+      }
+    }
+    current.image = image;
+    syncImage(image, current.resolved?.src || item.dataUrl || item.outputUrl || item.thumbnailSrc);
+  }
+  return { show, release };
+}

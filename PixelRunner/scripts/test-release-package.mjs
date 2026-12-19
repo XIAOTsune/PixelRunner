@@ -79,7 +79,7 @@ assert.ok(!getReleaseBuildArgs("fixture").includes("--network-panel"));
 assert.ok(getReleaseBuildArgs("fixture", { flavor: "hybrid" }).includes("hybrid"));
 
 function archiveFixture(nextManifest = manifest, hostBundle = "// standard UXP host") {
-  return ["manifest.json", "index.html", "app.html", "dist/app.css", "dist/app.bundle.js", "dist/core.bundle.js", "dist/host.bundle.js"]
+  return ["manifest.json", "index.html", "app.html", "dist/app.css", "dist/app.bundle.js", "dist/core.bundle.js", "dist/tools.core.js", "dist/relight-meshes.js", "dist/effect-catalog.js", "dist/host.bundle.js"]
     .map((name) => ({ name, bytes: Buffer.from(name === "manifest.json" ? JSON.stringify(nextManifest) : name === "dist/host.bundle.js" ? hostBundle : "") }));
 }
 assert.doesNotThrow(() => assertReleaseArchiveSafety(archiveFixture()));
@@ -96,6 +96,9 @@ const hybridFiles = [...archiveFixture(hybridManifest),
   { name: "win/x64/PixelRunnerNetworkHelper.exe", bytes: Buffer.alloc(0) }];
 assert.doesNotThrow(() => assertReleaseArchiveSafety(hybridFiles, hybrid));
 for (const [files, flavor] of [[archiveFixture(), standard], [hybridFiles, hybrid]]) {
+  for (const asset of ["dist/tools.core.js", "dist/effect-catalog.js", "dist/relight-meshes.js"]) {
+    assert.throws(() => assertReleaseArchiveSafety(files.filter(file => file.name !== asset), flavor), error => error.message.includes(asset));
+  }
   for (const name of ["Adobe域名拦截.ps1", "assets/other.PS1"]) {
     assert.throws(() => assertReleaseArchiveSafety([...files, { name, bytes: Buffer.alloc(0) }], flavor), /禁止的敏感文件/);
   }

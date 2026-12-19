@@ -4,6 +4,10 @@ export default [
   {
     files: ["src/**/*.js", "scripts/**/*.mjs"],
     rules: {
+      "eqeqeq": ["error", "always", { null: "ignore" }],
+      "no-eval": "error",
+      "no-implied-eval": "error",
+      "no-new-func": "error",
       "no-undef": "error",
       "no-unused-vars": ["error", { caughtErrorsIgnorePattern: "^_", argsIgnorePattern: "^_" }],
       "no-dupe-keys": "error",

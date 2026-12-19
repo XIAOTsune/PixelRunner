@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
+import { getLocalResultPreview, hasResultReference } from "../src/webview/workspace/task-model.js";
+
 import { readFile } from "node:fs/promises";
 import { mergeCachedPngInfo } from "../src/host/photoshop/service.js";
 import { extractOutputItems, extractReadyOutputItems, extractReadyOutputUrl } from "../src/host/runninghub.js";
 import { appendUploadTransferChunk, consumeUploadTransfer, createUploadTransfer } from "../src/host/bridge-transfer.js";
+
+const thumbnailOnly = { thumbnailSrc: "data:image/webp;base64,AAAA" };
+assert.equal(getLocalResultPreview(thumbnailOnly), "", "never recover a damaged original from a card thumbnail");
+assert.equal(hasResultReference(thumbnailOnly), false);
 
 globalThis.window = {
   PixelRunnerModules: {

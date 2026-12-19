@@ -116,10 +116,21 @@ export function createAccount({
 
     setThirdPartyAccountSummary(payload, { ...(current || {}), ok: false, loading: true, error: "" });
     renderWorkspaceAccountSummary();
+    // Do not serialize reference images or previews just to read the balance.
+    const { apiUrl, apiKey, channelId, apiFormat, region, timeoutMs } = payload;
+    const config = payload.config || {};
+    const accountRequest = {
+      provider, apiUrl, apiKey, channelId, apiFormat, region, timeoutMs,
+      config: { apiUrl: config.apiUrl, apiKey: config.apiKey, channelId: config.channelId, apiFormat: config.apiFormat, region: config.region }
+    };
     const request = modules.runtime
-      .callHost(`thirdParty.${provider}.fetchAccountStatus`, [payload], { timeoutMs: 18000 })
-      .then((account) => setThirdPartyAccountSummary(payload, { ...account, loading: false, error: "" }))
+      .callHost(`thirdParty.${provider}.fetchAccountStatus`, [accountRequest], { timeoutMs: 18000 })
+      .then((account) => {
+        if (thirdPartyAccountRefreshPromises.get(key) !== request) return null;
+        return setThirdPartyAccountSummary(payload, { ...account, loading: false, error: "" });
+      })
       .catch((error) => {
+        if (thirdPartyAccountRefreshPromises.get(key) !== request) return null;
         const failed = setThirdPartyAccountSummary(payload, {
           ok: false,
           loading: false,
@@ -192,22 +203,29 @@ export function createAccount({
     const provider = String(task.provider || "").trim();
     const apiUrl = String(task.apiUrl || "").trim().replace(/\/+$/, "");
     const now = Date.now();
+    // A new submission can affect this balance even after generation has finished.
+    const activity = { ...task, finishedAt: now };
     return getRunningTasks().some((item) => {
       if (!item || !isThirdPartyTaskRecord(item) || String(item.taskId || "").trim() === taskId) return false;
       if (String(item.provider || "").trim() !== provider) return false;
       if (String(item.apiUrl || "").trim().replace(/\/+$/, "") !== apiUrl) return false;
-      return doTaskActivityWindowsOverlap(task, item, now);
+      return doTaskActivityWindowsOverlap(activity, item, now);
     });
   }
 
   async function refreshThirdPartyAccountAndPatchTaskCharge(taskId, payload) {
     const normalizedTaskId = String(taskId || "").trim();
     if (!normalizedTaskId || !payload || !isThirdPartyRunPayload(payload)) return null;
-    const task = getRunningTasks().find((item) => String(item.taskId || "") === normalizedTaskId) || null;
+    const findTask = () => getRunningTasks().find((item) => item.taskId === normalizedTaskId);
+    const original = findTask();
     const account = await refreshThirdPartyAccountSummary(payload, { quiet: true, force: true });
-    if (!task || hasTaskChargeValue(task) || hasOverlappingThirdPartyTask(task) || !account || !account.ok) return null;
+    const task = findTask();
+    if (!account?.ok || !original || !task || task.createdAt !== original.createdAt ||
+        task.accountSnapshot !== original.accountSnapshot || task.apiKey !== original.apiKey ||
+        hasTaskChargeValue(task) || hasOverlappingThirdPartyTask(task)) return null;
     const before = task.accountSnapshot && typeof task.accountSnapshot === "object" ? task.accountSnapshot : null;
-    const beforeBalance = Number(before && before.balance);
+    if (before?.balance == null || account.balance == null) return null;
+    const beforeBalance = Number(before.balance);
     const afterBalance = Number(account.balance);
     if (!Number.isFinite(beforeBalance) || !Number.isFinite(afterBalance) || beforeBalance <= afterBalance) return null;
     const balanceCharge = Number((beforeBalance - afterBalance).toFixed(4));
@@ -216,6 +234,12 @@ export function createAccount({
     const patch = { charge: balanceCharge, balanceCharge, coinsCharge: null, chargeDisplay };
     upsertRunningTask({ taskId: normalizedTaskId, ...patch });
     return patch;
+  }
+
+  function scheduleThirdPartyTaskChargeRefresh(taskId, payload) {
+    void refreshThirdPartyAccountAndPatchTaskCharge(taskId, payload).catch(() => {
+      modules.ui.logToWorkspace("未能更新本次消费信息，不影响任务结果。", "warn");
+    });
   }
 
   async function refreshPendingRunningHubTaskCharge(task, options = {}) {
@@ -255,7 +279,7 @@ export function createAccount({
   return {
     getCurrentThirdPartyAccountPayload, renderWorkspaceAccountSummary,
     refreshThirdPartyAccountSummary, getThirdPartyAccountSnapshot,
-    refreshThirdPartyAccountAndPatchTaskCharge, refreshPendingRunningHubTaskCharge,
+    scheduleThirdPartyTaskChargeRefresh, refreshPendingRunningHubTaskCharge,
     scheduleAccountSummaryRefresh
   };
 }

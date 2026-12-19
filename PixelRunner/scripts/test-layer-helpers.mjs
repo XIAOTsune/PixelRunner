@@ -129,10 +129,12 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
         const obj = desc._obj;
 
         if (obj === "set" && Array.isArray(desc._target) && desc._target[0]?._ref === "channel" && desc._target[0]?._property === "selection") {
-          doc.selection = null;
+          if (doc.selection?.load) doc.selection.bounds = null;
+          else doc.selection = null;
           results.push({});
           continue;
         }
+        if (obj === "groupEvent" && !doc.ignoreClip) doc.activeLayers[0].isClippingMask = true;
         if (obj === "select") {
           const target = Array.isArray(desc._target) ? desc._target[0] : desc._target;
           if (target && target._ref === "layer" && target._id) {
@@ -459,6 +461,96 @@ function createMockPhotoshop({ mode = "RGBColorMode", bitsPerChannel = 8, hasSel
     (c) => c._obj === "select" && Array.isArray(c._target) && c._target[0]?._ref === "channel"
   );
   assert.equal(lastSelectChannel?._target[0]?._value, "RGB", "restores composite RGB channel after copying mask");
+}
+
+// Clipped output is isolated from input and does not use Apply Image or merge.
+for (const bits of [8, 16]) {
+  const ctx = createMockPhotoshop({ bitsPerChannel: bits });
+  const doc = ctx.document;
+  doc.width = 552;
+  doc.height = 42;
+  const ai = await doc.createLayer({ name: "AI" });
+  const observer = await doc.createLayer({ name: "Observer" });
+  const writes = [];
+  let disposed = 0, fail = false, matched = false;
+  ctx.photoshop.imaging = {
+    async getPixels({ layerID, sourceBounds, componentSize }) {
+      assert.equal(componentSize, bits);
+      assert.deepEqual(doc.layers.filter(l => l.visible).map(l => l.name), ["Background"]);
+      if (layerID) assert.equal(layerID, ai.id);
+      const { left, top, right, bottom } = sourceBounds;
+      const width = right - left, height = bottom - top;
+      const raw = bits === 8 ? new Uint8Array(width * height * 3) : new Uint16Array(width * height * 3);
+      for (let i = 0; i < raw.length; i++) {
+        const value = layerID || matched ? 120 : 120 + (Math.floor(i / 3) % 2 ? -7 : 7);
+        raw[i] = bits === 8 ? value : value * 128;
+      }
+      return { sourceBounds, level: 0, imageData: { width, height, components: 3, colorProfile: "Native RGB",
+        getData: async () => raw, dispose() { disposed++; } } };
+    },
+    async createImageDataFromBuffer(data, opts) {
+      assert.equal(opts.colorProfile, "Native RGB");
+      assert.equal(data.BYTES_PER_ELEMENT, bits / 8);
+      assert.equal(data.length, opts.width * opts.height * 4);
+      return { ...opts, dispose() { disposed++; } };
+    },
+    async putPixels({ layerID, targetBounds, imageData }) {
+      assert.notEqual(layerID, ai.id);
+      if (fail) throw Error("write failed");
+      writes.push([layerID, targetBounds.left, targetBounds.top, imageData.width, imageData.height]);
+    }
+  };
+  const request = { action: "detailTransfer", outputMode: "compensation", layerId: ai.id, detailStrength: 65,
+    targetBounds: { left: 7, top: 4, right: 547, bottom: 40 } };
+  const res = await runToolActionByName(request, ctx);
+  const layer = ctx.findLayer(res.resultLayerId);
+  assert.deepEqual(writes, [[layer.id, 7, 4, 512, 36], [layer.id, 519, 4, 28, 36]]);
+  assert.equal(disposed, 6);
+  assert.deepEqual(doc.layers.slice(0, 3), [observer, layer, ai]);
+  assert.equal(layer.blendMode, "linearLight");
+  assert.equal(layer.opacity, 65);
+  assert.equal(layer.isClippingMask, true);
+  assert.equal(ai.opacity, 100);
+  assert.ok(ai.visible && observer.visible);
+  assert.ok(ctx.commands.some(c => c._obj === "groupEvent"));
+  assert.ok(!ctx.commands.some(c => ["mergeLayersNew", "applyImageEvent", "gaussianBlur"].includes(c._obj)));
+  fail = true;
+  await assert.rejects(runToolActionByName(request, ctx), /write failed/);
+  assert.equal(disposed, 9);
+  assert.ok(ai.visible && observer.visible && layer.visible);
+  assert.equal(doc.layers.length, 4, "remove failed output");
+  matched = true;
+  assert.equal((await runToolActionByName(request, ctx)).skipped, true);
+  assert.equal(doc.layers.length, 4, "no empty correction layer");
+  matched = false;
+  fail = false;
+  doc.ignoreClip = true;
+  await assert.rejects(runToolActionByName(request, ctx), /剪贴|clip/);
+  assert.equal(doc.layers.length, 4, "do not leave an unclipped layer");
+  doc.ignoreClip = false;
+  ctx.photoshop.core.executeAsModal = fn => fn({ isCancelled: true });
+  await assert.rejects(runToolActionByName(request, ctx), /取消|cancelled/);
+  assert.equal(doc.layers.length, 4);
+  assert.ok(ai.visible && observer.visible && layer.visible);
+  ctx.photoshop.core.executeAsModal = fn => fn();
+  doc.activeLayers = [ai];
+  const bounds = { left: 12, top: 3, right: 34, bottom: 21 };
+  doc.selection = { bounds };
+  const manual = { action: "detailTransfer", outputMode: "compensation" };
+  await assert.rejects(runToolActionByName(manual, ctx), /选区|selection/);
+  assert.equal(doc.selection.bounds, bounds);
+  let saved, loads = 0;
+  doc.channels = { getByName(name) { assert.equal(name, saved); return { async remove() { saved = null; } }; } };
+  doc.selection.save = async name => { saved = name; };
+  doc.selection.load = async () => { doc.selection.bounds = bounds; loads++; };
+  const selected = await runToolActionByName(manual, ctx);
+  assert.deepEqual(writes.at(-1), [selected.resultLayerId, 12, 3, 22, 18]);
+  assert.ok(ctx.commands.some(c => c.using?._value === "revealSelection"));
+  assert.equal(loads, 2, "selection used for the mask, then restored");
+  assert.equal(saved, null);
+  assert.equal(doc.selection.bounds, bounds);
+  ai.isClippingMask = true;
+  await assert.rejects(runToolActionByName(request, ctx), /剪贴|unclipped/);
 }
 
 console.log("Layer helper tests passed.");

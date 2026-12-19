@@ -1,5 +1,24 @@
 import { normalizeCaptureMaxDimension } from "../shared/capture-resolution.js";
 
+export function readImageFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = reader.onabort = () => reject(new Error("读取本地图片失败，请重新选择图片。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+// ComfyUI image and mask nodes need the original pixels and alpha, not the JPEG upload encoding.
+export async function buildComfyLocalImage(file, id) {
+  const dataUrl = file.dataUrl || await readImageFileAsDataUrl(file);
+  const mimeType = /^data:(image\/[^;,]+)/i.exec(dataUrl)?.[1] || file.type || "image/png";
+  return {
+    id, source: "local-file", name: file.name || `local.${mimeType.split("/")[1]}`,
+    mimeType, dataUrl, uploadDataUrl: dataUrl
+  };
+}
+
 const TARGET_BYTES = 9_000_000;
 const HARD_LIMIT_BYTES = 10_000_000;
 const QUALITY_STEPS = [100, 95, 90, 85, 80, 70, 60, 50, 40, 30, 20, 10];

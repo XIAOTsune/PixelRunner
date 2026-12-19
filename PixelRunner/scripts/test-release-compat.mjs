@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
@@ -28,12 +29,27 @@ try {
   // Exercise the exact build arguments used by the standard release packager.
   await execFileAsync(process.execPath, getReleaseBuildArgs(tempDir), { cwd: rootDir });
 
-  for (const bundleName of ["core.bundle.js", "host.bundle.js", "app.bundle.js"]) {
+  for (const bundleName of ["core.bundle.js", "tools.core.js", "host.bundle.js", "app.bundle.js", "relight-meshes.js", "effect-catalog.js"]) {
     const bundlePath = path.join(outputDir, bundleName);
     const bundle = await readFile(bundlePath, "utf8");
     assert.ok(bundle.length > 0, `${bundleName} is generated`);
     assert.doesNotMatch(bundle, /\b_0x[\da-f]+\b/i, `${bundleName} is not obfuscated in the compatibility release`);
     assert.doesNotMatch(bundle, /sourceMappingURL\s*=/i, `${bundleName} does not expose a source map`);
+    if (bundleName === "effect-catalog.js") {
+      const api = {};
+      runInNewContext(bundle, api);
+      const { EFFECT_PRESETS } = await import("../src/webview/third-party-effect-catalog.js");
+      assert.deepEqual(Array.from(api.PixelRunnerEffectCatalog.EFFECT_PRESETS, p => p.id), EFFECT_PRESETS.map(p => p.id));
+    }
+    if (bundleName === "app.bundle.js" || bundleName === "core.bundle.js") {
+      assert.doesNotMatch(bundle, /head-portrait-refine/, "preset data must stay out of startup bundles");
+    }
+    if (bundleName === "relight-meshes.js") {
+      const api = {};
+      runInNewContext(bundle, api);
+      const meshes = JSON.parse(await readFile(path.join(rootDir, "src/webview/relight-meshes.json"), "utf8"));
+      assert.deepEqual(JSON.parse(JSON.stringify(api.PixelRunnerRelightMeshes)), meshes);
+    }
     if (bundleName === "host.bundle.js") {
       assert.doesNotMatch(bundle, /pixelrunner-network\.uxpaddon|PixelRunnerNetworkHelper|startHelperHttp|takeHttpMessages/,
         "standard host bundle must not depend on a native network addon or helper");

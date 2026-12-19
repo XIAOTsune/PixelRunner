@@ -1,8 +1,8 @@
-import { encodeLocalImageAsJpeg } from "../local-image.js";
+import { encodeLocalImageAsJpeg, readImageFileAsDataUrl } from "../local-image.js";
 import { CAPTURE_PREVIEW_MAX_DIMENSION, CAPTURE_RESOLUTION_LIMITS } from "../../shared/capture-resolution.js";
 import { formatImageAssetMeta } from "../image-asset-meta.js";
 import { pickLocaleText } from "../../shared/i18n.js";
-import { getMomoReferenceUrls, MOMO_MJ_REFERENCES } from "../../shared/gemini-config.js";
+import { getMomoVersionOptions, getMomoReferenceUrls, MOMO_MJ_REFERENCES } from "../../shared/gemini-config.js";
 
 export function createFormInputs({
   modules, renderWorkspace, captureCurrentDocumentImage
@@ -328,7 +328,14 @@ export function createFormInputs({
       const key = String((input && input.key) || "").trim();
       if (!key || !(key in out)) return;
       if (!isImageInput(input)) return;
-      out[key] = buildImageInputPayloadValue(out[key]);
+      const asset = out[key];
+      const value = buildImageInputPayloadValue(asset);
+      if (app.momoMidjourney && hasImageAsset(asset)) {
+        // Send only the upload copy across the bridge, never a preview in preference to raw upload bytes.
+        if (asset.uploadBase64 && !asset.uploadDataUrl) value.dataUrl = "";
+        if (value.dataUrl) value.base64 = "";
+      }
+      out[key] = value;
     });
     inputs.forEach((input) => {
       if (!isNumericInput(input)) return;
@@ -389,15 +396,6 @@ export function createFormInputs({
     });
     renderWorkspace();
     return asset;
-  }
-
-  function readImageFileAsDataUrl(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error("读取本地图片失败，请重新选择图片。"));
-      reader.readAsDataURL(file);
-    });
   }
 
   function loadImageElement(source) {
@@ -528,7 +526,7 @@ export function createFormInputs({
 
     return `
       <div class="field dynamic-field image-field">
-        <div class="image-binding-card image-capture-field-card" data-action="capture-field-image" data-form-key="${runtime.escapeHtml(key)}" tabindex="0" role="group" aria-label="${label}">
+        <div class="image-binding-card image-capture-field-card" data-action="capture-field-image" data-form-key="${runtime.escapeHtml(key)}" tabindex="0" role="group" aria-label="${label}" data-reference-slot="${runtime.escapeHtml(key)}" data-filled="${hasImageFieldValue(asset)}" title="${pickLocaleText("Ctrl / Cmd + V 粘贴图片，或拖入任务/画廊缩略图", "Ctrl / Cmd + V to paste, or drag a task or gallery thumbnail here")}">
           <div class="image-capture-stage ${hasAssignedAsset ? "image-capture-stage-filled" : "image-capture-stage-empty"}" data-image-drop-zone="true" data-form-key="${runtime.escapeHtml(key)}">
             <div class="image-capture-stage-corners">
               <span class="image-capture-corner-label">${label}${requiredMark}</span>
@@ -709,18 +707,6 @@ export function createFormInputs({
     return `<label class="field dynamic-field"><span class="field-label">${label}${requiredMark}</span><input class="field-input" type="text" data-form-key="${escapedKey}"${placeholder} value="${runtime.escapeHtml(String(value ?? ""))}" /></label>`;
   }
 
-  function getMomoVersionOptions(values) {
-    const flag = String(values.prompt || "").match(/(?:^|\s)--(v|version|niji)(?:\s+|=)([\d.]+)/i);
-    const version = flag ? (flag[1].toLowerCase() === "niji" ? "niji_" : "") + flag[2] : values.model_version || "9";
-    return {
-      version, fromPrompt: Boolean(flag),
-      hd: ["9", "8.2"].includes(version),
-      detail: version === "7",
-      effects: ["9", "8.2", "7"].includes(version),
-      depth: version === "9"
-    };
-  }
-
   function syncNewApiMidjourneyVersionFields(container, values) {
     const form = container.querySelector?.(".mj-form");
     if (!form) return;
@@ -733,8 +719,8 @@ export function createFormInputs({
       form.querySelector(`[data-form-key="${key}"]`).closest(".field").hidden = !visible;
     }
     const role = form.querySelector("[data-mj-role]");
-    // Let the user clear a depth link after changing versions.
-    const disableDepth = !options.depth && !String(values.depthReferenceUrl || "").trim();
+    // Let the user clear a depth reference after changing versions.
+    const disableDepth = !options.depth && !hasImageAsset(values.depthImage) && !String(values.depthReferenceUrl || "").trim();
     if (disableDepth && role.value === "depthReferenceUrl") {
       role.value = "imageUrls";
       role.dispatchEvent(new Event("change", { bubbles: true }));
@@ -749,16 +735,15 @@ export function createFormInputs({
     let total = 0;
     let invalid = false;
     MOMO_MJ_REFERENCES.forEach((ref, index) => {
-      const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
-        : ref.key === "styleUrls" ? "styleUrlLinks"
-          : ref.key === "characterUrls" ? "characterUrlLinks" : ref.key;
+      const linksKey = ref.linksKey;
       const field = container.querySelector(`[data-form-key="${linksKey}"]`);
       const hint = container.querySelector(`#mj-error-${ref.key}`);
       const label = pickLocaleText(ref.zh, ref.en);
       try {
         const urls = getMomoReferenceUrls(ref, values[linksKey]);
         total += urls.length;
-        const captured = hasImageAsset(values[ref.key]) ? 1 : 0;
+        const captured = hasImageAsset(values[ref.imageKey]) ? 1 : 0;
+        if (ref.key === "depthReferenceUrl" && captured && urls.length) throw new Error("深度参考图和链接只能选一个。");
         total += captured;
         selector.options[index].textContent = label + (urls.length + captured ? ` · ${urls.length + captured}` : "");
         field.removeAttribute("aria-invalid");
@@ -770,7 +755,7 @@ export function createFormInputs({
         field.setAttribute("aria-invalid", "true");
         field.setAttribute("aria-describedby", hint.id);
         hint.textContent = pickLocaleText(error.message, ref.key === "depthReferenceUrl"
-          ? "Paste a single public HTTP(S) image URL." : "Paste one public HTTP(S) image URL per line.");
+          ? "Use one depth image or one public HTTP(S) image URL." : "Paste one public HTTP(S) image URL per line.");
         hint.hidden = false;
       }
     });
@@ -788,22 +773,22 @@ export function createFormInputs({
     const grid = group => `<div class="mj-grid">${app.inputs.filter(input => input.group === group).map(renderField).join("")}</div>`;
     const previous = modules.runtime.getById("dynamicInputContainer")?.querySelector?.(".mj-form");
     const open = selector => previous?.querySelector(selector)?.open ? "open" : "";
-    const filled = MOMO_MJ_REFERENCES.find(({ key }) => hasImageAsset(values[key]) || String(values[key] || "").trim());
+    const filled = MOMO_MJ_REFERENCES.find(({ key, imageKey, linksKey }) =>
+      hasImageAsset(values[imageKey]) || String(values[linksKey] || values[key] || "").trim());
     const active = previous?.querySelector("[data-mj-role]")?.value || filled?.key || "imageUrls";
     const roles = MOMO_MJ_REFERENCES.map(ref =>
       `<option value="${ref.key}" ${active === ref.key ? "selected" : ""}>${t(ref.zh, ref.en)}</option>`
     ).join("");
-    const slots = MOMO_MJ_REFERENCES.map(({ key }) => `
+    const slots = MOMO_MJ_REFERENCES.map(({ key, imageKey, linksKey }) => `
       <div class="mj-slot" data-mj-slot="${key}" ${active === key ? "" : "hidden"}>
-        ${render(key)}
-        ${key === "depthReferenceUrl" ? "" : render(key === "imageUrls" ? "imageUrlLinks"
-          : key === "styleUrls" ? "styleUrlLinks" : "characterUrlLinks")}
+        ${fields[imageKey] ? render(imageKey) : ""}
+        ${render(linksKey)}
         <span class="dynamic-field-hint mj-url-error" id="mj-error-${key}" role="alert" hidden></span>
         ${key === "imageUrls" ? render("imageWeight") : ""}
       </div>`).join("");
     return `<div class="mj-form">
       ${render("prompt")}
-      <span class="dynamic-field-hint mj-v9-warning" data-mj-v9-warning role="status" hidden>${t("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.")}</span>
+      ${app.momoMidjourney ? "" : `<span class="dynamic-field-hint mj-v9-warning" data-mj-v9-warning role="status" hidden>${t("V9 的 Base64 参考图可能需要中转站适配，暂时无法保证可用。", "V9 Base64 references may require relay support and might not work yet.")}</span>`}
       ${grid("mj-basic")}
       <span class="dynamic-field-hint">${t("每次生成 4 张，按所选速度计费。", "Four images per request, billed at the selected speed.")}</span>
       <details class="mj-parameters mj-refs" ${open(".mj-refs")}>
@@ -813,7 +798,10 @@ export function createFormInputs({
         </label>
         ${slots}
         <div class="mj-reference-help">
-          <span class="dynamic-field-hint" role="status">${t("捕获图像会以 Base64 随请求发送。", "Captured images are sent as Base64 with the request.")}</span>
+          <span class="dynamic-field-hint" role="status">${app.momoMidjourney
+            ? t("开始生成时，捕获或导入的参考图会上传到墨墨图床。支持 JPEG、PNG、WebP，每张不超过 20 MiB。持有签名链接的人可在 24 小时内查看图片。",
+              "Captured or imported references upload to Momo when you start. JPEG, PNG or WebP, up to 20 MiB each. Anyone with the signed link can view the image for 24 hours.")
+            : t("捕获图像会以 Base64 随请求发送。", "Captured images are sent as Base64 with the request.")}</span>
         </div>
       </details>
       <details class="mj-parameters mj-more" ${open(".mj-more")}>
@@ -1020,7 +1008,7 @@ export function createFormInputs({
     getImageAssetPreviewSrc, buildImageInputPayloadValue, normalizePayloadInputs,
     pushCapturedAsset, clearImageInputValue, logImageCaptureTrace, captureAndAssignToInput,
     buildLocalImageAsset, applyLocalImageFile, handleLocalImageFile, renderImageInputArea,
-    formatPromptLengthHint, getMomoVersionOptions, syncNewApiMidjourneyVersionFields,
+    formatPromptLengthHint, syncNewApiMidjourneyVersionFields,
     syncNewApiMidjourneyReferenceFields, renderAppFields, captureWorkspaceFormSnapshot,
     restoreWorkspaceFormSnapshot, collectFormValuesFromDom, resolveSourceDocumentFromImageInputs,
     fieldLabel, isRequiredInput, isMissingRequiredValue, validateRunPayload, validateAppValues

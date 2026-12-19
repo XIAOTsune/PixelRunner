@@ -118,25 +118,31 @@ export function isNewerVersion(latestVersion, currentVersion) {
 export function isSafeUpdateHttpsUrl(value) {
   try {
     const url = new URL(String(value || "").trim());
-    return url.protocol === "https:" && Boolean(url.hostname);
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return false;
+    return (url.hostname === "github.com" && url.pathname.startsWith(`/${UPDATER_REPO_SLUG}/releases/`)) ||
+      DEFAULT_UPDATE_MANIFEST_SOURCES.some(source => source.url === url.origin + url.pathname);
   } catch (_) {
     return false;
   }
 }
 
-export function normalizePackageEntry(entry, flavor = "") {
+export function normalizePackageEntry(entry, flavor = "", tag = "") {
   if (!entry || typeof entry !== "object") return null;
   const url = String(entry.url || entry.browser_download_url || "").trim();
   if (!isSafeUpdateHttpsUrl(url)) return null;
   const name = String(entry.name || url.split("/").pop() || "").trim();
   const size = Number(entry.size);
   const sha256 = String(entry.sha256 || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size <= 0 || size > 256 * 1024 * 1024) return null;
+  if (!url.startsWith(`${UPDATER_RELEASES_PAGE_URL}/download/`) || !/\.zip$/i.test(url) || /[\\/]/.test(name)) return null;
+  if (tag && url !== `${UPDATER_RELEASES_PAGE_URL}/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`) return null;
+  if (flavor && matchAssetFlavorByName(name) !== flavor) return null;
   return {
     flavor: flavor ? normalizeBuildFlavor(flavor) : "",
     name,
     url,
-    size: Number.isFinite(size) && size >= 0 ? size : 0,
-    sha256: /^[0-9a-f]{64}$/.test(sha256) ? sha256 : ""
+    size,
+    sha256
   };
 }
 
@@ -153,20 +159,22 @@ export function matchAssetFlavorByName(fileName) {
 
 export function parseUpdateManifest(json) {
   if (!json || typeof json !== "object") return null;
+  if (json.schemaVersion !== undefined && json.schemaVersion !== 1) return null;
   const version = normalizeSemver(json.version || json.tag || json.tag_name);
   if (!version) return null;
   const tag = String(json.tag || json.tag_name || `v${version}`).trim();
+  if (normalizeSemver(tag) !== version) return null;
   const releaseUrl = isSafeUpdateHttpsUrl(json.releaseUrl)
     ? String(json.releaseUrl).trim()
     : `https://github.com/${UPDATER_REPO_SLUG}/releases/tag/${encodeURIComponent(tag)}`;
   const rawPackages = json.packages && typeof json.packages === "object" ? json.packages : {};
   const packages = {};
   for (const flavor of Object.keys(BUILD_FLAVOR_META)) {
-    const normalized = normalizePackageEntry(rawPackages[flavor], flavor);
+    const normalized = normalizePackageEntry(rawPackages[flavor], flavor, tag);
     if (normalized) packages[flavor] = normalized;
   }
   return {
-    schemaVersion: Number(json.schemaVersion) || 1,
+    schemaVersion: 1,
     version,
     tag,
     publishedAt: String(json.publishedAt || "").trim(),
@@ -198,7 +206,7 @@ export function parseGitHubReleaseResponse(json) {
       url: asset && asset.browser_download_url,
       size: asset && asset.size,
       sha256: digestRaw
-    }, flavor);
+    }, flavor, tag);
     if (normalized) packages[flavor] = normalized;
   }
   return {
@@ -213,19 +221,8 @@ export function parseGitHubReleaseResponse(json) {
   };
 }
 
-export function buildUpdateCheckSources(customManifestUrl = "") {
-  const sources = [];
-  const custom = String(customManifestUrl || "").trim();
-  if (isSafeUpdateHttpsUrl(custom)) {
-    sources.push({
-      id: "custom",
-      kind: "manifest",
-      label: "Custom Mirror",
-      url: custom
-    });
-  }
-  sources.push(...DEFAULT_UPDATE_MANIFEST_SOURCES);
-  return sources;
+export function buildUpdateCheckSources() {
+  return DEFAULT_UPDATE_MANIFEST_SOURCES;
 }
 
 // Pure-JS SHA-256 fallback so host verification works in any UXP / Node runtime without native crypto.

@@ -1,3 +1,4 @@
+import { base64ToUint8Array as decodeBase64ChunkToUint8Array } from "../shared/binary-base64.js";
 export function loadImage(dataUrl) {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -13,15 +14,6 @@ export function releaseCanvasBacking(canvas) {
     canvas.width = 0;
     canvas.height = 0;
   } catch (_) {}
-}
-
-function decodeBase64ChunkToUint8Array(base64Chunk) {
-  const binary = atob(String(base64Chunk || ""));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
 }
 
 function dataUrlToUint8Array(dataUrl) {
@@ -66,7 +58,7 @@ export function imageToImageData(image) {
   }
 }
 
-export async function imageDataToBlob(imageData, mimeType = "image/png") {
+export async function imageDataToBlob(imageData, mimeType = "image/png", trace = null) {
   const canvas = document.createElement("canvas");
   canvas.width = imageData.width;
   canvas.height = imageData.height;
@@ -77,7 +69,10 @@ export async function imageDataToBlob(imageData, mimeType = "image/png") {
   }
   try {
     context.putImageData(imageData, 0, 0);
-    return await canvasToBlob(canvas, mimeType);
+    trace?.mark("putImageData");
+    const blob = await canvasToBlob(canvas, mimeType);
+    trace?.mark("pngEncode");
+    return blob;
   } finally {
     releaseCanvasBacking(canvas);
   }

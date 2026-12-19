@@ -34,7 +34,7 @@ function fixture(initial={},source={found:false}){
   let entries={...initial},readOriginal=0;
   return {get entries(){return entries;},get readOriginal(){return readOriginal;},addon:{readUserData(){return JSON.stringify({entries});},writeUserData(text){const update=JSON.parse(text);for(const [key,value]of Object.entries(update.entries))if(!update.onlyMissing||!(key in entries))entries[key]=value;return true;},readPhotoshopData(){readOriginal++;return JSON.stringify(source);}}};
 }
-function legacyStorage(entries){return {length:Object.keys(entries).length,key(index){return Object.keys(entries)[index];},getItem(key){return entries[key]??null;},setItem(key,value){entries[key]=value;}};}
+function legacyStorage(entries){return {length:Object.keys(entries).length,key(index){return Object.keys(entries)[index];},getItem(key){return entries[key]??null;},setItem(key,value){entries[key]=value;},removeItem(key){delete entries[key];}};}
 
 test("desktop data survives a new plugin instance with no UXP local storage",()=>{
   const data=fixture(),old={rh_api_key:"native-test-api",rh_ai_apps_v2:'[{"id":"saved-app"}]',[INSTALLATION_ID_STORAGE_KEY]:"test-installation"};
@@ -42,7 +42,8 @@ test("desktop data survives a new plugin instance with no UXP local storage",()=
   first.setItem("rh_prompt_templates",'[{"id":"saved-prompt"}]');
   const reinstalled=createDesktopStorage(data.addon,{keyring:testKeyring});
   assert.equal(reinstalled.getItem("rh_api_key"),"native-test-api");
-  assert.equal(reinstalled.getItem("rh_ai_apps_v2"),old.rh_ai_apps_v2);
+  assert.equal(reinstalled.getItem("rh_ai_apps_v2"),'[{"id":"saved-app"}]');
+  assert.deepEqual(old,{});
   assert.equal(reinstalled.getItem("rh_prompt_templates"),'[{"id":"saved-prompt"}]');
   assert.equal(reinstalled.getItem(INSTALLATION_ID_STORAGE_KEY),"test-installation");
 });
@@ -149,4 +150,22 @@ test("an unavailable original plugin does not block existing desktop data and is
   const data=fixture({rh_api_key:"saved-test-key"});data.addon.readPhotoshopData=()=>{throw new Error("original database changing");};
   const store=createDesktopStorage(data.addon,{keyring:testKeyring});assert.equal(store.getItem("rh_api_key"),"saved-test-key");assert.match(store.migrationWarning,/暂未导入/);
   assert.equal(store.getItem("pixelrunner.desktop.importedOriginal.v1"),null);
+});
+
+test("failed native writes preserve the only legacy copy and never mirror later saves",()=>{
+  const data=fixture(),old={rh_api_key:"old", "pixelrunner.comfyui.config.v1":"secret"};
+  const legacy=legacyStorage(old), save=data.addon.writeUserData;
+  data.addon.writeUserData=()=>false;
+  assert.throws(()=>createDesktopStorage(data.addon,{legacy}));
+  assert.equal(old.rh_api_key,"old");
+  assert.equal(old["pixelrunner.comfyui.config.v1"],"secret");
+  data.addon.writeUserData=save;
+  const store=createDesktopStorage(data.addon,{legacy});
+  assert.deepEqual(old,{});
+  store.setItem("rh_api_key","updated");
+  assert.equal(data.entries.rh_api_key,"updated");
+  assert.deepEqual(old,{});
+  data.addon.writeUserData=()=>false;
+  assert.throws(()=>store.setItem("rh_api_key","failed"));
+  assert.equal(store.getItem("rh_api_key"),"updated");
 });

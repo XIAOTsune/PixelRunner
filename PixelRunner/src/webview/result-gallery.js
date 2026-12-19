@@ -1,13 +1,16 @@
+import { MAX_GALLERY_ITEMS } from "../shared/gallery-limits.js";
+import { createGallerySession } from "./gallery-session.js";
+import { createStagePreview, createThumbnailQueue } from "./gallery-previews.js";
 import { pickLocaleText } from "../shared/i18n.js";
 
 (function initResultGalleryModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
-  const MAX_GALLERY_ITEMS = 30;
 
   const galleryState = {
     items: [],
     selectedId: "",
     modalOpen: false,
+    viewMode: "single",
     compareSplit: 50,
     compareSplitEnabled: true,
     holdOriginal: false,
@@ -26,6 +29,24 @@ import { pickLocaleText } from "../shared/i18n.js";
   let actionsBound = false;
   let clearConfirmTimer = 0;
   const galleryImageSources = new WeakMap();
+  const stagePreview = createStagePreview((item, isCurrent) => modules.workspace.resolveResultImage(item, isCurrent), syncGalleryImage);
+  const beforePreview = createStagePreview((item, isCurrent) => modules.workspace.resolveResultImage(item, isCurrent), syncGalleryImage);
+  let session;
+  let touchTimer;
+  const thumbnails = createThumbnailQueue(item => {
+    session?.sync();
+    if (item.taskId) modules.workspace?.refreshTaskThumbnails?.();
+    if (!galleryState.modalOpen) return;
+    const modal = modules.runtime.getById("resultGalleryModal");
+    if (!modal) return;
+    if (item.id === galleryState.selectedId) {
+      const after = modal.querySelector(".result-gallery-img-after");
+      if (after) stagePreview.show(item, after);
+    }
+    for (const button of modal.querySelectorAll(".result-gallery-modal-thumb, .result-gallery-grid-cell")) {
+      if (button.dataset.galleryId === item.id) syncGalleryImage(button.querySelector("img"), item.thumbnailSrc);
+    }
+  });
 
   function pickText(zh, en, params) {
     return pickLocaleText(zh, en, params);
@@ -78,18 +99,6 @@ import { pickLocaleText } from "../shared/i18n.js";
     return galleryState.items.findIndex((entry) => entry.id === item.id);
   }
 
-  function getGridCandidateItems() {
-    const selected = getSelectedItem();
-    if (!selected) return [];
-    if (selected.batchGroupId) {
-      const sameBatch = galleryState.items.filter((item) => item.batchGroupId === selected.batchGroupId);
-      if (sameBatch.length >= 2) {
-        return sameBatch.slice(0, 4);
-      }
-    }
-    return galleryState.items.slice(0, 4);
-  }
-
   function resetTransform() {
     galleryState.zoom = 1;
     galleryState.panX = 0;
@@ -106,15 +115,68 @@ import { pickLocaleText } from "../shared/i18n.js";
     return galleryState.items.slice();
   }
 
+  // A reload can interrupt thumbnail generation after the original was saved.
+  // Recover missing previews only while the gallery is visible, two at a time.
+  function recoverThumbnail(item) {
+    if (!item.restored || item.thumbnailSrc) return;
+    thumbnails.schedule(item, item.filePath
+      ? isCurrent => modules.workspace.resolveResultImage(item, isCurrent)
+      : item.outputUrl);
+  }
+
+  function restoreSession() {
+    if (session || !modules.runtime?.isPluginRuntime?.()) return;
+    const warned = new Set();
+    session = createGallerySession({
+      onError(kind) {
+        if (warned.has(kind)) return;
+        warned.add(kind);
+        const message = kind === "update"
+          ? pickText("画廊更改未能保存，重启后可能再次显示已删除的图片。", "Gallery changes could not be saved. Deleted items may return after restarting.")
+          : kind === "restore"
+            ? pickText("画廊恢复失败，本次仅保留在内存中。", "Gallery restoration failed. This session is in memory only.")
+            : pickText("部分画廊图片未能缓存，请在关闭前保存原图。", "Some results could not be cached. Save the originals before closing.");
+        modules.ui?.logToWorkspace?.(message, "warn");
+      },
+      runtime: modules.runtime, getItems, evict: removeItem,
+      merge(records) {
+        // New results may have arrived while the host was validating the cache.
+        for (const row of records) {
+          if (galleryState.items.length >= MAX_GALLERY_ITEMS) break;
+          if (galleryState.items.some(item => item.id === row.id) || findItemByTaskId(row.taskId, row.outputIndex)) continue;
+          const item = {
+            ...row, restored: true, dataUrl: "", sourceDocument: null, resultImage: null,
+            comparison: row.beforePath ? { filePath: row.beforePath } : null
+          };
+          galleryState.items.push(item);
+          if (galleryState.modalOpen) recoverThumbnail(item);
+        }
+        getSelectedItem();
+        renderStrip();
+        if (galleryState.modalOpen) renderModal();
+      }
+    });
+    return session.restore();
+  }
+
   function addTaskResults(entries, options = {}) {
     const list = Array.isArray(entries) ? entries : [entries];
     const added = [];
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const raw = list[i];
       if (!raw || typeof raw !== "object") continue;
-      const src = String(raw.src || raw.previewDataUrl || raw.dataUrl || raw.outputUrl || "").trim();
       const filePath = String(raw.filePath || "").trim();
+      const outputUrl = String(raw.outputUrl || "").trim();
+      const mimeType = raw.mimeType || raw.resultImage?.mimeType || "image/png";
+      const resultImage = raw.resultImage && typeof raw.resultImage === "object" ? { ...raw.resultImage } : null;
+      const inline = raw.dataUrl || (!filePath && resultImage?.base64 ? `data:${mimeType};base64,${resultImage.base64}` : "");
+      if (resultImage) delete resultImage.base64;
+      const src = String(raw.src || raw.previewDataUrl || inline || outputUrl || "").trim();
       if (!src && !filePath) continue;
+      // Preserve one full source for inline-only results. A file preview is not
+      // an original, even if delivered as a large Base64 string by the host.
+      const previewOnly = !filePath && !inline && !outputUrl;
+      const dataUrl = filePath ? "" : String(inline || (previewOnly ? src : "")).trim();
 
       const item = {
         id: String(raw.id || createItemId()),
@@ -127,24 +189,37 @@ import { pickLocaleText } from "../shared/i18n.js";
         appName: String(raw.appName || "AI 任务").trim(),
         promptSummary: String(raw.promptSummary || "").trim().slice(0, 180),
         label: String(raw.label || "").trim(),
-        src,
-        outputUrl: String(raw.outputUrl || "").trim(),
-        dataUrl: String(raw.dataUrl || "").trim(),
-        previewDataUrl: String(raw.previewDataUrl || "").trim(),
+        thumbnailSrc: String(raw.thumbnailSrc || "").trim(),
+        dataUrl,
+        outputUrl,
+        previewOnly,
         filePath,
-        resultImage: raw.resultImage && typeof raw.resultImage === "object" ? raw.resultImage : null,
+        mimeType,
+        resultImage,
         originalPreviewSrc: String(raw.originalPreviewSrc || "").trim(),
         sourceDocument: raw.sourceDocument && typeof raw.sourceDocument === "object" ? raw.sourceDocument : null,
         returned: Boolean(raw.returned),
         createdAt: Number(raw.createdAt) || Date.now()
       };
 
+      if (!item.thumbnailSrc && src) {
+        if (src.startsWith("data:") && src.length < 4096) item.thumbnailSrc = src;
+        thumbnails.schedule(item, src);
+      }
       galleryState.items.unshift(item);
       added.unshift(item);
     }
 
     if (galleryState.items.length > MAX_GALLERY_ITEMS) {
-      galleryState.items = galleryState.items.slice(0, MAX_GALLERY_ITEMS);
+      const newest = new Set(added);
+      const kept = new Set([...galleryState.items].sort((a, b) =>
+        Number(newest.has(b)) - Number(newest.has(a)) || (b.usedAt || b.createdAt) - (a.usedAt || a.createdAt)
+      ).slice(0, MAX_GALLERY_ITEMS));
+      galleryState.items = galleryState.items.filter(item => {
+        if (kept.has(item)) return true;
+        thumbnails.cancel(item);
+        return false;
+      });
     }
 
     if (added.length > 0 && (options.selectNewest !== false || !galleryState.selectedId)) {
@@ -186,7 +261,9 @@ import { pickLocaleText } from "../shared/i18n.js";
     const idx = galleryState.items.findIndex((entry) => entry.id === itemId);
     if (idx < 0) return;
     const removed = galleryState.items[idx];
+    thumbnails.cancel(removed);
     galleryState.items.splice(idx, 1);
+    renderStrip();
     if (galleryState.selectedId === itemId) {
       const next = galleryState.items[Math.min(idx, galleryState.items.length - 1)] || null;
       galleryState.selectedId = next ? next.id : "";
@@ -218,14 +295,19 @@ import { pickLocaleText } from "../shared/i18n.js";
       : matches.find((item) => item.outputIndex === Number(outputIndex)) || null;
   }
 
-  function updateItemPreview(taskId, outputIndex = 0, previewSrc = "") {
+  function updateItemPreview(taskId, outputIndex = 0, previewSrc = "", { thumbnail = false } = {}) {
     const key = String(taskId || "").trim();
     const src = String(previewSrc || "").trim();
     if (!key || !src) return false;
     const target = findItemByTaskId(key, outputIndex);
     if (!target) return false;
-    target.src = src;
-    target.previewDataUrl = src;
+    thumbnails.cancel(target);
+    if (!thumbnail && target.previewOnly) target.dataUrl = src;
+    target.thumbnailSrc = thumbnail || src.length < 4096 ? src : "";
+    if (!thumbnail) {
+      thumbnails.schedule(target, src);
+      if (target.id === galleryState.selectedId) stagePreview.release();
+    }
     renderStrip();
     if (galleryState.modalOpen) renderModal();
     return true;
@@ -234,9 +316,15 @@ import { pickLocaleText } from "../shared/i18n.js";
   function removeItemsByTaskId(taskId) {
     const key = String(taskId || "").trim();
     if (!key) return;
+    session?.removeTask(key);
     const before = galleryState.items.length;
-    galleryState.items = galleryState.items.filter((item) => item.taskId !== key);
+    galleryState.items = galleryState.items.filter(item => {
+      if (item.taskId !== key) return true;
+      thumbnails.cancel(item);
+      return false;
+    });
     if (galleryState.items.length === before) return;
+    renderStrip();
     if (!galleryState.items.some((item) => item.id === galleryState.selectedId)) {
       galleryState.selectedId = galleryState.items[0] ? galleryState.items[0].id : "";
     }
@@ -251,7 +339,10 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (clearConfirmTimer) window.clearTimeout(clearConfirmTimer);
     clearConfirmTimer = 0;
     galleryState.clearConfirmPending = false;
+    galleryState.items.forEach(thumbnails.cancel);
     galleryState.items = [];
+    session?.clear();
+    renderStrip();
     galleryState.selectedId = "";
     resetTransform();
     if (galleryState.modalOpen) {
@@ -259,7 +350,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function openModal(itemId = "") {
+  function openModal(itemId = "", { viewMode = "single" } = {}) {
+    galleryState.viewMode = viewMode;
     if (!galleryState.items.length) return;
     if (itemId && galleryState.items.some((item) => item.id === itemId)) {
       galleryState.selectedId = itemId;
@@ -268,6 +360,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
     galleryState.holdOriginal = false;
     resetTransform();
+    if (!galleryState.modalOpen) galleryState.items.forEach(recoverThumbnail);
     galleryState.modalOpen = true;
     renderModal();
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
@@ -280,6 +373,14 @@ import { pickLocaleText } from "../shared/i18n.js";
 
   function closeModal() {
     galleryState.modalOpen = false;
+    if (galleryState.clearConfirmPending) {
+      window.clearTimeout(clearConfirmTimer);
+      galleryState.clearConfirmPending = false;
+      renderStrip();
+    }
+    for (const item of galleryState.items) if (item.restored && !item.thumbnailSrc) thumbnails.cancel(item);
+    beforePreview.release();
+    stagePreview.release();
     galleryState.holdOriginal = false;
     draggingSplit = false;
     draggingPan = false;
@@ -315,7 +416,14 @@ import { pickLocaleText } from "../shared/i18n.js";
   }
 
   function renderStrip() {
-    // Thumbnails are embedded directly on the right side of each task card.
+    session?.sync();
+    const open = modules.runtime?.getById?.("btnOpenGallery");
+    if (open) {
+      open.hidden = !galleryState.items.length;
+      open.textContent = `${pickText("画廊", "Gallery")} ${galleryState.items.length}`;
+    }
+    const clear = modules.runtime?.getById?.("btnClearGallery");
+    if (clear) clear.textContent = galleryState.clearConfirmPending ? pickText("确认清空?", "Confirm?") : pickText("清空画廊", "Clear gallery");
   }
 
   function applyStageTransformInPlace() {
@@ -336,6 +444,14 @@ import { pickLocaleText } from "../shared/i18n.js";
     if (!modal) return;
     const stage = modal.querySelector(".result-gallery-single-viewport");
     if (!stage) return;
+    const before = stage.querySelector(".result-gallery-img-before");
+    const item = getSelectedItem();
+    const visible = galleryState.compareSplitEnabled || galleryState.holdOriginal;
+    if (before && visible && item.comparison) beforePreview.show(item.comparison, before);
+    else {
+      beforePreview.release();
+      if (before) syncGalleryImage(before, visible ? item.originalPreviewSrc : "");
+    }
     const splitPct = Math.max(0, Math.min(100, galleryState.compareSplit));
     stage.style.setProperty("--gallery-split", `${splitPct}%`);
     stage.classList.toggle("is-hold-original", galleryState.holdOriginal);
@@ -380,6 +496,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         button.dataset.action = "gallery-select-item";
         button.dataset.galleryId = entry.id;
         const image = document.createElement("img");
+        image.draggable = true;
         image.loading = "lazy";
         image.decoding = "async";
         button.appendChild(image);
@@ -388,7 +505,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       const title = entry.label || entry.appName;
       if (button.title !== title) button.title = title;
       const image = button.firstElementChild;
-      syncGalleryImage(image, entry.src);
+      syncGalleryImage(image, entry.thumbnailSrc);
       const alt = `#${index + 1}`;
       if (image.alt !== alt) image.alt = alt;
       button.classList.toggle("is-selected", entry.id === selectedId);
@@ -400,6 +517,25 @@ import { pickLocaleText } from "../shared/i18n.js";
         button.appendChild(marker);
       } else if (!entry.returned && badge) badge.remove();
       if (container.children[index] !== button) container.insertBefore(button, container.children[index] || null);
+    });
+  }
+
+  function renderGrid(stage, selectedIndex) {
+    beforePreview.release();
+    stagePreview.release();
+    const start = Math.floor(selectedIndex / 4) * 4;
+    const page = galleryState.items.slice(start, start + 4);
+    syncGalleryLayout(stage, `<div class="result-gallery-grid-stage">${page.map((entry, index) => `
+      <button type="button" class="result-gallery-grid-cell" data-action="gallery-grid-select" data-gallery-id="${esc(entry.id)}">
+        <span class="result-gallery-grid-viewport" data-gallery-pan-surface="1">
+          <span class="result-gallery-zoom-layer"><img alt="#${start + index + 1}" decoding="async" draggable="false" /></span>
+        </span>
+        <span class="result-gallery-grid-badge-row"><span class="result-gallery-grid-badge">#${start + index + 1}</span></span>
+      </button>`).join("")}</div>`);
+    stage.querySelectorAll(".result-gallery-grid-cell").forEach((cell, index) => {
+      cell.classList.toggle("is-selected", start + index === selectedIndex);
+      cell.setAttribute("aria-pressed", String(start + index === selectedIndex));
+      syncGalleryImage(cell.querySelector("img"), page[index].thumbnailSrc);
     });
   }
 
@@ -417,7 +553,13 @@ import { pickLocaleText } from "../shared/i18n.js";
     const thumbsEl = runtime.getById("resultGalleryModalThumbs");
     const footerEl = runtime.getById("resultGalleryModalFooter");
 
-    const hasOriginal = Boolean(item.originalPreviewSrc);
+    const grid = galleryState.viewMode === "grid" && galleryState.items.length > 1;
+    const hasOriginal = !grid && Boolean(item.originalPreviewSrc || item.comparison);
+    if (session) {
+      item.usedAt = Date.now();
+      clearTimeout(touchTimer);
+      touchTimer = setTimeout(() => session.touch(item.id), 300);
+    }
 
     if (kickerEl) {
       kickerEl.textContent = `${getEngineLabel(item.engine)} · ${formatTimeShort(item.createdAt)}${item.returned ? ` · ${pickText("已贴回", "Placed")}` : ""}`;
@@ -427,7 +569,9 @@ import { pickLocaleText } from "../shared/i18n.js";
       titleEl.textContent = `${idx + 1} / ${galleryState.items.length} · ${item.appName}${labelPart}`;
     }
 
-    if (stageEl) {
+    if (stageEl && grid) {
+      renderGrid(stageEl, idx);
+    } else if (stageEl) {
       const showSplit = hasOriginal && galleryState.compareSplitEnabled;
       syncGalleryLayout(stageEl, `
         <div
@@ -459,13 +603,13 @@ import { pickLocaleText } from "../shared/i18n.js";
       `);
       const after = stageEl.querySelector(".result-gallery-img-after");
       if (after.alt !== item.appName) after.alt = item.appName;
-      syncGalleryImage(after, item.src);
-      if (hasOriginal) syncGalleryImage(stageEl.querySelector(".result-gallery-img-before"), item.originalPreviewSrc);
+      stagePreview.show(item, after);
     }
 
     if (controlsEl) {
       syncGalleryLayout(controlsEl, `
         <div class="result-gallery-controls-left">
+          ${galleryState.items.length > 1 ? `<button class="mini-btn" type="button" data-action="gallery-view-mode" data-gallery-view="${grid ? "single" : "grid"}">${grid ? esc(pickText("单图", "Single")) : "2×2"}</button>` : ""}
           ${
             hasOriginal
               ? `
@@ -503,7 +647,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       footerEl.innerHTML = `
         ${postHint ? `<div class="result-gallery-footer-meta">${postHint}</div>` : ""}
         <div class="result-gallery-footer-actions">
-          <button class="primary-btn result-gallery-primary-btn" type="button" data-action="gallery-place-source" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : pickText("贴回原选区", "Place to Source"))}</button>
+          <button class="primary-btn result-gallery-primary-btn" type="button" data-action="${item.restored ? "gallery-place-current" : "gallery-place-source"}" data-gallery-id="${esc(item.id)}" ${busy ? "disabled" : ""}>${esc(busy ? pickText("正在贴回...", "Placing...") : item.restored ? pickText("贴到当前文档", "Place to Current") : pickText("贴回原选区", "Place to Source"))}</button>
           ${!window.pixelRunnerDesktop && modules.runtime.isPluginRuntime() ? `<button class="mini-btn" type="button" data-action="gallery-reveal-original" data-gallery-id="${esc(item.id)}">${esc(pickText("打开原图文件夹", "Open Originals Folder"))}</button>` : ""}
           <button class="mini-btn result-gallery-delete-btn" type="button" data-action="gallery-delete-item" data-gallery-id="${esc(item.id)}">${esc(pickText("删除", "Delete"))}</button>
         </div>
@@ -519,7 +663,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     try {
       if (modules.workspace && typeof modules.workspace.placeGalleryItem === "function") {
         const res = await modules.workspace.placeGalleryItem(item, { targetMode });
-        if (res && res.placed !== false) {
+        if (res && !res.queued && res.ok !== false && res.placed !== false) {
           markItemReturned(item.id, true);
         }
       } else {
@@ -542,36 +686,30 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
   }
 
-  function useItemAsInput(itemId) {
-    const item = galleryState.items.find((entry) => entry.id === itemId) || getSelectedItem();
+  async function saveOriginal(itemId) {
+    const item = galleryState.items.find(entry => entry.id === itemId) || getSelectedItem();
     if (!item) return;
-    if (modules.workspace && typeof modules.workspace.applyGalleryItemAsInput === "function") {
-      const ok = modules.workspace.applyGalleryItemAsInput(item);
-      if (ok) {
-        closeModal();
-      }
-    }
-  }
-
-  function saveItemToDisk(itemId) {
-    const item = galleryState.items.find((entry) => entry.id === itemId) || getSelectedItem();
-    if (!item) return;
-    if (item.src && typeof document !== "undefined" && typeof document.createElement === "function") {
+    let resolved;
+    try {
+      resolved = await modules.workspace.resolveResultImage(item);
+      if (!resolved.src) throw new Error(pickText("原图不可用。", "Original unavailable."));
       const link = document.createElement("a");
-      link.href = item.src;
+      link.href = resolved.src;
       link.download = `pixelrunner-${item.engine || "ai"}-${Date.now()}.png`;
       document.body.appendChild(link);
       link.click();
-      document.body.removeChild(link);
-      if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
-        modules.ui.logToWorkspace(pickText("已触发返图保存下载。", "Triggered image download."), "success");
-      }
+      link.remove();
+      modules.ui?.logToWorkspace?.(pickText("已触发返图保存下载。", "Triggered image download."), "success");
+    } catch (error) {
+      modules.ui?.logToWorkspace?.(error.message, "error");
+    } finally {
+      if (resolved?.revoke) setTimeout(resolved.revoke, 0);
     }
   }
 
   // ==================== Browser Preview Demo Generator ====================
   // Generates crisp, visually distinct Before/After preview cards ONLY in browser preview mode
-  // so users can interactively test split-compare, 2x2 grid sync-zoom, and img2img relay without Photoshop.
+  // so users can interactively test split-compare and 2x2 grid sync-zoom without Photoshop.
 
   function createDemoSourceCanvas(width = 768, height = 768) {
     if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
@@ -785,7 +923,7 @@ import { pickLocaleText } from "../shared/i18n.js";
           }, 3000);
           if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
             modules.ui.logToWorkspace(
-              pickText("画廊中仍有未贴回的返图，再次点击「确认清空?」清空（清空后仍可从下方任务卡片的「贴回 / 画廊」找回）。", "Unplaced results remain. Click Confirm to clear (you can still restore or place them from task cards)."),
+              pickText("画廊中仍有未贴回的返图。再次点击「确认清空?」将删除画廊缓存，重启后无法恢复。", "Unplaced results remain. Confirm to delete the gallery cache. This cannot be undone."),
               "warn"
             );
           }
@@ -804,6 +942,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         event.preventDefault();
         const mode = target.getAttribute("data-gallery-view") === "grid" ? "grid" : "single";
         galleryState.viewMode = mode;
+        resetTransform();
         galleryState.holdOriginal = false;
         renderModal();
         return;
@@ -877,14 +1016,9 @@ import { pickLocaleText } from "../shared/i18n.js";
         void placeItem(target.getAttribute("data-gallery-id") || "", "active");
         return;
       }
-      if (action === "gallery-use-as-input") {
-        event.preventDefault();
-        useItemAsInput(target.getAttribute("data-gallery-id") || "");
-        return;
-      }
       if (action === "gallery-save-item") {
         event.preventDefault();
-        saveItemToDisk(target.getAttribute("data-gallery-id") || "");
+        void saveOriginal(target.getAttribute("data-gallery-id") || "");
         return;
       }
       if (action === "gallery-delete-item") {
@@ -900,6 +1034,7 @@ import { pickLocaleText } from "../shared/i18n.js";
       const id = cell.getAttribute("data-gallery-id") || "";
       if (id) galleryState.selectedId = id;
       galleryState.viewMode = "single";
+      resetTransform();
       renderModal();
     });
 
@@ -1015,6 +1150,7 @@ import { pickLocaleText } from "../shared/i18n.js";
 
   modules.resultGallery = {
     bindActions,
+    restoreSession,
     addTaskResults,
     markTaskReturned,
     markItemReturned,

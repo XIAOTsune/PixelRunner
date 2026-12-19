@@ -10,10 +10,12 @@ let scriptPending;
 function loadScript() {
   if (typeof window.createPixelRunnerFaceDetector === "function") return Promise.resolve();
   if (scriptPending) return scriptPending;
-  scriptPending = new Promise((resolve, reject) => {
+  const loading = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = folder + "vision.js";
+    const timer = setTimeout(() => script.onerror(), FACE_INIT_TIMEOUT_MS);
     script.onload = () => {
+      clearTimeout(timer);
       if (typeof window.createPixelRunnerFaceDetector === "function") {
         resolve();
       } else {
@@ -22,13 +24,15 @@ function loadScript() {
       }
     };
     script.onerror = () => {
+      clearTimeout(timer);
       script.remove?.();
       reject(new Error("face-runtime-unavailable"));
     };
     document.head.appendChild(script);
   }).finally(() => {
-    scriptPending = null;
+    if (scriptPending === loading) scriptPending = null;
   });
+  scriptPending = loading;
   return scriptPending;
 }
 
@@ -82,9 +86,9 @@ function detect(detector, sample) {
 export async function analyzeFaces(source, reference, callHost) {
   const start = performance.now();
   let timer;
+  const attempt = pending || (pending = initialize(callHost));
   try {
-    if (!pending) pending = initialize(callHost).catch(error => { pending = null; throw error; });
-    const detector = await Promise.race([pending, new Promise((_, reject) => {
+    const detector = await Promise.race([attempt, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("face-init-timeout")), FACE_INIT_TIMEOUT_MS);
     })]);
     const ready = performance.now();
@@ -94,6 +98,9 @@ export async function analyzeFaces(source, reference, callHost) {
       source: faces, reference: targets,
       loadMs: Math.round(ready - start), detectMs: Math.round(performance.now() - ready)
     };
+  } catch (error) {
+    if (pending === attempt) pending = null;
+    throw error;
   } finally {
     clearTimeout(timer);
   }

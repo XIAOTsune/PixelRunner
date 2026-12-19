@@ -5,7 +5,7 @@ import { DEFAULT_BLEND_MATCH_CONFIG, BLEND_MATCH_PLAN_VERSION, BLEND_MATCH_COLOR
   formatMs, buildBlendMatchSampleHash, cloneJsonValue, resizeSampleForFastAlignment, formatFixed,
   formatRatioPercent } from "./blend-match-common.js";
 import { getBlendMatchAnalysisConfigKey, getGeometryKey, cloneAlignmentResult } from "./blend-match-cache.js";
-import { buildCorrections, summarizeToneCurveStrength, buildInternalColorProfile } from "./blend-match-color.js";
+import { encodeSharedMask, buildCorrections, summarizeToneCurveStrength, buildInternalColorProfile } from "./blend-match-color.js";
 import { buildLuma, buildSobelField, fitResidualMesh, estimateGradientAlignment } from "./blend-match-alignment.js";
 
 function createBlendMatchPlanId(documentId, layerId, previewCacheKey, sampleHash) {
@@ -71,7 +71,9 @@ function buildBlendMatchAlignmentHash(alignment) {
       : [],
     faces: alignment?.faces || [],
     sharedMaskHash: String(sharedMask && sharedMask.maskHash || ""),
-    sharedRatio: Number(sharedMask && sharedMask.sharedRatio) || 0
+    sharedRatio: Number(sharedMask && sharedMask.sharedRatio) || 0,
+    excludedRatio: Number(sharedMask && sharedMask.excludedRatio) || 0,
+    colorInferenceLimited: Boolean(alignment?.colorInferenceLimited)
   });
 }
 
@@ -114,21 +116,6 @@ function normalizeGpuSharedMask(sharedMask, width, height) {
       ? sharedMask.exclusionReasons.map((reason) => String(reason)).slice(0, 8)
       : []
   };
-}
-
-function encodeSharedMask(mask) {
-  const bytes = new Uint8Array(mask.length);
-  let binary = "";
-  let effectiveWeight = 0;
-  for (let index = 0; index < bytes.length; index += 1) {
-    const value = Math.max(0, Math.min(1, Number(mask[index]) || 0));
-    bytes[index] = Math.round(value * 255);
-    effectiveWeight += value;
-  }
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return { base64: btoa(binary), effectiveWeight };
 }
 
 function buildCpuSharedContentMask(sourceSample, referenceSample, alignment) {
@@ -248,6 +235,10 @@ export function buildConservativeCpuFallbackAlignment(sourceSample, referenceSam
   };
 }
 
+function hasColorEvidence(mask) {
+  return mask && mask.sharedRatio >= 0.12 && mask.excludedRatio <= 0.86;
+}
+
 function normalizeTrustedGpuAlignment(gpuPlan, sourceSample) {
   const source = gpuPlan && typeof gpuPlan === "object" ? gpuPlan : null;
   const alignment = source && source.alignment && typeof source.alignment === "object" ? source.alignment : source;
@@ -264,7 +255,7 @@ function normalizeTrustedGpuAlignment(gpuPlan, sourceSample) {
   if (confidence < 0.18) return { ok: false, reason: "gpu-low-confidence" };
   if (scoreGap < 0.004) return { ok: false, reason: "gpu-score-gap-too-small" };
   if (sampleCount < 64) return { ok: false, reason: "gpu-insufficient-samples" };
-  if (!sharedMask || sharedMask.sharedRatio < 0.08 || sharedMask.excludedRatio > 0.86) return { ok: false, reason: "gpu-shared-region-insufficient" };
+  if (!hasColorEvidence(sharedMask)) return { ok: false, reason: "gpu-shared-region-insufficient" };
   const safeAlignment = {
     ...cloneAlignmentResult(alignment),
     backend: "webgl2",
@@ -515,7 +506,8 @@ export function buildCpuBlendMatchPlanFromSamples(options) {
   }
   const sharedRatio = Number(alignment.sharedMask && alignment.sharedMask.sharedRatio) || 0;
   const excludedRatio = Number(alignment.sharedMask && alignment.sharedMask.excludedRatio) || 0;
-  const colorInferenceAllowed = sharedRatio >= 0.12 && excludedRatio <= 0.86;
+  const colorInferenceAllowed = hasColorEvidence(alignment.sharedMask);
+  if (colorInferenceAllowed) delete alignment.colorInferenceLimited;
   if (!colorInferenceAllowed) {
     corrections = buildCorrections(sourceSample.stats, sourceSample.stats, config);
     alignment.colorInferenceLimited = true;
@@ -564,6 +556,9 @@ export function buildCpuBlendMatchPlanFromSamples(options) {
   const alignmentTimings = alignment && alignment.search && alignment.search.timings ? alignment.search.timings : null;
   const colorPlanStartedAt = getNowMs();
   const colorProfile = colorInferenceAllowed ? buildInternalColorProfile(sourceSample, referenceSample, config, alignment) : null;
+  // No usable paired pixels (e.g. clipped highlights): never fall back to
+  // global statistics that include the excluded replacement.
+  if (colorInferenceAllowed && !colorProfile) corrections = buildCorrections(sourceSample.stats, sourceSample.stats, config);
   const colorPlanMs = Number((getNowMs() - colorPlanStartedAt).toFixed(1));
   if (timing) {
     timing.mark("plan 颜色画像", colorProfile ? { weight: Math.round(colorProfile.subjectWeight || 0) } : null);
@@ -609,8 +604,9 @@ export function ensurePlanColorStats(plan, sourceSample, referenceSample) {
 }
 
 function rebuildBlendMatchColorPlanForSamples({ plan, config, sourceSample, referenceSample, alignment, reason = "rebuild" }) {
-  const corrections = buildCorrections(sourceSample && sourceSample.stats, referenceSample && referenceSample.stats, config);
-  const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, alignment);
+  const allowed = !alignment?.colorInferenceLimited && hasColorEvidence(alignment?.sharedMask);
+  const colorProfile = allowed ? buildInternalColorProfile(sourceSample, referenceSample, config, alignment) : null;
+  const corrections = buildCorrections(sourceSample.stats, colorProfile ? referenceSample.stats : sourceSample.stats, config);
   const sampleHash = buildBlendMatchSampleHash(sourceSample, referenceSample);
   const configHash = getBlendMatchAnalysisConfigKey(config);
   const alignmentHash = buildBlendMatchAlignmentHash(alignment);
@@ -667,7 +663,8 @@ export function resolveBlendMatchColorPlan({ plan, config, sourceSample, referen
     logs.push(`[对齐与校色] ColorPlan 未复用：${validation.reason}；${allowRebuild ? "将重建颜色画像" : "使用 legacy corrections fallback"}。`);
   }
   if (!allowRebuild) {
-    const corrections = getPlanCorrections(plan) || buildCorrections(sourceSample && sourceSample.stats, referenceSample && referenceSample.stats, config);
+    const corrections = !alignment?.colorInferenceLimited && hasColorEvidence(alignment?.sharedMask) && getPlanCorrections(plan)
+      || buildCorrections(sourceSample.stats, sourceSample.stats, config);
     return {
       colorPlan: null,
       validation,
@@ -739,7 +736,7 @@ export function buildTrustedGpuBlendMatchPlanFromSamples(options) {
   attachFaceAlignment(alignment, options);
   if (alignment.localDeformation || alignment.faces?.length) {
     alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment);
-    if (alignment.sharedMask.sharedRatio < 0.12 || alignment.sharedMask.excludedRatio > 0.86) {
+    if (!hasColorEvidence(alignment.sharedMask)) {
       return { plan: null, reason: "gpu-local-warp-insufficient-shared-samples" };
     }
   }

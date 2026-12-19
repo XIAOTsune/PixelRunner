@@ -1,3 +1,4 @@
+import { checkedBatchPlay } from "./commands.js";
 import { ensureDeps } from "./deps.js";
 import { findOpenDocumentById, listOpenDocuments, normalizeDocumentMode, STANDARD_PIXEL_COLOR_PROFILE, STANDARD_PIXEL_COLOR_SPACE } from "./document.js";
 
@@ -30,11 +31,24 @@ export function getPixelDataInfo(imageData) {
   };
 }
 
-export async function getSrgb8Pixels(imaging, options = {}, compatibilityFallback = null) {
+export function getSrgb8Pixels(imaging, options = {}, compatibilityFallback = null) {
+  return requestSrgbPixels(imaging, options, compatibilityFallback, false, false);
+}
+
+// Only the alignment sampler normalizes native 16-bit channels. Encoders and
+// other callers of getSrgb8Pixels must still receive real 8-bit image data.
+export function getSrgbSamplePixels(imaging, options, preferNative) {
+  // A flattened copy cannot represent an individual layer or its transparency.
+  const fallback = options.layerID ? null : (requested) => capturePixelsFromTemporaryRgbCopy(imaging, requested);
+  return requestSrgbPixels(imaging, options, fallback, true, preferNative);
+}
+
+async function requestSrgbPixels(imaging, options, compatibilityFallback, allow16, preferNative) {
   if (!imaging || typeof imaging.getPixels !== "function") throw new Error("Photoshop Imaging API 不可用");
   const requested = buildPixelCaptureOptions(options);
   const attempts = [requested, { ...requested }];
   delete attempts[1].componentSize;
+  if (preferNative) attempts.reverse();
   const errors = [];
   for (const attempt of attempts) {
     let result;
@@ -56,9 +70,9 @@ export async function getSrgb8Pixels(imaging, options = {}, compatibilityFallbac
       errors.push(new Error(`Photoshop 返回配置文件「${facts.colorProfile || "未指定（使用文档配置文件）"}」，预期 ${STANDARD_PIXEL_COLOR_PROFILE}`));
       continue;
     }
-    if (facts.componentSize !== 8) {
+    if (facts.componentSize !== 8 && !(allow16 && facts.componentSize === 16)) {
       try { result.imageData && result.imageData.dispose && result.imageData.dispose(); } catch (_) {}
-      errors.push(new Error(`Photoshop 返回 ${facts.componentSize || "未知位深"} 数据；当前编码路径要求明确的 8 位`));
+      errors.push(new Error(`Photoshop 返回 ${facts.componentSize || "未知位深"} 数据；需要明确的 ${allow16 ? "8 或 16" : "8"} 位像素`));
       continue;
     }
     return result;
@@ -78,7 +92,7 @@ export async function getSrgb8Pixels(imaging, options = {}, compatibilityFallbac
     }
   }
   const details = errors.map((error, index) => `尝试${index + 1}: ${String(error && error.message || error)}`).join("；");
-  const error = new Error(`Photoshop 无法将当前文档转换为 RGB/sRGB/8 位像素。请确认该文档模式受当前 Photoshop Imaging API 支持。${details}`);
+  const error = new Error(`Photoshop 无法将当前文档转换为 RGB/sRGB/${allow16 ? "8 或 16" : "8"} 位像素。请确认该文档模式受当前 Photoshop Imaging API 支持。${details}`);
   error.causes = errors;
   throw error;
 }
@@ -95,7 +109,7 @@ export async function prepareTemporaryRgb8Document(tempDoc, action) {
   }], {});
   if (mode !== "RGB") {
     if (["BITMAP", "DUOTONE", "MULTICHANNEL"].includes(mode)) {
-      await action.batchPlay([{
+      await checkedBatchPlay(action, [{
         _obj: "convertMode",
         _target: [{ _ref: "document", _id: Number(tempDoc.id) }],
         _to: { _class: "grayscaleMode" },
@@ -107,7 +121,7 @@ export async function prepareTemporaryRgb8Document(tempDoc, action) {
   }
   const bits = String(tempDoc.bitsPerChannel && (tempDoc.bitsPerChannel._value ?? tempDoc.bitsPerChannel.value ?? tempDoc.bitsPerChannel) || "").toUpperCase();
   if (!bits.includes("8") && !bits.includes("EIGHT")) {
-    await action.batchPlay([{
+    await checkedBatchPlay(action, [{
       _obj: "convertMode",
       _target: [{ _ref: "document", _id: Number(tempDoc.id) }],
       depth: 8,
@@ -131,14 +145,17 @@ export async function capturePixelsFromTemporaryRgbCopy(imaging, options) {
     tempDoc = await sourceDoc.duplicate(`PixelRunner Color Capture ${Date.now()}`);
     try { if (typeof tempDoc.flatten === "function") await tempDoc.flatten(); } catch (_) {}
     await prepareTemporaryRgb8Document(tempDoc, action);
-    return await imaging.getPixels({ ...options, documentID: Number(tempDoc.id) });
+    const composite = { ...options, documentID: Number(tempDoc.id) };
+    delete composite.layerID;
+    delete composite.layerId;
+    return await imaging.getPixels(composite);
   } catch (error) {
     throw new Error(`临时副本 RGB/8 位兼容转换失败（原模式 ${normalizeDocumentMode(sourceDoc.mode) || "未知"}）：${String(error && error.message || error)}`);
   } finally {
     if (tempDoc) {
       try {
         if (typeof tempDoc.closeWithoutSaving === "function") await tempDoc.closeWithoutSaving();
-        else await action.batchPlay([{
+        else await checkedBatchPlay(action, [{
           _obj: "close",
           _target: [{ _ref: "document", _id: Number(tempDoc.id) }],
           saving: { _enum: "yesNo", _value: "no" },

@@ -98,13 +98,22 @@ export async function chooseImageTileExportFolderWithStorage(request, storage) {
     resolvedFilenames = filenames.map((filename) => addBatchSuffix(filename, suffix));
   }
   const folderToken = `tile-export-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  imageTileExportFolders.set(folderToken, { folder, filenames: new Set(resolvedFilenames) });
+  if (imageTileExportFolders.size >= 32) throw new Error("导出会话过多，请先完成已有导出");
+  const session = { folder, filenames: new Set(resolvedFilenames), timer: null };
+  imageTileExportFolders.set(folderToken, session);
+  renewTileSession(folderToken, session);
   return {
     outcome: "selected",
     folderToken,
     folderName: String(folder.name || folder.nativePath || "导出文件夹"),
     filenames: resolvedFilenames
   };
+}
+
+function renewTileSession(folderToken, session) {
+  clearTimeout(session.timer);
+  session.timer = setTimeout(() => imageTileExportFolders.delete(folderToken), 30 * 60000);
+  session.timer?.unref?.();
 }
 
 export async function writeImageTileWithStorage(request, storage) {
@@ -118,6 +127,7 @@ export async function writeImageTileWithStorage(request, storage) {
   assertSafeTileFilename(filename);
   const binary = storage && storage.formats && storage.formats.binary;
   if (!binary) throw new Error("当前 UXP 版本未提供二进制文件格式");
+  renewTileSession(folderToken, session);
   const entry = await session.folder.createFile(filename, { overwrite: false });
   const buffer = base64ToArrayBuffer(base64);
   try {
@@ -140,7 +150,9 @@ export async function writeImageTileWithStorage(request, storage) {
 
 export function releaseImageTileExportFolder(request) {
   const source = request && typeof request === "object" ? request : {};
-  return { released: imageTileExportFolders.delete(String(source.folderToken || "")) };
+  const token = String(source.folderToken || "");
+  clearTimeout(imageTileExportFolders.get(token)?.timer);
+  return { released: imageTileExportFolders.delete(token) };
 }
 
 export async function saveTextFileWithStorage(request, storage) {

@@ -1,4 +1,5 @@
-import {createModelPreview} from "./relight-model-preview.js";
+import {createModelQueue} from "./relight-preview.js";
+import modelWorker from "./relight.worker.js";
 import {applyScene} from "./relight-scene.js";
 // Scene coordinates: x points right, y down and z toward the camera in front view.
 const rad = Math.PI / 180;
@@ -26,23 +27,40 @@ function previewLights(lights,surface) {
   });
 }
 const homeYaw=-.18, homePitch=.11;
+// A short-lived queue keeps the four presets off the first interactive frame.
+// Each completed thumbnail survives reopening; unfinished ones resume on open.
 export function drawPresetThumbnails(entries) {
-  const render=createModelPreview();
-  for(const {canvas,lights,ambient} of entries) {
-    const size=144, ctx=canvas.getContext("2d");
+  let timer;
+  const queue=createModelQueue(modelWorker,(_,size,pixels)=>{
+    const {canvas}=entries[0];
     canvas.width=canvas.height=size;
-    const image=ctx.createImageData(size,size);
-    render("head",homeYaw,homePitch,size,previewLights(lights,{sx:1,sy:1}),Array(3).fill(ambient/100),image.data);
-    ctx.putImageData(image,0,0);
+    canvas.getContext("2d").putImageData(new ImageData(pixels,size,size),0,0);
+    entries.shift();
+    if(entries.length)timer=setTimeout(next,0);
+    else queue.dispose();
+  });
+  function next(){
+    const {lights,ambient}=entries[0];
+    queue.request("head",{yaw:homeYaw,pitch:homePitch,size:144,
+      lamps:previewLights(lights,{sx:1,sy:1}),env:Array(3).fill(ambient/100)});
   }
+  timer=setTimeout(next,0);
+  return ()=>{clearTimeout(timer);queue.dispose();};
 }
 
-export function createRig(canvas, {getLights,getSurface,getModel,getSelected,getAmbient,getScene,onSelect,onMove}) {
+export function createRig(canvas, {canRender,getLights,getSurface,getModel,getSelected,getAmbient,getScene,onSelect,onMove}) {
   const ctx=canvas.getContext("2d");
-  const renderModel=createModelPreview();
   const overlay=document.createElement("canvas");
   const paint=overlay.getContext("2d");
-  let frame;
+  let requested="", displayed="";
+  const queue=createModelQueue(modelWorker,(id,size,pixels)=>{
+    if(canvas.hidden)return;
+    if(id!==getModel()){requested="";return;}
+    if(overlay.width!==size || overlay.height!==size)overlay.width=overlay.height=size;
+    paint.putImageData(new ImageData(pixels,size,size),0,0);
+    displayed=id;
+    requestDraw();
+  });
   let yaw=homeYaw, pitch=homePitch, zoom=1, hit=[], drag;
   function project([x,y,z]) {
     const dx=x*Math.cos(yaw)-z*Math.sin(yaw), dz=x*Math.sin(yaw)+z*Math.cos(yaw);
@@ -50,7 +68,7 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
   }
   function draw() {
     const surface=getSurface();
-    if (!surface || canvas.hidden) return;
+    if (!surface || canvas.hidden || !canRender()) return;
     const rect=canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const ratio=Math.min(2,window.devicePixelRatio || 1);
@@ -59,7 +77,8 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
     ctx.setTransform(ratio,0,0,ratio,0,0);
     const w=rect.width,h=rect.height,cx=w/2,cy=h/2,scale=Math.min(w*.43,h*.43)*zoom;
     const screen=v=>{const p=project(v);return [cx+p[0]*scale,cy+p[1]*scale,p[2]];};
-    ctx.fillStyle="#13191e";ctx.fillRect(0,0,w,h);
+    // Cover the rounded backing store, even at fractional CSS widths.
+    ctx.fillStyle="#13191e";ctx.fillRect(0,0,rw/ratio,rh/ratio);
     const lamps=previewLights(getLights(),surface);
     function line(points,color,width=1) {
       ctx.beginPath(); points.forEach((v,i)=>{const [x,y]=screen(v);if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
@@ -88,10 +107,13 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
     const env=scene.ambientColor.match(/[a-f\d]{2}/gi).map(v=>(parseInt(v,16)/255)**2*(scene.environment?getAmbient()/100:0));
     const extent=2.55*scale;
     const size=Math.max(48,Math.min(drag?264:416,Math.ceil(extent*ratio)));
-    if(overlay.width!==size || overlay.height!==size){overlay.width=overlay.height=size;frame=paint.createImageData(size,size);}
-    renderModel(getModel(),yaw,pitch,size,lamps,env,frame.data);
-    paint.putImageData(frame,0,0);
-    ctx.drawImage(overlay,cx-extent/2,cy-extent/2,extent,extent);
+    const id=getModel();
+    // Marker selection, scene effects and the completion repaint don't change
+    // model pixels. Snapshot the mutable UI lights before queuing a pose.
+    const params={yaw,pitch,size,env,lamps:lamps.map(l=>({...l,light:{...l.light}}))};
+    const key=JSON.stringify([id,params]);
+    if(key!==requested){requested=key;queue.request(id,params);}
+    if(displayed===id)ctx.drawImage(overlay,cx-extent/2,cy-extent/2,extent,extent);
     if(scene.fog||scene.cloud||scene.weather||scene.dispersion||scene.dim||scene.cinema||scene.render!=="none"){
       const pixels=ctx.getImageData(0,0,rw,rh);
       applyScene(pixels,new Uint8ClampedArray(pixels.data.length),rw,rh,scene);ctx.putImageData(pixels,0,0);
@@ -141,5 +163,12 @@ export function createRig(canvas, {getLights,getSurface,getModel,getSelected,get
   canvas.onlostpointercapture=()=>{drag=null;requestDraw();};
   canvas.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001) ,.55,1.9);requestDraw();};
   new ResizeObserver(requestDraw).observe(canvas);
-  return {draw,reset(){yaw=homeYaw;pitch=homePitch;zoom=1;draw();}};
+  function dispose(){
+    cancelAnimationFrame(pending);pending=0;
+    queue.dispose();
+    requested=displayed="";
+    overlay.width=overlay.height=1;
+    hit=[];drag=null;
+  }
+  return {draw,requestDraw,dispose,reset(){yaw=homeYaw;pitch=homePitch;zoom=1;draw();}};
 }

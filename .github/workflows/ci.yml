@@ -23,6 +23,7 @@ jobs:
           cache-dependency-path: |
             PixelRunner/package-lock.json
             PixelRunner_Desktop/package-lock.json
+            PixelRunner_Macos/package-lock.json
       - run: npm --prefix PixelRunner ci
       - run: npm --prefix PixelRunner_Desktop ci
       - run: npm --prefix PixelRunner run check:static
@@ -30,3 +31,5 @@ jobs:
       - run: npm --prefix PixelRunner run check:dist
       - run: npm --prefix PixelRunner test
       - run: npm --prefix PixelRunner_Desktop test
+      - run: npm --prefix PixelRunner_Macos ci
+      - run: npm --prefix PixelRunner_Macos test

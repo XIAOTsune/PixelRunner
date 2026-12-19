@@ -1,3 +1,7 @@
+/* global PIXELRUNNER_DISPLAY_VERSION, PIXELRUNNER_BUILD_FLAVOR */
+import { createDocumentMonitor } from "./photoshop/document-monitor.js";
+import { createSettingsStorage } from "./settings-storage.js";
+import { acceptGlazeReply, glazeChannel } from "./glaze-channel.js";
 import { createBridgeResponse, getById, registerListener, setHostStatus } from "./bridge.js";
 import { getLocale as getHostLocale, setLocale as setHostLocale } from "./i18n.js";
 import { readRunningHubProgress } from "./runninghub-progress.js";
@@ -73,10 +77,8 @@ import {
   openLocalPath,
   resolveTutorialPath
 } from "./shell.js";
-import {
-  checkForAppUpdate,
-  downloadAppUpdatePackage
-} from "./updater.js";
+import { version as installedVersion } from "../../manifest.json";
+import { createUpdater } from "./updater.js";
 import {
   cacheResultForPhotoshop,
   recoverPhotoshopOriginal,
@@ -101,7 +103,8 @@ import {
   releaseBridgeTransfer,
   stageDownloadTransfer
 } from "./bridge-transfer.js";
-import { detectImageFileType, fetchBinaryWithMetadata } from "./photoshop/deps.js";
+import { readGalleryImage, updateGalleryCache } from "./gallery-cache.js";
+import { detectImageFileType, ensureDeps, fetchBinaryWithMetadata } from "./photoshop/deps.js";
 
 function encodeArrayBufferToBase64(buffer) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer || 0);
@@ -120,6 +123,10 @@ async function fetchImageDataForWebView(request = {}) {
   const payload = request && typeof request === "object" ? request : {};
   const filePath = String(payload.filePath || "").trim();
   const requestedMime = String(payload.mimeType || "image/png").trim() || "image/png";
+  if (filePath.startsWith("gallery-cache:")) {
+    const { buffer, mimeType } = await readGalleryImage((await ensureDeps()).storage, filePath);
+    return deliverImage(buffer, mimeType);
+  }
   if (filePath) {
     return readThirdPartyGeminiTempPreview([{ filePath, mimeType: requestedMime }]);
   }
@@ -133,7 +140,11 @@ async function fetchImageDataForWebView(request = {}) {
   const mimeType = String((detected && detected.mimeType) || (fetched && fetched.contentType) || requestedMime || "image/png")
     .split(";")[0]
     .trim() || "image/png";
-  const base64 = encodeArrayBufferToBase64(fetched && fetched.buffer);
+  return deliverImage(fetched && fetched.buffer, mimeType);
+}
+
+function deliverImage(buffer, mimeType) {
+  const base64 = encodeArrayBufferToBase64(buffer);
   const dataUrl = `data:${mimeType};base64,${base64}`;
   if (dataUrl.length <= BRIDGE_TRANSFER_INLINE_LIMIT_CHARS) {
     return { ok: true, mimeType, dataUrl, transfer: null };
@@ -358,9 +369,18 @@ function getPhotoshopVersionInfo() {
   }
 }
 
-const hostLicenseStorage = createHostLicenseStorage(() => {
-  if (typeof localStorage === "undefined") return null;
-  return localStorage;
+let desktop = null;
+export function configureDesktop(getStorage, transport) {
+  desktop = { getStorage, transport };
+}
+
+const getLocalStorage = () => desktop ? desktop.getStorage() : globalThis.localStorage;
+const hostLicenseStorage = createHostLicenseStorage(getLocalStorage);
+const settingsStorage = createSettingsStorage(getLocalStorage, () => {
+  if (desktop) return null;
+  const secure = require("uxp").storage?.secureStorage;
+  if (!secure) throw new Error("UXP secure storage unavailable");
+  return secure;
 });
 
 function readHostStorage(key) {
@@ -389,7 +409,12 @@ function postBridgeResponse(target, response) {
   }
 }
 
-async function handleBridgeRequest(message, responseTarget) {
+const updater = createUpdater(
+  typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : installedVersion,
+  typeof PIXELRUNNER_BUILD_FLAVOR === "string" ? PIXELRUNNER_BUILD_FLAVOR : "uxp-standard"
+);
+
+export async function handleBridgeRequest(message, responseTarget) {
   if (!message || typeof message !== "object" || !message.method) return;
   if (!responseTarget) return;
 
@@ -398,13 +423,13 @@ async function handleBridgeRequest(message, responseTarget) {
     // Check again in the Host before any protected capture, analysis, export,
     // model startup, or Photoshop write. WebView button state is not trusted.
     hostLicenseEnforcer.assertBridgeRequest(message);
-    console.log("[PixelRunner/Host] bridge request", message.method, message.id || "");
+    if (message.method !== "bridge.glazeReply") console.log("[PixelRunner/Host] bridge request", message.method, message.id || "");
     let result = null;
 
     switch (message.method) {
       case "host.ping":
         result = {
-          runtime: "uxp-host",
+          runtime: desktop ? "uxp-hybrid" : "uxp-host",
           userAgent: typeof navigator !== "undefined" ? navigator.userAgent : ""
         };
         break;
@@ -415,10 +440,13 @@ async function handleBridgeRequest(message, responseTarget) {
         result = { locale: getHostLocale() };
         break;
       case "storage.getItem":
-        result = readHostStorage(message.args && message.args[0]);
+        result = await settingsStorage.get(message.args?.[0]);
+        break;
+      case "storage.getItems":
+        result = await settingsStorage.getMany(message.args?.[0]);
         break;
       case "storage.setItem":
-        result = writeHostStorage(message.args && message.args[0], message.args && message.args[1]);
+        result = await settingsStorage.set(message.args?.[0], message.args?.[1]);
         break;
       case "file.saveText":
         result = await saveTextFile(message.args);
@@ -454,7 +482,7 @@ async function handleBridgeRequest(message, responseTarget) {
         result = readRunningHubProgress(message.args);
         break;
       case "runninghub.progressCapabilities":
-        result = { runtime: "uxp-host", webSocketSupported: typeof globalThis.WebSocket === "function", transport: "host-only", finalStateAuthority: "REST" };
+        result = { runtime: desktop ? "uxp-hybrid" : "uxp-host", webSocketSupported: typeof globalThis.WebSocket === "function", transport: desktop?.transport || "host-only", finalStateAuthority: "REST" };
         break;
       case "runninghub.pollTask":
         result = await pollRunningHubTask(message.args);
@@ -653,6 +681,12 @@ async function handleBridgeRequest(message, responseTarget) {
       case "bridge.releaseTransfer":
         result = releaseBridgeTransfer(message.args && message.args[0]);
         break;
+      case "gallery.restore":
+        result = await updateGalleryCache({ restore: true });
+        break;
+      case "gallery.update":
+        result = await updateGalleryCache(message.args?.[0] || {});
+        break;
       case "bridge.fetchImageData":
         result = await fetchImageDataForWebView(message.args && message.args[0]);
         break;
@@ -678,6 +712,8 @@ async function handleBridgeRequest(message, responseTarget) {
         const req = message.args && message.args[0] && typeof message.args[0] === "object" ? message.args[0] : {};
         const allowChunkedTransfer = req.allowChunkedTransfer === true;
         const captured = await enqueuePhotoshopBridgeOperation(message, () => capturePhotoshopPostFxSource([{
+          oilSource: message.method === "photoshop.captureLicensedOilPaintingSource",
+          diagnostics: req.diagnostics === true,
           expectedDocumentId: Number(req.expectedDocumentId) || 0,
           fullResolution: true,
           skipUploadAsset: true,
@@ -707,6 +743,9 @@ async function handleBridgeRequest(message, responseTarget) {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
         break;
+      case "bridge.glazeReply":
+        acceptGlazeReply(responseTarget, message.args?.[0]);
+        break;
       case "photoshop.runToolAction": {
         const actionPayload = message.args && message.args[0] && typeof message.args[0] === "object"
           ? message.args[0]
@@ -722,6 +761,9 @@ async function handleBridgeRequest(message, responseTarget) {
             // Closing the panel during a write must not roll back Photoshop history.
           }
         };
+        if (actionPayload?.action === "colorGlaze" && [2, 3, 4].includes(actionPayload.workers)) {
+          onProgress.channel = glazeChannel(responseTarget, message.id, onProgress, actionPayload.workers);
+        }
         result = await enqueuePhotoshopBridgeOperation(message, () => runPhotoshopToolAction(message.args, onProgress), {
           priority: PHOTOSHOP_BRIDGE_PRIORITY.STANDARD
         });
@@ -759,10 +801,10 @@ async function handleBridgeRequest(message, responseTarget) {
         result = await resolveTutorialPath();
         break;
       case "updater.check":
-        result = await checkForAppUpdate(message.args);
+        result = await updater.check(message.args);
         break;
       case "updater.downloadPackage":
-        result = await downloadAppUpdatePackage(message.args, {
+        result = await updater.download(message.args, {
           onProgress: (progress) => {
             postBridgeResponse(responseTarget, {
               type: "pixelrunner.updater.progress",
@@ -776,7 +818,7 @@ async function handleBridgeRequest(message, responseTarget) {
         throw new Error(`Unknown bridge method: ${message.method}`);
     }
 
-    console.log(
+    if (message.method !== "bridge.glazeReply") console.log(
       `[PixelRunner/Host] bridge success ${message.method} ${message.id || ""} durationMs=${Date.now() - requestStartedAt} hasResult=${result !== null && result !== undefined}`
     );
     postBridgeResponse(responseTarget, createBridgeResponse(message, result, null));
@@ -796,7 +838,7 @@ export function registerPanelNetwork(initialize) {
   startPanelNetwork = initialize;
 }
 
-function mountWebView() {
+function mountWebView(onViewChange) {
   const photoshopVersion = getPhotoshopVersionInfo();
   console.log("[PixelRunner/Host] Photoshop version", photoshopVersion ? photoshopVersion.raw : "unknown");
 
@@ -827,8 +869,15 @@ function mountWebView() {
     const payload = event && event.data;
     if (!payload || typeof payload !== "object") return;
 
+    if (payload.type === "pixelrunner.webview.failed") {
+      webviewReady = false;
+      onViewChange(null);
+      setHostStatus(`工作台初始化失败：${payload.message || "请重新加载插件"}`, "error");
+      return;
+    }
     if (payload.type === "pixelrunner.webview.ready") {
       webviewReady = true;
+      onViewChange(nextWebview);
       setHostStatus("像素起子 WebView 已就绪", "success");
       document.body.classList.add("webview-ready");
       if (networkNotice) reportNetwork(networkNotice);
@@ -845,28 +894,70 @@ function mountWebView() {
     }
 
     if (typeof payload.method === "string" && "id" in payload) {
-      if (networkReady) void networkReady.then(() => handleBridgeRequest(payload, nextWebview));
+      const needsNetwork = /^(?:runninghub\.|thirdParty\.(?!gemini\.readTempPreview)|updater\.|photoshop\..*FromUrl$|comfyui\.(?:connect|fetch|list|load|submit|poll|cancel|free|clear|restart|saveImage))/.test(payload.method) ||
+        (payload.method === "bridge.fetchImageData" && !payload.args?.[0]?.filePath);
+      if (networkReady && needsNetwork) void networkReady.then(() => handleBridgeRequest(payload, nextWebview));
       else void handleBridgeRequest(payload, nextWebview);
     }
   };
 
-  registerListener(window, "message", onMessage);
-  registerListener(nextWebview, "message", onMessage);
+  const unbindWindow = registerListener(window, "message", onMessage);
+  const unbindView = registerListener(nextWebview, "message", onMessage);
 
   setHostStatus("像素起子 WebView 已挂载，等待就绪信号...", "info");
+  return () => { unbindWindow(); unbindView(); };
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+export function setupPanel(disposeNetwork) {
   const looksLikeBrowserPreview =
     typeof window !== "undefined" &&
     typeof location !== "undefined" &&
     String(location.protocol || "").toLowerCase() === "file:";
 
   if (looksLikeBrowserPreview) {
-    setHostStatus("This is the UXP host shell. Open app.html in a browser for UI preview.", "warning");
+    document.addEventListener("DOMContentLoaded", () => {
+      setHostStatus("This is the UXP host shell. Open app.html in a browser for UI preview.", "warning");
+    }, { once: true });
     return;
   }
 
-  setHostStatus("正在挂载像素起子 WebView...", "info");
-  mountWebView();
-});
+  let visible = true, view, monitor, unmount;
+  function syncVisibility() {
+    if (!view) return;
+    monitor ??= createDocumentMonitor(require("photoshop"), view);
+    monitor.setVisible(visible && !document.hidden);
+  }
+  function destroyMonitor() {
+    visible = false;
+    const cleanup = monitor?.dispose();
+    monitor = null;
+    return cleanup;
+  }
+  const unbindVisibility = registerListener(document, "visibilitychange", syncVisibility);
+  if (typeof require === "function") require("uxp").entrypoints?.setup({
+    panels: {
+      mainPanel: {
+        show() { visible = true; syncVisibility(); },
+        hide() { visible = false; monitor?.setVisible(false); },
+        destroy: destroyMonitor
+      }
+    },
+    plugin: {
+      destroy() {
+        unbindVisibility();
+        unmount?.();
+        disposeNetwork?.();
+        view = null;
+        return destroyMonitor();
+      }
+    }
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    setHostStatus("正在挂载像素起子 WebView...", "info");
+    unmount = mountWebView(target => {
+      view = target;
+      monitor?.setVisible(false); // A reloaded WebView needs a fresh initial snapshot.
+      syncVisibility();
+    });
+  }, { once: true });
+}

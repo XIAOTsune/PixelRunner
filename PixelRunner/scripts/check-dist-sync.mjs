@@ -1,4 +1,5 @@
 import { readAppStyles } from "./styles.mjs";
+import { renderWorkers } from "./render-workers.mjs";
 import { build } from "esbuild";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -63,15 +64,26 @@ async function main() {
     throw new Error("dist/app.css is out of sync. Run npm run build before packaging.");
   }
 
-  await assertBundleMatches({
-    name: "dist/core.bundle.js",
-    entryPoint: path.join(rootDir, "src", "webview-core-entry.js"),
-    outfile: path.join(rootDir, "dist", "core.bundle.js"),
-    buildOptions: {
-      format: "iife",
-      globalName: "PixelRunnerCoreBundle"
-    }
-  });
+  for (const name of ["relight-meshes", "effect-catalog"]) {
+    await assertBundleMatches({
+      name: `dist/${name}.js`,
+      entryPoint: path.join(rootDir, `src/webview/${name}-entry.js`),
+      outfile: path.join(rootDir, `dist/${name}.js`),
+      buildOptions: { format: "iife" }
+    });
+  }
+
+  for (const [entry, name, globalName] of [
+    ["webview-core-entry.js", "core.bundle.js", "PixelRunnerCoreBundle"],
+    ["webview-tools-entry.js", "tools.core.js", "PixelRunnerToolsBundle"]
+  ]) {
+    await assertBundleMatches({
+      name: `dist/${name}`,
+      entryPoint: path.join(rootDir, "src", entry),
+      outfile: path.join(rootDir, "dist", name),
+      buildOptions: { format: "iife", plugins: [renderWorkers(releaseMode && obfuscateRelease)], globalName }
+    });
+  }
 
   await assertBundleMatches({
     name: "dist/app.bundle.js",
@@ -79,6 +91,7 @@ async function main() {
     outfile: path.join(rootDir, "dist", "app.bundle.js"),
     buildOptions: {
       format: "iife",
+      plugins: [renderWorkers()],
       globalName: "PixelRunnerWebviewBundle"
     }
   });

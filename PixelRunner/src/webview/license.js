@@ -46,7 +46,8 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
   }
 
   function getFeatureLabel(feature) {
-    return LICENSE_FEATURES[feature] || "该功能";
+    const en = { glow: "Live Glow", spaceFx: "Space FX", postFx: "Lens & Post FX", oilPainting: "Oil Painting", blendMatch: "Alignment & Color Matching" };
+    return pickText(LICENSE_FEATURES[feature] || "该功能", en[feature] || "This feature");
   }
 
   function setLicenseMessage(message, type = "info") {
@@ -71,11 +72,14 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
       const features = Object.keys(LICENSE_FEATURES)
         .filter((feature) => isFeatureUnlocked(state.verification, feature))
         .map(getFeatureLabel)
-        .join("、");
+        .join(pickText("、", ", "));
       const entitlementText = license.entitlement === "product-perpetual"
-        ? "产品永久授权：是（包含当前及后续功能）"
-        : "永久授权：是";
-      detailsText.textContent = `许可证编号：${license.licenseId}\n${entitlementText}\n此设备：${state.deviceCode}\n已解锁功能：${features}`;
+        ? pickText("产品永久授权：是（包含当前及后续功能）", "Perpetual license (includes current and future features)")
+        : pickText("永久授权：是", "Perpetual license");
+      detailsText.textContent = pickText(
+        `许可证编号：${license.licenseId}\n${entitlementText}\n此设备：${state.deviceCode}\n已解锁功能：${features}`,
+        `License ID: ${license.licenseId}\n${entitlementText}\nDevice: ${state.deviceCode}\nUnlocked: ${features}`
+      );
     }
     document.querySelectorAll("[data-license-feature]").forEach((button) => {
       const feature = String(button.getAttribute("data-license-feature") || "");
@@ -102,15 +106,15 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     const expectedValue = String(value == null ? "" : value);
     await modules.runtime.storageSetItem(key, expectedValue, HOST_STORAGE_OPTIONS);
     const actualValue = String(await readLicenseStorage(key) || "");
-    if (actualValue !== expectedValue) throw new Error("授权存储回读校验失败");
+    if (actualValue !== expectedValue) throw new Error(pickText("授权存储回读校验失败", "License storage verification failed"));
   }
 
   function showStorageError(error) {
-    state.storageError = String(error && error.message || "Host 授权存储不可用");
+    state.storageError = String(error && error.message || pickText("Host 授权存储不可用", "Host license storage unavailable"));
     state.activationCode = "";
     state.verification = { active: false, reason: "STORAGE_UNAVAILABLE", license: null };
     render();
-    setLicenseMessage("无法访问授权存储。请关闭并重新打开 Photoshop 后重试激活。", "warn");
+    setLicenseMessage(pickText("无法访问授权存储。请关闭并重新打开 Photoshop 后重试激活。", "Cannot access license storage. Restart Photoshop and try activating again."), "warn");
   }
 
   async function initialize() {
@@ -130,11 +134,11 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
         : { active: false, reason: "NOT_ACTIVATED", license: null };
       render();
       if (!state.verification.active && state.activationCode) {
-        setLicenseMessage("授权无法在此设备上验证。请复制当前设备代码后联系开发者重新签发。", "warn");
+        setLicenseMessage(pickText("授权无法在此设备上验证。请复制当前设备代码后联系开发者重新签发。", "License verification failed. Send your device code to the developer for a replacement."), "warn");
       } else if (!state.verification.active) {
-        setLicenseMessage("此设备尚未激活。", "info");
+        setLicenseMessage(pickText("此设备尚未激活。", "This device is not activated."), "info");
       } else {
-        setLicenseMessage("此设备已激活，授权功能可用。", "success");
+        setLicenseMessage(pickText("此设备已激活，授权功能可用。", "Device activated. Licensed features are available."), "success");
       }
       return state.verification;
     } catch (error) {
@@ -163,11 +167,11 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     const label = getFeatureLabel(feature);
     const title = getById("licenseFeatureTitle");
     const hint = getById("licenseFeatureHint");
-    if (title) title.textContent = `${label}需要授权`;
+    if (title) title.textContent = pickText(`${label}需要授权`, `${label} requires a license`);
     if (hint) {
       hint.textContent = state.storageError
-        ? "无法访问授权存储。请关闭并重新打开 Photoshop 后重试。"
-        : "请前往授权与设备，复制设备代码后联系开发者激活。";
+        ? pickText("无法访问授权存储。请关闭并重新打开 Photoshop 后重试。", "Cannot access license storage. Restart Photoshop and try again.")
+        : pickText("请前往授权与设备，复制设备代码后联系开发者激活。", "Copy your device code from License & Device and contact the developer to activate.");
     }
     if (modules.workspace && typeof modules.workspace.setModalOpen === "function") {
       modules.workspace.setModalOpen("licenseFeatureModal", true);
@@ -193,24 +197,24 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
       } else {
         throw new Error("device code unavailable");
       }
-      setLicenseMessage("设备代码已复制。", "success");
+      setLicenseMessage(pickText("设备代码已复制。", "Device code copied."), "success");
     } catch (_) {
-      setLicenseMessage("无法自动复制，请手动选择并复制设备代码。", "warn");
+      setLicenseMessage(pickText("无法自动复制，请手动选择并复制设备代码。", "Select and copy the device code manually."), "warn");
     }
   }
 
   function getActivationErrorMessage(reason) {
-    if (reason === "DEVICE_MISMATCH") return "该激活码不属于此设备。请复制当前设备代码后联系开发者重新签发。";
-    if (reason === "PRODUCT_MISMATCH") return "该激活码不适用于 PixelRunner。请复制当前设备代码后联系开发者。";
-    if (reason === "KEY_UNKNOWN") return "该激活码使用了不受支持的签发密钥。请联系开发者获取新的激活码。";
-    return "激活码无效或不完整。请复制当前设备代码后联系开发者。";
+    if (reason === "DEVICE_MISMATCH") return pickText("该激活码不属于此设备。请复制当前设备代码后联系开发者重新签发。", "This code is for another device. Send your device code to the developer for a replacement.");
+    if (reason === "PRODUCT_MISMATCH") return pickText("该激活码不适用于 PixelRunner。请复制当前设备代码后联系开发者。", "This code is not for PixelRunner. Send your device code to the developer.");
+    if (reason === "KEY_UNKNOWN") return pickText("该激活码使用了不受支持的签发密钥。请联系开发者获取新的激活码。", "Unsupported signing key. Contact the developer for a new activation code.");
+    return pickText("激活码无效或不完整。请复制当前设备代码后联系开发者。", "Invalid or incomplete activation code. Send your device code to the developer.");
   }
 
   async function activate() {
     const input = getById("licenseActivationCode");
     const candidate = String(input && input.value || "").trim();
     if (!candidate) {
-      setLicenseMessage("请输入激活码，或复制设备代码后联系开发者。", "warn");
+      setLicenseMessage(pickText("请输入激活码，或复制设备代码后联系开发者。", "Enter an activation code or send your device code to the developer."), "warn");
       return false;
     }
     const verification = verifyActivationCode(candidate, { deviceCode: state.deviceCode, keyring: LICENSE_PUBLIC_KEYS });
@@ -229,7 +233,7 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     state.verification = verification;
     if (input) input.value = "";
     render();
-    setLicenseMessage("激活成功：此设备已解锁许可证中的功能。", "success");
+    setLicenseMessage(pickText("激活成功：此设备已解锁许可证中的功能。", "Activated. Licensed features are unlocked on this device."), "success");
     return true;
   }
 
@@ -238,15 +242,15 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     if (state.removeConfirmationTimer) global.clearTimeout(state.removeConfirmationTimer);
     state.removeConfirmationTimer = 0;
     const removeButton = getById("btnRemoveLicense");
-    if (removeButton) removeButton.textContent = "移除本机授权";
+    if (removeButton) removeButton.textContent = pickText("移除本机授权", "Remove local license");
   }
 
   async function removeLicense() {
     const removeButton = getById("btnRemoveLicense");
     if (!state.removeConfirmationPending) {
       state.removeConfirmationPending = true;
-      if (removeButton) removeButton.textContent = "再次点击确认移除";
-      setLicenseMessage("再次点击“确认移除”后，仅移除此设备保存的授权。", "warn");
+      if (removeButton) removeButton.textContent = pickText("再次点击确认移除", "Click again to confirm removal");
+      setLicenseMessage(pickText("再次点击“确认移除”后，仅移除此设备保存的授权。", "Click again to remove the license from this device only."), "warn");
       state.removeConfirmationTimer = global.setTimeout(resetRemovalConfirmation, 8000);
       return;
     }
@@ -262,7 +266,7 @@ import { LICENSE_PUBLIC_KEYS } from "../shared/license-public-keys.js";
     state.verification = { active: false, reason: "NOT_ACTIVATED", license: null };
     resetRemovalConfirmation();
     render();
-    setLicenseMessage("已移除本机授权。需要恢复时，请使用为当前设备代码重新签发的激活码。", "info");
+    setLicenseMessage(pickText("已移除本机授权。需要恢复时，请使用为当前设备代码重新签发的激活码。", "Local license removed. To restore it, use a new activation code issued for this device."), "info");
   }
 
   function bindActions() {

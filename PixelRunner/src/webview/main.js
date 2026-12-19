@@ -1,3 +1,6 @@
+import { bindLazyTools } from "./lazy-tools.js";
+import { bindDocumentStatus } from "./workspace/document-status.js";
+import { createPanelPreferences } from "./panel-preferences.js";
 import { bindPanelNavigation } from "./panel-navigation.js";
 import { bindGuide } from "./guide.js";
 import { version as manifestVersion } from "../../manifest.json";
@@ -15,30 +18,25 @@ window.PixelRunnerModules.main = {
   }
 };
 
-function initializePixelRunnerApp() {
+async function initializePixelRunnerApp() {
   const modules = window.PixelRunnerModules;
   document.body.classList.toggle("is-browser-preview", !modules.runtime.isPluginRuntime());
 
   modules.ui.bindTabs();
-  bindPanelNavigation();
+  modules.panelPreferences = createPanelPreferences(modules);
   modules.ui.bindTactileFeedback();
   modules.ui.bindSettingsCollapsibles();
   modules.ui.bindToolActions();
   modules.imageSplitter.bindActions();
   modules.blendMatch.bindBlendMatchActions();
-  modules.spaceFx.bindSpaceFxActions();
-  modules.oilPainting.bindActions();
-  modules.postFx.bindActions();
-  modules.apps.bindAppPicker();
-  modules.appDiscovery?.bindActions();
+  bindLazyTools(modules);
   modules.workspace.bindWorkspaceActions();
-  modules.relight?.bind();
   modules.aiOptimize.bindModalEvents();
   modules.ui.bindPlaceholderActions();
-  bindGuide(modules);
   modules.templates.bindTemplateActions();
   modules.thirdPartyEffects?.bindActions();
   modules.resultGallery?.bindActions();
+  void modules.resultGallery?.restoreSession?.();
   modules.comfyui?.bindActions();
   modules.promptHistory.bindActions();
   modules.settings.bindSettingsActions();
@@ -46,9 +44,14 @@ function initializePixelRunnerApp() {
   modules.license.bindActions();
   modules.sound.initialize();
 
-  modules.settings.initializeSettings()
-    .then(() => modules.promptHistory.initialize())
-    .then(() => modules.thirdPartyEffects?.initialize())
+  await modules.settings.initializeSettings()
+    .then(() => {
+      bindPanelNavigation(modules);
+      bindGuide(modules);
+      modules.apps.bindAppPicker();
+      modules.appDiscovery?.bindActions();
+      return modules.promptHistory.initialize();
+    })
     .then(() => modules.comfyui?.initialize())
     .then(() => modules.license.initialize())
     .then(async () => {
@@ -63,7 +66,7 @@ function initializePixelRunnerApp() {
       const hasData = workspace.apps.length > 0 || workspace.templates.length > 0 || workspace.quickEntries.length > 0 ||
         Boolean(await modules.runtime.storageGetItem(keys.PROMPT_TEMPLATE_CATEGORIES, hostStorageOptions));
       const marker = await modules.runtime.storageGetItem(keys.WORKSPACE_INIT, hostStorageOptions);
-      const backup = modules.runtime.loadWorkspaceBackup ? await modules.runtime.loadWorkspaceBackup() : null;
+      const backup = (!hasData || !activeId) && modules.runtime.loadWorkspaceBackup ? await modules.runtime.loadWorkspaceBackup() : null;
       if (!activeId && backup && backup.activePromptBundleId) {
         modules.state.state.activePromptBundleId = String(backup.activePromptBundleId);
         await modules.runtime.storageSetItem(keys.ACTIVE_PROMPT_BUNDLE, String(backup.activePromptBundleId), hostStorageOptions);
@@ -86,11 +89,14 @@ function initializePixelRunnerApp() {
       if (typeof modules.templates.hydrateActivePromptBundleFromStorage === "function") {
         await modules.templates.hydrateActivePromptBundleFromStorage();
       }
-      await modules.apps.refreshWorkspaceApps({ quiet: true });
-      await modules.quickEntries.initializeQuickEntries();
-      await modules.templates.refreshTemplates({ quiet: true });
+      if (!hasData && (backup || !marker)) {
+        await modules.apps.refreshWorkspaceApps({ quiet: true });
+        await modules.quickEntries.initializeQuickEntries();
+        await modules.templates.refreshTemplates({ quiet: true });
+      }
     })
     .then(async () => {
+      modules.panelPreferences.workspaceReady();
       modules.apps.renderSavedAppsList();
       modules.templates.renderSavedTemplatesList();
       await modules.templates.renderPromptBundleManager();
@@ -101,17 +107,20 @@ function initializePixelRunnerApp() {
       if (typeof modules.ui.refreshDynamicLabels === "function") {
         modules.ui.refreshDynamicLabels();
       }
-      if (modules.runtime.isPluginRuntime()) {
-        modules.workspace.refreshPhotoshopDocumentStatus({ quiet: true });
-      }
+      if (modules.runtime.isPluginRuntime()) bindDocumentStatus(modules.runtime);
       void modules.updater?.initialize({ displayVersion });
 
       modules.runtime.postHostMessage({
         type: "pixelrunner.webview.ready",
         version: displayVersion
       });
-    })
-    .catch((error) => {
+    });
+}
+
+function start() {
+  void initializePixelRunnerApp().catch((error) => {
+      const modules = window.PixelRunnerModules;
+      modules.runtime?.postHostMessage({ type: "pixelrunner.webview.failed", message: String(error?.message || error) });
       modules.settings.renderSettingsStatus(`初始化失败：${error.message}`, "error");
       modules.settings.renderSettingsDiagnostics("应用初始化未完成，请先检查 src/webview-entry.js 与宿主桥接。", {
         runtime: modules.state.state.hostRuntime,
@@ -122,7 +131,7 @@ function initializePixelRunnerApp() {
 }
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initializePixelRunnerApp, { once: true });
+  document.addEventListener("DOMContentLoaded", start, { once: true });
 } else {
-  initializePixelRunnerApp();
+  start();
 }

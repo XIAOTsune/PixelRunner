@@ -37,3 +37,9 @@ desktop.ini
 .uxp/
 .tmp-uxp/
 uxp-debug.log*
+
+# Local captures, comparison images and diagnostics
+/diagnostics/
+
+# Local planning and research notes
+/plans/

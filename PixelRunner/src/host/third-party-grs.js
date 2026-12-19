@@ -214,12 +214,6 @@ function isAuthFailureMessage(message) {
   return /(api\s*key|apikey|unauthorized|forbidden|invalid token|access denied|permission|鉴权|认证|授权|无权限|密钥|令牌)/i.test(text);
 }
 
-function isTaskStatusErrorCode(message) {
-  const text = String(message || "").trim();
-  if (!text) return false;
-  return /^[A-Z0-9_]*TASK_STATUS_ERROR[A-Z0-9_]*$/.test(text) || /^[A-Z0-9_]*(?:STATUS|TASK)_ERROR[A-Z0-9_]*$/.test(text);
-}
-
 function getTaskStatusErrorCode(message) {
   const text = String(message || "").toUpperCase();
   const match = text.match(/\b[A-Z0-9_]*TASK_STATUS_ERROR[A-Z0-9_]*\b/) || text.match(/\b[A-Z0-9_]*(?:STATUS|TASK)_ERROR[A-Z0-9_]*\b/);
@@ -657,10 +651,10 @@ export async function fetchThirdPartyGrsAccountStatus(args = []) {
   const apiUrl = resolveGrsApiUrl(payload);
   if (!apiKey) throw new Error("请先在第三方支持中配置 GRS API Key");
 
-  const endpoint = `${getGrsHost(apiUrl)}/client/common/getCredits?apikey=${encodeURIComponent(apiKey)}`;
+  const endpoint = `${getGrsHost(apiUrl)}/client/common/getCredits`;
   const { json, rawText } = await fetchJson(
     endpoint,
-    { method: "GET", headers: { Accept: "application/json" } },
+    { method: "GET", headers: { ...authHeaders(apiKey), Accept: "application/json" } },
     Math.max(5000, Number(payload.timeoutMs) || 15000)
   );
   const credits = findFiniteCreditValue(json && json.data != null ? json.data : json);
@@ -782,15 +776,21 @@ function normalizeSubmitResult(json, rawText, apiUrl) {
   const status = extractTaskStatus(json);
   if (outputUrl) {
     const localTaskId = taskId || `grs-immediate-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    grsImmediateResults.set(localTaskId, {
-      taskId: localTaskId,
+    if (grsImmediateResults.size >= 32) grsImmediateResults.delete(grsImmediateResults.keys().next().value);
+    const generation = Symbol();
+    const entry = {
+      generation, taskId: localTaskId,
       status: "SUCCEEDED",
       outputUrl,
       outputUrls,
       outputs,
       raw: json || rawText,
       apiUrl
-    });
+    };
+    grsImmediateResults.set(localTaskId, entry);
+    setTimeout(() => {
+      if (grsImmediateResults.get(localTaskId)?.generation === generation) grsImmediateResults.delete(localTaskId);
+    }, 15 * 60000)?.unref?.();
     return { ok: true, taskId: localTaskId, outputUrl, outputUrls, outputs, immediate: true, result: json };
   }
   if (taskId) return { ok: true, taskId, status: status || "RUNNING", result: json };

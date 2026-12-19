@@ -215,7 +215,7 @@ import { getMomoMidjourneyReferenceLinks, isMomoChannel, MOMO_MJ_REFERENCES } fr
       if (!model) throw new Error("当前第三方应用未选择模型");
       if (app.newApiMidjourney) {
         getMomoMidjourneyReferenceLinks(formValues);
-        if (MOMO_MJ_REFERENCES.some(ref => hasImageData(formValues[ref.key]))) {
+        if (MOMO_MJ_REFERENCES.some(ref => hasImageData(formValues[ref.imageKey]))) {
           throw new Error("快捷入口不会保存捕获图片。请先把图片上传到支持的素材库并粘贴公开链接，再创建快捷入口。");
         }
       }

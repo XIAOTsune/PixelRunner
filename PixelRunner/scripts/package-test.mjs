@@ -244,6 +244,9 @@ const REQUIRED_RELEASE_FILES = [
   "dist/app.css",
   "dist/app.bundle.js",
   "dist/core.bundle.js",
+  "dist/tools.core.js",
+  "dist/relight-meshes.js",
+  "dist/effect-catalog.js",
   "dist/host.bundle.js"
 ];
 

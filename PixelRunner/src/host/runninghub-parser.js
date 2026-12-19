@@ -4,16 +4,7 @@ import { getLocale, isEnglish, normalizeLocale } from "../shared/i18n.js";
 const DEFAULT_API_BASE_URL = "https://www.runninghub.cn";
 const PARSE_ENDPOINT = "/api/webapp/apiCallDemo";
 const PARSE_FALLBACKS = ["/uc/openapi/app", "/uc/openapi/community/app", "/uc/openapi/workflow"];
-const APP_META_FALLBACKS = [
-  "/api/webapp/detail",
-  "/api/webapp/getDetail",
-  "/api/webapp/info",
-  "/api/webapp/getInfo",
-  "/api/webapp/query",
-  "/api/webapp/get",
-  "/uc/openapi/app",
-  "/uc/openapi/community/app"
-];
+const APP_META_FALLBACKS = ["/api/webapp/detail", "/api/webapp/getDetail", "/uc/openapi/app"];
 const PARSE_DEBUG_STORAGE_KEY = "rh_last_parse_debug";
 
 function normalizeAppId(rawValue) {
@@ -140,6 +131,9 @@ async function fetchJson(url, options = {}) {
       result = { rawText: text };
     }
 
+    if ([401, 403, 429].includes(Number(result?.code)) || [401, 403, 429].includes(response.status) || response.status >= 500) {
+      throw new Error(`RunningHub HTTP ${response.status >= 400 ? response.status : result.code}`);
+    }
     return { ok: response.ok, status: response.status, result };
   } finally {
     if (timer) clearTimeout(timer);
@@ -776,7 +770,7 @@ function resolveParserLocale(locale) {
   return raw ? normalizeLocale(raw) : normalizeLocale(getLocale());
 }
 
-function resolveBestAppName(data, region = "cn", locale = getLocale()) {
+function resolveBestAppName(data, locale = getLocale()) {
   const candidates = collectAppNameCandidates(data, 0, [], new Set(), "");
   const sortCandidates = (items) => items.sort((a, b) => {
     if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
@@ -835,7 +829,7 @@ function resolveBestPreviewImage(data, apiBaseUrl = DEFAULT_API_BASE_URL) {
   return candidates[0] && candidates[0].value ? candidates[0].value : "";
 }
 
-function mergeParsedAppMeta(base, meta, region = "cn", locale = getLocale()) {
+function mergeParsedAppMeta(base, meta, locale = getLocale()) {
   const next = base && typeof base === "object" ? { ...base } : {};
   const source = meta && typeof meta === "object" ? meta : {};
   const useEnglish = isEnglish(resolveParserLocale(locale));
@@ -857,10 +851,10 @@ function mergeParsedAppMeta(base, meta, region = "cn", locale = getLocale()) {
   return next;
 }
 
-function buildAppMetaFromResult(result, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
+function buildAppMetaFromResult(result, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
   if (!result || typeof result !== "object") return { name: "", description: "", previewImage: "" };
   return {
-    name: resolveBestAppName(result, region, locale),
+    name: resolveBestAppName(result, locale),
     description: String(result.description || result.desc || result.summary || "").trim(),
     previewImage: resolveBestPreviewImage(result, apiBaseUrl)
   };
@@ -898,10 +892,10 @@ function findCurlDemoText(data, depth = 0) {
   return "";
 }
 
-function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
+function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
   if (typeof data === "string") {
     const parsedString = parseJsonFromEscapedText(data);
-    if (parsedString && typeof parsedString === "object") return extractAppInfoPayload(parsedString, apiBaseUrl, region, locale);
+    if (parsedString && typeof parsedString === "object") return extractAppInfoPayload(parsedString, apiBaseUrl, locale);
   }
 
   if (!data || typeof data !== "object") {
@@ -974,7 +968,7 @@ function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region =
 
   return {
     payload: {
-      name: resolveBestAppName(data, region, locale),
+      name: resolveBestAppName(data, locale),
       description: String(data.description || data.desc || data.summary || "").trim(),
       previewImage: resolveBestPreviewImage(data, apiBaseUrl),
       inputs
@@ -990,10 +984,10 @@ function extractAppInfoPayload(data, apiBaseUrl = DEFAULT_API_BASE_URL, region =
   };
 }
 
-function pickBestParsedPayload(candidates, apiBaseUrl = DEFAULT_API_BASE_URL, region = "cn", locale = getLocale()) {
+function pickBestParsedPayload(candidates, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
   let best = null;
   (candidates || []).forEach((source) => {
-    const parsed = extractAppInfoPayload(source, apiBaseUrl, region, locale);
+    const parsed = extractAppInfoPayload(source, apiBaseUrl, locale);
     const payload = parsed && parsed.payload ? parsed.payload : { name: "未命名应用", description: "", inputs: [] };
     const inputs = Array.isArray(payload.inputs) ? payload.inputs : [];
     const score = inputs.length;
@@ -1007,25 +1001,17 @@ function pickBestParsedPayload(candidates, apiBaseUrl = DEFAULT_API_BASE_URL, re
   return best;
 }
 
-function buildFallbackUrls(endpoint, normalizedId, apiBaseUrl = DEFAULT_API_BASE_URL) {
-  const urls = [];
-  const seen = new Set();
-  const push = (url) => {
-    if (!url || seen.has(url)) return;
-    seen.add(url);
-    urls.push(url);
-  };
-
-  push(`${apiBaseUrl}${endpoint}/${encodeURIComponent(normalizedId)}`);
-  push(buildParseUrl(endpoint, { webappId: normalizedId }, apiBaseUrl));
-  push(buildParseUrl(endpoint, { webAppId: normalizedId }, apiBaseUrl));
-  push(buildParseUrl(endpoint, { appId: normalizedId }, apiBaseUrl));
-  push(buildParseUrl(endpoint, { id: normalizedId }, apiBaseUrl));
-  return urls;
+// Coalesce only in-flight, read-only lookups. Never cache credentials or responses after settlement.
+const pendingMetadata = new Map();
+function fetchRunningHubAppMeta(apiKey, id, base, locale) {
+  const key = JSON.stringify([apiKey, id, base, locale]);
+  if (!pendingMetadata.has(key)) {
+    pendingMetadata.set(key, requestAppMeta(apiKey, id, base, locale).finally(() => pendingMetadata.delete(key)));
+  }
+  return pendingMetadata.get(key);
 }
 
-async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
-  const region = /runninghub\.ai/i.test(apiBaseUrl) ? "global" : "cn";
+async function requestAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT_API_BASE_URL, locale = getLocale()) {
   const resolvedLocale = resolveParserLocale(locale);
   const useEnglish = isEnglish(resolvedLocale);
   const headers = {
@@ -1035,21 +1021,6 @@ async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT
     "X-RH-Lang": useEnglish ? "en" : "zh",
     "User-Language": useEnglish ? "en_US" : "zh_CN"
   };
-  const queryVariants = [
-    { webappId: normalizedId },
-    { webAppId: normalizedId },
-    { appId: normalizedId },
-    { id: normalizedId },
-    { apiKey, webappId: normalizedId },
-    { apiKey, webAppId: normalizedId },
-    { apiKey, appId: normalizedId }
-  ];
-  const postVariants = [
-    { apiKey, webappId: normalizedId },
-    { apiKey, webAppId: normalizedId },
-    { apiKey, appId: normalizedId },
-    { apiKey, id: normalizedId }
-  ];
   let bestMeta = { name: "", description: "", previewImage: "" };
 
   const rememberMeta = (meta) => {
@@ -1070,27 +1041,11 @@ async function fetchRunningHubAppMeta(apiKey, normalizedId, apiBaseUrl = DEFAULT
   };
 
   for (const endpoint of APP_META_FALLBACKS) {
-    for (const query of queryVariants) {
-      try {
-        const { result } = await fetchJson(buildParseUrl(endpoint, query, apiBaseUrl), { method: "GET", headers });
-        const meta = buildAppMetaFromResult(result, apiBaseUrl, region, resolvedLocale);
-        rememberMeta(meta);
-        if (meta.previewImage) return meta;
-      } catch (_) {}
-    }
-
-    for (const body of postVariants) {
-      try {
-        const { result } = await fetchJson(`${apiBaseUrl}${endpoint}`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body)
-        });
-        const meta = buildAppMetaFromResult(result, apiBaseUrl, region, resolvedLocale);
-        rememberMeta(meta);
-        if (meta.previewImage) return meta;
-      } catch (_) {}
-    }
+    const url = buildParseUrl(endpoint, { webappId: normalizedId }, apiBaseUrl);
+    const { result } = await fetchJson(url, { method: "GET", headers, timeoutMs: 3000 });
+    const meta = buildAppMetaFromResult(result, apiBaseUrl, resolvedLocale);
+    rememberMeta(meta);
+    if (bestMeta.previewImage) break;
   }
 
   return bestMeta;
@@ -1170,11 +1125,10 @@ export async function parseRunningHubApp(args = []) {
 
   const reasons = [];
   let lastDebugRecord = null;
-  const appMetaPromise = fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl, locale).catch(() => ({ name: "", description: "", previewImage: "" }));
 
   const buildReturnPayload = async (parsed) => {
-    const meta = await appMetaPromise;
-    const merged = mergeParsedAppMeta(parsed, meta, region, locale);
+    const meta = parsed.previewImage ? {} : await fetchRunningHubAppMeta(apiKey, normalizedId, baseUrl, locale).catch(() => ({}));
+    const merged = mergeParsedAppMeta(parsed, meta, locale);
     return {
       ok: true,
       appId: normalizedId,
@@ -1189,7 +1143,7 @@ export async function parseRunningHubApp(args = []) {
 
   const tryHandleResult = (endpoint, result) => {
     const candidates = collectSourceCandidatesFromValue(result, 0, [], new Set());
-    const best = pickBestParsedPayload(candidates, baseUrl, region, locale);
+    const best = pickBestParsedPayload(candidates, baseUrl, locale);
     if (!best) return null;
 
     const nextPayload = {
@@ -1214,74 +1168,20 @@ export async function parseRunningHubApp(args = []) {
     "User-Language": useEnglish ? "en_US" : "zh_CN"
   };
 
-  const getVariants = [
-    { apiKey, webappId: normalizedId },
-    { apiKey, webAppId: normalizedId },
-    { apiKey, appId: normalizedId },
-    { apikey: apiKey, webappId: normalizedId }
+  // Only metadata endpoints. Never replay task submissions on failure.
+  const requests = [
+    { endpoint: PARSE_ENDPOINT, url: buildParseUrl(PARSE_ENDPOINT, { webappId: normalizedId }, baseUrl) },
+    { endpoint: PARSE_ENDPOINT, url: `${baseUrl}${PARSE_ENDPOINT}`, body: { apiKey, webappId: normalizedId } },
+    ...PARSE_FALLBACKS.map(endpoint => ({ endpoint, url: `${baseUrl}${endpoint}/${encodeURIComponent(normalizedId)}` }))
   ];
-
-  for (const query of getVariants) {
-    try {
-      const { ok, status, result } = await fetchJson(buildParseUrl(PARSE_ENDPOINT, query, baseUrl), { method: "GET", headers });
-      const parsed = tryHandleResult(PARSE_ENDPOINT, result);
-      if (parsed) {
-        return buildReturnPayload(parsed);
-      }
-      reasons.push(`apiCallDemo(GET): ${resolveMessage(result, `HTTP ${status}`)}`);
-      if (ok && result && (result.code === 0 || result.success === true)) {
-        const retry = tryHandleResult(PARSE_ENDPOINT, result);
-        if (retry) {
-          return buildReturnPayload(retry);
-        }
-      }
-    } catch (error) {
-      reasons.push(`apiCallDemo(GET): ${error.message}`);
-    }
-  }
-
-  const postVariants = [
-    { apiKey, webappId: normalizedId },
-    { apiKey, webAppId: normalizedId },
-    { apiKey, appId: normalizedId }
-  ];
-
-  for (const body of postVariants) {
-    try {
-      const { status, result } = await fetchJson(`${baseUrl}${PARSE_ENDPOINT}`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body)
-      });
-      const parsed = tryHandleResult(PARSE_ENDPOINT, result);
-      if (parsed) {
-        return buildReturnPayload(parsed);
-      }
-      reasons.push(`apiCallDemo(POST): ${resolveMessage(result, `HTTP ${status}`)}`);
-    } catch (error) {
-      reasons.push(`apiCallDemo(POST): ${error.message}`);
-    }
-  }
-
-  for (const endpoint of PARSE_FALLBACKS) {
-    for (const url of buildFallbackUrls(endpoint, normalizedId, baseUrl)) {
-      try {
-        const { ok, status, result } = await fetchJson(url, { method: "GET", headers });
-        const parsed = tryHandleResult(endpoint, result);
-        if (parsed) {
-          return buildReturnPayload(parsed);
-        }
-        reasons.push(`${endpoint}: ${resolveMessage(result, `HTTP ${status}`)}`);
-        if (ok && result && (result.code === 0 || result.success === true)) {
-          const retry = tryHandleResult(endpoint, result);
-          if (retry) {
-            return buildReturnPayload(retry);
-          }
-        }
-      } catch (error) {
-        reasons.push(`${endpoint}: ${error.message}`);
-      }
-    }
+  for (const { endpoint, url, body } of requests) {
+    const { status, result, ok } = await fetchJson(url, {
+      method: body ? "POST" : "GET", headers, timeoutMs: 4000,
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+    const parsed = ok && tryHandleResult(endpoint, result);
+    if (parsed) return buildReturnPayload(parsed);
+    reasons.push(`${endpoint}: ${resolveMessage(result, `HTTP ${status}`)}`);
   }
 
   const message = reasons[0] || "自动解析失败：未识别到可用输入参数";

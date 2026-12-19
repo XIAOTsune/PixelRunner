@@ -1,4 +1,5 @@
 (function initPostFxWebglRenderer(global) {
+  /** @type {Window["PixelRunnerModules"]} */
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
 
   const VERTEX_SHADER = `#version 300 es
@@ -8,6 +9,7 @@
     void main() {
       vec2 localUv = aPosition * 0.5 + 0.5;
       vUv = uTileRect.xy + localUv * uTileRect.zw;
+      vUv.y = 1.0 - vUv.y;
       gl_Position = vec4(aPosition, 0.0, 1.0);
     }
   `;
@@ -134,6 +136,7 @@
       // rendered image instead of staying locked to two physical pixels.
       float scanlineCount = 18.0 + (uCrtScanlines / 100.0) * 142.0;
       vec2 globalFragCoord = gl_FragCoord.xy + uTilePixelOrigin;
+      globalFragCoord.y = uResolution.y - globalFragCoord.y;
       float scanPhase = 0.5 + 0.5 * cos(((globalFragCoord.y - 0.5) / max(1.0, uResolution.y)) * scanlineCount * 6.2831853);
       float scan = 1.0 - uCrtScanlines / 100.0 * (0.035 + luma * 0.13) * scanPhase;
       float grillePhase = mod(floor(globalFragCoord.x) + mod(floor(globalFragCoord.y), 2.0), 3.0);
@@ -156,7 +159,8 @@
       vec2 cell = (blockCell * block + floor((block - 1.0) * 0.5) + 0.5) / pixels;
       vec3 color = texture(uSource, clamp(cell, vec2(0.0), vec2(1.0))).rgb;
       float levels = max(2.0, uPixelLevels);
-      float bayer = mod(blockCell.x, 4.0) + mod(blockCell.y, 4.0) * 4.0;
+      const float bayer4[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+      float bayer = bayer4[int(mod(blockCell.x, 4.0) + mod(blockCell.y, 4.0) * 4.0)];
       float threshold = (bayer / 16.0 - 0.5) * (uPixelDither / 100.0) / levels;
       color = clamp(floor((color + threshold) * (levels - 1.0) + 0.5) / (levels - 1.0), 0.0, 1.0);
       vec2 texel = 1.0 / pixels;
@@ -242,7 +246,7 @@
     vec3 sampleDispersion(vec2 uv, vec3 center) {
       float radius = max(uResolution.x, uResolution.y);
       float shift = 0.024 * (uDispersion / 100.0) * pow(uDispersionRadius / 100.0, 0.72) * radius;
-      vec2 radial = (uv - vec2(0.5)) * vec2(uResolution.x / max(1.0, uResolution.y), 1.0);
+      vec2 radial = uv - vec2(0.5);
       float distance = min(1.0, length(radial) * 1.4143);
       float highlightMix = uDispersionHighlightsOnly > 0.5
         ? smoothstep(0.24, 0.78, luminance(center))
@@ -302,7 +306,8 @@
       float warmth = uWarmth / 100.0;
       linear.r += warmth * 0.035 * (0.35 + highlightMask * 0.65);
       linear.b -= warmth * 0.026 * (0.35 + highlightMask * 0.65);
-      vec3 graded = linearToSrgb(linear);
+      float fade = mix(0.018, 0.012, uAmount / 100.0);
+      vec3 graded = linearToSrgb(mix(linear, vec3(0.055), fade));
       float contrast = 1.0 + uContrast / 100.0 * 0.72;
       graded = (graded - vec3(0.5)) * contrast + vec3(0.5);
       vec3 outputColor = filmEnabled > 0.5 ? mix(source, graded, uAmount / 100.0) : source;
@@ -467,14 +472,25 @@
       const width = Math.max(1, Math.round(Number(image && (image.naturalWidth || image.width)) || 0));
       const height = Math.max(1, Math.round(Number(image && (image.naturalHeight || image.height)) || 0));
       if (!this.canRender(width, height)) throw new Error("当前 WebGL2 设备无法处理该图像尺寸");
+      // The finishing pass must sample the transformed image, not the original.
+      if (params?.effectType && params.effectType !== "film" && params.filmFinish) {
+        const first = params.effectEnabled !== false && params.effectAmount > 0
+          ? this.renderImage(image, { ...params, filmFinish: false }, { ...options, returnDataUrl: false }) : null;
+        try {
+          return this.renderImage(first?.canvas || image, {
+            ...params, effectType: "film", effectEnabled: true, effectAmount: 100, filmFinish: false
+          }, options);
+        } finally {
+          if (first?.ownsCanvas) first.canvas.width = first.canvas.height = 0;
+        }
+      }
       const gl = this.ensureContext();
       const canvas = this.canvas;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.useProgram(this.program);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       const position = gl.getAttribLocation(this.program, "aPosition");

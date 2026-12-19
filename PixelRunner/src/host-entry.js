@@ -1,2 +1,4 @@
 import "./host/photoshop.js";
-import "./host/main.js";
+import { setupPanel } from "./host/main.js";
+
+setupPanel();

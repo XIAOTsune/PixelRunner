@@ -5,7 +5,6 @@ import {fileURLToPath} from "node:url";
 import vm from "node:vm";
 import {build} from "esbuild";
 import {validateRunningHubApiKey} from "../src/shared/runninghub-key.js";
-import {adaptSettingsSource} from "../scripts/adapt-settings.mjs";
 
 test("RunningHub Key validation distinguishes URLs from keys without exposing the value",()=>{
   for(const value of ["https://example.test/private-token", " HTTP://example.test/ ","www.example.test/key"]){
@@ -19,9 +18,8 @@ test("RunningHub Key validation distinguishes URLs from keys without exposing th
 
 test("saving a URL in the shared settings form leaves the previous saved key intact",async()=>{
   const settingsFile=new URL("../../PixelRunner/src/webview/settings.js",import.meta.url);
-  const validator=fileURLToPath(new URL("../src/shared/runninghub-key.js",import.meta.url));
   const original=await fs.readFile(settingsFile,"utf8");
-  const adapted=adaptSettingsSource(original,validator).replace("modules.settings = {","modules.settings = { saveSettingsSnapshot,");
+  const adapted=original.replace("modules.settings = {","modules.settings = { saveSettingsSnapshot,");
   const result=await build({stdin:{contents:adapted,resolveDir:fileURLToPath(new URL("../../PixelRunner/src/webview/",import.meta.url)),loader:"js"},bundle:true,write:false,format:"iife"});
   const storage=new Map([["rh_api_key","previous-valid-test-key"]]);
   const modules={runtime:{storageSetItem(key,value){storage.set(key,value);}},state:{normalizeSettings(){assert.fail("Invalid key reached settings mutation");}}};
@@ -37,7 +35,7 @@ test("an existing URL saved as the Key returns an actionable host error before a
   const result=await build({entryPoints:[entry],bundle:true,write:false,format:"iife",platform:"browser",external:["uxp","photoshop","pixelrunner-window.uxpaddon"],plugins:[{name:"test-photoshop-host",setup(builder){
     builder.onLoad({filter:/[\\/]host[\\/](main|photoshop)\.js$/},(args)=>{
       if(args.path===shared+"photoshop.js")return {contents:"",loader:"js"};
-      if(args.path===shared+"main.js")return {contents:"export function handleBridgeRequest(){globalThis.delegated++;}",loader:"js"};
+      if(args.path===shared+"main.js")return {contents:"export function configureDesktop(){} export function handleBridgeRequest(){globalThis.delegated++;}",loader:"js"};
     });
   }}]});
   let entries,tick;const replies=[],requests=[JSON.stringify({id:"saved-key-check",method:"runninghub.fetchAccountStatus",args:[{apiKey:"https://example.test/copied-link",region:"cn"}]})];

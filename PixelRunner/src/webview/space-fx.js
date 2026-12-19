@@ -1,3 +1,21 @@
+import { stageBlobForPlacement } from "./placement-transfer.js";
+import { createRenderWorker } from "./render-worker.js";
+import { clamp, lerp, renderWarp, sampleBilinear, sampleFieldBilinear } from "./space-warp.js";
+
+let warpWorker;
+export function setSpaceWarpWorker(script) {
+  warpWorker = createRenderWorker(script);
+}
+
+async function drawWarp(source, canvas, params, { field, effect }) {
+  const options = { field: { data: field.data, width: field.width, height: field.height }, effect, detail: params.detail };
+  const pixels = await warpWorker?.run(source.imageData, options, null, false)
+    ?? await renderWarp(source.imageData, options, () => new Promise(resolve => setTimeout(resolve, 0)));
+  canvas.width = source.width;
+  canvas.height = source.height;
+  canvas.getContext("2d").putImageData(new ImageData(pixels, source.width, source.height), 0, 0);
+}
+
 (function initSpaceFxModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
   const PREVIEW_MAX_DIMENSION = 1000;
@@ -56,8 +74,6 @@
     previewTimer: 0,
     previewBusy: false,
     pendingPreview: false,
-    lastResultDataUrl: "",
-    lastMapDataUrl: "",
     lastRender: null,
     centerX: 0.5,
     centerY: 0.5,
@@ -92,19 +108,9 @@
     return modules.runtime.getById(id);
   }
 
-  function clamp(value, min, max, fallback = min) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.min(max, Math.max(min, parsed));
-  }
-
   function smoothstep(edge0, edge1, value) {
     const x = clamp((value - edge0) / Math.max(0.00001, edge1 - edge0), 0, 1, 0);
     return x * x * (3 - 2 * x);
-  }
-
-  function lerp(a, b, t) {
-    return a + (b - a) * t;
   }
 
   function hexToRgb(hex, fallback = [255, 210, 135]) {
@@ -181,10 +187,6 @@
 
   function setStatus(message, type = "info") {
     modules.runtime.setSummaryStatus(getById("spaceFxHint"), message, type);
-  }
-
-  function setQuickStatus(message, type = "info") {
-    modules.runtime.setSummaryStatus(getById("spaceFxQuickHint"), message, type);
   }
 
   function setMeta(message) {
@@ -345,52 +347,6 @@
       width: size.width,
       height: size.height
     };
-  }
-
-  function getDetailPreservingWeight(value, sharpness = 0) {
-    const t = clamp(value, 0, 1, 0);
-    const curved = t * t * (3 - 2 * t);
-    return lerp(t, curved, clamp(sharpness, 0, 0.72, 0));
-  }
-
-  function sampleBilinear(data, width, height, x, y, out, sharpness = 0) {
-    const sx = clamp(x, 0, width - 1, 0);
-    const sy = clamp(y, 0, height - 1, 0);
-    const x0 = Math.floor(sx);
-    const y0 = Math.floor(sy);
-    const x1 = Math.min(width - 1, x0 + 1);
-    const y1 = Math.min(height - 1, y0 + 1);
-    const tx = getDetailPreservingWeight(sx - x0, sharpness);
-    const ty = getDetailPreservingWeight(sy - y0, sharpness);
-    const i00 = (y0 * width + x0) * 4;
-    const i10 = (y0 * width + x1) * 4;
-    const i01 = (y1 * width + x0) * 4;
-    const i11 = (y1 * width + x1) * 4;
-    for (let c = 0; c < 4; c += 1) {
-      const a = lerp(data[i00 + c], data[i10 + c], tx);
-      const b = lerp(data[i01 + c], data[i11 + c], tx);
-      out[c] = lerp(a, b, ty);
-    }
-  }
-
-  function sampleFieldBilinear(field, width, height, x, y, out) {
-    const sx = clamp(x, 0, width - 1, 0);
-    const sy = clamp(y, 0, height - 1, 0);
-    const x0 = Math.floor(sx);
-    const y0 = Math.floor(sy);
-    const x1 = Math.min(width - 1, x0 + 1);
-    const y1 = Math.min(height - 1, y0 + 1);
-    const tx = sx - x0;
-    const ty = sy - y0;
-    const i00 = (y0 * width + x0) * 4;
-    const i10 = (y0 * width + x1) * 4;
-    const i01 = (y1 * width + x0) * 4;
-    const i11 = (y1 * width + x1) * 4;
-    for (let c = 0; c < 4; c += 1) {
-      const a = lerp(field[i00 + c], field[i10 + c], tx);
-      const b = lerp(field[i01 + c], field[i11 + c], tx);
-      out[c] = lerp(a, b, ty);
-    }
   }
 
   function sampleScalarFieldBilinear(field, width, height, x, y) {
@@ -1218,13 +1174,13 @@
     };
   }
 
-  function imageDataToDataUrl(imageData) {
+  function imageDataToCanvas(imageData) {
     const canvas = document.createElement("canvas");
     canvas.width = imageData.width;
     canvas.height = imageData.height;
     const ctx = canvas.getContext("2d");
     ctx.putImageData(imageData, 0, 0);
-    return canvas.toDataURL("image/png");
+    return canvas;
   }
 
   function renderPreparedSourceToCanvas(source, canvas, params, smokeAsset, options = {}) {
@@ -1237,8 +1193,7 @@
       width: source.width,
       height: source.height,
       elapsedMs: result.elapsedMs,
-      dataUrl: canvas.toDataURL("image/png"),
-      mapDataUrl: result.mapImageData ? imageDataToDataUrl(result.mapImageData) : ""
+      mapImageData: result.mapImageData
     };
   }
 
@@ -1312,8 +1267,7 @@
       width: canvas.width,
       height: canvas.height,
       elapsedMs: Math.round(performance.now() - startedAt),
-      maxAlpha,
-      dataUrl: canvas.toDataURL("image/png")
+      maxAlpha
     };
   }
 
@@ -1602,8 +1556,6 @@
     try {
       const result = await renderToCanvas(state.sourceImage, canvas, PREVIEW_MAX_DIMENSION, state.params);
       state.lastRender = result;
-      state.lastResultDataUrl = result.dataUrl;
-      state.lastMapDataUrl = result.mapDataUrl;
       state.hasContent = true;
       if (getById("spaceFxInlinePreview")) getById("spaceFxInlinePreview").hidden = false;
       canvas.classList.add("is-active");
@@ -1656,8 +1608,6 @@
       const image = await loadImage(captured.dataUrl);
       state.captured = captured;
       state.sourceImage = image;
-      state.lastResultDataUrl = "";
-      state.lastMapDataUrl = "";
       state.hasContent = false;
       const sourceImage = getById("spaceFxSourceImage");
       if (sourceImage) sourceImage.src = captured.dataUrl;
@@ -1729,25 +1679,32 @@
     setStatus(`已重置「${getPresetLabel(presetName)}」参数与位置为默认值。`, "info");
   }
 
-  async function placeDataUrl(dataUrl, layerName, opacity = 100, blendMode = "normal", captured = state.captured) {
+  async function placeCanvas(canvas, layerName, opacity = 100, blendMode = "normal", captured = state.captured) {
     if (modules.license && !modules.license.requireFeature("spaceFx")) {
       throw new Error("空间特效需要授权");
     }
     if (!captured) throw new Error("缺少捕获图像信息");
     const bounds = getFullDocumentBounds(captured, state.lastRender && state.lastRender.width, state.lastRender && state.lastRender.height);
-    return modules.runtime.callHost("photoshop.placeLicensedSpaceFxResult", [{
-      dataUrl,
-      targetDocumentId: captured.documentId,
-      sourceDocumentId: captured.documentId,
-      targetBounds: bounds,
-      fitMode: "stretch",
-      preserveCanvasBounds: true,
-      anchorTransparentCanvas: true,
-      applyMask: false,
-      opacity,
-      blendMode,
-      layerName
-    }], { timeoutMs: 120000 });
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("空间特效 PNG 编码失败");
+    const staged = await stageBlobForPlacement(modules.runtime.callHost, blob);
+    try {
+      return await modules.runtime.callHost("photoshop.placeLicensedSpaceFxResult", [{
+        ...staged,
+        targetDocumentId: captured.documentId,
+        sourceDocumentId: captured.documentId,
+        targetBounds: bounds,
+        fitMode: "stretch",
+        preserveCanvasBounds: true,
+        anchorTransparentCanvas: true,
+        applyMask: false,
+        opacity,
+        blendMode,
+        layerName
+      }], { timeoutMs: 120000 });
+    } finally {
+      if (staged.transferId) await modules.runtime.callHost("bridge.releaseTransfer", [{ transferId: staged.transferId }]).catch(() => {});
+    }
   }
 
   async function applySpaceFx() {
@@ -1771,41 +1728,35 @@
       fullCapture.dataUrl = "";
       fullCapture.base64 = "";
       fullImage.src = "";
-      const smokeAsset = String(state.params.effect || "heat") === "airflow" ? await loadSmokeAsset() : null;
-      const renderContext = prepareSpaceFxRenderContext(source.width, source.height, state.params, smokeAsset);
+      const params = { ...state.params };
+      const smokeAsset = String(params.effect || "heat") === "airflow" ? await loadSmokeAsset() : null;
+      const renderContext = prepareSpaceFxRenderContext(source.width, source.height, params, smokeAsset);
       const outputCanvas = document.createElement("canvas");
-      const label = getPresetLabel(state.params.effect);
+      const label = getPresetLabel(params.effect);
 
       setStatus("正在生成全分辨率变形层...", "info");
-      const warp = renderPreparedSourceToCanvas(source, outputCanvas, state.params, smokeAsset, {
-        outputMode: "warp",
-        includeMap: false,
-        renderContext
-      });
-      const placedWarp = await placeDataUrl(warp.dataUrl, `像素起子 空间特效 - ${label} - 变形`, 100, "normal", fullCapture);
-      warp.dataUrl = "";
+      await drawWarp(source, outputCanvas, params, renderContext);
+      const placedWarp = await placeCanvas(outputCanvas, `像素起子 空间特效 - ${label} - 变形`, 100, "normal", fullCapture);
       source.imageData = null;
       outputCanvas.width = 1;
       outputCanvas.height = 1;
 
       let placedSmoke = null;
-      if (String(state.params.effect || "heat") === "airflow" && smokeAsset) {
+      if (String(params.effect || "heat") === "airflow" && smokeAsset) {
         setStatus("正在生成独立烟雾层...", "info");
-        const smoke = renderFieldLayerToCanvas(renderContext, outputCanvas, state.params, "smoke");
+        const smoke = renderFieldLayerToCanvas(renderContext, outputCanvas, params, "smoke");
         if (smoke.maxAlpha > 0.001) {
-          placedSmoke = await placeDataUrl(smoke.dataUrl, `像素起子 空间特效 - ${label} - 烟雾`, 100, "normal", fullCapture);
+          placedSmoke = await placeCanvas(outputCanvas, `像素起子 空间特效 - ${label} - 烟雾`, 100, "normal", fullCapture);
         }
-        smoke.dataUrl = "";
         outputCanvas.width = 1;
         outputCanvas.height = 1;
       }
 
       setStatus("正在生成独立光效层...", "info");
-      const glow = renderFieldLayerToCanvas(renderContext, outputCanvas, state.params, "glow");
+      const glow = renderFieldLayerToCanvas(renderContext, outputCanvas, params, "glow");
       const placedGlow = glow.maxAlpha > 0.001
-        ? await placeDataUrl(glow.dataUrl, `像素起子 空间特效 - ${label} - 光效`, 100, "screen", fullCapture)
+        ? await placeCanvas(outputCanvas, `像素起子 空间特效 - ${label} - 光效`, 100, "screen", fullCapture)
         : null;
-      glow.dataUrl = "";
       outputCanvas.width = 1;
       outputCanvas.height = 1;
       const layerCount = 1 + (placedSmoke ? 1 : 0) + (placedGlow ? 1 : 0);
@@ -1835,14 +1786,14 @@
     if (mapButton) mapButton.disabled = true;
     setStatus("正在生成置换图层...", "info");
     try {
-      let mapDataUrl = state.lastMapDataUrl;
-      if (!mapDataUrl) {
+      let mapImageData = state.lastRender?.mapImageData;
+      if (!mapImageData) {
         const outputCanvas = document.createElement("canvas");
         const result = await renderToCanvas(state.sourceImage, outputCanvas, PREVIEW_CAPTURE_MAX_DIMENSION, state.params);
-        mapDataUrl = result.mapDataUrl;
+        mapImageData = result.mapImageData;
       }
       const label = getPresetLabel(state.params.effect);
-      const placed = await placeDataUrl(mapDataUrl, `像素起子 置换图 - ${label}`, 100, "normal");
+      const placed = await placeCanvas(imageDataToCanvas(mapImageData), `像素起子 置换图 - ${label}`, 100, "normal");
       setStatus(placed && placed.layerName ? `已生成置换图层：${placed.layerName}` : "已生成置换图层。", "success");
       modules.ui.logToWorkspace(`空间特效置换图已生成：${label}。`, "success");
     } catch (error) {
@@ -1942,7 +1893,6 @@
   }
 
   function bindSpaceFxActions() {
-    const openButton = getById("btnOpenSpaceFxPanel");
     const closeButton = getById("spaceFxModalClose");
     const recaptureButton = getById("btnSpaceFxRecapture");
     const resetButton = getById("btnSpaceFxReset");
@@ -1952,11 +1902,6 @@
     const drawButton = getById("btnSpaceFxDraw");
     const clearPathButton = getById("btnSpaceFxClearPath");
     const compareButton = getById("btnSpaceFxCompare");
-    if (openButton) {
-      openButton.addEventListener("click", () => {
-        void openSpaceFxModal();
-      });
-    }
     if (closeButton) closeButton.addEventListener("click", closeSpaceFxModal);
     if (recaptureButton) {
       recaptureButton.addEventListener("click", () => {
@@ -2093,6 +2038,7 @@
 
   modules.spaceFx = {
     bindSpaceFxActions,
+    openModal: openSpaceFxModal,
     renderSpaceFxImageData,
     prepareSpaceFxRenderContext
   };

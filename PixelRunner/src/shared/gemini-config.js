@@ -190,10 +190,10 @@ export const MOMO_SERVICE_ENDPOINTS = Object.freeze([
 export const MOMO_DEFAULT_API_URL = "https://api.momoapi.icu";
 
 export const MOMO_MJ_REFERENCES = Object.freeze([
-  { key: "imageUrls", legacyImageKey: "mjImage", zh: "内容与构图", en: "Content & composition" },
-  { key: "styleUrls", legacyImageKey: "mjStyleImage", zh: "风格与色调", en: "Style & colors" },
-  { key: "characterUrls", legacyImageKey: "mjCharacterImage", zh: "角色", en: "Character" },
-  { key: "depthReferenceUrl", legacyImageKey: "mjDepthImage", zh: "空间深度 · V9", en: "Depth · V9" }
+  { key: "imageUrls", imageKey: "imageUrls", linksKey: "imageUrlLinks", legacyImageKey: "mjImage", zh: "内容与构图", en: "Content & composition" },
+  { key: "styleUrls", imageKey: "styleUrls", linksKey: "styleUrlLinks", legacyImageKey: "mjStyleImage", zh: "风格与色调", en: "Style & colors" },
+  { key: "characterUrls", imageKey: "characterUrls", linksKey: "characterUrlLinks", legacyImageKey: "mjCharacterImage", zh: "角色", en: "Character" },
+  { key: "depthReferenceUrl", imageKey: "depthImage", linksKey: "depthReferenceUrl", legacyImageKey: "mjDepthImage", zh: "空间深度 · V9", en: "Depth · V9" }
 ]);
 
 export function normalizeMomoEndpoint(value) {
@@ -1431,10 +1431,27 @@ function buildMomoMidjourneyPrompt(config, depthUrl) {
   return parts.join(" ");
 }
 
+export function getMomoVersionOptions(values) {
+  const flag = String(values.prompt || "").match(/(?:^|\s)--(v|version|niji)(?:\s+|=)([\d.]+)/i);
+  const version = flag ? (flag[1].toLowerCase() === "niji" ? "niji_" : "") + flag[2] :
+    String(values.model_version || values.modelVersion || values.version || "9").trim();
+  return {
+    version, fromPrompt: Boolean(flag),
+    hd: ["9", "8.2"].includes(version),
+    detail: version === "7",
+    effects: ["9", "8.2", "7"].includes(version),
+    depth: version === "9"
+  };
+}
+
 export function getMomoReferenceUrls(ref, value) {
   const urls = newApiReferenceUrls(value, ref.zh + "参考图");
   if (ref.key === "depthReferenceUrl" && urls.length > 1) throw new Error("只能填写一个深度参考地址");
   return urls;
+}
+
+export function getMidjourneyReferenceData(asset) {
+  return asset?.uploadDataUrl || asset?.uploadBase64 || asset?.dataUrl || asset?.base64 || "";
 }
 
 export function getMomoMidjourneyReferenceLinks(config) {
@@ -1444,16 +1461,18 @@ export function getMomoMidjourneyReferenceLinks(config) {
     if (source[ref.legacyImageKey]) {
       throw new Error("旧参考图字段无法使用。请在当前 MJ 参考图卡片重新捕获或导入图片，也可粘贴公网图片链接。");
     }
-    const linksKey = ref.key === "imageUrls" ? "imageUrlLinks"
-      : ref.key === "styleUrls" ? "styleUrlLinks"
-        : ref.key === "characterUrls" ? "characterUrlLinks" : ref.key;
-    const candidate = source[ref.key];
-    const isCapture = candidate && typeof candidate === "object" &&
-      (candidate.dataUrl || candidate.base64 || candidate.uploadDataUrl || candidate.uploadBase64);
-    const explicitLinks = source[linksKey];
+    const candidate = source[ref.imageKey];
+    const isCapture = Boolean(getMidjourneyReferenceData(candidate));
+    const explicitLinks = source[ref.linksKey];
     const linksValue = explicitLinks != null && String(explicitLinks).trim()
-      ? explicitLinks : isCapture ? "" : candidate;
+      ? explicitLinks : isCapture ? "" : candidate?.url || candidate;
     references[ref.key] = getMomoReferenceUrls(ref, linksValue);
+    if (ref.key === "depthReferenceUrl" && candidate) {
+      if (!getMomoVersionOptions(source).depth) throw new Error("深度参考需要 V9，请切换版本或移除深度参考。");
+      if (String(explicitLinks || "").trim() || /(?:^|\s)--dref(?:\s|=|$)/i.test(source.prompt || "")) {
+        throw new Error("深度参考只能使用一张图片，请移除深度参考图或链接（--dref）。");
+      }
+    }
   }
   return references;
 }
@@ -1480,12 +1499,14 @@ export function buildNewApiMidjourneyImageGenerationRequest(config = {}) {
     body[key] = value;
   }
 
+  const useInlineReferences = !isMomoChannel(config.channelId, config.apiUrl);
   for (const [key, field, dataKey] of [
     ["imageUrls", "image_prompts", "imagePromptBase64"],
     ["styleUrls", "style_references", "styleReferenceBase64"],
     ["characterUrls", "character_references", "characterReferenceBase64"]
   ]) {
-    const base64 = String(config[dataKey] || "").trim();
+    // Only custom relays use inline references. Momo requires signed upload URLs.
+    const base64 = useInlineReferences ? String(config[dataKey] || "").trim() : "";
     const items = references[key].map(source_url => ({ source_type: "url", source_url }));
     if (base64) items.unshift({ source_type: "base64", source_url: base64 });
     if (items.length) body[field] = items;

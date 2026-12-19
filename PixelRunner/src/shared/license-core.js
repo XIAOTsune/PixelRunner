@@ -40,7 +40,7 @@ const LEGACY_PAYLOAD_FIELDS = [
 const PRODUCT_PAYLOAD_FIELDS = [...LEGACY_PAYLOAD_FIELDS.slice(0, 5), "entitlement", ...LEGACY_PAYLOAD_FIELDS.slice(5)];
 const CROCKFORD_BASE32 = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-function encodeUtf8(value) {
+export function encodeUtf8(value) {
   const text = String(value == null ? "" : value);
   const output = [];
   for (let index = 0; index < text.length; index += 1) {
@@ -75,7 +75,7 @@ function encodeUtf8(value) {
   return new Uint8Array(output);
 }
 
-function decodeUtf8(value) {
+export function decodeUtf8(value) {
   const bytes = value instanceof Uint8Array ? value : new Uint8Array(value || []);
   let output = "";
   for (let index = 0; index < bytes.length;) {

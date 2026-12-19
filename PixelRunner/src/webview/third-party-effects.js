@@ -1,18 +1,13 @@
+import { beginLocalOpen } from "./local-open.js";
+import { createCatalogLoader } from "./local-catalog.js";
 import {
-  EFFECT_CATEGORIES,
-  EFFECT_PRESETS,
-  QUICK_CATEGORY_IDS,
-  compileEffectPrompt,
-  describeSliderLevel,
-  getDefaultControlValues,
-  getEffectCategoryById,
-  getEffectCategoryCounts,
-  getEffectCategoryIcon,
-  getEffectPresetById,
-  hasNonDefaultControlValues,
-  normalizeControlValues,
-  searchEffectPresets
-} from "./third-party-effect-catalog.js";
+  EFFECT_CATEGORIES, QUICK_CATEGORY_IDS, getEffectCategoryById, getEffectCategoryIcon
+} from "./third-party-effect-categories.js";
+
+const loadCatalog = createCatalogLoader("dist/effect-catalog.js", () => {
+  const catalog = globalThis.PixelRunnerEffectCatalog;
+  return catalog?.getEffectPresetById ? catalog : null;
+});
 
 (function initThirdPartyEffectsModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
@@ -60,7 +55,7 @@ import {
 
   function getActivePreset() {
     const eff = getEffectState();
-    return eff.presetId ? getEffectPresetById(eff.presetId) : null;
+    return catalog && eff.presetId ? catalog.getEffectPresetById(eff.presetId) : null;
   }
 
   function getCategoryLabel(cat) {
@@ -113,32 +108,46 @@ import {
     return getEffectiveFieldKey() === String(fieldKey || "prompt");
   }
 
-  async function initialize() {
-    const eff = getEffectState();
-    const keys = modules.state && modules.state.STORAGE_KEYS;
-    if (!keys || !modules.runtime) return;
+  let catalog;
+  let initializing;
+  let opening;
 
+  function initialize() {
+    if (catalog) return Promise.resolve();
+    if (!initializing) {
+      initializing = loadCatalog().then(async library => {
+        const keys = modules.state.STORAGE_KEYS;
+        const [favorites, memory] = await modules.runtime.storageGetItems([
+          keys.THIRD_PARTY_EFFECT_FAVORITES, keys.THIRD_PARTY_EFFECT_MEMORY
+        ]);
+        catalog = library;
+        restorePreferences(favorites, memory);
+      }).finally(() => { initializing = null; });
+    }
+    return initializing;
+  }
+
+  function restorePreferences(rawFavs, rawMemory) {
+    const eff = getEffectState();
     try {
-      const rawFavs = await modules.runtime.storageGetItem(keys.THIRD_PARTY_EFFECT_FAVORITES);
       if (rawFavs) {
         const parsed = JSON.parse(rawFavs);
         if (Array.isArray(parsed)) {
-          eff.favoriteIds = [...new Set(parsed.map((id) => String(id || "").trim()).filter((id) => Boolean(getEffectPresetById(id))))];
+          eff.favoriteIds = [...new Set(parsed.map((id) => String(id || "").trim()).filter((id) => Boolean(catalog.getEffectPresetById(id))))];
         }
       }
     } catch (_) {}
 
     try {
-      const rawMemory = await modules.runtime.storageGetItem(keys.THIRD_PARTY_EFFECT_MEMORY);
       if (rawMemory) {
         const parsed = JSON.parse(rawMemory);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
           const clean = {};
           Object.entries(parsed).forEach(([id, entry]) => {
-            const preset = getEffectPresetById(id);
+            const preset = catalog.getEffectPresetById(id);
             if (!preset || !entry || typeof entry !== "object") return;
             clean[id] = {
-              values: normalizeControlValues(preset, entry.values || {}),
+              values: catalog.normalizeControlValues(preset, entry.values || {}),
               extraNote: String(entry.extraNote || "").slice(0, 300),
               ts: Number(entry.ts) || Date.now()
             };
@@ -187,9 +196,9 @@ import {
     const preset = getActivePreset();
     if (!preset) return;
     const map = eff.paramMemory && typeof eff.paramMemory === "object" ? eff.paramMemory : (eff.paramMemory = {});
-    if (hasNonDefaultControlValues(preset, eff.values, eff.extraNote)) {
+    if (catalog.hasNonDefaultControlValues(preset, eff.values, eff.extraNote)) {
       map[preset.id] = {
-        values: normalizeControlValues(preset, eff.values),
+        values: catalog.normalizeControlValues(preset, eff.values),
         extraNote: String(eff.extraNote || "").slice(0, 300),
         ts: Date.now()
       };
@@ -206,7 +215,7 @@ import {
 
   function toggleFavorite(presetId) {
     const id = String(presetId || "").trim();
-    if (!getEffectPresetById(id)) return false;
+    if (!catalog?.getEffectPresetById(id)) return false;
     const eff = getEffectState();
     const list = Array.isArray(eff.favoriteIds) ? eff.favoriteIds.slice() : [];
     const idx = list.indexOf(id);
@@ -277,7 +286,7 @@ import {
         const preset = getActivePreset();
         const resetBtn = promptField.querySelector('[data-action="tp-effect-reset"]');
         if (resetBtn && preset) {
-          const dirty = hasNonDefaultControlValues(preset, eff.values, eff.extraNote);
+          const dirty = catalog.hasNonDefaultControlValues(preset, eff.values, eff.extraNote);
           resetBtn.disabled = !dirty;
         }
       }
@@ -291,7 +300,7 @@ import {
     const eff = getEffectState();
     const preset = getActivePreset();
     if (!preset) return "";
-    const compiled = compileEffectPrompt(preset, eff.values, eff.extraNote);
+    const compiled = catalog.compileEffectPrompt(preset, eff.values, eff.extraNote);
     eff.lastCompiledPrompt = compiled;
     eff.manualOverride = false;
     writePromptToTarget(compiled, { rerenderWorkspace });
@@ -316,13 +325,13 @@ import {
   }
 
   function selectEffectPreset(presetId) {
-    const preset = getEffectPresetById(presetId);
+    const preset = catalog?.getEffectPresetById(presetId);
     if (!preset) return null;
     const eff = getEffectState();
     const remembered = eff.paramMemory && eff.paramMemory[preset.id];
     const initialValues = remembered
-      ? normalizeControlValues(preset, remembered.values)
-      : getDefaultControlValues(preset);
+      ? catalog.normalizeControlValues(preset, remembered.values)
+      : catalog.getDefaultControlValues(preset);
     const initialNote = remembered ? String(remembered.extraNote || "") : "";
 
     eff.presetId = preset.id;
@@ -351,7 +360,7 @@ import {
     const eff = getEffectState();
     const preset = getActivePreset();
     if (!preset) return;
-    eff.values = getDefaultControlValues(preset);
+    eff.values = catalog.getDefaultControlValues(preset);
     eff.extraNote = "";
     if (eff.paramMemory && eff.paramMemory[preset.id]) {
       delete eff.paramMemory[preset.id];
@@ -435,7 +444,22 @@ import {
     document.body.classList.toggle("modal-open", Boolean(open) || Boolean(document.querySelector(".overlay-modal.is-open")));
   }
 
-  function openModal(options = {}) {
+  async function openModal(options = {}) {
+    opening?.cancel();
+    if (!catalog) {
+      const app = modules.state.state.currentApp;
+      const engine = resolveCurrentTargetEngine();
+      const intent = opening = beginLocalOpen(modules, pickText("正在加载效果库…", "Loading effect library…"));
+      const stale = () => app !== modules.state.state.currentApp || engine !== resolveCurrentTargetEngine();
+      try {
+        await initialize();
+      } catch (_) {
+        if (stale()) intent.cancel();
+        else intent.fail(pickText("效果库加载失败，请重试。", "Could not load the effect library. Please retry."));
+        return;
+      }
+      if (!intent.cancel() || stale()) return;
+    }
     const eff = getEffectState();
     const nextEngine = options.targetEngine || resolveCurrentTargetEngine();
     const nextFieldKey = options.targetFieldKey
@@ -485,6 +509,7 @@ import {
   }
 
   function closeModal() {
+    opening?.cancel();
     setModalOpen(false);
   }
 
@@ -500,6 +525,7 @@ import {
   }
 
   function renderModal() {
+    if (!catalog) return;
     const runtime = modules.runtime;
     const eff = getEffectState();
     const headerBar = runtime.getById("effectPresetToolbar");
@@ -510,7 +536,7 @@ import {
     if (!bodyEl) return;
 
     const favCount = Array.isArray(eff.favoriteIds) ? eff.favoriteIds.length : 0;
-    const totalCount = EFFECT_PRESETS.length;
+    const totalCount = catalog.EFFECT_PRESETS.length;
     const isListView = eff.modalView === "list" || Boolean(String(eff.keyword || "").trim()) || Boolean(eff.favoritesOnly);
 
     if (searchInput && document.activeElement !== searchInput) {
@@ -539,7 +565,7 @@ import {
           : eff.favoritesOnly && !catObj
             ? pickText("已收藏效果", "Favorite Effects")
             : getCategoryLabel(catObj);
-        const matches = searchEffectPresets({
+        const matches = catalog.searchEffectPresets({
           categoryId: eff.categoryId,
           keyword: eff.keyword,
           favoritesOnly: eff.favoritesOnly,
@@ -568,8 +594,8 @@ import {
 
   function renderModalHomeGrid(container) {
     const runtime = modules.runtime;
-    const counts = getEffectCategoryCounts();
-    const totalCount = EFFECT_PRESETS.length;
+    const counts = catalog.getEffectCategoryCounts();
+    const totalCount = catalog.EFFECT_PRESETS.length;
 
     const allCard = `
       <button class="effect-cat-card effect-cat-card-all" type="button" data-action="effect-select-category" data-effect-category="">
@@ -598,7 +624,7 @@ import {
     const runtime = modules.runtime;
     const eff = getEffectState();
     const activeId = String(eff.presetId || "");
-    const list = searchEffectPresets({
+    const list = catalog.searchEffectPresets({
       categoryId: eff.categoryId,
       keyword: eff.keyword,
       favoritesOnly: eff.favoritesOnly,
@@ -698,7 +724,7 @@ import {
       const step = Number(ctrl.step ?? 5);
       const numVal = Number.isFinite(Number(value)) ? Number(value) : Number(ctrl.default ?? 50);
       const pct = max > min ? Math.round(((numVal - min) / (max - min)) * 100) : 0;
-      const levelText = describeSliderLevel(numVal, ctrl);
+      const levelText = catalog.describeSliderLevel(numVal, ctrl);
       const desc = pickText(ctrl.desc, ctrl.descEn);
       return `
         <div class="tp-ctrl-row tp-ctrl-slider-row">
@@ -792,8 +818,8 @@ import {
 
     const runtime = modules.runtime;
     const catObj = getEffectCategoryById(preset.category);
-    const values = normalizeControlValues(preset, eff.values);
-    const dirty = hasNonDefaultControlValues(preset, values, eff.extraNote);
+    const values = catalog.normalizeControlValues(preset, eff.values);
+    const dirty = catalog.hasNonDefaultControlValues(preset, values, eff.extraNote);
     const isRaw = eff.viewMode === "raw";
     const currentPrompt = engine === "comfyui"
       ? String(eff.lastCompiledPrompt || "")
@@ -1003,7 +1029,7 @@ import {
         const eff = getEffectState();
         const preset = getActivePreset();
         if (!preset || !ctrlId) return;
-        eff.values = { ...normalizeControlValues(preset, eff.values), [ctrlId]: val };
+        eff.values = { ...catalog.normalizeControlValues(preset, eff.values), [ctrlId]: val };
         const group = target.closest(".tp-ctrl-chips");
         if (group) {
           group.querySelectorAll(".tp-ctrl-chip").forEach((btn) => {
@@ -1023,7 +1049,7 @@ import {
         const eff = getEffectState();
         const preset = getActivePreset();
         if (!preset || !ctrlId) return;
-        eff.values = { ...normalizeControlValues(preset, eff.values), [ctrlId]: val };
+        eff.values = { ...catalog.normalizeControlValues(preset, eff.values), [ctrlId]: val };
         const row = target.closest(".tp-ctrl-text-row");
         const input = row ? row.querySelector('input[data-tp-ctrl-type="text"]') : null;
         if (input) input.value = val;
@@ -1054,9 +1080,9 @@ import {
         const row = el.closest(".tp-ctrl-slider-row");
         const badge = row ? row.querySelector(`[data-tp-slider-val="${ctrlId}"]`) : null;
         if (badge) {
-          badge.textContent = `${describeSliderLevel(val, ctrl)} · ${val}${ctrl.unit || "%"}`;
+          badge.textContent = `${catalog.describeSliderLevel(val, ctrl)} · ${val}${ctrl.unit || "%"}`;
         }
-        eff.values = { ...normalizeControlValues(preset, eff.values), [ctrlId]: val };
+        eff.values = { ...catalog.normalizeControlValues(preset, eff.values), [ctrlId]: val };
         rememberCurrentEffect();
         syncCompiledPromptToWorkspace({ rerenderWorkspace: false });
         return;
@@ -1065,7 +1091,7 @@ import {
       if (ctrlType === "text") {
         const ctrlId = el.getAttribute("data-tp-ctrl-id") || "";
         if (!ctrlId) return;
-        eff.values = { ...normalizeControlValues(preset, eff.values), [ctrlId]: String(el.value || "") };
+        eff.values = { ...catalog.normalizeControlValues(preset, eff.values), [ctrlId]: String(el.value || "") };
         rememberCurrentEffect();
         syncCompiledPromptToWorkspace({ rerenderWorkspace: false });
         return;
@@ -1087,7 +1113,7 @@ import {
       const eff = getEffectState();
       const preset = getActivePreset();
       if (!preset || !ctrlId) return;
-      eff.values = { ...normalizeControlValues(preset, eff.values), [ctrlId]: Boolean(el.checked) };
+      eff.values = { ...catalog.normalizeControlValues(preset, eff.values), [ctrlId]: Boolean(el.checked) };
       rememberCurrentEffect();
       syncCompiledPromptToWorkspace({ rerenderWorkspace: false });
     });

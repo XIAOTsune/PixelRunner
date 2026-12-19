@@ -154,7 +154,8 @@ try {
 }
 
 globalThis.fetch = async (url, options = {}) => {
-  assert.equal(String(url), "https://grsai.dakka.com.cn/client/common/getCredits?apikey=sk-test");
+  assert.equal(String(url), "https://grsai.dakka.com.cn/client/common/getCredits");
+  assert.equal(options.headers.Authorization, "Bearer sk-test");
   assert.equal(options.method, "GET");
   return {
     ok: true,

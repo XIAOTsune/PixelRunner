@@ -151,9 +151,15 @@ const hostText = await readFile(new URL("../src/host/main.js", import.meta.url),
 const serviceText = await readFile(new URL("../src/host/photoshop/service.js", import.meta.url), "utf8");
 assert.match(sourceText, /PREVIEW_CAPTURE_MAX_DIMENSION = 2200/);
 assert.ok(sourceText.includes("drawImageToImageData(fullImage, 0)"), "final warp reads the full captured dimensions");
-assert.match(sourceText, /outputMode: "warp"/);
-assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, state.params, "glow")'));
-assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, state.params, "smoke")'));
+const { renderWarp } = await import("../src/webview/space-warp.js");
+for (const [params, context, expected] of [[heatParams, heatContext, warp], [airflowParams, airflowContext, airflowWarp]]) {
+  const pixels = await renderWarp(source, { ...params, field: context.field }, () => {});
+  assert.deepEqual(pixels, expected.imageData.data, `${params.effect} full-size warp matches reference`);
+}
+assert.match(sourceText, /stageBlobForPlacement/);
+assert.doesNotMatch(sourceText, /toDataURL/);
+assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, params, "glow")'));
+assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, params, "smoke")'));
 assert.doesNotMatch(sourceText, /softenAirflowResult/, "the old second softening pass stays removed");
 assert.match(hostText, /photoshop.captureLicensedSpaceFxSource/);
 assert.match(hostText, /fullResolution: true/);

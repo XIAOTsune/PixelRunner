@@ -32,7 +32,8 @@ test("native build explicitly requires Apple SDK instead of emitting a placehold
   if(process.platform!=="darwin")assert.throws(()=>requireMac(),/必须在 Mac/);
 });
 test("macOS workspace build CSP permits WebAssembly for offline face alignment without enabling JS eval",async()=>{
-  const buildScript=await fs.readFile(new URL("../scripts/build.mjs",import.meta.url),"utf8");
-  assert.match(buildScript,/script-src \\'self\\' \\'wasm-unsafe-eval\\'/);
-  assert.doesNotMatch(buildScript,/script-src[^;]*\\'unsafe-eval\\'/);
+  const page=await fs.readFile(new URL("../../PixelRunner/app.html",import.meta.url),"utf8");
+  assert.equal(page.match(/Content-Security-Policy/g)?.length, 1);
+  assert.match(page,/script-src 'self' 'wasm-unsafe-eval'/);
+  assert.doesNotMatch(page,/script-src[^;]*'unsafe-eval'/);
 });

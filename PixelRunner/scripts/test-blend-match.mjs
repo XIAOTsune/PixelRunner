@@ -1,3 +1,5 @@
+import { resolveBlendMatchColorPlan } from "../src/host/photoshop/blend-match-plan.js";
+import { buildColorGate } from "../src/host/photoshop/blend-match-color.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -112,15 +114,20 @@ assert.equal(mapFaces({source:[faceFixture(119), moved],reference:[refFace,faceF
 const grid = { local: { applied: true, strength: 1, rows: 2, cols: 2,
   tiles: [0,1,2,3].map(i => ({ row: i >> 1, col: i % 2, dx: 0, dy: (i >> 1) ? 6 : -6 })) } };
 assert.ok(mapFaces({ ...pair, source: [] }, grid)[0].protect);
-assert.equal(mapFaces({ ...pair, source: [refFace] }, grid)[0].protect, undefined);
+assert.equal(mapFaces({ ...pair, source: [refFace] }, grid)[0].protect, true);
+const unstretched = mapFaces({ ...pair, source: [] }, { applied: true, sampleScaleX: 1.1, sampleScaleY: 1 / 1.1 });
+assert.equal(unstretched[0].protect, true);
+const centerOffset = faceOffsetAt(unstretched, 64, 64);
+assert.ok(Math.abs(centerOffset.dx - (64 - 64 / 1.1)) < 1e-6, "preserve globally mapped face center");
+assert.ok(Math.abs(faceOffsetAt(unstretched, 74, 64).dx - centerOffset.dx) < 1e-6, "no horizontal stretch");
 const smile = faceFixture(4,6);
 smile[28 + 1] += 5;
 smile[61*2 + 1] -= 3;
-assert.deepEqual(mapFaces({ ...pair, source: [smile] })[0].groups, []);
+assert.ok(Math.abs(faceOffsetAt(mapFaces({ ...pair, source: [smile] }),64,80).dy - 6) < 1e-6);
 const jaw = faceFixture(4,6);
 for (const i of [148,152,377]) jaw[i*2] += 3;
 const chinField = mapFaces({ ...pair, source: [jaw] });
-assert.ok(faceOffsetAt(chinField,64,100).dx > 4 && faceOffsetAt(chinField,64,100).dx <= 5.4);
+assert.ok(Math.abs(faceOffsetAt(chinField,64,100).dx - 4) < 1e-6, "do not undo AI chin edits");
 const pixelMap = makeSample(256, 256);
 for (let i = 0; i < 256 * 256; i++) pixelMap.data[i*4] = i % 256;
 const shift = mapFaces({ ...pair, source: [faceFixture(6)] }, { applied:true, sampleDx:2 });
@@ -498,6 +505,20 @@ assert.equal(cpuFallbackPlan.alignment.search.fullCpuSearch, false);
 assert.ok(cpuFallbackPlan.sharedMask && cpuFallbackPlan.sharedMask.excludedRatio > 0.12, "CPU ColorPlan must carry a shared-content mask");
 assert.ok(cpuFallbackPlan.color.profile && cpuFallbackPlan.color.profile.sharedMask, "CPU ColorPlan must report shared-mask statistics");
 
+const gatedProfile = JSON.parse(JSON.stringify(cpuFallbackPlan.color.profile));
+assert.ok(gatedProfile.gate, "carry the color gate over the preview bridge");
+const gated = applyBlendMatchColorToRgba(garmentSource, { profile: gatedProfile });
+const inserted = (56 * 96 + 48) * 4, shared = (100 * 96 + 10) * 4;
+assert.deepEqual(gated.data.slice(inserted, inserted + 4), garmentSource.data.slice(inserted, inserted + 4), "protect changed garment RGB");
+assert.ok(gated.data[shared] < garmentSource.data[shared], "correct shared background");
+const pairGate = buildColorGate(new Float32Array([30, 220]), new Float32Array([0, 1]), 2, 1);
+const ramp = applyBlendMatchColorToRgba({ width: 4, height: 1, data: new Uint8Array(16).fill(100) },
+  { profile: { midDelta: 20, shadowDelta: 20, highlightDelta: 20, gate: pairGate } });
+assert.deepEqual([...ramp.data.filter((v,i) => i % 4 === 0)], [100, 105, 115, 120], "pixel-center bilinear scaling");
+assert.ok(ramp.data.every((v,i) => i % 4 !== 3 || v === 100), "gate never changes opacity");
+assert.equal(buildColorGate(new Float32Array(2), new Float32Array([1, 1]), 2, 1), null);
+assert.equal(atob(buildColorGate(new Float32Array(2), new Float32Array(2), 2, 1).base64), "\0\0");
+
 const hugeReplacementSource = makeSample(64, 64);
 const hugeReplacementReference = makeSample(64, 64);
 paintRect(hugeReplacementSource, 3, 3, 61, 61, [235, 40, 90, 255]);
@@ -515,6 +536,20 @@ const hugeReplacementPlan = buildCpuBlendMatchPlanFromSamples({
 assert.equal(hugeReplacementPlan.alignment.colorInferenceLimited, true, "very small shared area must stop color inference");
 assert.equal(hugeReplacementPlan.color.profile, null);
 assert.deepEqual(hugeReplacementPlan.color.corrections.colorBalance, { cyanRed: 0, magentaGreen: 0, yellowBlue: 0 });
+
+for (const allowRebuild of [true, false]) {
+  const stale = structuredClone(hugeReplacementPlan);
+  stale.color.version = 0;
+  stale.color.corrections.brightness = 25;
+  const resolved = resolveBlendMatchColorPlan({
+    plan: stale, config: cpuFallbackPlan.config, alignment: stale.alignment, allowRebuild,
+    sourceSample: { ...hugeReplacementSource, stats: buildStats(hugeReplacementSource) },
+    referenceSample: { ...hugeReplacementReference, stats: buildStats(hugeReplacementReference) }
+  });
+  assert.equal(resolved.rebuilt, allowRebuild);
+  assert.equal(resolved.colorProfile, null);
+  assert.deepEqual(resolved.corrections, hugeReplacementPlan.color.corrections, "cache miss must respect the shared-area veto");
+}
 
 const stableColorSource = makeSample(96, 80, [82, 106, 132, 255]);
 const stableColorReference = makeSample(96, 80, [105, 129, 155, 255]);

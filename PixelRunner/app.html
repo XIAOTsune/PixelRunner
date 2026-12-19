@@ -2,14 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; connect-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self'; object-src 'none'; base-uri 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>像素起子</title>
-  <link rel="stylesheet" href="dist/app.css" />
+  <!--desktop:css--><link rel="stylesheet" href="dist/app.css" /><!--/desktop:css-->
 </head>
 <body>
   <a class="skip-link" href="#appMain" data-i18n="common.skipToMain">跳到主要内容</a>
 
-  <div class="app-shell">
+  <div class="app-shell"><!--desktop:header-->
     <nav class="view-nav" role="tablist">
       <span id="navActiveIndicator" class="nav-active-indicator" aria-hidden="true"></span>
       <button id="tabWorkspace" class="nav-tab active" type="button" role="tab" aria-selected="true">
@@ -86,7 +87,7 @@
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
               <button id="btnHeaderUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-              <span class="version-text">v3.1.0</span>
+              <span class="version-text"><!--desktop:version-->v3.2.0<!--/desktop:version--></span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
           </div>
@@ -115,6 +116,7 @@
                 <p data-i18n="workspace.app.emptyDesc">这里会根据应用输入结构渲染文本、图像、布尔和枚举字段。</p>
               </div>
             </div>
+            <span id="psDocumentStatus" class="ps-document-ratio" role="status" aria-atomic="true" hidden></span>
           </section>
 
           <section class="surface-card workspace-run-card">
@@ -136,6 +138,7 @@
                   disabled
                   hidden
                 >Plus</button>
+                <button id="btnOpenGallery" type="button" class="mini-btn" data-action="gallery-open-single" aria-controls="resultGalleryModal" hidden></button>
                 <button id="btnShowTasks" type="button" class="mini-btn" aria-controls="runningTaskList" hidden></button>
               </div>
             </div>
@@ -150,7 +153,7 @@
               <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logBody">
                 <span class="log-toggle-chevron" aria-hidden="true"></span>
                 <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
-                <span id="logLatestPreview" class="log-latest-preview">v3.1.0</span>
+                <span id="logLatestPreview" class="log-latest-preview">v3.2.0</span>
               </button>
               <button id="logIssueBadge" class="log-action" type="button" aria-controls="logBody" hidden></button>
               <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear" data-i18n-title="workspace.log.clearHint">清空</button>
@@ -178,7 +181,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text">v3.1.0</span>
+            <span class="version-text"><!--desktop:version-->v3.2.0<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -458,7 +461,7 @@
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
             <button id="btnSettingsUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-            <span class="version-text">v3.1.0</span>
+            <span class="version-text"><!--desktop:version-->v3.2.0<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -504,7 +507,7 @@
                   <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
                   <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
                 </div>
-                <input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" />
+                <!--desktop:api--><input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" /><!--/desktop:api-->
                 <div id="runningHubApiGuide" class="rh-api-guide">
                   <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
                   <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
@@ -987,7 +990,7 @@
             <div class="form-stack collapsible-body">
               <div class="update-version-row">
                 <span class="field-label" data-i18n="settings.update.currentLabel">当前版本</span>
-                <span id="updateCurrentVersionText" class="update-current-version">v3.1.2</span>
+                <span id="updateCurrentVersionText" class="update-current-version">v3.2.0</span>
               </div>
               <div class="update-proxy-tip" data-i18n="settings.update.proxyHint">提示：检查更新和下载安装包通过 GitHub 提供，国内网络建议先开启网络代理（挂梯子），连接更稳定。</div>
               <label class="update-checkbox-field">
@@ -1002,15 +1005,7 @@
                 <button id="btnOpenUpdateModalInline" class="primary-btn" type="button" hidden data-i18n="settings.update.viewAndDownload">查看并下载新版本</button>
                 <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
               </div>
-              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」查看是否有新版本，可一键下载对应安装包。</div>
-              <details class="update-advanced-box">
-                <summary class="update-advanced-summary" data-i18n="settings.update.advancedToggle">高级设置：自定义加速地址（一般不用填）</summary>
-                <label class="field update-advanced-field">
-                  <span class="field-label" data-i18n="settings.update.mirrorUrlLabel">自定义更新镜像地址（可选）</span>
-                  <input id="settingsUpdateMirrorUrlInput" class="field-input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-mirror.example.com/update-manifest.json" />
-                  <span class="field-hint" data-i18n="settings.update.mirrorUrlHint">普通用户保持留空即可；仅在你自建了更新加速镜像时填写。</span>
-                </label>
-              </details>
+              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」，即可查看新版本并下载适合当前平台的安装包。</div>
             </div>
           </details>
         </div>
@@ -1284,6 +1279,7 @@
           <h3 id="resultGalleryModalTitle" class="card-title">选择并对比返图</h3>
         </div>
         <div class="inline-actions result-gallery-modal-head-actions">
+          <button id="btnClearGallery" class="mini-btn" type="button" data-action="gallery-clear-all"></button>
           <button id="resultGalleryModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
         </div>
       </div>
@@ -2126,7 +2122,7 @@
       </div>
 
       <div class="freq-sep-description">
-        <p class="subtle-note" data-i18n="tools.detailTransfer.desc">选中 AI 生成的图层后执行：提取其下方原始图层的高频细节，与当前 AI 图层的低频光影色彩合成新图层（不破坏原有图层）。</p>
+        <p class="subtle-note" data-i18n="tools.detailTransfer.desc">选中 AI 图层，从下方原图提取纹理。选「补偿层」只补回缺失的细节，可随时隐藏或调整不透明度。</p>
       </div>
 
       <div class="freq-sep-params">
@@ -2154,11 +2150,12 @@
           </span>
           <input id="detailTransferStrengthInput" class="field-input" type="range" min="10" max="100" step="5" value="100" />
         </label>
-        <div class="freq-sep-method-row">
+        <div class="freq-sep-method-row detail-output-row">
           <span class="field-label" data-i18n="tools.detailTransfer.outputMode">输出方式</span>
           <div class="freq-sep-method-modes" role="group" aria-label="细节迁移输出方式">
             <button class="mini-btn active" type="button" data-detail-transfer-output="merged" data-i18n="tools.detailTransfer.outputMerged">合成新图层</button>
             <button class="mini-btn" type="button" data-detail-transfer-output="grouped" data-i18n="tools.detailTransfer.outputGrouped">保留分层组</button>
+            <button class="mini-btn" type="button" data-detail-transfer-output="compensation" data-i18n="tools.detailTransfer.outputCompensation">补偿层</button>
           </div>
         </div>
       </div>
@@ -2372,9 +2369,9 @@
         <button id="updateModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
       <div class="update-modal-body">
-        <div id="updateModalVersionRange" class="update-modal-version">v3.1.2</div>
+        <div id="updateModalVersionRange" class="update-modal-version">v3.2.0</div>
         <div id="updateModalMeta" class="field-hint"></div>
-        <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载安装包需要访问 GitHub，国内网络请先开启网络代理（挂梯子）；下载完成后会自动校验文件完整性。</div>
+        <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载后会自动校验文件完整性。请解压安装包，按包内说明安装。</div>
         <div class="update-notes-section">
           <span class="field-label" data-i18n="settings.update.releaseNotes">本次更新内容</span>
           <pre id="updateModalNotes" class="update-notes-box"></pre>
@@ -2531,6 +2528,10 @@
       </section>
     </div>
     <footer class="relight-footer">
+      <div id="relightModelStatus" role="status" hidden>
+        <span id="relightModelMessage" class="subtle-note"></span>
+        <button id="relightModelRetry" class="mini-btn" type="button" hidden></button>
+      </div>
       <p id="relightStatus" class="subtle-note" role="status"></p>
       <div class="relight-toolbar">
         <button id="relightPlace" class="mini-btn" type="button">写入 PS 光影层</button>
@@ -2550,7 +2551,10 @@
     allow="autoplay">
   </iframe>
 
+  <!--desktop:bridge-->
+  <div id="localLoadStatus" role="status" hidden></div>
   <script src="dist/core.bundle.js"></script>
   <script src="dist/app.bundle.js"></script>
+  <!--desktop:resize-->
 </body>
 </html>

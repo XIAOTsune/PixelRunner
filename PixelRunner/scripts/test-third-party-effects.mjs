@@ -100,10 +100,11 @@ globalThis.window = {
   },
   clearTimeout: () => {}
 };
+const handlers = new Map();
 globalThis.document = {
   body: { classList: { toggle: () => {} } },
   querySelector: () => null,
-  addEventListener: () => {}
+  addEventListener: (name, fn) => handlers.set(name, fn)
 };
 
 await import("../src/webview/state.js");
@@ -112,6 +113,7 @@ window.PixelRunnerModules.runtime = {
   isPluginRuntime: () => false,
   escapeHtml: (s) => String(s || ""),
   getById: () => null,
+  storageGetItems: async keys => keys.map(k => storage.get(k) ?? null),
   storageGetItem: async (k) => storage.get(k) ?? null,
   storageSetItem: async (k, v) => { storage.set(k, String(v)); }
 };
@@ -126,10 +128,37 @@ await import("../src/webview/third-party-effects.js");
 const fx = window.PixelRunnerModules.thirdPartyEffects;
 
 stateMod.state.currentApp = stateMod.getThirdPartyApp();
+assert.match(fx.renderInlinePromptDeck("prompt", { showQuickBarWhenEmpty: true }).html, /tp-quick-cat-pill/);
+assert.equal(globalThis.PixelRunnerEffectCatalog, undefined);
+const scripts = [];
+document.createElement = () => ({ remove() {} });
+document.head = { appendChild: script => scripts.push(script) };
+const firstTry = fx.initialize();
+assert.equal(scripts[0].src, "dist/effect-catalog.js");
+scripts[0].onerror();
+await assert.rejects(firstTry, /effect-catalog/);
+storage.set(stateMod.STORAGE_KEYS.THIRD_PARTY_EFFECT_FAVORITES, JSON.stringify(["unknown", EFFECT_PRESETS[1].id]));
+const opening = fx.openModal({ categoryId: "hair" });
+const latest = fx.openModal({ categoryId: "head" });
+assert.equal(scripts.length, 2, "concurrent opens reuse the retry");
+await import("../src/webview/effect-catalog-entry.js");
+scripts[1].onload();
+await Promise.all([opening, latest]);
+assert.equal(stateMod.state.thirdPartyEffect.categoryId, "head");
+assert.deepEqual(stateMod.state.thirdPartyEffect.favoriteIds, [EFFECT_PRESETS[1].id]);
+fx.closeModal();
 fx.selectEffectPreset("head-portrait-refine");
 assert.equal(stateMod.state.thirdPartyEffect.presetId, "head-portrait-refine");
 assert.ok(stateMod.state.formValues.prompt.includes("商业级人像精修"), "selecting preset writes compiled prompt to formValues.prompt");
 assert.ok(workspaceRenderCount >= 1, "selecting preset triggers workspace render");
+
+// An inline edit updates the prompt without re-rendering the workspace.
+fx.bindActions();
+const rendersBeforeEdit = workspaceRenderCount;
+handlers.get("input")({ target: { getAttribute: key => key === "data-tp-ctrl-type" ? "extra" : null, value: "retain natural texture" } });
+assert.ok(stateMod.state.formValues.prompt.includes("retain natural texture"));
+assert.equal(workspaceRenderCount, rendersBeforeEdit);
+assert.ok(runButtonUpdateCount > 0, "editing effects refreshes the run button");
 
 // Toggle favorite persists to storage
 assert.equal(fx.toggleFavorite("head-portrait-refine"), true);

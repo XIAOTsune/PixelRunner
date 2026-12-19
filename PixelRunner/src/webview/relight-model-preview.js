@@ -1,17 +1,20 @@
-import packed from "./relight-meshes.json" with {type:"json"};
 import {textureAt} from "./relight-scene.js";
 
 export const modelNames={head:"扫描头像",body:"人形素体",sphere:"球体",cube:"正方体",cylinder:"圆柱体"};
 const cameraSpan=2.55;
 const floorY=.69;
 function decode(text,Type) {
-  const bytes=Uint8Array.from(atob(text),ch=>ch.charCodeAt(0));
+  const raw=atob(text), bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
   return new Type(bytes.buffer);
 }
-export function readMesh(id) {
-  const [position,normal,index]=packed[id] || packed.head;
-  return {position:Float32Array.from(decode(position,Int16Array),v=>v/16000),
-    normal:Float32Array.from(decode(normal,Int8Array),v=>v/127),index:decode(index,Uint16Array)};
+function unpack(text,Type,scale) {
+  const values=decode(text,Type), result=new Float32Array(values.length);
+  for(let i=0;i<values.length;i++)result[i]=values[i]/scale;
+  return result;
+}
+function readMesh([position,normal,index]) {
+  return {position:unpack(position,Int16Array,16000),normal:unpack(normal,Int8Array,127),index:decode(index,Uint16Array)};
 }
 function unit(x,y,z) {
   const length=Math.hypot(x,y,z) || 1;
@@ -20,11 +23,13 @@ function unit(x,y,z) {
 function cross(a,b) {
   return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 }
-function rasterize(mesh,axes,size,withSurface) {
-  const depth=new Float32Array(size*size).fill(-Infinity);
-  const normal=withSurface?new Float32Array(size*size*3):null;
-  const material=withSurface?new Uint8Array(size*size):null;
-  const transformed=new Float32Array(mesh.position.length);
+function rasterize(mesh,axes,size,withSurface,previous) {
+  // Only the current view and the key light's shadow map are retained.
+  const reuse=previous?.size===size ? previous : null;
+  const depth=(reuse?.depth ?? new Float32Array(size*size)).fill(-Infinity);
+  const normal=withSurface ? (reuse?.normal ?? new Float32Array(size*size*3)) : null;
+  const material=withSurface ? (reuse?.material ?? new Uint8Array(size*size)).fill(0) : null;
+  const transformed=mesh.transformed ??= new Float32Array(mesh.position.length);
   const [right,down,front]=axes, scale=size/cameraSpan;
   if(withSurface && Math.abs(front[1])>.001) {
     for(let y=0;y<size;y++) for(let x=0;x<size;x++){
@@ -33,7 +38,7 @@ function rasterize(mesh,axes,size,withSurface) {
       const px=u*right[0]+v*down[0]+z*front[0],pz=u*right[2]+v*down[2]+z*front[2];
       if(px*px+pz*pz>.80*.80) continue;
       const p=y*size+x;
-      depth[p]=z;normal[p*3+1]=-1;material[p]=1;
+      depth[p]=z;normal[p*3]=normal[p*3+2]=0;normal[p*3+1]=-1;material[p]=1;
     }
   }
   for(let i=0;i<mesh.position.length;i+=3) {
@@ -83,26 +88,39 @@ function shadowFactor(shadow,x,y,z,soft,dot) {
   }
   return lit;
 }
-// Keep geometry and the camera buffer across light edits. Nothing renders between input events.
-export function createModelPreview() {
-  let currentId="",mesh,viewKey="",surface,shadowKey="",shadow;
-  return function render(id,yaw,pitch,size,lamps,environment,out) {
-    if(id!==currentId){mesh=readMesh(id);currentId=id;viewKey="";shadowKey="";shadow=null;}
+// The caller supplies just the selected packed mesh, not the full model catalog.
+export function renderModelFrame(packed,{yaw,pitch,size,lamps,env},progress,cache) {
+  if(cache.packed!==packed){
+    cache.packed=packed;
+    cache.render=createModelPreview(readMesh(packed));
+  }
+  const out=new Uint8ClampedArray(size*size*4);
+  cache.render(yaw,pitch,size,lamps,env,out);
+  return out;
+}
+function createModelPreview(mesh) {
+  let viewKey="",surface,shadowKey="",shadow;
+  return function render(yaw,pitch,size,lamps,environment,out) {
     const key=[size,yaw,pitch].join("/");
-    if(key!==viewKey){surface=rasterize(mesh,cameraAxes(yaw,pitch),size,true);viewKey=key;}
-    const active=lamps.filter(({light})=>light.enabled!==false && light.power>0);
+    if(key!==viewKey){surface=rasterize(mesh,cameraAxes(yaw,pitch),size,true,surface);viewKey=key;}
+    const [right,down,front]=surface.axes, scale=cameraSpan/size;
+    const active=lamps.filter(({light})=>light.enabled!==false && light.power>0).map(lamp=>{
+      const {light,dir}=lamp;
+      const halfLength=light.type==="directional" ? Math.max(.001,Math.hypot(front[0]+dir[0],front[1]+dir[1],front[2]+dir[2])) : 0;
+      const edge=light.type==="spot" ? Math.cos((light.cone||55)*Math.PI/360) : 0;
+      return {...lamp,halfLength,edge};
+    });
     const keyLight=active.reduce((best,l)=>!best||l.light.power>best.light.power?l:best,null);
     if(keyLight) {
       const dir=keyLight.dir,key=dir.join("/");
       if(key!==shadowKey) {
         const u=unit(...cross(Math.abs(dir[1])>.94?[0,0,1]:[0,1,0],dir));
-        shadow=rasterize(mesh,[u,cross(dir,u),dir],128,false);shadowKey=key;
+        shadow=rasterize(mesh,[u,cross(dir,u),dir],128,false,shadow);shadowKey=key;
       }
     }
-    const [right,down,front]=surface.axes, scale=cameraSpan/size;
     for(let p=0;p<size*size;p++){
       const dst=p*4,m=surface.material[p];
-      if(!m){out[dst+3]=0;continue;}
+      if(!m)continue;
       const a=p*3,u=(p%size+.5-size/2)*scale,v=(Math.floor(p/size)+.5-size/2)*scale,w=surface.depth[p];
       const x=u*right[0]+v*down[0]+w*front[0],y=u*right[1]+v*down[1]+w*front[1],z=u*right[2]+v*down[2]+w*front[2];
       const n=surface.normal, inv=1/(Math.hypot(n[a],n[a+1],n[a+2])||1);
@@ -117,7 +135,7 @@ export function createModelPreview() {
           const d=Math.max(.015,Math.hypot(lx,ly,lz));lx/=d;ly/=d;lz/=d;
           attenuation=1.5/(.6+d*d);
           if(light.type==="spot"){
-            const edge=Math.cos((light.cone||55)*Math.PI/360);
+            const edge=lamp.edge;
             attenuation*=Math.min(1,Math.max(0,(lx*dir[0]+ly*dir[1]+lz*dir[2]-edge)/Math.max(.015,(1-edge)*.45)));
           }
         }
@@ -125,7 +143,7 @@ export function createModelPreview() {
         const diffuse=Math.max(0,(dot+wrap)/(1+wrap));
         if(!diffuse)continue;
         const hx=front[0]+lx,hy=front[1]+ly,hz=front[2]+lz;
-        const spec=Math.max(0,(nx*hx+ny*hy+nz*hz)/Math.max(.001,Math.hypot(hx,hy,hz)));
+        const spec=Math.max(0,(nx*hx+ny*hy+nz*hz)/(lamp.halfLength || Math.max(.001,Math.hypot(hx,hy,hz))));
         let flux=(diffuse+.26*Math.pow(spec,44-light.soft*.28))*attenuation*light.power/100;
         if(lamp===keyLight)flux*=shadowFactor(shadow,x,y,z,light.soft,dot);
         if(light.texture && light.texture!=="none")flux*=textureAt(light.texture,x*2,y+z*2,light.soft);

@@ -4,7 +4,7 @@ import { buildToolCommandResponse, clampNumber, roundToTenth, applyGaussianBlur,
   resizeDocumentToLongEdge, resizeDocumentToSize, normalizeWorkingDocumentBitDepth,
   applyExposureIsolation, applyHueSaturation, applyVibrance, applyLevelsOutput, applyCompositeLevels,
   setActiveLayerStyle, renameActiveLayer, selectRelativeLayer, selectLayerById, activateDocumentByRef,
-  ensureActiveDocumentRef, runOnDocument, deleteLayerByName, deleteLayerById, parseLayerBounds,
+  ensureActiveDocumentRef, runOnDocument, deleteLayerById, parseLayerBounds,
   getBoundsCenter, transformLayerScale, transformLayerOffset, selectChannel, mergeVisibleLayers,
   getActiveLayerId, getActiveLayerName } from "./tool-common.js";
 
@@ -194,10 +194,10 @@ function getGlowConfig(payload = {}) {
     Math.min(44, Math.max(9, Math.round(bloomOpacityBase * (0.5 * fadeRatio)))),
     Math.min(34, Math.max(6, Math.round(bloomOpacityBase * (0.34 * fadeRatio))))
   ].map((opacity, index) => clampNumber(Math.round(opacity * stylePreset.glowOpacityWeight * glowOpacityFactor), index === 0 ? 18 : 6, 84, opacity));
-  const mipCount = opticalStyle ? 1 : clampNumber(Math.round(3 + Math.min(1, radius / 120) * 3 + Math.max(0, (radius - 120) / 120)), 3, 7, 5);
+  const mipCount = opticalStyle ? 1 : clampNumber(Math.round(3 + Math.min(1, radius / 120) * 3 + Math.max(0, (radius - 120) / 120)), 3, 6, 5);
   const mipScales = (opticalStyle
     ? [50]
-    : [50, 25, 12.5, 6.25, 3.125, 1.5625, 0.78125]).slice(0, mipCount);
+    : [50, 25, 12.5, 6.25, 3.125, 1.5625]).slice(0, mipCount);
   const mipOpacityBase = [
     Math.round(bloomOpacityBase * 0.76),
     Math.round(bloomOpacityBase * 0.92),
@@ -300,17 +300,14 @@ async function clearGlowPreviewLayer(app, action, fallbackDocument = null) {
       app.activeDocument = fallbackDocument;
     }
 
-    if (glowPreviewSession.previewLayerId > 0) {
+    const id = glowPreviewSession.previewLayerId;
+    if (id > 0 && Number(app.activeDocument?.id) === glowPreviewSession.documentId) {
       try {
-        await selectLayerById(action, glowPreviewSession.previewLayerId);
-        if (getActiveLayerName(app) === GLOW_PREVIEW_LAYER_NAME) {
-          await deleteLayerById(action, glowPreviewSession.previewLayerId);
+        await selectLayerById(action, id);
+        if (getActiveLayerId(app) === id && getActiveLayerName(app) === GLOW_PREVIEW_LAYER_NAME) {
+          await deleteLayerById(action, id);
         }
-      } catch (_) {
-        await deleteLayerByName(action, GLOW_PREVIEW_LAYER_NAME);
-      }
-    } else {
-      await deleteLayerByName(action, GLOW_PREVIEW_LAYER_NAME);
+      } catch (_) { /* The user may have removed the preview. Never delete by name. */ }
     }
   } finally {
     if (originalDocument) {
@@ -418,7 +415,7 @@ function getGlowPreviewProfile(config) {
   }
 
   return {
-    maxEdge: Math.max(1280, Math.min(GLOW_PREVIEW_MAX_EDGE, maxEdge)),
+    maxEdge: Math.max(960, Math.min(GLOW_PREVIEW_MAX_EDGE, maxEdge)),
     sampleCount,
     radiusCaps,
     opacityBoost,
@@ -748,7 +745,7 @@ export async function runGlowTool(actionName, payload, app, document, action, co
 
       if (actionName === "glowPreviewUpdate" || actionName === "glowPreviewStart") {
         if (Number(glowPreviewSession.documentId) && Number(glowPreviewSession.documentId) !== Number(originalDocument.id)) {
-          glowPreviewSession.documentId = Number(originalDocument.id) || 0;
+          throw new Error("辉光预览文档已切换，请重新开始。");
         }
         await clearGlowPreviewLayer(app, action, originalDocument);
         importedLayer = await createGlowLayerFromDocument(

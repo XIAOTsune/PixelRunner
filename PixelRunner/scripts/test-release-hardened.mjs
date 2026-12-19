@@ -21,7 +21,7 @@ try {
   ], { cwd: rootDir });
 
   const bundles = new Map();
-  for (const bundleName of ["core.bundle.js", "host.bundle.js", "app.bundle.js"]) {
+  for (const bundleName of ["core.bundle.js", "tools.core.js", "host.bundle.js", "app.bundle.js", "relight-meshes.js", "effect-catalog.js"]) {
     const bundlePath = path.join(outputDir, bundleName);
     const bundle = await readFile(bundlePath, "utf8");
     assert.ok(bundle.length > 0, `${bundleName} is generated`);
@@ -31,6 +31,7 @@ try {
   }
 
   assert.match(bundles.get("core.bundle.js"), /\b_0x[\da-f]+\b/i, "only the product core is obfuscated");
+  assert.match(bundles.get("tools.core.js"), /\b_0x[\da-f]+\b/i, "lazy product core is obfuscated");
   assert.match(bundles.get("core.bundle.js"), /PixelRunnerCoreBundle/, "core loader global remains stable");
   assert.doesNotMatch(bundles.get("host.bundle.js"), /\b_0x[\da-f]+\b/i, "Host UXP bridge stays conventional");
   assert.doesNotMatch(bundles.get("app.bundle.js"), /\b_0x[\da-f]+\b/i, "WebView glue stays conventional");

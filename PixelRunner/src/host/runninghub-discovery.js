@@ -134,8 +134,6 @@ export function classifyWebappIoType(inputNodes, meta = {}) {
       const fieldType = normalizeText(node.fieldType || node.type).toUpperCase();
       const nodeName = normalizeText(node.nodeName);
       const fieldName = normalizeText(node.fieldName || node.name);
-      const desc = `${normalizeText(node.description)} ${normalizeText(node.descriptionCn)} ${normalizeText(node.descriptionEn)}`;
-      const combined = `${nodeName} ${fieldName} ${desc}`;
 
       if (fieldType === "VIDEO" || fieldType === "AUDIO") {
         videoNodeCount += 1;

@@ -5,7 +5,7 @@
   "publishedAt": "2026-12-17T14:03:37.915Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.9",
   "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。\n\n• 捕获预览图铺满卡片，图片名称和操作按钮浮在图上，去掉了四周的黑边。预览高度随面板调整，紧凑布局下更省空间。预览居中裁切，不影响原图。",
-  "notesEn": "",
+  "notesEn": "PixelRunner 3.1.9 · From your first edit to everyday retouching\n\n• Explore 30 guided scenarios in Support & Tutorials, starting with a free light and shade exercise. Resume where you left off.\n• The workspace now uses dark gray and warm gold. Run stays visible in narrow panels, and Compact Layout makes room for more parameters.\n• Search tools by name or purpose, star favorites, or revisit recent tools.\n• Jump to missing fields or API key settings, and search the guide for help with timeouts and large images.\n• Capture previews fill their cards. Center cropping only affects the preview, not the original.",
   "packages": {
     "desktop-macos": {
       "name": "PixelRunner-Desktop-3.1.9d-macOS.zip",

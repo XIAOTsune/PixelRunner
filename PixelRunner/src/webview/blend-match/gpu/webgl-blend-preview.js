@@ -348,8 +348,8 @@
         const balance = bindings.colorBalance || [0, 0, 0];
         gl.uniform3f(locations.uColorBalance, Number(balance[0]) || 0, Number(balance[1]) || 0, Number(balance[2]) || 0);
       }
-      if (locations.uFeatherMix) gl.uniform1f(locations.uFeatherMix, clamp(Number(bindings.featherMix) || 1, 0, 1));
-      if (locations.uSplit) gl.uniform1f(locations.uSplit, clamp(Number(bindings.split) || 0.5, 0.0, 1.0));
+      if (locations.uFeatherMix) gl.uniform1f(locations.uFeatherMix, clamp(Number(bindings.featherMix ?? 1), 0, 1));
+      if (locations.uSplit) gl.uniform1f(locations.uSplit, clamp(Number(bindings.split ?? 0.5), 0.0, 1.0));
     }
 
     renderMask() {
@@ -416,7 +416,7 @@
       gl.uniform1f(locations.uSaturation, Number(bindings.saturation) || 0);
       const balance = bindings.colorBalance || [0, 0, 0];
       gl.uniform3f(locations.uColorBalance, Number(balance[0]) || 0, Number(balance[1]) || 0, Number(balance[2]) || 0);
-      gl.uniform1f(locations.uFeatherMix, clamp(Number(bindings.featherMix) || 1, 0, 1));
+      gl.uniform1f(locations.uFeatherMix, clamp(Number(bindings.featherMix ?? 1), 0, 1));
       gl.bindVertexArray(this.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
@@ -442,7 +442,7 @@
       gl.uniform1i(locations.uMask, 2);
       gl.uniform1i(locations.uBlur, 3);
       gl.uniform2f(locations.uTexel, 1 / Math.max(1, this.size.width), 1 / Math.max(1, this.size.height));
-      gl.uniform1f(locations.uSplit, clamp(Number(split) || 0.5, 0, 1));
+      gl.uniform1f(locations.uSplit, clamp(Number(split ?? 0.5), 0, 1));
       gl.bindVertexArray(this.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
@@ -469,6 +469,7 @@
         Number(config.contrast) || 0,
         Number(config.saturation) || 0,
         ...(Array.isArray(config.colorBalance) ? config.colorBalance : [0, 0, 0]),
+        Number(config.featherMix ?? 1),
         Number(config.featherRadius) || 0
       ].join("|");
       if (this.textureKey !== textureKey) {
@@ -482,10 +483,10 @@
         contrast: Number(config.contrast) || 0,
         saturation: Number(config.saturation) || 0,
         colorBalance: Array.isArray(config.colorBalance) ? config.colorBalance.slice(0, 3) : [0, 0, 0],
-        featherMix: Number(config.featherMix) || 1,
+        featherMix: Number(config.featherMix ?? 1),
         featherRadius: Number(config.featherRadius) || 1
       };
-      this.pendingSplit = clamp(Number(config.split) || 0.5, 0, 1);
+      this.pendingSplit = clamp(Number(config.split ?? 0.5), 0, 1);
     }
 
     render() {

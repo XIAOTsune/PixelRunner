@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import fs from "node:fs";
 
 import {
   BUILD_FLAVORS,
+  UPDATER_RELEASES_PAGE_URL,
   buildUpdateCheckSources,
   compareSemver,
   computeSha256Hex,
@@ -16,7 +21,7 @@ import {
   sha256HexSync
 } from "../src/shared/updater-config.js";
 import {
-  checkForAppUpdate,
+  createUpdater,
   downloadAppUpdatePackage
 } from "../src/host/updater.js";
 
@@ -52,13 +57,13 @@ const parsedManifest = parseUpdateManifest({
   version: "3.2.0",
   tag: "v3.2.0",
   publishedAt: "2026-12-10T00:00:00Z",
-  releaseUrl: "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.0",
+  releaseUrl: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.2.0`,
   notes: "中文更新日志",
   notesEn: "English notes",
   packages: {
     "desktop-win": {
       name: "PixelRunner-Desktop-3.2.0d-Windows.zip",
-      url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+      url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip`,
       size: 2900000,
       sha256: expectedNodeHash
     },
@@ -75,13 +80,13 @@ assert.equal(parsedManifest.packages["desktop-macos"], undefined, "non-HTTPS URL
 
 const parsedGhRelease = parseGitHubReleaseResponse({
   tag_name: "v3.2.1",
-  html_url: "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
+  html_url: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.2.1`,
   published_at: "2026-12-11T00:00:00Z",
   body: "Release body",
   assets: [
     {
       name: "PixelRunner-Desktop-3.2.1d-macOS.zip",
-      browser_download_url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
+      browser_download_url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip`,
       size: 3100000,
       digest: `sha256:${expectedNodeHash}`
     }
@@ -91,14 +96,44 @@ assert.equal(parsedGhRelease.version, "3.2.1");
 assert.equal(parsedGhRelease.packages["desktop-macos"].sha256, expectedNodeHash);
 assert.equal(parseGitHubReleaseResponse({ draft: true, tag_name: "v9.9.9" }), null);
 
-// 5. Sources include custom HTTPS mirror first
+// 5. Arbitrary HTTPS mirrors are blocked
 const customSources = buildUpdateCheckSources("https://mirror.example.com/update-manifest.json");
-assert.equal(customSources[0].id, "custom");
+assert.equal(customSources[0].id, "github-release-manifest");
 assert.equal(buildUpdateCheckSources("http://evil.example.com/m.json")[0].id, "github-release-manifest");
 
-// 6. checkForAppUpdate multi-source fallback
+// 6. Generate a real schema-v1 manifest, then use it through the host download flow.
+const validZipBytes = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63]);
+const validZipSha = crypto.createHash("sha256").update(validZipBytes).digest("hex");
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "pixelrunner-update-"));
 const originalFetch = globalThis.fetch;
 try {
+  for (const name of ["PixelRunner-UXP-3.2.0.zip", "PixelRunner-Desktop-3.2.0d-Windows.zip", "PixelRunner-Desktop-3.2.0d-macOS.zip"]) {
+    fs.writeFileSync(path.join(fixture, name), validZipBytes);
+  }
+  const generator = fileURLToPath(new URL("../../scripts/generate-update-manifest.mjs", import.meta.url));
+  const output = path.join(fixture, "update-manifest.json");
+  const generate = (...args) => {
+    execFileSync(process.execPath, [generator, "--version", "3.2.0", "--assets-dir", fixture, "--out", output, ...args], { windowsHide: true });
+    return JSON.parse(fs.readFileSync(output, "utf8"));
+  };
+  assert.equal(generate("--repo", "example/my-fork").releaseUrl, "https://github.com/example/my-fork/releases/tag/v3.2.0");
+  const generated = generate();
+  assert.equal(generated.schemaVersion, 1);
+  assert.equal(Object.hasOwn(generated, "signature"), false);
+  assert.equal(parseUpdateManifest({ ...generated, schemaVersion: 2 }), null);
+  assert.equal(parseUpdateManifest({ ...generated, tag: "v3.1.9" }), null);
+  const mismatched = structuredClone(generated);
+  mismatched.packages["desktop-win"].url = generated.packages["desktop-macos"].url;
+  assert.equal(parseUpdateManifest(mismatched).packages["desktop-win"], undefined);
+  globalThis.fetch = async () => ({ ok: true, text: async () => JSON.stringify(generated) });
+  for (const flavor of Object.values(BUILD_FLAVORS)) {
+    const result = await createUpdater("3.1.9", flavor).check();
+    assert.equal(result.matchedPackage.flavor, flavor);
+    assert.equal(result.matchedPackage.sha256, validZipSha);
+    assert.equal(result.source, "github-release-manifest");
+  }
+  const updater = createUpdater("3.1.1d", "desktop-win");
+  await assert.rejects(updater.download([{}]), /重新检查更新/);
   const attemptedUrls = [];
   globalThis.fetch = async (url) => {
     const reqUrl = String(url);
@@ -110,25 +145,15 @@ try {
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({
-          version: "3.2.0",
-          tag: "v3.2.0",
-          notes: "自动回退成功",
-          packages: {
-            "desktop-win": {
-              name: "PixelRunner-Desktop-3.2.0d-Windows.zip",
-              url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
-              size: 123456,
-              sha256: expectedNodeHash
-            }
-          }
-        })
+        text: async () => JSON.stringify(generated)
       };
     }
     throw new Error(`Unexpected URL: ${reqUrl}`);
   };
-  const checkRes = await checkForAppUpdate([{ currentVersion: "3.1.1d", flavor: "desktop-win" }]);
+  const checkRes = await updater.check([{ currentVersion: "99.0.0", flavor: "desktop-macos" }]);
   assert.equal(checkRes.ok, true);
+  await assert.rejects(updater.download([{ url: checkRes.matchedPackage.url, expectedSha256: "0".repeat(64) }]), /重新检查更新/);
+  await assert.rejects(downloadAppUpdatePackage([{ url: checkRes.matchedPackage.url }]), /SHA-256/);
   assert.equal(checkRes.source, "jsdelivr-cdn");
   assert.equal(checkRes.hasUpdate, true);
   assert.equal(checkRes.latestVersion, "3.2.0");
@@ -136,8 +161,6 @@ try {
   assert.equal(attemptedUrls.length, 3, "fell back across GitHub direct sources to jsDelivr CDN");
 
   // 7. downloadAppUpdatePackage: valid ZIP + SHA-256 verification + rejection of HTML/corrupt downloads
-  const validZipBytes = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x61, 0x62, 0x63]);
-  const validZipSha = crypto.createHash("sha256").update(validZipBytes).digest("hex");
   let writtenBytes = null;
   const mockStorage = {
     formats: { binary: "binary" },
@@ -154,12 +177,10 @@ try {
     status: 200,
     arrayBuffer: async () => validZipBytes.buffer.slice(0)
   });
-  const dlOk = await downloadAppUpdatePackage([{
-    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
-    fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
-    expectedSha256: validZipSha,
-    storageOverride: mockStorage
-  }]);
+  const dlOk = await updater.download([{
+    url: checkRes.matchedPackage.url,
+    expectedSha256: checkRes.matchedPackage.sha256
+  }], { storage: mockStorage });
   assert.equal(dlOk.ok, true);
   assert.equal(dlOk.verified, true);
   assert.equal(dlOk.sha256, validZipSha);
@@ -170,10 +191,10 @@ try {
   writtenBytes = null;
   await assert.rejects(
     () => downloadAppUpdatePackage([{
-      url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+      url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip`,
       expectedSha256: "0".repeat(64),
-      storageOverride: mockStorage
-    }]),
+      expectedSize: validZipBytes.length
+    }], { storage: mockStorage }),
     /SHA-256 不匹配/
   );
   assert.equal(writtenBytes, null, "corrupt download must never be written to disk");
@@ -186,70 +207,19 @@ try {
   });
   await assert.rejects(
     () => downloadAppUpdatePackage([{
-      url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
-      storageOverride: mockStorage
-    }]),
+      url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip`,
+      expectedSize: validZipBytes.length, expectedSha256: validZipSha
+    }], { storage: mockStorage }),
     /不是有效的 ZIP 安装包/
   );
-
-  // Auto-install mode writes verified ZIP to temp folder and invokes native installer launcher
-  let launchedZipPath = "";
-  let tempWrittenBytes = null;
-  globalThis.fetch = async () => ({
-    ok: true,
-    status: 200,
-    arrayBuffer: async () => validZipBytes.buffer.slice(0)
-  });
-  const dlAuto = await downloadAppUpdatePackage([{
-    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
-    fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
-    expectedSha256: validZipSha,
-    autoInstall: true,
-    storageOverride: {
-      formats: { binary: "binary" },
-      localFileSystem: {
-        getTemporaryFolder: async () => ({
-          createFile: async (name) => ({
-            nativePath: `C:\\Users\\Test\\AppData\\Local\\Temp\\${name}`,
-            write: async (buf) => { tempWrittenBytes = new Uint8Array(buf); }
-          })
-        })
-      }
-    },
-    installerLauncherOverride: async (zipPath) => {
-      launchedZipPath = zipPath;
-      return true;
-    }
-  }]);
-  assert.equal(dlAuto.ok, true);
-  assert.equal(dlAuto.autoInstallLaunched, true);
-  assert.equal(launchedZipPath, "C:\\Users\\Test\\AppData\\Local\\Temp\\PixelRunner-Desktop-3.2.0d-Windows.zip");
-  assert.deepEqual(Array.from(tempWrittenBytes), Array.from(validZipBytes));
-
-  // Auto-install rejects SHA-256 mismatch BEFORE writing or launching installer
-  launchedZipPath = "";
-  await assert.rejects(
-    () => downloadAppUpdatePackage([{
-      url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
-      expectedSha256: "0".repeat(64),
-      autoInstall: true,
-      storageOverride: mockStorage,
-      installerLauncherOverride: async (zipPath) => {
-        launchedZipPath = zipPath;
-        return true;
-      }
-    }]),
-    /SHA-256 不匹配/
-  );
-  assert.equal(launchedZipPath, "", "corrupt archive must never launch installer");
 
   // User cancels save dialog -> no fetch occurs
   let fetchCalledOnCancel = false;
   globalThis.fetch = async () => { fetchCalledOnCancel = true; return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) }; };
   const dlCancel = await downloadAppUpdatePackage([{
-    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/test.zip",
-    storageOverride: { localFileSystem: { getFileForSaving: async () => null } }
-  }]);
+    url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/test.zip`,
+    expectedSize: validZipBytes.length, expectedSha256: validZipSha
+  }], { storage: { localFileSystem: { getFileForSaving: async () => null } } });
   assert.equal(dlCancel.cancelled, true);
   assert.equal(fetchCalledOnCancel, false);
 
@@ -260,7 +230,6 @@ try {
   const largeZipSha = crypto.createHash("sha256").update(largeZipBytes).digest("hex");
   const rangeEvents = [];
   let rangeChunkRequests = 0;
-  let writtenLargeBytes = null;
   globalThis.fetch = async (_url, opts = {}) => {
     const rangeHeader = String((opts.headers && (opts.headers.Range || opts.headers.range)) || "");
     const match = rangeHeader.match(/^bytes=(\d+)-(\d+)$/);
@@ -281,31 +250,19 @@ try {
     };
   };
   const dlRange = await downloadAppUpdatePackage([{
-    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+    url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip`,
     fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
     expectedSize: largeZipBytes.length,
     expectedSha256: largeZipSha,
-    autoInstall: true,
-    storageOverride: {
-      formats: { binary: "binary" },
-      localFileSystem: {
-        getTemporaryFolder: async () => ({
-          createFile: async (name) => ({
-            nativePath: `C:\\Users\\Test\\Temp\\${name}`,
-            write: async (buf) => { writtenLargeBytes = new Uint8Array(buf); }
-          })
-        })
-      }
-    },
-    installerLauncherOverride: async () => true
   }], {
+    storage: mockStorage,
     onProgress: (ev) => rangeEvents.push(ev)
   });
   assert.equal(dlRange.ok, true);
   assert.equal(dlRange.verified, true);
   assert.equal(dlRange.byteLength, largeZipBytes.length);
   assert.equal(rangeChunkRequests, 3, "1200 KiB payload should download in 3 Range chunks (512 + 512 + 176 KiB)");
-  assert.equal(crypto.createHash("sha256").update(writtenLargeBytes).digest("hex"), largeZipSha);
+  assert.equal(crypto.createHash("sha256").update(writtenBytes).digest("hex"), largeZipSha);
   const downloadProgressEvents = rangeEvents.filter((e) => e.phase === "downloading");
   assert.equal(downloadProgressEvents.length, 3, "each Range chunk must emit a downloading progress update");
   assert.equal(downloadProgressEvents[0].loadedBytes, 512 * 1024);
@@ -314,7 +271,7 @@ try {
   assert.ok(downloadProgressEvents.every((e) => e.indeterminate === false && e.totalBytes === largeZipBytes.length));
   assert.deepEqual(
     rangeEvents.map((e) => e.phase),
-    ["connecting", "downloading", "downloading", "downloading", "verifying", "writing", "launching", "done"]
+    ["preparing", "connecting", "downloading", "downloading", "downloading", "verifying", "writing", "done"]
   );
   assert.equal(rangeEvents.at(-1).percent, 100);
 
@@ -349,11 +306,12 @@ try {
     };
   };
   const dlFallback = await downloadAppUpdatePackage([{
-    url: "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+    url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip`,
     fileName: "PixelRunner-Desktop-3.2.0d-Windows.zip",
     expectedSha256: validZipSha,
-    storageOverride: mockStorage
+    expectedSize: validZipBytes.length
   }], {
+    storage: mockStorage,
     onProgress: (ev) => streamEvents.push(ev)
   });
   assert.equal(plainGetCalled, true);
@@ -361,8 +319,25 @@ try {
   assert.equal(dlFallback.verified, true);
   assert.ok(streamEvents.some((e) => e.phase === "downloading" && e.loadedBytes === validZipBytes.length));
   assert.equal(streamEvents.at(-1).phase, "done");
+  // The Releases API also supports direct downloads when a digest is available.
+  const asset = generated.packages["desktop-win"];
+  const release = { tag_name: generated.tag, assets: [{
+    name: asset.name, size: asset.size, browser_download_url: asset.url, digest: `sha256:${asset.sha256}`
+  }] };
+  globalThis.fetch = async url => String(url).startsWith("https://api.github.com/")
+    ? { ok: true, text: async () => JSON.stringify(release) }
+    : { ok: false, status: 503 };
+  assert.equal((await updater.check()).matchedPackage.url, asset.url);
+  delete release.assets[0].digest;
+  const manual = await updater.check();
+  assert.equal(manual.hasUpdate, true);
+  assert.equal(manual.matchedPackage, null);
+  assert.equal(manual.releaseUrl, generated.releaseUrl);
+  await assert.rejects(updater.download([{ url: asset.url, expectedSha256: asset.sha256 }]), /重新检查更新/);
 } finally {
   globalThis.fetch = originalFetch;
+  for (const file of fs.readdirSync(fixture)) fs.unlinkSync(path.join(fixture, file));
+  fs.rmdirSync(fixture);
 }
 
 // 8. Webview updater modal uses overlay-modal .is-open contract and wires progress bar UI
@@ -372,6 +347,8 @@ const runtimeSrc = fs.readFileSync(new URL("../src/webview/runtime.js", import.m
 const hostMainSrc = fs.readFileSync(new URL("../src/host/main.js", import.meta.url), "utf8");
 assert.match(webviewUpdaterSrc, /is-open/, "updater modal must toggle .is-open to match .overlay-modal CSS");
 assert.doesNotMatch(webviewUpdaterSrc, /classList\.toggle\(["']open["']/, "updater modal must never toggle nonexistent .open class");
+assert.doesNotMatch(appHtmlSrc, /settingsUpdateMirrorUrlInput/);
+assert.doesNotMatch(webviewUpdaterSrc, /customManifestUrl/);
 assert.match(appHtmlSrc, /id="updateProgressBox"/, "update modal must render progress bar container");
 assert.match(appHtmlSrc, /id="updateProgressFill"/, "update modal must render progress bar fill");
 assert.match(runtimeSrc, /pixelrunner\.updater\.progress/, "webview runtime must dispatch updater progress events");

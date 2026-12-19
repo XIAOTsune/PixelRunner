@@ -425,7 +425,17 @@ assert.throws(() => fromForm({ model_version: "niji_8", imageWeight: "3", imageU
 const capture = { dataUrl: "data:image/png;base64,cHJldmlldw==", uploadDataUrl: "data:image/jpeg;base64,dXBsb2Fk" };
 assert.throws(() => fromForm({ mjStyleImage: capture, mjUpload: true }), /公网图片链接/);
 assert.equal(fromForm({ imageUrls: capture }).imageUrls.dataUrl, capture.uploadDataUrl,
-  "current MJ capture slots keep the image asset for direct Base64 submission");
+  "MJ capture slots keep the upload asset for the host");
+assert.equal(fromForm({ depthImage: capture }).depthImage.dataUrl, capture.uploadDataUrl);
+const rawUpload = fromForm({ imageUrls: { dataUrl: capture.dataUrl, uploadBase64: "dXBsb2Fk" } }).imageUrls;
+assert.equal(rawUpload.dataUrl, "");
+assert.equal(rawUpload.base64, "dXBsb2Fk");
+appState.formValues = { ...mjForm, depthImage: capture };
+await assert.rejects(quickEntries.createFromCurrentApp("MJ depth"), /快捷入口不会保存捕获图片/);
+appState.formValues = mjForm;
+assert.throws(() => fromForm({ depthImage: capture, model_version: "8.2" }), /V9/);
+assert.throws(() => fromForm({ depthImage: capture, depthReferenceUrl: "https://assets.example/depth.jpg" }), /深度参考/);
+assert.throws(() => fromForm({ depthImage: capture, prompt: "city --dref https://assets.example/depth.jpg" }), /深度参考/);
 assert.throws(() => fromForm({ styleUrls: capture.dataUrl }), /风格.*HTTP/);
 assert.throws(() => fromForm({ imageUrls: "file:///example.jpg" }), /HTTP/);
 assert.throws(() => fromForm({ depthReferenceUrl: "https://example.com/a.png\nhttps://example.com/b.png" }), /只能填写一个/);

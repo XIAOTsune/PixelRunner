@@ -71,26 +71,6 @@
   line-height: 1.4;
 }
 
-.update-advanced-box {
-  border-top: 1px dashed var(--border);
-  padding-top: 8px;
-}
-
-.update-advanced-summary {
-  font-size: 11px;
-  color: var(--text-muted);
-  cursor: pointer;
-  user-select: none;
-}
-
-.update-advanced-summary:hover {
-  color: var(--text-strong);
-}
-
-.update-advanced-field {
-  margin-top: 8px;
-}
-
 .update-modal-card {
   width: min(460px, calc(100vw - 24px));
   max-height: calc(100vh - 36px);

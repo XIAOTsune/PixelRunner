@@ -40,7 +40,7 @@
     const renderer = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : "";
     const vendor = debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : "";
 
-    return {
+    const report = {
       webgl2: true,
       renderer: String(renderer || gl.getParameter(gl.RENDERER) || ""),
       vendor: String(vendor || gl.getParameter(gl.VENDOR) || ""),
@@ -49,6 +49,18 @@
       colorBufferFloat: !!gl.getExtension("EXT_color_buffer_float"),
       textureFloatLinear: !!gl.getExtension("OES_texture_float_linear")
     };
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return report;
+  }
+
+  function releaseBackend(backend) {
+    if (!backend) return;
+    const { gl, programs, vertexBuffer, framebuffer } = backend;
+    gl.useProgram(null);
+    for (const program of Object.values(programs)) gl.deleteProgram(program);
+    gl.deleteBuffer(vertexBuffer);
+    if (framebuffer) gl.deleteFramebuffer(framebuffer);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   function getReport({ refresh = false } = {}) {
@@ -70,6 +82,7 @@
   }
 
   modules.glowGpuCapabilities = {
+    releaseBackend,
     getReport,
     canUseWebgl2,
     getWebgl2Context

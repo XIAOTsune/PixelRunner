@@ -1,4 +1,4 @@
-import { applyBlendMatchColorToRgb } from "../shared/blend-match-color.js";
+import { applyBlendMatchColorToRgba } from "../shared/blend-match-color.js";
 
 import { pickLocaleText, t } from "../shared/i18n.js";
 import { analyzeFaces } from "./blend-match/face-landmarker.js";
@@ -44,9 +44,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     alignmentMaxRotation: 1.5,
     alignmentMaxStretch: 2
   };
-  const GPU_ALIGNMENT_SEED_GRACE_MS = 120;
-  const GPU_ALIGNMENT_SEED_TTL_MS = 30000;
-
   const MODE_PRESETS = {
     natural: { toneStrength: 68, colorMatchStrength: 62, alignmentMaxOffset: 120, alignmentFlex: 56 },
     // Color modes must not silently reduce the baseline correction range.
@@ -75,8 +72,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     replanTimer: 0,
     captureRevision: 0,
     previewGpuDiagnosticBusy: false,
-    latestGpuAlignmentSeed: null,
-    gpuAlignmentSeedWaiters: [],
     previewRenderMode: "cpu",
     previewAssets: null,
     previewCache: null,
@@ -522,11 +517,10 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     }
     const waitingForPlan = Boolean(localState.previewPlanBusy || (localState.preview && localState.preview.planPending));
     if (waitingForPlan && localState.preview) {
-      const seed = getLatestGpuAlignmentSeed(localState.preview.previewCacheKey);
       setPreviewOverlay(
         "compact",
-        seed ? "正在完成校验" : "CPU 高精度加速",
-        seed ? "复用 GPU 全局结果并生成共享内容掩膜" : "缩略图定位后进行精细对齐",
+        "正在分析预览",
+        "正在计算对齐和校色参数",
         { status: "pending" }
       );
       return;
@@ -656,11 +650,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     return `${Math.max(0, Math.round(Number.isFinite(parsed) ? parsed : 0))}ms`;
   }
 
-  function is16BitErrorMessage(message) {
-    const text = String(message || "");
-    return text.includes("仅支持 8 位文档") || text.includes("16 位");
-  }
-
   function ensurePreviewRenderer() {
     if (localState.previewRenderer) return localState.previewRenderer;
     if (!modules.blendMatchWebglPreview || typeof modules.blendMatchWebglPreview.createRenderer !== "function") return null;
@@ -718,80 +707,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
       } catch (_) {}
     }
     localState.alignmentEngine = null;
-  }
-
-  function resolveGpuAlignmentSeedWaiters(seed) {
-    const waiters = Array.isArray(localState.gpuAlignmentSeedWaiters)
-      ? localState.gpuAlignmentSeedWaiters
-      : [];
-    const remaining = [];
-    waiters.forEach((waiter) => {
-      try {
-        if (typeof waiter === "function") {
-          waiter(seed || null);
-          return;
-        }
-        if (!waiter || typeof waiter.resolve !== "function") return;
-        if (!seed || !waiter.previewCacheKey || String(seed.previewCacheKey || "") === String(waiter.previewCacheKey || "")) {
-          waiter.resolve(seed || null);
-        } else {
-          remaining.push(waiter);
-        }
-      } catch (_) {}
-    });
-    localState.gpuAlignmentSeedWaiters = remaining;
-  }
-
-  function clearStaleGpuAlignmentSeed() {
-    const seed = localState.latestGpuAlignmentSeed;
-    if (!seed) return;
-    const age = getPreviewNowMs() - Number(seed.createdAt || 0);
-    if (age > GPU_ALIGNMENT_SEED_TTL_MS) {
-      localState.latestGpuAlignmentSeed = null;
-    }
-  }
-
-  function isGpuAlignmentSeedPreviewMatch(seed, previewCacheKey) {
-    if (!seed || !previewCacheKey) return false;
-    return String(seed.previewCacheKey || "") === String(previewCacheKey || "");
-  }
-
-  function getLatestGpuAlignmentSeed(previewCacheKey) {
-    clearStaleGpuAlignmentSeed();
-    const seed = localState.latestGpuAlignmentSeed;
-    return isGpuAlignmentSeedPreviewMatch(seed, previewCacheKey) ? seed : null;
-  }
-
-  function waitForGpuAlignmentSeed(previewCacheKey, graceMs) {
-    const startedAt = getPreviewNowMs();
-    const immediateSeed = getLatestGpuAlignmentSeed(previewCacheKey);
-    if (immediateSeed || !(Number(graceMs) > 0)) {
-      return Promise.resolve({
-        seed: immediateSeed || null,
-        waitedMs: getPreviewNowMs() - startedAt,
-        match: Boolean(immediateSeed),
-        timedOut: !immediateSeed && !(Number(graceMs) > 0)
-      });
-    }
-    return new Promise((resolve) => {
-      let done = false;
-      let timeoutId = 0;
-      const finish = (seed, timedOut = false) => {
-        if (done) return;
-        done = true;
-        if (timeoutId) window.clearTimeout(timeoutId);
-        localState.gpuAlignmentSeedWaiters = (localState.gpuAlignmentSeedWaiters || []).filter((waiter) => waiter.resolve !== finish);
-        const matchedSeed = isGpuAlignmentSeedPreviewMatch(seed, previewCacheKey) ? seed : null;
-        resolve({
-          seed: matchedSeed,
-          waitedMs: getPreviewNowMs() - startedAt,
-          match: Boolean(matchedSeed),
-          timedOut: Boolean(timedOut && !matchedSeed)
-        });
-      };
-      localState.gpuAlignmentSeedWaiters.push({ previewCacheKey: String(previewCacheKey || ""), resolve: finish });
-      timeoutId = window.setTimeout(() => finish(null, true), Math.max(1, Math.round(Number(graceMs) || 1)));
-    });
   }
 
   function decodeBase64Bytes(base64) {
@@ -941,12 +856,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     };
   }
 
-  function formatAlignmentComparison(gpuAlignment, cpuAlignment) {
-    const diff = getAlignmentDiff(gpuAlignment, cpuAlignment);
-    if (!diff) return "无可比结果";
-    return `dxDelta ${diff.dxDelta.toFixed(2)}px / dyDelta ${diff.dyDelta.toFixed(2)}px / scaleDelta ${diff.scaleDelta.toFixed(3)}% / rotationDelta ${diff.rotationDelta.toFixed(3)}° / confidenceDelta ${diff.confidenceDelta.toFixed(3)}`;
-  }
-
   function buildGpuAlignmentWarnings(gpuAlignment) {
     const warnings = [];
     if (!gpuAlignment || typeof gpuAlignment !== "object") return ["gpu-candidate-missing"];
@@ -1028,143 +937,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     };
   }
 
-  function trimGpuSeedCandidates(candidates, limit = 8) {
-    if (!Array.isArray(candidates)) return [];
-    return candidates.slice(0, Math.max(1, Math.min(12, Number(limit) || 8))).map((candidate) => ({
-      dx: readFiniteNumber(candidate && candidate.dx),
-      dy: readFiniteNumber(candidate && candidate.dy),
-      scale: readFiniteNumber(candidate && candidate.scale, 1),
-      score: readOptionalNumber(candidate && candidate.score),
-      secondScore: readOptionalNumber(candidate && candidate.secondScore),
-      scoreGap: readOptionalNumber(candidate && candidate.scoreGap),
-      sampleCount: Math.max(0, Math.round(readFiniteNumber(candidate && candidate.sampleCount))),
-      directionAgreement: readOptionalNumber(candidate && candidate.directionAgreement),
-      edgeOverlap: readOptionalNumber(candidate && candidate.edgeOverlap),
-      stage: String(candidate && candidate.stage || "")
-    }));
-  }
-
-  function normalizeGpuValidationSummary(summary) {
-    if (!summary || typeof summary !== "object") return null;
-    return {
-      schemaVersion: Number(summary.schemaVersion) || 1,
-      backend: String(summary.backend || "gpu-webgl2-global-v1"),
-      compact: summary.compact !== false,
-      score: readOptionalNumber(summary.score),
-      secondScore: readOptionalNumber(summary.secondScore),
-      scoreGap: readOptionalNumber(summary.scoreGap),
-      sampleCount: Math.max(0, Math.round(readFiniteNumber(summary.sampleCount))),
-      directionAgreement: readOptionalNumber(summary.directionAgreement),
-      edgeOverlap: readOptionalNumber(summary.edgeOverlap),
-      scoreCalls: Math.max(0, Math.round(readFiniteNumber(summary.scoreCalls))),
-      scoreReadback: String(summary.scoreReadback || "candidate-summary"),
-      best: summary.best && typeof summary.best === "object" ? {
-        dx: readFiniteNumber(summary.best.dx),
-        dy: readFiniteNumber(summary.best.dy),
-        scale: readFiniteNumber(summary.best.scale, 1),
-        score: readOptionalNumber(summary.best.score),
-        secondScore: readOptionalNumber(summary.best.secondScore),
-        scoreGap: readOptionalNumber(summary.best.scoreGap),
-        sampleCount: Math.max(0, Math.round(readFiniteNumber(summary.best.sampleCount))),
-        directionAgreement: readOptionalNumber(summary.best.directionAgreement),
-        edgeOverlap: readOptionalNumber(summary.best.edgeOverlap)
-      } : null,
-      topK: trimGpuSeedCandidates(summary.topK || summary.topCandidates || [], 8)
-    };
-  }
-
-  function buildGpuAlignmentSeed(candidate, sampleResult, validation, timingInfo = {}) {
-    if (!candidate || !sampleResult || !sampleResult.previewCacheKey) return null;
-    const search = candidate.search || {};
-    const refined = search.refinedCandidate || null;
-    const topCandidates = trimGpuSeedCandidates(search.topCandidates || []);
-    if (refined && !topCandidates.some((item) => (
-      Math.abs(readFiniteNumber(item.dx) - readFiniteNumber(refined.dx)) < 0.001 &&
-      Math.abs(readFiniteNumber(item.dy) - readFiniteNumber(refined.dy)) < 0.001 &&
-      Math.abs(readFiniteNumber(item.scale, 1) - readFiniteNumber(refined.scale, 1)) < 0.000001
-    ))) {
-      topCandidates.unshift({
-        dx: readFiniteNumber(refined.dx),
-        dy: readFiniteNumber(refined.dy),
-        scale: readFiniteNumber(refined.scale, 1),
-        score: readOptionalNumber(refined.score),
-        stage: "refinedCandidate"
-      });
-    }
-    return {
-      schemaVersion: 1,
-      seedTrust: "hint-only",
-      diagnosticOnly: true,
-      finalApplyEligible: false,
-      previewCacheKey: String(sampleResult.previewCacheKey || ""),
-      planId: String(sampleResult.planId || ""),
-      layerId: Number(sampleResult.layerId) || 0,
-      width: Number(sampleResult.width) || Number(sampleResult.sourceSample && sampleResult.sourceSample.width) || 0,
-      height: Number(sampleResult.height) || Number(sampleResult.sourceSample && sampleResult.sourceSample.height) || 0,
-      createdAt: getPreviewNowMs(),
-      createdTotalMs: Number((Number(timingInfo.totalFromPreviewStartMs) || 0).toFixed(1)),
-      candidate: {
-        backend: String(candidate.backend || "gpu-webgl2-v1"),
-        applied: Boolean(candidate.applied),
-        dx: readFiniteNumber(candidate.dx),
-        dy: readFiniteNumber(candidate.dy),
-        scaleXPercent: getAlignmentScaleXPercent(candidate),
-        scaleYPercent: getAlignmentScaleYPercent(candidate),
-        rotation: readFiniteNumber(candidate.rotation),
-        confidence: readOptionalNumber(candidate.confidence),
-        score: readOptionalNumber(candidate.score),
-        sampleDx: readFiniteNumber(candidate.sampleDx ?? candidate.rawSampleDx),
-        sampleDy: readFiniteNumber(candidate.sampleDy ?? candidate.rawSampleDy),
-        sampleScaleX: readFiniteNumber(candidate.sampleScaleX ?? candidate.rawSampleScaleX, 1),
-        sampleScaleY: readFiniteNumber(candidate.sampleScaleY ?? candidate.rawSampleScaleY, 1),
-        sampleRotation: readFiniteNumber(candidate.sampleRotation ?? candidate.rawSampleRotation)
-      },
-      search: {
-        sampleOffset: Number(search.sampleOffset) || 0,
-        stride: Number(search.stride) || 0,
-        scoreCalls: Number(search.scoreCalls) || 0,
-        coarseStep: Number(search.coarseStep) || 0,
-        coarseStride: Number(search.coarseStride) || 0,
-        globalValidation: normalizeGpuValidationSummary(search.globalValidation || search.validationSummary),
-        refinedCandidate: refined ? {
-          dx: readFiniteNumber(refined.dx),
-          dy: readFiniteNumber(refined.dy),
-          scale: readFiniteNumber(refined.scale, 1),
-          score: readOptionalNumber(refined.score),
-          secondScore: readOptionalNumber(refined.secondScore),
-          scoreGap: readOptionalNumber(refined.scoreGap),
-          sampleCount: Math.max(0, Math.round(readFiniteNumber(refined.sampleCount))),
-          directionAgreement: readOptionalNumber(refined.directionAgreement),
-          edgeOverlap: readOptionalNumber(refined.edgeOverlap)
-        } : null,
-        topCandidates,
-        stages: Array.isArray(search.stages)
-          ? search.stages.slice(0, 8).map((stage) => ({
-              name: String(stage && stage.name || stage || ""),
-              step: Number(stage && stage.step) || 0,
-              radius: Number(stage && stage.radius) || 0,
-              candidates: Number(stage && stage.candidates) || 0
-            }))
-          : []
-      },
-      timings: clonePlainValue(candidate.timings) || null,
-      validation: clonePlainValue(validation || candidate.validation) || null
-    };
-  }
-
-  function saveLatestGpuAlignmentSeed(candidate, sampleResult, validation, timingInfo = {}) {
-    const seed = buildGpuAlignmentSeed(candidate, sampleResult, validation, timingInfo);
-    if (!seed) return null;
-    localState.latestGpuAlignmentSeed = seed;
-    resolveGpuAlignmentSeedWaiters(seed);
-    if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
-      const topCount = seed.search && Array.isArray(seed.search.topCandidates) ? seed.search.topCandidates.length : 0;
-      modules.ui.logToWorkspace(`[对齐与校色] GPU seed ready total：${formatPreviewMs(seed.createdTotalMs)}，previewCacheKey=${seed.previewCacheKey || "无"}，topCandidates=${topCount}，trust=hint-only。`, "info");
-    }
-    updatePreviewBackgroundOverlay();
-    return seed;
-  }
-
   function validateGpuAlignmentCandidate(candidate, cpuAlignment, options = {}) {
     const hasCpuBaseline = Boolean(cpuAlignment && String(cpuAlignment.backend || "") !== "cpu-pending");
     const diff = hasCpuBaseline ? getAlignmentDiff(candidate, cpuAlignment) : null;
@@ -1223,31 +995,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     return `verdict=${validation.verdict || "unknown"} / dxDelta=${Number(diff.dxDelta || 0).toFixed(2)}px / dyDelta=${Number(diff.dyDelta || 0).toFixed(2)}px / scaleDelta=${Number(diff.scaleDelta || 0).toFixed(3)}% / rotationDelta=${Number(diff.rotationDelta || 0).toFixed(3)}° / confidenceDelta=${Number(diff.confidenceDelta || 0).toFixed(3)} / reason=${reasons}`;
   }
 
-  function getGpuAlignmentValidationMode() {
-    try {
-      return String(window.localStorage && window.localStorage.getItem("pixelrunner.blendMatch.gpuAlignmentValidation") || "once").trim();
-    } catch (_) {
-      return "once";
-    }
-  }
-
-  function shouldRequestCpuAlignmentBaseline() {
-    const mode = getGpuAlignmentValidationMode();
-    if (mode === "always" || mode === "true" || mode === "1") return true;
-    if (mode === "off" || mode === "false" || mode === "0") return false;
-    return !localState.alignmentValidationDone;
-  }
-
-  function isAlignmentDiffAcceptable(diff) {
-    if (!diff) return true;
-    return (
-      readFiniteNumber(diff.dxDelta ?? diff.dx) <= GPU_ALIGNMENT_SHADOW_THRESHOLDS.reject.dxDelta &&
-      readFiniteNumber(diff.dyDelta ?? diff.dy) <= GPU_ALIGNMENT_SHADOW_THRESHOLDS.reject.dyDelta &&
-      readFiniteNumber(diff.scaleDelta ?? diff.scale) <= GPU_ALIGNMENT_SHADOW_THRESHOLDS.reject.scaleDelta &&
-      readFiniteNumber(diff.rotationDelta ?? diff.rotation) <= GPU_ALIGNMENT_SHADOW_THRESHOLDS.reject.rotationDelta
-    );
-  }
-
   function loadImage(src) {
     return new Promise((resolve, reject) => {
       const image = new Image();
@@ -1261,9 +1008,9 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     return Math.max(0, Math.min(255, Math.round(value)));
   }
 
-  function applyPreviewCorrection(r, g, b, preview) {
+  function applyPreviewCorrection(aligned, preview) {
     const colorPlan = getPreviewColorPlan(preview);
-    return applyBlendMatchColorToRgb(r, g, b, {
+    return applyBlendMatchColorToRgba(aligned, {
       config: preview && preview.config || localState.settings,
       corrections: colorPlan && colorPlan.corrections || preview && preview.corrections || {},
       profile: colorPlan && colorPlan.previewRenderable === true ? colorPlan.profile || null : null
@@ -1550,7 +1297,7 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     const fullFrame = preview.document && preview.boundsWidth >= preview.document.width &&
       preview.boundsHeight >= preview.document.height;
     const radius = fullFrame ? 0 : Math.max(0, Number(settings.featherRadius) || 0) / featherScale;
-    // Shared-content weights belong to color estimation, never to compositing.
+    // Gate only the color delta, never the layer opacity.
     const aligned = applyGlobalAndLocalWarp(nextAssets.sourceImageData, preview.alignment, nextAssets.sourceImageData)
       || nextAssets.sourceImageData;
     const sourceDisplay = createCanvas(nextAssets.width, nextAssets.height);
@@ -1560,22 +1307,17 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     if (!sourceCtx || !afterCtx) return null;
     sourceCtx.putImageData(nextAssets.sourceImageData, 0, 0);
     const afterImage = sourceCtx.createImageData(nextAssets.width, nextAssets.height);
+    const corrected = applyPreviewCorrection(aligned, preview).data;
     for (let i = 0, p = 0; i < nextAssets.sourceImageData.data.length; i += 4, p += 1) {
-      const corrected = applyPreviewCorrection(
-        aligned.data[i],
-        aligned.data[i + 1],
-        aligned.data[i + 2],
-        preview
-      );
       // Preview samples are composited. Approximate Photoshop's inward
       // transparency feather at the layer bounds, leaving the face visible.
       const x = p % nextAssets.width, y = Math.floor(p / nextAssets.width);
       const edge = Math.min(x, y, nextAssets.width - x - 1, nextAssets.height - y - 1);
       const blend = radius ? clamp01((edge + 0.5) / (2 * radius)) : 1;
       const alpha = blend * blend * (3 - 2 * blend);
-      afterImage.data[i] = clampByte(nextAssets.referenceImageData.data[i] * (1 - alpha) + corrected[0] * alpha);
-      afterImage.data[i + 1] = clampByte(nextAssets.referenceImageData.data[i + 1] * (1 - alpha) + corrected[1] * alpha);
-      afterImage.data[i + 2] = clampByte(nextAssets.referenceImageData.data[i + 2] * (1 - alpha) + corrected[2] * alpha);
+      afterImage.data[i] = clampByte(nextAssets.referenceImageData.data[i] * (1 - alpha) + corrected[i] * alpha);
+      afterImage.data[i + 1] = clampByte(nextAssets.referenceImageData.data[i + 1] * (1 - alpha) + corrected[i + 1] * alpha);
+      afterImage.data[i + 2] = clampByte(nextAssets.referenceImageData.data[i + 2] * (1 - alpha) + corrected[i + 2] * alpha);
       afterImage.data[i + 3] = 255;
     }
     afterCtx.putImageData(afterImage, 0, 0);
@@ -1951,40 +1693,19 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
           ? "[对齐与校色] WebGL2 可信 plan 提交：复用刚才的 raw sample，不重新采样 Photoshop 像素，也不启动 CPU shadow search。"
           : "[对齐与校色] GPU 不可用或结果不可信，开始使用预览 raw sample 构建 CPU fallback plan。", "info");
       }
-      const seedWait = gpuPlan || preview.planId || !localState.alignmentEngine || !localState.settings.alignmentEnabled ? { waitedMs: 0, timedOut: false, seed: null } : await waitForGpuAlignmentSeed(sampleResult.previewCacheKey, GPU_ALIGNMENT_SEED_GRACE_MS);
-      const gpuSeed = seedWait && seedWait.seed ? seedWait.seed : null;
-      const latestSeed = localState.latestGpuAlignmentSeed;
-      const seedKeyMatch = Boolean(gpuSeed) || Boolean(latestSeed && String(latestSeed.previewCacheKey || "") === String(sampleResult.previewCacheKey || ""));
-      if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
-        modules.ui.logToWorkspace(
-          `[对齐与校色] GPU seed hydrate grace：window=${formatPreviewMs(GPU_ALIGNMENT_SEED_GRACE_MS)}，waited=${formatPreviewMs(seedWait && seedWait.waitedMs)}，attached=${gpuSeed ? "true" : "false"}，previewCacheKeyMatch=${seedKeyMatch ? "true" : "false"}，timedOut=${seedWait && seedWait.timedOut ? "true" : "false"}。`,
-          gpuSeed ? "info" : "warn"
-        );
-      }
-      if (gpuSeed && localState.preview && localState.preview.previewCacheKey === sampleResult.previewCacheKey) {
-        localState.preview = {
-          ...localState.preview,
-          gpuAlignmentSeedAttached: true,
-          gpuAlignmentSeedStatus: "attached"
-        };
-        updatePreviewBackgroundOverlay();
-      }
-      if (revision !== localState.planRevision) return;
       const faceAnalysis = usesFaces(localState.settings) ? await faceResult(preview) : null;
       if (revision !== localState.planRevision || localState.busy) return;
       const hydratePayload = {
         faceAnalysis,
         ...buildPayload({ includePreviewCache: true }),
         previewCacheKey: sampleResult.previewCacheKey,
-        action: "blendMatchPreviewPlan",
-        seedTrust: gpuPlan ? "final-webgl2-plan" : "hint-only"
+        action: "blendMatchPreviewPlan"
       };
-      if (gpuPlan) hydratePayload.gpuPlan = gpuPlan;
-      if (gpuSeed) {
-        hydratePayload.gpuAlignmentSeed = gpuSeed;
-        hydratePayload.alignmentSeedCandidates = gpuSeed.search && Array.isArray(gpuSeed.search.topCandidates)
-          ? gpuSeed.search.topCandidates
-          : [];
+      // GPU analysis has already settled. With no trusted plan, let the host
+      // use the cached samples immediately instead of waiting for a second result.
+      if (gpuPlan) {
+        hydratePayload.gpuPlan = gpuPlan;
+        hydratePayload.seedTrust = "final-webgl2-plan";
       }
       const request = modules.runtime.callHost("photoshop.runToolAction", [hydratePayload], { timeoutMs: 45000 });
       preview.faceCache.hostPlan = request;
@@ -2016,7 +1737,7 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     }
   }
 
-  async function runPreviewGpuDiagnostic({ engine, sourceSample, referenceSample, sampleResult, validationMode, startedAt, decodeMs = 0, correctionsMs = 0 }) {
+  async function runPreviewGpuDiagnostic({ engine, sourceSample, referenceSample, sampleResult, startedAt, decodeMs = 0, correctionsMs = 0 }) {
     if (!engine || !sourceSample || !referenceSample || !sampleResult) return null;
     localState.previewGpuDiagnosticBusy = true;
     updatePreviewBackgroundOverlay();
@@ -2049,13 +1770,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
           gpuPreviewAlignment: gpuAlignment,
           gpuAlignmentCandidate: null,
           gpuAlignmentShadowValidation: null
-        };
-      }
-      if (samePreview && localState.preview && localState.preview.previewCacheKey === sampleResult.previewCacheKey) {
-        localState.preview = {
-          ...localState.preview,
-          gpuAlignmentSeed: null,
-          gpuAlignmentSeedStatus: "final-plan-ready"
         };
       }
       if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
@@ -2149,15 +1863,15 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
           `[对齐与校色] 预览 GPU candidate 已挂载为 diagnostic：backend=${candidate.backend || "unknown"}，validation=${validation && validation.verdict || "pending"}，finalApplyEligible=false。`,
           validation && validation.verdict === "rejected" ? "warn" : "info"
         );
-      } else {
+      } else if (!result.planPending) {
         modules.ui.logToWorkspace("[对齐与校色] 预览 GPU candidate：未生成或已回退 CPU-only preview。", "info");
       }
       if (colorSummary) {
         modules.ui.logToWorkspace(`[对齐与校色] 预览 ColorPlan：method=${colorSummary.method || "unknown"}，profile=${colorSummary.profile ? "yes" : "no"}，renderer=${colorSummary.previewRenderable ? "plan" : colorSummary.previewFallback || "simplified-corrections"}。`, "info");
-      } else {
+      } else if (!result.planPending) {
         modules.ui.logToWorkspace("[对齐与校色] 预览 ColorPlan：host 未返回颜色计划，使用 simplified color fallback。", "warn");
       }
-      if (isPreviewUsingSimplifiedColorFallback(localState.preview)) {
+      if (!result.planPending && isPreviewUsingSimplifiedColorFallback(localState.preview)) {
         modules.ui.logToWorkspace("[对齐与校色] 预览颜色仍处于 simplified color fallback；最终 Apply 会优先消费 host ColorPlan。", "info");
       }
     }
@@ -2267,37 +1981,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     }
   }
 
-  async function useSampleCpuBaselinePreview(sampleResult, startedAt, fallbackReason, gpuAlignment = null) {
-    if (!sampleResult || !sampleResult.cpuAlignment) return false;
-    if (fallbackReason && modules.ui && typeof modules.ui.logToWorkspace === "function") {
-      modules.ui.logToWorkspace(`[对齐与校色] GPU 预览路径使用 CPU 基准结果：${fallbackReason}。`, "warn");
-    }
-    setPreviewLoadingState("正在生成融合预览", "正在使用 CPU 基准 plan 绘制融合预览");
-    const baselineResult = {
-      ...sampleResult,
-      alignment: sampleResult.cpuAlignment,
-      cpuAlignment: null
-    };
-    if (gpuAlignment) {
-      const candidate = normalizeGpuAlignmentCandidate(gpuAlignment, {
-        validationMode: "sample-cpu-baseline"
-      });
-      const validation = validateGpuAlignmentCandidate(candidate, sampleResult.cpuAlignment, {
-        validationMode: "sample-cpu-baseline"
-      });
-      attachGpuShadowValidation(candidate, validation);
-      baselineResult.gpuAlignmentCandidate = candidate;
-      baselineResult.gpuAlignmentShadowValidation = validation;
-      logGpuAlignmentCandidate(candidate, validation, "sample CPU baseline shadow validation");
-    }
-    const installStartedAt = getPreviewNowMs();
-    const installSummary = await installPreviewResult(baselineResult);
-    if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
-      modules.ui.logToWorkspace(`[对齐与校色] 预览前端耗时：host采样+CPU基准 ${formatPreviewMs(installStartedAt - startedAt)} / raw->canvas ${formatPreviewMs(installSummary ? installSummary.rawCanvasMs : 0)} / canvas render ${formatPreviewMs(installSummary ? installSummary.renderMs : 0)} / 未二次调用 CPU 预览。`, "info");
-    }
-    return true;
-  }
-
   async function refreshPreview() {
     if (modules.license && !modules.license.requireFeature("blendMatch")) return;
     if (localState.previewBusy || !modules.runtime.isPluginRuntime()) return;
@@ -2308,8 +1991,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     localState.previewPlanBusy = false;
     localState.previewBusy = true;
     renderFaceStatus();
-    localState.latestGpuAlignmentSeed = null;
-    resolveGpuAlignmentSeedWaiters(null);
     setPreviewLoadingState(t("tools.blendMatch.overlayTitle"), t("tools.blendMatch.overlayDetail"));
     const startedAt = getPreviewNowMs();
     try {
@@ -2319,7 +2000,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
       await waitForPreviewPaint();
       const shouldRunGpuDiagnostic = Boolean(localState.settings.alignmentEnabled);
       const requestCpuBaseline = false;
-      const validationMode = getGpuAlignmentValidationMode();
       if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
         modules.ui.logToWorkspace(`[对齐与校色] 快速预览路径：host 先返回 raw sample；WebGL2 负责最终可信 plan，只有 GPU 不可用或不可信时才构建 CPU fallback。`, "info");
         modules.ui.logToWorkspace("[对齐与校色] preview host call 开始：blendMatchPreviewSamples。", "info");
@@ -2382,7 +2062,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
             sourceSample,
             referenceSample,
             sampleResult,
-            validationMode,
             startedAt,
             decodeMs: decodeDoneAt - decodeStartedAt,
             correctionsMs: correctionsDoneAt - correctionsStartedAt
@@ -2407,7 +2086,8 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
         await refreshPreviewWithCpu(startedAt, `GPU 预览路径失败：${message}`);
       } catch (fallbackError) {
         const fallbackMessage = fallbackError && fallbackError.message ? fallbackError.message : message;
-        setPreviewErrorState(is16BitErrorMessage(fallbackMessage) ? "不支持 16 位" : "预览失败", fallbackMessage);
+        if (capture !== localState.captureRevision) return;
+        setPreviewErrorState("预览失败", fallbackMessage);
         if (modules.ui && typeof modules.ui.logToWorkspace === "function") {
           modules.ui.logToWorkspace(`[对齐与校色] 预览失败：${fallbackMessage}。前端等待 ${formatPreviewMs(getPreviewNowMs() - startedAt)}。`, "warn");
         }
@@ -2415,6 +2095,7 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     } finally {
       if (capture === localState.captureRevision) {
         localState.previewBusy = false;
+        renderFaceStatus();
         updatePreviewControls();
       }
     }
@@ -2459,7 +2140,7 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     } catch (error) {
       const message = error && error.message ? error.message : "执行失败";
       modules.ui.logToWorkspace(`[对齐与校色] 执行失败：${message}`, "error");
-      setText("blendMatchPanelStatus", is16BitErrorMessage(message) ? "当前文档为 16 位，请切换到 8 位后再使用" : `执行失败：${message}`);
+      setText("blendMatchPanelStatus", `执行失败：${message}`);
     } finally {
       localState.busy = false;
       if (applyButton) applyButton.disabled = false;

@@ -1115,12 +1115,24 @@ button.prompt-history-item:focus-visible {
   overflow: hidden;
 }
 
+/* Keep the thumbnail mounted until dragend, but expose the reference slots beneath it. */
+#resultGalleryModal.is-dragging-reference {
+  opacity: 0;
+}
+
+#resultGalleryModal.is-dragging-reference,
+#resultGalleryModal.is-dragging-reference * {
+  pointer-events: none;
+}
+
+.comfy-image-slot.is-drag-over,
 .image-capture-stage.is-drag-over {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, rgba(var(--surface-rgb), var(--surface-soft-alpha)));
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+.comfy-image-slot:focus-visible,
 .image-capture-field-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

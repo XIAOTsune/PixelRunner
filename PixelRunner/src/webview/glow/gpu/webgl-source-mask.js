@@ -398,7 +398,7 @@
       gl.uniform1i(gl.getUniformLocation(program, name), unit);
     }
 
-    renderTo(target, program) {
+    renderTo(target) {
       const gl = this.gl;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, target.width, target.height);
@@ -411,7 +411,7 @@
       this.bindProgram(program);
       this.bindTexture(program, sourceUniform, sourceTexture, 0);
       if (configure) configure(program);
-      this.renderTo(target, program);
+      this.renderTo(target);
       return target;
     }
 
@@ -482,7 +482,7 @@
         gl.uniform1f(gl.getUniformLocation(program, "uChromaBoost"), sourceParams.chromaBoost);
         gl.uniform1f(gl.getUniformLocation(program, "uLowEnergyCutoff"), sourceParams.lowEnergyCutoff || 0.046);
         gl.uniform1f(gl.getUniformLocation(program, "uTriggerMode"), Number(sourceParams.triggerMode) || 0);
-        this.renderTo(sourceTarget, program);
+        this.renderTo(sourceTarget);
 
         const sourcePixels = new Float32Array(width * height * 4);
         const maskPixels = new Float32Array(width * height * 4);
@@ -572,6 +572,7 @@
   }
 
   function reset() {
+    modules.glowGpuCapabilities.releaseBackend(backend);
     backend = null;
   }
 

@@ -181,7 +181,7 @@
     select.value = effectiveId;
   }
 
-  function updatePopoverUi() {
+  function updatePopoverUi(refreshOptions = true) {
     const volume = clampVolume(localState.volume);
     const slider = getVolumeSlider();
     const valueEl = getVolumeValue();
@@ -199,7 +199,7 @@
       muteButton.setAttribute("aria-pressed", isMuted ? "true" : "false");
       muteButton.title = isMuted ? pickText("取消静音", "Unmute sound") : pickText("静音提示音", "Mute sound");
     }
-    renderSoundOptions();
+    if (refreshOptions) renderSoundOptions();
   }
 
   function postToPlayer(message) {
@@ -386,32 +386,15 @@
     let volume = 80;
     let muted = false;
     let presetId = DEFAULT_PRESET_ID;
-    try {
-      const raw = await modules.runtime.storageGetItem(getEnabledStorageKey());
-      if (raw != null) {
-        const marker = String(raw).trim().toLowerCase();
-        enabled = !["false", "0", "off", "no"].includes(marker);
-      }
-    } catch (_) {}
-    try {
-      const rawVolume = await modules.runtime.storageGetItem(getVolumeStorageKey());
-      if (rawVolume != null && String(rawVolume).trim() !== "") {
-        volume = clampVolume(rawVolume);
-      }
-    } catch (_) {}
-    try {
-      const rawMuted = await modules.runtime.storageGetItem(getMutedStorageKey());
-      if (rawMuted != null) {
-        const marker = String(rawMuted).trim().toLowerCase();
-        muted = ["true", "1", "on", "yes"].includes(marker);
-      }
-    } catch (_) {}
-    try {
-      const rawPreset = await modules.runtime.storageGetItem(getPresetStorageKey());
-      if (rawPreset != null && String(rawPreset).trim() !== "") {
-        presetId = normalizePresetId(rawPreset);
-      }
-    } catch (_) {}
+    const keys = [getEnabledStorageKey(), getVolumeStorageKey(), getMutedStorageKey(), getPresetStorageKey()];
+    const [raw, rawVolume, rawMuted, rawPreset] = await (modules.runtime.storageGetItems
+      ? modules.runtime.storageGetItems(keys)
+      : Promise.all(keys.map(key => modules.runtime.storageGetItem(key).catch(() => null)))
+    ).catch(() => []);
+    if (raw != null) enabled = !["false", "0", "off", "no"].includes(String(raw).trim().toLowerCase());
+    if (rawVolume != null && String(rawVolume).trim()) volume = clampVolume(rawVolume);
+    if (rawMuted != null) muted = ["true", "1", "on", "yes"].includes(String(rawMuted).trim().toLowerCase());
+    if (rawPreset != null && String(rawPreset).trim()) presetId = normalizePresetId(rawPreset);
 
     // Migrate legacy disabled state cleanly into muted so single mute control stays consistent
     if (!enabled) {
@@ -465,6 +448,7 @@
     }
   }
 
+  let volumeTimer;
   async function setVolume(value, options = {}) {
     localState.preferenceVersion += 1;
     localState.preferenceLoaded = true;
@@ -475,9 +459,11 @@
     }
     syncState();
     updateToggleUi();
-    updatePopoverUi();
+    updatePopoverUi(false);
     syncPlayerConfig();
-    await persistSoundPreferences();
+    clearTimeout(volumeTimer);
+    if (options.defer) volumeTimer = setTimeout(persistSoundPreferences, 250);
+    else await persistSoundPreferences();
   }
 
   async function toggleMuted() {
@@ -630,7 +616,7 @@
     if (slider && !slider.dataset.soundVolumeBound) {
       slider.dataset.soundVolumeBound = "true";
       slider.addEventListener("input", () => {
-        void setVolume(slider.value);
+        void setVolume(slider.value, { defer: true });
       });
       slider.addEventListener("change", () => {
         void setVolume(slider.value);

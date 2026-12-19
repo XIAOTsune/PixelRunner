@@ -528,6 +528,7 @@ function cleanupActiveTask(promptId) {
   const entry = activeTasks.get(key);
   if (!entry) return;
   activeTasks.delete(key);
+  clearTimeout(entry.idleTimer);
   for (const controller of entry.controllers) {
     try {
       controller.abort();
@@ -617,10 +618,9 @@ function getServerUploadCache(baseUrl) {
   return cache;
 }
 
-async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { skipCache = false } = {}) {
+async function uploadImageToComfy(baseUrl, imageAsset, task, { skipCache = false } = {}) {
   let mimeType = "image/png";
   let base64 = "";
-  let filename = fallbackName || "pixelrunner_input.png";
 
   if (typeof imageAsset === "string") {
     const parsed = parseUploadDataUrl(imageAsset, "image/png");
@@ -639,9 +639,6 @@ async function uploadImageToComfy(baseUrl, imageAsset, fallbackName, task, { ski
     } else {
       base64 = String(imageAsset.uploadBase64 || imageAsset.base64 || "").trim();
       mimeType = String(imageAsset.uploadMimeType || imageAsset.mimeType || "image/png").trim() || "image/png";
-    }
-    if (imageAsset.filename || imageAsset.name) {
-      filename = String(imageAsset.filename || imageAsset.name);
     }
   }
 
@@ -1034,16 +1031,13 @@ export async function submitComfyUiTask(args = []) {
   const boundImages = req.boundImages && typeof req.boundImages === "object" ? req.boundImages : {};
   const uploadAllImages = async (forceSkipCache) => {
     const boundUploads = {};
-    let uploadIndex = 0;
     let uploadReusedCount = 0;
 
     for (const [paramKey, asset] of Object.entries(boundImages)) {
       if (!asset) continue;
-      uploadIndex += 1;
       const uploaded = await uploadImageToComfy(
         url,
         asset,
-        `pixelrunner_slot_${uploadIndex}.png`,
         tempTask,
         { skipCache: forceSkipCache }
       );
@@ -1053,7 +1047,7 @@ export async function submitComfyUiTask(args = []) {
 
     let fallbackImageName = "";
     if (req.fallbackImage) {
-      const uploaded = await uploadImageToComfy(url, req.fallbackImage, "pixelrunner_ps_capture.png", tempTask, {
+      const uploaded = await uploadImageToComfy(url, req.fallbackImage, tempTask, {
         skipCache: forceSkipCache
       });
       fallbackImageName = uploaded.name;
@@ -1062,7 +1056,7 @@ export async function submitComfyUiTask(args = []) {
 
     let fallbackMaskName = "";
     if (req.fallbackMask) {
-      const uploaded = await uploadImageToComfy(url, req.fallbackMask, "pixelrunner_ps_mask.png", tempTask, {
+      const uploaded = await uploadImageToComfy(url, req.fallbackMask, tempTask, {
         skipCache: forceSkipCache
       });
       fallbackMaskName = uploaded.name;
@@ -1146,7 +1140,12 @@ export async function submitComfyUiTask(args = []) {
   }
 
   monitor.promptId = promptId;
+  // Only expire abandoned submissions. Once polling begins its finally owns cleanup.
+  if (activeTasks.has(promptId)) cleanupActiveTask(promptId);
+  const idleTimer = setTimeout(() => cleanupActiveTask(promptId), 30 * 60000);
+  idleTimer?.unref?.();
   activeTasks.set(promptId, {
+    idleTimer,
     url,
     clientId,
     cancelled: false,
@@ -1306,6 +1305,7 @@ export async function pollComfyUiTask(args = []) {
   const includeTemp = req.includeTempOutputs === true;
 
   let task = activeTasks.get(promptId);
+  clearTimeout(task?.idleTimer);
   if (!task) {
     task = {
       url,

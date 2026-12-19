@@ -38,21 +38,46 @@ function getParentFolderPath(filePath) {
   return raw.slice(0, lastSlash);
 }
 
-function fetchUpdateResponse(url, options = {}, timeoutMs = 8000) {
+async function fetchUpdateResponse(url, options = {}, timeoutMs = 8000) {
   const effectiveTimeoutMs = Math.max(2000, Number(timeoutMs) || 8000);
-  return fetchWithTimeout(url, { ...options, timeoutMs: effectiveTimeoutMs }, {
+  const response = await fetchWithTimeout(url, { ...options, timeoutMs: effectiveTimeoutMs }, {
     timeoutMs: effectiveTimeoutMs,
     timeoutMessage: `请求超时（${Math.round(effectiveTimeoutMs / 1000)}s）`
   });
+  if (response.url && !isSafeUpdateHttpsUrl(response.url) && !/^https:\/\/(?:objects|release-assets)\.githubusercontent\.com\//.test(response.url)) {
+    throw new Error("更新重定向地址不受信任");
+  }
+  return response;
 }
 
-export async function checkForAppUpdate(args = []) {
+// The host selects the package for this build. The UI can only request the
+// exact download returned by the most recent successful update check.
+export function createUpdater(currentVersion, flavor) {
+  let approved = null;
+  let generation = 0;
+  return {
+    async check(args = []) {
+      const id = ++generation;
+      approved = null;
+      const result = await checkForAppUpdate([{ currentVersion, flavor, timeoutMs: args[0]?.timeoutMs }]);
+      if (id === generation && result.hasUpdate && result.matchedPackage) approved = { ...result.matchedPackage };
+      return result;
+    },
+    async download(args = [], options = {}) {
+      const pkg = approved;
+      if (!pkg || args[0]?.url !== pkg.url || args[0]?.expectedSha256 !== pkg.sha256) throw new Error("请重新检查更新后再下载匹配的安装包");
+      return downloadAppUpdatePackage([{ url: pkg.url, fileName: pkg.name, expectedSize: pkg.size, expectedSha256: pkg.sha256 }], options);
+    }
+  };
+}
+
+async function checkForAppUpdate(args) {
   const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
   const currentVersion = normalizeSemver(payload.currentVersion || "0.0.0") || "0.0.0";
   const flavor = normalizeBuildFlavor(payload.flavor);
   const flavorMeta = getBuildFlavorMeta(flavor);
   const perSourceTimeoutMs = Math.max(3000, Math.min(20000, Number(payload.timeoutMs) || 8000));
-  const sources = buildUpdateCheckSources(payload.customManifestUrl);
+  const sources = buildUpdateCheckSources();
   const errors = [];
 
   for (const source of sources) {
@@ -162,6 +187,7 @@ async function readResponseBytesWithProgress(response, expectedSize, emitDownloa
         const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
         chunks.push(chunk);
         loadedBytes += chunk.byteLength;
+        if (loadedBytes > expectedSize) throw new Error("安装包超过预期大小");
         const now = Date.now();
         if (now - lastEmitAt >= 80 || (totalBytes > 0 && loadedBytes >= totalBytes)) {
           lastEmitAt = now;
@@ -242,6 +268,7 @@ async function downloadUpdateBytesWithProgress({ url, expectedSize = 0, timeoutM
   }
 
   const totalBytes = contentRange.total;
+  if (totalBytes !== expectedSize) throw new Error("安装包大小不匹配");
   const firstChunk = new Uint8Array(await firstResponse.arrayBuffer());
   const expectedFirstLen = contentRange.end - contentRange.start + 1;
   if (firstChunk.byteLength !== expectedFirstLen) {
@@ -372,7 +399,7 @@ export async function downloadAppUpdatePackage(args = [], options = {}) {
     throw new Error("更新包下载地址无效，仅支持 HTTPS 链接");
   }
   const expectedSha256 = String(payload.expectedSha256 || "").trim().toLowerCase();
-  if (expectedSha256 && !/^[0-9a-f]{64}$/.test(expectedSha256)) {
+  if (!/^[0-9a-f]{64}$/.test(expectedSha256)) {
     throw new Error("更新包 SHA-256 校验值格式无效");
   }
   const expectedSize = Number.isFinite(Number(payload.expectedSize)) && Number(payload.expectedSize) > 0
@@ -381,28 +408,15 @@ export async function downloadAppUpdatePackage(args = [], options = {}) {
   const suggestedName = sanitizeZipFileName(payload.fileName || url.split("/").pop() || "PixelRunner-Update.zip");
   const timeoutMs = Math.max(15000, Math.min(600000, Number(payload.timeoutMs) || 180000));
 
-  const storage = payload.storageOverride || getUxpStorage();
+  if (!Number.isSafeInteger(expectedSize) || !expectedSize || expectedSize > 256 * 1024 * 1024) throw new Error("安装包大小无效");
+  const storage = options.storage || getUxpStorage();
   const localFileSystem = storage && storage.localFileSystem;
-  const nativeLauncher = typeof payload.installerLauncherOverride === "function"
-    ? payload.installerLauncherOverride
-    : (typeof globalThis.__pixelrunnerLaunchUpdateInstaller === "function"
-        ? globalThis.__pixelrunnerLaunchUpdateInstaller
-        : null);
-  const wantAutoInstall = Boolean(payload.autoInstall) && Boolean(nativeLauncher);
-
-  let targetFile = null;
-  if (!wantAutoInstall) {
-    if (!localFileSystem || typeof localFileSystem.getFileForSaving !== "function") {
-      throw new Error("当前运行环境不支持本地保存文件，请点击「前往下载页」使用浏览器下载");
-    }
-    emitProgress({ phase: "preparing", percent: 2, loadedBytes: 0, totalBytes: expectedSize, indeterminate: true });
-    targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
-    if (!targetFile) {
-      emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: expectedSize, indeterminate: false });
-      return { ok: false, cancelled: true, filePath: "", folderPath: "" };
-    }
-  } else if (!localFileSystem) {
-    throw new Error("当前运行环境不支持本地保存文件，请点击「前往下载页」使用浏览器下载");
+  if (!localFileSystem?.getFileForSaving) throw new Error("当前环境不支持保存，请使用官方下载页");
+  emitProgress({ phase: "preparing", percent: 2, loadedBytes: 0, totalBytes: expectedSize, indeterminate: true });
+  const targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
+  if (!targetFile) {
+    emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: expectedSize, indeterminate: false });
+    return { ok: false, cancelled: true, filePath: "", folderPath: "" };
   }
 
   const downloadStartedAt = Date.now();
@@ -441,52 +455,24 @@ export async function downloadAppUpdatePackage(args = [], options = {}) {
     throw new Error("下载的文件不是有效的 ZIP 安装包（可能被网络代理拦截），建议改用浏览器打开下载页手动下载");
   }
 
+  if (bytes.length !== expectedSize) throw new Error("安装包大小不匹配");
   const actualSha256 = await computeSha256Hex(bytes);
-  if (expectedSha256 && actualSha256 !== expectedSha256) {
+  if (actualSha256 !== expectedSha256) {
     throw new Error(`安装包完整性校验失败（SHA-256 不匹配），已阻止写入损坏文件。期望：${expectedSha256.slice(0, 12)}… 实际：${actualSha256.slice(0, 12)}…`);
   }
 
   emitProgress({ phase: "writing", percent: 95, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
-  if (wantAutoInstall && !targetFile) {
-    if (typeof localFileSystem.getTemporaryFolder === "function") {
-      const tempFolder = await localFileSystem.getTemporaryFolder();
-      if (tempFolder && typeof tempFolder.createFile === "function") {
-        targetFile = await tempFolder.createFile(suggestedName, { overwrite: true });
-      }
-    }
-    if (!targetFile && typeof localFileSystem.getFileForSaving === "function") {
-      targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
-      if (!targetFile) {
-        emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: bytes.length, indeterminate: false });
-        return { ok: false, cancelled: true, filePath: "", folderPath: "" };
-      }
-    }
-    if (!targetFile) {
-      throw new Error("无法创建临时安装包文件，请点击「前往下载页」手动下载");
-    }
-  }
-
   await targetFile.write(buffer, { format: storage.formats ? storage.formats.binary : undefined });
   const filePath = String(targetFile.nativePath || "");
-  let autoInstallLaunched = false;
-  let autoInstallCancelled = false;
-  if (wantAutoInstall && filePath) {
-    emitProgress({ phase: "launching", percent: 98, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
-    const launched = await nativeLauncher(filePath);
-    autoInstallLaunched = launched === true;
-    autoInstallCancelled = !autoInstallLaunched;
-  }
   emitProgress({ phase: "done", percent: 100, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
   return {
     ok: true,
     cancelled: false,
-    autoInstallLaunched,
-    autoInstallCancelled,
     filePath,
     folderPath: getParentFolderPath(filePath),
     fileName: suggestedName,
     byteLength: bytes.length,
     sha256: actualSha256,
-    verified: Boolean(expectedSha256)
+    verified: true
   };
 }

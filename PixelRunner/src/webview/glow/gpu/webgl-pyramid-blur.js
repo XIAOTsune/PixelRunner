@@ -277,7 +277,7 @@
       gl.uniform1i(gl.getUniformLocation(program, name), unit);
     }
 
-    renderTo(target, program) {
+    renderTo(target) {
       const gl = this.gl;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, target.width, target.height);
@@ -293,7 +293,7 @@
       gl.uniform1f(gl.getUniformLocation(program, "uDesaturation"), desaturation);
       this.bindTexture(program, "uSource", source, 0);
       gl.uniform2f(gl.getUniformLocation(program, "uTexel"), 1 / width, 1 / height);
-      this.renderTo(target, program);
+      this.renderTo(target);
       return target;
     }
 
@@ -306,7 +306,7 @@
       this.bindTexture(program, "uSource", sourceTarget.texture, 0);
       gl.uniform2f(gl.getUniformLocation(program, "uTexel"), 1 / sourceTarget.width, 1 / sourceTarget.height);
       gl.uniform1f(gl.getUniformLocation(program, "uOffset"), offset);
-      this.renderTo(target, program);
+      this.renderTo(target);
       return target;
     }
 
@@ -318,7 +318,7 @@
       this.bindProgram(program);
       this.bindTexture(program, "uSource", sourceTarget.texture, 0);
       gl.uniform1f(gl.getUniformLocation(program, "uWeight"), weight);
-      this.renderTo(target, program);
+      this.renderTo(target);
       return target;
     }
 
@@ -332,7 +332,7 @@
       this.bindTexture(program, "uAdd", addTarget.texture, 1);
       gl.uniform2f(gl.getUniformLocation(program, "uBaseTexel"), 1 / baseTarget.width, 1 / baseTarget.height);
       gl.uniform1f(gl.getUniformLocation(program, "uWeight"), weight);
-      this.renderTo(target, program);
+      this.renderTo(target);
       return target;
     }
 
@@ -442,6 +442,7 @@
   }
 
   function reset() {
+    modules.glowGpuCapabilities.releaseBackend(backend);
     backend = null;
   }
 

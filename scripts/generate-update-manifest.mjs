@@ -71,6 +71,8 @@ function main() {
   if (!version) throw new Error(`Invalid version: ${opts.version || opts.tag || manifestJson.version}`);
   const tag = opts.tag || `v${version}`;
   const repo = opts.repo || UPDATER_REPO_SLUG;
+  if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || /\/\.{1,2}$/.test(repo)) throw new Error("Expected --repo owner/repository");
+  if (tag !== `v${version}`) throw new Error("Expected a matching version tag");
 
   let notes = String(opts.notes || "").trim();
   if (!notes && opts.notesFile && fs.existsSync(opts.notesFile)) {
@@ -78,17 +80,17 @@ function main() {
   }
 
   const packages = {};
-  const files = collectZipFiles(opts.assetsDir ? path.resolve(opts.assetsDir) : "").sort((a, b) => {
-    const aMatchesVer = path.basename(a).includes(version) ? 0 : 1;
-    const bMatchesVer = path.basename(b).includes(version) ? 0 : 1;
-    if (aMatchesVer !== bMatchesVer) return aMatchesVer - bMatchesVer;
-    return a.localeCompare(b, "en");
-  });
+  const expected = new Set([
+    `PixelRunner-UXP-${version}.zip`, `PixelRunner-Desktop-${version}d-Windows.zip`, `PixelRunner-Desktop-${version}d-macOS.zip`
+  ]);
+  const files = collectZipFiles(opts.assetsDir ? path.resolve(opts.assetsDir) : "");
   for (const filePath of files) {
     const name = path.basename(filePath);
     const flavor = matchAssetFlavorByName(name);
-    if (!flavor || packages[flavor]) continue;
+    if (!flavor || !expected.has(name)) continue;
+    if (packages[flavor]) throw new Error(`Duplicate archive for ${flavor}`);
     const stats = fs.statSync(filePath);
+    if (!stats.size || stats.size > 256 * 1024 * 1024) throw new Error(`Invalid package size for ${name}`);
     packages[flavor] = {
       name,
       url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`,
@@ -97,6 +99,7 @@ function main() {
     };
   }
 
+  if (Object.keys(packages).length !== 3) throw new Error("Expected one release archive per platform");
   const output = {
     schemaVersion: 1,
     version,

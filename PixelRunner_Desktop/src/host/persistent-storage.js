@@ -9,7 +9,7 @@ import {
 import {LICENSE_PUBLIC_KEYS} from "../../../PixelRunner/src/shared/license-public-keys.js";
 
 const keys=["rh_api_key","rh_settings","rh_ai_apps_v2","rh_ai_apps","rh_ai_apps_v1","ai_apps","runninghub_ai_apps","rh_prompt_templates",...[
-  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","theme.v1","locale.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1"
+  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","theme.v1","locale.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1","comfyui.config.v1"
 ].map((key)=>`pixelrunner.${key}`)];
 const credentialKeys=[
   "rh_api_key",
@@ -17,7 +17,8 @@ const credentialKeys=[
   "pixelrunner.runninghub.apiProfiles.v1",
   "pixelrunner.thirdParty.settings.v1",
   "pixelrunner.thirdParty.grs.apiKey",
-  "pixelrunner.thirdParty.gemini.apiKeys.v1"
+  "pixelrunner.thirdParty.gemini.apiKeys.v1",
+  "pixelrunner.comfyui.config.v1"
 ];
 const migrationKeys=[...keys,INSTALLATION_ID_STORAGE_KEY,ACTIVATION_STORAGE_KEY];
 const originalMarker="pixelrunner.desktop.importedOriginal.v1";
@@ -179,12 +180,15 @@ export function createDesktopStorage(addon,{legacy,photoshopMajor=0,keyring=LICE
       commit(addon,merged);entries=snapshot(addon);
     }
   }
-  function mirror(key,value){try{legacy?.setItem(key,value);}catch{/* Independent data is already committed. */}}
-  for(const [key,value]of Object.entries(entries))if(keys.includes(key))mirror(key,value);
+  // Only remove old copies after the encrypted store has acknowledged migration.
+  function forgetLegacy(key){
+    try{legacy?.removeItem?.(key);}catch{migrationWarning="旧版缓存清理失败，请检查本地存储权限。";}
+  }
+  for(const key of migrationKeys)if(has(entries,key))forgetLegacy(key);
   return {
     migrationWarning,
     getItem(key){return has(entries,String(key))?entries[String(key)]:null;},
-    setItem(key,value){key=String(key);value=String(value);commit(addon,{[key]:value});entries[key]=value;mirror(key,value);}
+    setItem(key,value){key=String(key);value=String(value);commit(addon,{[key]:value});entries[key]=value;forgetLegacy(key);}
   };
 }
 export function initializeDesktopStorage(addon,options){active=createDesktopStorage(addon,options);return active;}

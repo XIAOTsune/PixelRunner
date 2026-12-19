@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . ([ScriptBlock]::Create((Get-Content -LiteralPath (Join-Path $projectRoot 'installer/operations.ps1') -Raw -Encoding UTF8)))
 $testRoot = Join-Path $projectRoot ('.build/installer-test-' + [Guid]::NewGuid().ToString('N'))
+try {
 $payload = Join-Path $testRoot 'payload'
 $plugins = Join-Path $testRoot 'Photoshop/Plug-ins'
 $privateData = Join-Path $testRoot 'AppData/PixelRunnerDesktop/data.v1.dat'
@@ -38,3 +39,14 @@ Update-TestChecksums
 Install-DesktopPayload $payload $checksums $plugins
 if ((Get-DesktopFileHash -LiteralPath $privateData).Hash -ne $privateHash) { throw 'Reinstall changed private data' }
 Write-Output 'Installer: install, upgrade, rejected corrupt update, uninstall and reinstall preserve user data and other plugins.'
+} finally {
+  if (Test-Path -LiteralPath $testRoot) {
+    $base = (Resolve-Path -LiteralPath (Join-Path $projectRoot '.build')).Path
+    $target = (Resolve-Path -LiteralPath $testRoot).Path
+    if ((Split-Path $target -Parent) -ne $base -or (Split-Path $target -Leaf) -notmatch '^installer-test-[a-f0-9]{32}$' -or
+        ((Get-Item -LiteralPath $base).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ((Get-Item -LiteralPath $target).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-ChildItem -LiteralPath $target -Recurse -Force -Attributes ReparsePoint)) { throw 'Unsafe installer fixture path' }
+    Remove-Item -LiteralPath $target -Recurse -Force
+  }
+}

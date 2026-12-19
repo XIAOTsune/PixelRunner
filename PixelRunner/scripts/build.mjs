@@ -1,4 +1,5 @@
 import { styleOptions } from "./styles.mjs";
+import { renderWorkers } from "./render-workers.mjs";
 import { build, context } from "esbuild";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -33,19 +34,31 @@ const sharedOptions = {
 
 const stylesConfig = { ...styleOptions, outfile: path.join(distDir, "app.css") };
 
-const coreConfig = {
+const catalogConfigs = ["relight-meshes", "effect-catalog"].map(name => ({
   ...sharedOptions,
-  entryPoints: [path.join(rootDir, "src", "webview-core-entry.js")],
-  outfile: path.join(distDir, "core.bundle.js"),
+  entryPoints: [path.join(rootDir, `src/webview/${name}-entry.js`)],
+  outfile: path.join(distDir, `${name}.js`),
+  format: "iife"
+}));
+
+const coreConfigs = [
+  ["webview-core-entry.js", "core.bundle.js", "PixelRunnerCoreBundle"],
+  ["webview-tools-entry.js", "tools.core.js", "PixelRunnerToolsBundle"]
+].map(([entry, name, globalName]) => ({
+  ...sharedOptions,
+  entryPoints: [path.join(rootDir, "src", entry)],
+  outfile: path.join(distDir, name),
   format: "iife",
-  globalName: "PixelRunnerCoreBundle"
-};
+  plugins: [renderWorkers(releaseMode && obfuscateRelease)],
+  globalName
+}));
 
 const webviewConfig = {
   ...sharedOptions,
   entryPoints: [path.join(rootDir, "src", "webview-entry.js")],
   outfile: path.join(distDir, "app.bundle.js"),
   format: "iife",
+  plugins: [renderWorkers()],
   globalName: "PixelRunnerWebviewBundle"
 };
 
@@ -61,8 +74,7 @@ const hostConfig = {
 
 async function cleanBundleArtifacts() {
   await Promise.all([
-    rm(path.join(distDir, "core.bundle.js"), { force: true }),
-    rm(path.join(distDir, "core.bundle.js.map"), { force: true }),
+    ...[...catalogConfigs, ...coreConfigs].flatMap(({ outfile }) => [rm(outfile, { force: true }), rm(`${outfile}.map`, { force: true })]),
     rm(path.join(distDir, "app.bundle.js"), { force: true }),
     rm(path.join(distDir, "app.bundle.js.map"), { force: true }),
     rm(path.join(distDir, "skin-retouch.worker.js"), { force: true }),
@@ -78,10 +90,10 @@ async function runBuild() {
   if (watchMode) {
     const stylesContext = await context(stylesConfig);
     await stylesContext.watch();
-    const coreContext = await context(coreConfig);
+    for (const config of catalogConfigs) await (await context(config)).watch();
+    for (const config of coreConfigs) await (await context(config)).watch();
     const webviewContext = await context(webviewConfig);
     const hostContext = await context(hostConfig);
-    await coreContext.watch();
     await webviewContext.watch();
     await hostContext.watch();
     console.log("Watching PixelRunner bundles...");
@@ -90,14 +102,15 @@ async function runBuild() {
 
   await cleanBundleArtifacts();
   await build(stylesConfig);
-  await build(coreConfig);
+  for (const config of catalogConfigs) await build(config);
+  for (const config of coreConfigs) await build(config);
   await build(webviewConfig);
   await build(hostConfig);
   if (releaseMode && obfuscateRelease) {
     // Only the isolated product core is transformed. Host glue, manifest-facing
     // code, and runtime protocols remain conventional UXP-compatible bundles.
     const { obfuscateReleaseBundle } = await import("./release-obfuscation.mjs");
-    await obfuscateReleaseBundle(coreConfig.outfile, "webview-core");
+    for (const config of coreConfigs) await obfuscateReleaseBundle(config.outfile, "webview-core");
   }
   console.log(`PixelRunner ${releaseMode ? "release" : "development"} bundles built successfully.`);
 }

@@ -645,27 +645,30 @@ export function createTaskCardsView({
   function extractTaskPreviewItems(task) {
     if (!task || typeof task !== "object") return [];
     const results = [];
+    const galleryThumb = index => modules.resultGallery?.findItemByTaskId?.(task.remoteTaskId || task.taskId, index)?.thumbnailSrc;
     const outputs = Array.isArray(task.outputs) ? task.outputs : [];
-    outputs.forEach((out, idx) => {
-      if (!out || typeof out !== "object") return;
-      const src = String(out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
+    // Gallery/placement indexes skip empty outputs. Dragging uses the raw task index.
+    getValidTaskOutputs(task).forEach((out, outputIndex) => {
+      const idx = outputs.indexOf(out);
+      const src = String(out.thumbnailSrc || galleryThumb(outputIndex) || out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
       if (src) {
         results.push({
           src,
           label: String(out.filename || `#${idx + 1}`),
           index: idx,
+          outputIndex,
           placed: out.placed === true || (outputs.length <= 1 && task.galleryPlaced === true)
         });
       }
     });
     if (results.length === 0) {
-      const directSrc = String(task.previewDataUrl || task.dataUrl || task.outputUrl || "").trim();
+      const directSrc = (task.previewDataUrl || task.dataUrl || task.outputUrl) && String(galleryThumb(0) || task.previewDataUrl || task.dataUrl || task.outputUrl).trim();
       if (directSrc) {
-        results.push({ src: directSrc, label: String(task.appName || ""), index: 0, placed: task.galleryPlaced === true });
+        results.push({ src: directSrc, label: String(task.appName || ""), index: 0, source: "task", placed: task.galleryPlaced === true });
       } else if (modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function") {
         const hit = modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId);
-        if (hit && hit.src) {
-          results.push({ src: hit.src, label: String(hit.label || ""), index: 0, placed: Boolean(hit.returned) || task.galleryPlaced === true });
+        if (hit && hit.thumbnailSrc) {
+          results.push({ src: hit.thumbnailSrc, label: String(hit.label || ""), index: 0, source: "gallery", placed: Boolean(hit.returned) || task.galleryPlaced === true });
         }
       }
     }
@@ -677,7 +680,7 @@ export function createTaskCardsView({
     if (!normalizedTaskId || !Array.isArray(outputs) || outputs.length === 0) return;
     const missing = outputs
       .map((item, index) => ({ item, index }))
-      .filter(({ item }) => item && String(item.filePath || "").trim() && !String(item.previewDataUrl || item.dataUrl || item.outputUrl || "").trim());
+      .filter(({ item }) => item && String(item.filePath || "").trim() && !String(item.thumbnailSrc || item.previewDataUrl || item.dataUrl || item.outputUrl || "").trim());
     if (missing.length === 0) return;
 
     void (async () => {
@@ -688,16 +691,18 @@ export function createTaskCardsView({
           const current = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
           if (!current) return;
           const nextOutputs = Array.isArray(current.outputs) ? current.outputs.map((entry) => (entry && typeof entry === "object" ? { ...entry } : entry)) : [];
-          if (nextOutputs[index] && typeof nextOutputs[index] === "object") {
-            nextOutputs[index].previewDataUrl = previewSrc;
-          }
+          if (nextOutputs[index]?.filePath !== item.filePath) continue;
+          // A downsampled card must never become an EOF recovery/placement source.
+          // The completion path may still be awaiting history before recording these outputs.
+          item.thumbnailSrc = previewSrc;
+          nextOutputs[index].thumbnailSrc = previewSrc;
           upsertRunningTask({
             taskId: String(current.taskId || normalizedTaskId),
-            previewDataUrl: index === 0 ? previewSrc : current.previewDataUrl,
             outputs: nextOutputs
           });
           if (modules.resultGallery && typeof modules.resultGallery.updateItemPreview === "function") {
-            modules.resultGallery.updateItemPreview(String(current.remoteTaskId || current.taskId || normalizedTaskId), index, previewSrc);
+            const outputIndex = getValidTaskOutputs({ outputs: nextOutputs }).indexOf(nextOutputs[index]);
+            modules.resultGallery.updateItemPreview(String(current.remoteTaskId || current.taskId || normalizedTaskId), outputIndex, previewSrc, { thumbnail: true });
           }
         } catch (_) {}
       }
@@ -791,8 +796,8 @@ export function createTaskCardsView({
     const sidePreviewHtml = !isMultiPreview && previewItems.length > 0
       ? `
         <div class="running-task-preview-side">
-          <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="0" title="${taskCompareTitle}">
-            <img src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" />
+          <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${previewItems[0].outputIndex ?? 0}" title="${taskCompareTitle}">
+            <img draggable="true" data-result-source="${previewItems[0].source || previewItems[0].index}" src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" />
             <span class="running-task-thumb-zoom" aria-hidden="true">⤢</span>
             ${placedBadgeHtml}
           </button>
@@ -827,12 +832,12 @@ export function createTaskCardsView({
                   : "";
                 return `
                   <div class="running-task-strip-item${item.placed ? " is-placed" : ""}">
-                    <button class="running-task-strip-thumb" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${idx}" title="${taskCompareTitle}">
-                      <img src="${modules.runtime.escapeHtml(item.src)}" alt="${appName} #${idx + 1}" loading="lazy" />
+                    <button class="running-task-strip-thumb" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${item.outputIndex}" title="${taskCompareTitle}">
+                      <img draggable="true" data-result-source="${item.index}" src="${modules.runtime.escapeHtml(item.src)}" alt="${appName} #${idx + 1}" loading="lazy" />
                       <span class="running-task-strip-index">#${idx + 1}</span>
                       ${itemPlacedBadge}
                     </button>
-                    <button class="running-task-strip-place-btn" type="button" data-action="place-task-output" data-task-id="${actionTaskId}" data-output-index="${idx}" title="${singlePlaceTitle}">${singlePlaceLabel}</button>
+                    <button class="running-task-strip-place-btn" type="button" data-action="place-task-output" data-task-id="${actionTaskId}" data-output-index="${item.outputIndex}" title="${singlePlaceTitle}">${singlePlaceLabel}</button>
                   </div>
                 `;
               })

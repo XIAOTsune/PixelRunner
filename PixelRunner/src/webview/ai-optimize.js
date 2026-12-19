@@ -2,6 +2,9 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
 
 (function initAiOptimizeModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
+  function pickText(zh, en) {
+    return modules.i18n?.pickLocaleText?.(zh, en) ?? zh;
+  }
   const DEFAULT_UPLOAD_MAX_DIMENSION = 1536;
   const DEFAULT_UPLOAD_TARGET_BYTES = 9_000_000;
   const DEFAULT_UPLOAD_HARD_LIMIT_BYTES = 10_000_000;
@@ -27,7 +30,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     taskApiKey: "",
     taskRegion: "cn",
     taskStatus: "idle",
-    taskDetail: "等待开始运行。",
+    taskDetail: pickText("等待开始运行。", "Waiting to start."),
     taskStartedAt: 0,
     taskUpdatedAt: 0,
     balanceCharge: null,
@@ -397,8 +400,8 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     const progress = getTaskProgressForStage(stage).toFixed(2);
     const chargeDisplay = formatTaskChargeDisplay();
     const chargeLabel = chargeDisplay ? `扣费 ${chargeDisplay}` : state.chargePending ? getRunningHubChargeStatusLabel(state.chargeState) : "";
-    const shortTaskId = taskId ? `#${taskId.slice(-8)}` : "尚未创建任务";
-    const detail = modules.runtime.escapeHtml(state.taskDetail || "等待开始。");
+    const shortTaskId = taskId ? `#${taskId.slice(-8)}` : pickText("尚未创建任务", "No task yet");
+    const detail = modules.runtime.escapeHtml(state.taskDetail || pickText("等待开始。", "Waiting to start."));
     const showCancel = state.running && taskId;
     const showClear = !state.running && taskId;
 
@@ -406,7 +409,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
       <div class="running-task-item ai-optimize-task-item" data-stage="${modules.runtime.escapeHtml(stage)}" data-active="${state.running ? "true" : "false"}" style="--task-progress: ${progress}">
         <div class="running-task-main">
           <div class="running-task-topline">
-            <div class="running-task-title">AI优化任务</div>
+            <div class="running-task-title">${pickText("AI优化任务", "Prompt optimization")}</div>
             <div class="running-task-topline-actions">
               <span class="status-chip running-task-status-chip" data-status="${modules.runtime.escapeHtml(tone)}" data-stage="${modules.runtime.escapeHtml(stage)}">${modules.runtime.escapeHtml(status)}</span>
               ${
@@ -437,7 +440,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
         state.taskId = "";
         state.taskApiKey = "";
         state.taskStatus = "idle";
-        state.taskDetail = "等待开始运行。";
+        state.taskDetail = pickText("等待开始运行。", "Waiting to start.");
         state.taskStartedAt = 0;
         state.taskUpdatedAt = 0;
         setTaskCharge(null);
@@ -469,17 +472,17 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     }
   }
 
-  function getErrorMessage(error, fallback = "AI优化失败，请稍后重试。") {
+  function getErrorMessage(error, fallback = pickText("AI优化失败，请稍后重试。", "Optimization failed. Try again later.")) {
     const raw = String((error && error.message) || error || "").trim();
     if (!raw) return fallback;
-    if (/runninghub api key is missing/i.test(raw)) return "请先在设置页保存 RunningHub API Key。";
+    if (/runninghub api key is missing/i.test(raw)) return pickText("请先在设置页保存 RunningHub API Key。", "Save your RunningHub API key in Settings first.");
     if (/runninghub app id is missing|ai optimize appid is missing/i.test(raw)) {
-      return "当前未配置 AI优化应用 ID，请到设置页高级设置中填写。";
+      return pickText("当前未配置 AI优化应用 ID，请到设置页高级设置中填写。", "Set the optimization app ID in Advanced Settings.");
     }
-    if (/ai optimize image is missing/i.test(raw)) return "当前没有可提交的参考图，请先选择图片。";
-    if (/runninghub taskid is missing/i.test(raw)) return "RunningHub 未返回有效任务 ID，请稍后重试。";
-    if (/task polling timed out/i.test(raw)) return "AI优化任务等待超时，请稍后在 RunningHub 查看任务状态或重试。";
-    if (/runninghub task submission failed/i.test(raw)) return "RunningHub 任务提交失败，请检查 API Key、应用 ID 和网络状态。";
+    if (/ai optimize image is missing/i.test(raw)) return pickText("当前没有可提交的参考图，请先选择图片。", "Choose a reference image first.");
+    if (/runninghub taskid is missing/i.test(raw)) return pickText("RunningHub 未返回有效任务 ID，请稍后重试。", "RunningHub did not return a valid task ID. Try again later.");
+    if (/task polling timed out/i.test(raw)) return pickText("AI优化任务等待超时，请稍后在 RunningHub 查看任务状态或重试。", "Optimization timed out. Check the task in RunningHub before retrying.");
+    if (/runninghub task submission failed/i.test(raw)) return pickText("RunningHub 任务提交失败，请检查 API Key、应用 ID 和网络状态。", "Submission failed. Check your RunningHub API key, app ID and connection.");
     return raw;
   }
 
@@ -511,16 +514,20 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     }
   }
 
+  function usesTextOptimizer() {
+    return Boolean(modules.state.isThirdPartyApp?.(modules.state.state.currentApp));
+  }
+
   function getAvailability(promptKey = "") {
     syncContextFromWorkspace(promptKey);
     if (!modules.state.state.currentApp) {
-      return { available: false, reason: "请先在工作台选择一个应用。" };
+      return { available: false, reason: pickText("请先在工作台选择一个应用。", "Select an app in the workspace first.") };
     }
     if (!state.promptKey) {
-      return { available: false, reason: "当前应用未检测到可写入的主提示词字段。" };
+      return { available: false, reason: pickText("当前应用未检测到可写入的主提示词字段。", "This app has no editable main prompt.") };
     }
-    if (state.availableImages.length === 0) {
-      return { available: true, reason: "请先在当前应用里导入至少一张图片，然后再开始 AI优化。" };
+    if (!usesTextOptimizer() && state.availableImages.length === 0) {
+      return { available: true, reason: pickText("请先在当前应用里导入至少一张图片，然后再开始 AI优化。", "Import at least one image before optimizing.") };
     }
     return { available: true, reason: "" };
   }
@@ -629,14 +636,17 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
   }
 
   function buildUsageHint() {
+    if (usesTextOptimizer()) {
+      return pickText("文本模型只使用原始提示词和附加优化要求，不会上传参考图。", "The text model uses the prompt and your instructions only. Reference images are not uploaded.");
+    }
     const imageCount = state.availableImages.length;
     if (imageCount <= 0) {
-      return "请先回到工作台，在当前应用中导入图片并填写主提示词后，再打开这个窗口。";
+      return pickText("请先回到工作台，在当前应用中导入图片并填写主提示词后，再打开这个窗口。", "Return to the workspace to import an image and enter the main prompt.");
     }
     if (imageCount === 1) {
-      return "当前会使用这张已导入图片和“原始提示词”作为 AI优化输入。你可以在“附加优化要求”里补充希望强化的方向。";
+      return pickText("当前会使用这张已导入图片和“原始提示词”作为 AI优化输入。你可以在“附加优化要求”里补充希望强化的方向。", "The optimizer will use your image and original prompt. Add instructions to guide it.");
     }
-    return "当前应用里已检测到多张图片。你可以选择任意一张作为优化参考，或切换为“拼接全部图片”后再运行优化。";
+    return pickText("当前应用里已检测到多张图片。你可以选择任意一张作为优化参考，或切换为“拼接全部图片”后再运行优化。", "Choose one reference image or combine all images before optimizing.");
   }
 
   function renderImagePicker() {
@@ -693,21 +703,21 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     }
     if (imageMeta) {
       imageMeta.textContent = state.composingImage
-        ? "正在生成拼接预览..."
+        ? pickText("正在生成拼接预览...", "Building composite preview...")
         : state.imageKey
           ? `${state.imageLabel || state.imageKey}${getAssetSizeLabel(state.imageAsset) ? ` · ${getAssetSizeLabel(state.imageAsset)}` : ""}`
-          : "未检测到可用图片输入";
+          : pickText("未检测到可用图片输入", "No input image");
     }
     if (intro) intro.textContent = buildUsageHint();
     if (modeHint) {
-      modeHint.textContent = state.selectedImageMode === "composite"
-        ? "当前会把所有已输入图片拼接为一张，再作为 AI优化参考图。"
-        : "当前会使用你选中的这张图作为 AI优化参考图。";
+      modeHint.textContent = usesTextOptimizer() ? "" : state.selectedImageMode === "composite"
+        ? pickText("当前会把所有已输入图片拼接为一张，再作为 AI优化参考图。", "All images will be combined into one reference.")
+        : pickText("当前会使用你选中的这张图作为 AI优化参考图。", "The selected image will be used as the reference.");
     }
     if (promptInput && promptInput.value !== String(state.promptValue || "")) promptInput.value = state.promptValue || "";
     if (extraInput && extraInput.value !== String(state.extraRequirement || "")) extraInput.value = state.extraRequirement || "";
     if (resultInput && resultInput.value !== String(state.resultText || "")) resultInput.value = state.resultText || "";
-    if (startButton) startButton.disabled = state.running || state.composingImage || !hasImageAsset(state.imageAsset);
+    if (startButton) startButton.disabled = state.running || state.composingImage || (!usesTextOptimizer() && !hasImageAsset(state.imageAsset));
     if (replaceButton) replaceButton.disabled = state.running || !String(state.resultText || "").trim();
     if (appendButton) appendButton.disabled = state.running || !String(state.resultText || "").trim();
     syncTaskTicker();
@@ -732,12 +742,12 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
     state.taskApiKey = "";
     state.taskRegion = modules.state.normalizeRunningHubRegion(modules.state.state.settings.runningHubRegion);
     state.taskStatus = "idle";
-    state.taskDetail = "等待开始运行。";
+    state.taskDetail = pickText("等待开始运行。", "Waiting to start.");
     state.taskStartedAt = 0;
     state.taskUpdatedAt = 0;
     setTaskCharge(null);
     state.txtUrl = "";
-    if (state.availableImages.length === 0) {
+    if (!usesTextOptimizer() && state.availableImages.length === 0) {
       state.statusMessage = "当前还没有检测到图片。可以先编辑提示词，导入图片后再开始优化。";
       state.statusType = "warn";
     } else if (String(state.promptValue || "").trim()) {
@@ -892,31 +902,29 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
           return;
         }
 
-        const useThirdPartyOptimize = Boolean(
-          modules.state.isThirdPartyApp(modules.state.state.currentApp)
-        );
+        const useThirdPartyOptimize = usesTextOptimizer();
         const apiKey = String(modules.state.state.settings.apiKey || "").trim();
         const runningHubRegion = modules.state.normalizeRunningHubRegion(modules.state.state.settings.runningHubRegion);
         const aiOptimizeAppId = String(
           modules.state.state.settings.aiOptimizeAppId || modules.state.getDefaultAiOptimizeAppId(runningHubRegion)
         ).trim();
         if (!useThirdPartyOptimize && !apiKey) {
-          setStatus("请先在设置页保存 RunningHub API Key。", "warn");
+          setStatus(pickText("请先在设置页保存 RunningHub API Key。", "Save your RunningHub API key in Settings first."), "warn");
           renderModal();
           return;
         }
         if (!useThirdPartyOptimize && !aiOptimizeAppId) {
-          setStatus("当前未配置 AI优化应用 ID，请到设置页高级设置中填写。", "warn");
+          setStatus(pickText("当前未配置 AI优化应用 ID，请到设置页高级设置中填写。", "Set the optimization app ID in Advanced Settings."), "warn");
           renderModal();
           return;
         }
-        if (!hasImageAsset(state.imageAsset)) {
-          setStatus("当前没有可提交的参考图，请先选择图片。", "warn");
+        if (!useThirdPartyOptimize && !hasImageAsset(state.imageAsset)) {
+          setStatus(pickText("当前没有可提交的参考图，请先选择图片。", "Choose a reference image first."), "warn");
           renderModal();
           return;
         }
         if (!String(state.promptValue || "").trim()) {
-          setStatus("请先填写当前主 prompt，再开始 AI优化。", "warn");
+          setStatus(pickText("请先填写当前主 prompt，再开始 AI优化。", "Enter a prompt before optimizing."), "warn");
           renderModal();
           return;
         }
@@ -930,10 +938,12 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
         state.taskStatus = "running";
         state.taskStartedAt = Date.now();
         state.taskUpdatedAt = state.taskStartedAt;
-        state.taskDetail = "正在提交 AI优化任务...";
+        state.taskDetail = pickText("正在提交 AI优化任务...", "Submitting optimization task...");
         setTaskCharge(null);
         state.txtUrl = "";
-        setStatus("正在根据参考图、原始提示词和附加优化要求生成优化建议...", "pending");
+        setStatus(useThirdPartyOptimize
+          ? pickText("正在优化提示词...", "Optimizing prompt...")
+          : pickText("正在根据参考图、原始提示词和附加优化要求生成优化建议...", "Optimizing the prompt using your reference image and instructions..."), "pending");
         renderModal();
 
         const settings = {
@@ -951,7 +961,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
             logContext.provider = descriptor.label;
             logContext.model = config.chatModel;
             if (!String(config.apiKey || "").trim()) throw new Error(`请先在第三方支持中配置 ${descriptor.label} API Key。`);
-            state.taskDetail = `正在使用 ${descriptor.label} 文本模型优化提示词...`;
+            state.taskDetail = pickText(`正在使用 ${descriptor.label} 文本模型优化提示词...`, `Optimizing with ${descriptor.label}...`);
             renderModal();
             const result = await modules.runtime.callHost(
               `thirdParty.${descriptor.id}.optimizePrompt`,
@@ -975,7 +985,7 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
             state.taskStatus = "success";
             state.taskUpdatedAt = Date.now();
             state.taskDetail = `${descriptor.label} 文本模型已完成优化：${result && result.model ? result.model : "chat"}`;
-            setStatus("AI优化完成，可应用到当前提示词。", "success");
+            setStatus(pickText("AI优化完成，可应用到当前提示词。", "Optimization complete. You can now apply the result."), "success");
             renderModal();
             return;
           }
@@ -1023,12 +1033,12 @@ import { getRunningHubChargeStatusLabel, recheckRunningHubTaskCharge } from "./r
 
           const taskId = String((submitResult && submitResult.taskId) || "").trim();
           if (!taskId) {
-            throw new Error("RunningHub 未返回有效任务 ID，请稍后重试。");
+            throw new Error(pickText("RunningHub 未返回有效任务 ID，请稍后重试。", "RunningHub did not return a valid task ID. Try again later."));
           }
           state.taskId = taskId;
           logContext.taskId = taskId;
           state.taskUpdatedAt = Date.now();
-          state.taskDetail = "任务已提交，正在等待 RunningHub 返回结果。";
+          state.taskDetail = pickText("任务已提交，正在等待 RunningHub 返回结果。", "Submitted. Waiting for RunningHub results.");
           renderModal();
 
           const pollResult = await modules.runtime.callHost("runninghub.pollTask", [{

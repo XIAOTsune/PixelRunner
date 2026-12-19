@@ -1,3 +1,4 @@
+import { boxMean } from "../../shared/box-mean.js";
 import { applyGlobalAndLocalWarp } from "../../shared/blend-match-warp.js";
 import { applyBlendMatchColorToRgba, summarizeBlendMatchToneCurve } from "../../shared/blend-match-color.js";
 import { clampNumber, lerp } from "./blend-match-common.js";
@@ -175,6 +176,42 @@ function buildYuvChannels(data, width, height) {
     saturation[pixel] = max <= 0 ? 0 : (max - min) / max;
   }
   return { y, u, v, alpha, saturation };
+}
+
+export function encodeSharedMask(mask) {
+  const bytes = new Uint8Array(mask.length);
+  let binary = "";
+  let effectiveWeight = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    const value = Math.max(0, Math.min(1, Number(mask[index]) || 0));
+    bytes[index] = Math.round(value * 255);
+    effectiveWeight += value;
+  }
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return { base64: btoa(binary), effectiveWeight };
+}
+
+// Fit mask = a * Y + b locally, then average the fits. Keep the guide in
+// 8-bit luma units; epsilon corresponds to a six-level contrast variation.
+export function buildColorGate(guide, mask, width, height) {
+  if (!mask || mask.every(v => v === 1)) return null;
+  const radius = Math.max(1, Math.round(Math.max(width, height) / 128));
+  const mean = plane => boxMean(plane, width, height, radius);
+  const y = mean(guide), w = mean(mask);
+  const a = mean(guide.map(v => v * v));
+  const b = mean(guide.map((v, i) => v * mask[i]));
+  for (let i = 0; i < mask.length; i++) {
+    a[i] = (b[i] - y[i] * w[i]) / (Math.max(0, a[i] - y[i] * y[i]) + 36);
+    b[i] = w[i] - a[i] * y[i];
+  }
+  const slope = mean(a), bias = mean(b);
+  for (let i = 0; i < mask.length; i++) {
+    // Do not let smoothing reintroduce correction inside excluded objects.
+    bias[i] = Math.min(2 * mask[i], slope[i] * guide[i] + bias[i]);
+  }
+  return { width, height, base64: encodeSharedMask(bias).base64 };
 }
 
 function decodeSharedInlierMask(sharedMask, width, height) {
@@ -557,6 +594,7 @@ export function buildInternalColorProfile(sourceSample, referenceSample, config,
   const sourceChannels = buildYuvChannels(alignedSource.data, width, height);
   const referenceChannels = buildYuvChannels(referenceSample.data, width, height);
   const sharedMask = decodeSharedInlierMask(alignment && alignment.sharedMask, width, height);
+  if (alignment?.colorInferenceLimited || (alignment?.sharedMask && !sharedMask)) return null;
   const weights = buildSubjectAwareColorWeights(sourceChannels, referenceChannels, width, height, sharedMask);
   const total = Math.max(0, Math.min(1, Number(config && config.totalStrength) / 100 || 0));
   const luminanceAmount = total * Math.max(0, Math.min(1.15, Number(config && config.luminanceStrength) / 100 || 0));
@@ -683,6 +721,7 @@ export function buildInternalColorProfile(sourceSample, referenceSample, config,
     mismatchSeverity,
     evidenceReliability,
     subjectWeight: sourceY.weight,
+    gate: buildColorGate(sourceChannels.y, sharedMask, width, height),
     sharedMask: alignment && alignment.sharedMask ? {
       sharedRatio: Number(alignment.sharedMask.sharedRatio) || 0,
       excludedRatio: Number(alignment.sharedMask.excludedRatio) || 0,

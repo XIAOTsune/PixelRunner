@@ -1,26 +1,12 @@
-import { sortRunningTasks } from "../task-scheduler.js";
 import { pickLocaleText } from "../../shared/i18n.js";
 import { getLocalResultPreview, isThirdPartyTaskRecord, isComfyTaskRecord, isThirdPartyRunPayload,
   isComfyRunPayload, getValidTaskOutputs } from "./task-model.js";
 
 export function createGallery({
-  modules, getRunningTasks, renderWorkspace, captureSourceDocumentInfo, getImageAssetPreviewSrc,
-  extractTaskPreviewItems, upsertRunningTask, autoPlaceTaskOutputs, markAutoPlacementFailed,
+  modules, getRunningTasks, captureSourceDocumentInfo, getImageAssetPreviewSrc,
+  upsertRunningTask, autoPlaceTaskOutputs, markAutoPlacementFailed,
   autoPlaceResult
 }) {
-  function syncAllTasksToGallery() {
-    if (!modules.resultGallery) return [];
-    const tasks = sortRunningTasks(getRunningTasks());
-    const synced = [];
-    for (let i = tasks.length - 1; i >= 0; i -= 1) {
-      const task = tasks[i];
-      if (!task || extractTaskPreviewItems(task).length === 0) continue;
-      const item = restoreTaskIntoGallery(task);
-      if (item) synced.push(item);
-    }
-    return synced;
-  }
-
   function collectPrimaryInputPreviewSrc(payload) {
     if (typeof (payload && payload._originalPreviewSrc) === "string") return payload._originalPreviewSrc;
     const state = modules.state && modules.state.state;
@@ -99,6 +85,8 @@ export function createGallery({
           label: item.filename || (multiOutputs.length > 1 ? `#${idx + 1}` : ""),
           outputUrl: String(item.outputUrl || "").trim(),
           dataUrl: String(item.dataUrl || "").trim(),
+          mimeType: item.mimeType,
+          thumbnailSrc: item.thumbnailSrc || "",
           previewDataUrl: String(item.previewDataUrl || "").trim(),
           filePath: String(item.filePath || "").trim(),
           resultImage: item.resultImage || null,
@@ -121,6 +109,8 @@ export function createGallery({
         promptSummary,
         outputUrl: String((result && result.outputUrl) || "").trim(),
         dataUrl: String((result && result.dataUrl) || "").trim(),
+        mimeType: result?.mimeType,
+        thumbnailSrc: result?.thumbnailSrc || "",
         previewDataUrl: String((result && result.previewDataUrl) || "").trim(),
         filePath: String((result && result.filePath) || "").trim(),
         resultImage: (result && result.resultImage) || null,
@@ -133,6 +123,7 @@ export function createGallery({
 
   async function placeGalleryItem(item, { targetMode = "source" } = {}) {
     if (!item || typeof item !== "object") return { placed: false };
+    if (item.restored) targetMode = "active";
     const matchedTask = item.taskId
       ? getRunningTasks().find((t) => String(t.taskId || "") === String(item.taskId) || String(t.remoteTaskId || "") === String(item.taskId))
       : null;
@@ -164,6 +155,9 @@ export function createGallery({
     const sourceDoc = targetMode === "active"
       ? await captureSourceDocumentInfo()
       : item.sourceDocument || null;
+    if (targetMode === "active" && !sourceDoc?.hasActiveDocument) {
+      throw new Error(pickLocaleText("请先打开要贴入的 Photoshop 文档。", "Open a Photoshop document before placing this result."));
+    }
 
     if (taskIdToSync) {
       upsertRunningTask({
@@ -266,6 +260,8 @@ export function createGallery({
             label: out.filename || (outputs.length > 1 ? `#${idx + 1}` : ""),
             outputUrl: String(out.outputUrl || "").trim(),
             dataUrl: String(out.dataUrl || "").trim(),
+            mimeType: out.mimeType,
+            thumbnailSrc: out.thumbnailSrc || "",
             previewDataUrl: String(out.previewDataUrl || "").trim(),
             filePath: String(out.filePath || "").trim(),
             resultImage: out.resultImage || null,
@@ -283,6 +279,8 @@ export function createGallery({
             promptSummary: String(task.promptSummary || ""),
             outputUrl: String(task.outputUrl || "").trim(),
             dataUrl: String(task.dataUrl || "").trim(),
+            mimeType: task.mimeType,
+            thumbnailSrc: task.thumbnailSrc || "",
             previewDataUrl: String(task.previewDataUrl || "").trim(),
             filePath: String(task.filePath || "").trim(),
             resultImage: task.resultImage || null,
@@ -414,52 +412,9 @@ export function createGallery({
     }, { targetMode: "source" });
   }
 
-  function applyGalleryItemAsInput(item) {
-    if (!item || !item.src) return false;
-    const state = modules.state.state;
-    const src = String(item.dataUrl || item.src || "").trim();
-    if (!src) return false;
-
-    if (state.workspaceMode === "comfyui") {
-      modules.ui.logToWorkspace(pickLocaleText("已选定返图，请切换到支持图生图的应用槽位或直接拖入 ComfyUI 图像节点。", "Selected image for relay."), "info");
-      return true;
-    }
-
-    const app = state.currentApp;
-    if (!app || !Array.isArray(app.inputs)) {
-      modules.ui.logToWorkspace(pickLocaleText("当前未选择应用，无法将返图设为输入图。", "Select an app first to use this image as input."), "warn");
-      return false;
-    }
-
-    const imageInput = app.inputs.find((inp) => inp && (inp.type === "image" || inp.type === "file"));
-    if (!imageInput) {
-      modules.ui.logToWorkspace(pickLocaleText("当前应用没有图片输入槽位。", "Current app has no image input slot."), "warn");
-      return false;
-    }
-
-    const existing = state.formValues && state.formValues[imageInput.key];
-    const nextAsset = {
-      source: "gallery-relay",
-      name: `${item.appName || "gallery"}-relay.png`,
-      mimeType: "image/png",
-      dataUrl: src,
-      previewDataUrl: src,
-      sourceDocument: item.sourceDocument || (existing && existing.sourceDocument) || null,
-      selectionBounds: (item.sourceDocument && item.sourceDocument.selectionBounds) || (existing && existing.selectionBounds) || null,
-      selectionMask: (existing && existing.selectionMask) || null
-    };
-    state.formValues[imageInput.key] = nextAsset;
-    renderWorkspace();
-    modules.ui.logToWorkspace(
-      pickLocaleText(`已将画廊返图设为「${imageInput.label || imageInput.key}」，可直接继续下一轮迭代！`, `Set gallery image as "${imageInput.label || imageInput.key}" for next iteration!`),
-      "success"
-    );
-    return true;
-  }
-
   return {
-    syncAllTasksToGallery, collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
+    collectPrimaryInputPreviewSrc, extractPromptSummaryFromPayload,
     recordResultToGallery, placeGalleryItem, restoreTaskIntoGallery,
-    placeSucceededTaskOutputById, placeSucceededTaskById, applyGalleryItemAsInput
+    placeSucceededTaskOutputById, placeSucceededTaskById
   };
 }

@@ -124,11 +124,32 @@ export function applyBlendMatchColorToRgb(r, g, b, options = {}) {
   return [clampByte(nextR), clampByte(nextG), clampByte(nextB)];
 }
 
+// Decode once per render. Map pixel centers, not pixel edges, from the
+// output grid to the aligned preview grid without allocating a full-size mask.
+function colorGateSampler(gate, width, height) {
+  if (!gate) return null;
+  const data = atob(gate.base64);
+  const w = gate.width, h = gate.height;
+  if (data.length !== w * h) throw new Error("Invalid color gate dimensions");
+  if (width === w && height === h) return p => data.charCodeAt(p) / 255;
+  return p => {
+    const x = Math.min(w - 1, Math.max(0, ((p % width) + 0.5) * w / width - 0.5));
+    const y = Math.min(h - 1, Math.max(0, (Math.floor(p / width) + 0.5) * h / height - 0.5));
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    const x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1);
+    const u = x - x0, v = y - y0;
+    const top = data.charCodeAt(y0 * w + x0) * (1 - u) + data.charCodeAt(y0 * w + x1) * u;
+    const bottom = data.charCodeAt(y1 * w + x0) * (1 - u) + data.charCodeAt(y1 * w + x1) * u;
+    return (top * (1 - v) + bottom * v) / 255;
+  };
+}
+
 export function applyBlendMatchColorToRgba(sourceSample, options = {}) {
   if (!sourceSample || !sourceSample.data) throw new Error("BlendMatch color pipeline is missing source pixels.");
   const sourceData = sourceSample.data;
   const out = new Uint8Array(sourceData.length);
   const forceOpaque = options.forceOpaque === true;
+  const gate = colorGateSampler(options.profile?.gate, sourceSample.width, sourceSample.height);
   for (let index = 0; index < sourceData.length; index += 4) {
     const alpha = sourceData[index + 3];
     if (alpha <= 0) {
@@ -138,10 +159,12 @@ export function applyBlendMatchColorToRgba(sourceSample, options = {}) {
       out[index + 3] = 0;
       continue;
     }
+    const weight = gate ? gate(index / 4) : 1;
     const corrected = applyBlendMatchColorToRgb(sourceData[index], sourceData[index + 1], sourceData[index + 2], options);
-    out[index] = corrected[0];
-    out[index + 1] = corrected[1];
-    out[index + 2] = corrected[2];
+    for (let c = 0; c < 3; c++) {
+      const base = sourceData[index + c];
+      out[index + c] = Math.round(base + weight * (corrected[c] - base));
+    }
     out[index + 3] = forceOpaque ? 255 : alpha;
   }
   return {

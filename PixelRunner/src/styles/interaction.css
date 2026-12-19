@@ -1018,3 +1018,18 @@ body.has-custom-theme-image .workspace-run-card {
     transition: none !important;
   }
 }
+
+#localLoadStatus {
+  position: fixed;
+  z-index: 10000;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  background: rgb(var(--surface-rgb));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  pointer-events: none;
+}

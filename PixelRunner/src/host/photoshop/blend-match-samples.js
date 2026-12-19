@@ -1,7 +1,7 @@
-import { activateDocument, STANDARD_PIXEL_COLOR_PROFILE, STANDARD_PIXEL_COLOR_SPACE } from "./document.js";
+import { activateDocument, normalizeBitsPerChannel, STANDARD_PIXEL_COLOR_PROFILE, STANDARD_PIXEL_COLOR_SPACE } from "./document.js";
 import { ensureDeps } from "./deps.js";
 import { arrayBufferToBase64, decodeBinaryBase64, toUint8Bytes } from "../../shared/binary-base64.js";
-import { capturePixelsFromTemporaryRgbCopy, getSrgb8Pixels, normalizeFloatComponentToByte } from "./pixel-capture.js";
+import { getPixelDataInfo, getSrgbSamplePixels, normalizeFloatComponentToByte } from "./pixel-capture.js";
 import { getNowMs, getActiveLayer, getLayerId, getSamplingTargetSize } from "./blend-match-common.js";
 import { buildStatsFromRgba } from "./blend-match-color.js";
 import { setLayerVisible, selectLayerById } from "./blend-match-layers.js";
@@ -317,15 +317,23 @@ function extractEncodedBase64(encoded) {
   return commaIndex >= 0 ? value.slice(commaIndex + 1) : value;
 }
 
-async function getPixelsWithFallback(imaging, options) {
-  return getSrgb8Pixels(imaging, options, (requested) => capturePixelsFromTemporaryRgbCopy(imaging, requested));
+function getSamplePixels(imaging, doc, bounds, targetSize, layerId) {
+  let preferNative = false;
+  try { preferNative = normalizeBitsPerChannel(doc.bitsPerChannel) === "SIXTEEN"; } catch (_) {}
+  return getSrgbSamplePixels(imaging, {
+    documentID: Number(doc.id),
+    ...(layerId > 0 ? { layerID: layerId } : {}),
+    sourceBounds: bounds,
+    targetSize,
+    applyAlpha: false
+  }, preferNative);
 }
 
 async function getImageDataBytes(imageData) {
   if (!imageData) return null;
   if (typeof imageData.getData === "function") {
     try {
-      const data = await imageData.getData({ chunky: true, fullRange: true });
+      const data = await imageData.getData({ chunky: true, fullRange: false });
       if (data) return data;
     } catch (_) {}
     try {
@@ -380,7 +388,8 @@ function getImageDataComponents(imageData, data, pixelCount) {
 function getImageDataValueReader(imageData, data) {
   if (!data) return () => 0;
   const componentSize = getImageDataComponentSize(imageData, data);
-  const maxValue = componentSize > 8 ? Math.pow(2, Math.min(16, componentSize)) - 1 : 255;
+  // Photoshop's native 16-bit scale is 0..32768, including the alpha channel.
+  const maxValue = componentSize === 16 ? 32768 : 255;
   let source = data;
   if (data instanceof ArrayBuffer) {
     source = componentSize > 8 ? new Uint16Array(data) : new Uint8Array(data);
@@ -402,6 +411,10 @@ function normalizeImageDataToRgba(imageData, data, width, height) {
   const safeHeight = Math.max(1, Number(height) || Number(imageData && imageData.height) || 1);
   const pixelCount = safeWidth * safeHeight;
   const components = getImageDataComponents(imageData, data, pixelCount);
+  const bytesPerValue = data instanceof ArrayBuffer ? Math.ceil(getImageDataComponentSize(imageData, data) / 8) : 1;
+  if (!data || getImageDataLength(data) < pixelCount * components * bytesPerValue) {
+    throw new Error("Photoshop 未返回完整的像素数据。");
+  }
   const colorSpace = String((imageData && imageData.colorSpace) || "").trim().toUpperCase();
   if (colorSpace && colorSpace !== "RGB" && colorSpace !== "GRAYSCALE") {
     throw new Error(`Photoshop 返回了 ${colorSpace} 像素；无法将其安全解释为 RGB。`);
@@ -411,7 +424,6 @@ function normalizeImageDataToRgba(imageData, data, width, height) {
     throw new Error("Photoshop 返回了 Lab 通道数据；无法将其安全解释为 RGB。请确认 Imaging API 已执行 RGB 转换。");
   }
   const out = new Uint8Array(pixelCount * 4);
-  if (!data || getImageDataLength(data) < pixelCount * components) return out;
   const readValue = getImageDataValueReader(imageData, data);
 
   for (let pixel = 0; pixel < pixelCount; pixel += 1) {
@@ -496,20 +508,12 @@ export async function captureCompositeSample(imaging, doc, bounds, maxEdge = 512
   const targetSize = getSamplingTargetSize(bounds, maxEdge);
   let pixels = null;
   try {
-    pixels = await getPixelsWithFallback(imaging, {
-      documentID: Number(doc.id),
-      ...(layerId > 0 ? { layerID: layerId } : {}),
-      sourceBounds: bounds,
-      targetSize,
-      componentSize: 8,
-      applyAlpha: false
-    });
+    pixels = await getSamplePixels(imaging, doc, bounds, targetSize, layerId);
     const data = await getImageDataBytes(pixels && pixels.imageData);
-    if (!data || data.length < 4) throw new Error("Photoshop 未返回可读取的像素数据。");
     const copy = readSampleRegion(pixels, data, bounds, targetSize);
     let base64 = "";
     let mimeType = "image/jpeg";
-    if (encode && pixels.imageData.width === targetSize.width && pixels.imageData.height === targetSize.height && typeof imaging.encodeImageData === "function") {
+    if (encode && getPixelDataInfo(pixels.imageData).componentSize === 8 && pixels.imageData.width === targetSize.width && pixels.imageData.height === targetSize.height && typeof imaging.encodeImageData === "function") {
       try {
         const encoded = await imaging.encodeImageData({
           imageData: pixels.imageData,
@@ -575,16 +579,8 @@ export async function captureCompositeRawSample(imaging, doc, bounds, maxEdge = 
   const targetSize = getSamplingTargetSize(bounds, maxEdge);
   let pixels = null;
   try {
-    pixels = await getPixelsWithFallback(imaging, {
-      documentID: Number(doc.id),
-      ...(layerId > 0 ? { layerID: layerId } : {}),
-      sourceBounds: bounds,
-      targetSize,
-      componentSize: 8,
-      applyAlpha: false
-    });
+    pixels = await getSamplePixels(imaging, doc, bounds, targetSize, layerId);
     const data = await getImageDataBytes(pixels && pixels.imageData);
-    if (!data || data.length < 4) throw new Error("Photoshop 未返回可读取的像素数据。");
     const copy = readSampleRegion(pixels, data, bounds, targetSize);
     return {
       width: targetSize.width,

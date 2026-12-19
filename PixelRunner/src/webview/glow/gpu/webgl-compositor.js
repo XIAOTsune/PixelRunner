@@ -546,6 +546,7 @@
 
   function reset() {
     clearInputTextures();
+    modules.glowGpuCapabilities.releaseBackend(backend);
     backend = null;
   }
 

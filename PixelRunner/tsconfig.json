@@ -10,5 +10,5 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "include": ["src/shared/**/*.js", "src/shared/**/*.d.ts", "src/host/bridge.js", "src/webview/task-scheduler.js", "src/webview/runtime.js"]
+  "include": ["src/shared/**/*.js", "src/shared/**/*.d.ts", "src/host/bridge.js", "src/host/settings-storage.js", "src/host/photoshop/commands.js", "src/webview/render-worker.js", "src/webview/post-fx/renderer.js", "src/webview/post-fx/webgl-renderer.js", "src/webview/task-scheduler.js", "src/webview/runtime.js"]
 }
