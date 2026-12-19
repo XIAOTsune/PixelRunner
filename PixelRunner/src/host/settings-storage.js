@@ -1,30 +1,39 @@
-import { encodeUtf8, decodeUtf8 } from "../shared/license-core.js";
+import { decodeUtf8 } from "../shared/license-core.js";
 import { isSensitiveKey } from "../shared/storage-policy.js";
 
-// The license enforcer has its own synchronous storage contract. Only asynchronous
-// settings requests go through UXP secureStorage. Desktop storage is already encrypted.
-export function createSettingsStorage(getLocal, getSecure) {
-  const pending = new Map();
-  async function access(input, write, value) {
-    const key = String(input ?? "").trim();
-    if (!key || key.length > 256) throw new Error("Invalid storage key");
-    const local = getLocal();
-    const secure = isSensitiveKey(key) && !key.startsWith("pixelrunner.license.") ? getSecure() : null;
-    const text = String(value ?? "");
-    if (secure === null) {
-      if (!write) return local.getItem(key);
-      local.setItem(key, text);
-      if (local.getItem(key) !== text) throw new Error("Storage write failed");
-      return true;
+function withTimeout(promise, timeoutMs) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Secure storage timeout")), timeoutMs);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+// Host localStorage (UXP) / encrypted desktop store is the primary synchronous store.
+// For standard UXP users who previously migrated sensitive keys into UXP secureStorage
+// on an earlier 3.2.0 build, perform a one-time bounded-timeout recovery back into local
+// storage on read without ever blocking writes or deadlocking startup.
+export function createSettingsStorage(getLocal, getSecure, options = {}) {
+  const recoveryTimeoutMs = Math.max(50, Number(options.recoveryTimeoutMs) || 1500);
+  const checkedSecureKeys = new Set();
+  let secureTimedOut = false;
+
+  async function tryRecoverFromSecure(local, key) {
+    if (secureTimedOut || checkedSecureKeys.has(key)) return null;
+    if (!isSensitiveKey(key) || key.startsWith("pixelrunner.license.")) return null;
+
+    let secure = null;
+    try {
+      secure = typeof getSecure === "function" ? getSecure() : null;
+    } catch {
+      return null;
     }
-    if (!secure) throw new Error("UXP secure storage unavailable");
-    // Serialize migration and saves per key. A failed operation never poisons retries.
-    const previous = pending.get(key) || Promise.resolve();
-    const task = previous.catch(() => {}).then(async () => {
-      const legacy = local.getItem(key);
-      if (!write) {
-        // Some UXP builds reject reads of absent keys. Check the inventory first;
-        // never mistake a failed decryption of an existing item for an empty store.
+    if (!secure || typeof secure.getItem !== "function") return null;
+
+    try {
+      const recovered = await withTimeout((async () => {
         let present = true;
         if (typeof secure.key === "function" && Number.isInteger(secure.length)) {
           present = false;
@@ -32,32 +41,61 @@ export function createSettingsStorage(getLocal, getSecure) {
             if (await secure.key(i) === key) { present = true; break; }
           }
         }
-        const stored = present ? await secure.getItem(key) : null;
-        if (stored != null) {
-          const result = JSON.parse(decodeUtf8(stored));
-          if (typeof result !== "string") throw new Error("Invalid secure storage value");
-          if (legacy != null) local.removeItem(key);
-          return result;
+        if (!present) return null;
+        const stored = await secure.getItem(key);
+        if (stored == null) return null;
+        const text = typeof stored === "string" ? stored : decodeUtf8(stored);
+        const parsed = JSON.parse(text);
+        return typeof parsed === "string" ? parsed : null;
+      })(), recoveryTimeoutMs);
+
+      checkedSecureKeys.add(key);
+      if (recovered != null && local.getItem(key) == null) {
+        try {
+          local.setItem(key, recovered);
+        } catch {
+          // Return recovered value even if backfilling local storage fails.
         }
-        if (legacy == null) return null;
       }
-      // JSON distinguishes empty credentials from missing items.
-      const encoded = JSON.stringify(write ? text : legacy);
-      await secure.setItem(key, encodeUtf8(encoded));
-      const check = await secure.getItem(key);
-      if (!check || decodeUtf8(check) !== encoded) throw new Error("Secure storage verification failed");
-      if (legacy != null) local.removeItem(key);
-      return write ? true : legacy;
-    });
-    pending.set(key, task);
-    try { return await task; } finally { if (pending.get(key) === task) pending.delete(key); }
-  }
-  return {
-    get: key => access(key, false),
-    set: (key, value) => access(key, true, value),
-    async getMany(keys) {
-      if (!Array.isArray(keys) || keys.length > 16) throw new Error("Invalid storage request");
-      return Promise.all(keys.map(key => access(key, false)));
+      return recovered;
+    } catch (error) {
+      if (String(error?.message || "") === "Secure storage timeout") {
+        secureTimedOut = true;
+      } else {
+        checkedSecureKeys.add(key);
+      }
+      return null;
     }
-  };
+  }
+
+  async function get(input) {
+    const key = String(input ?? "").trim();
+    if (!key || key.length > 256) throw new Error("Invalid storage key");
+    const local = getLocal();
+    const existing = local.getItem(key);
+    if (existing != null) return existing;
+    return tryRecoverFromSecure(local, key);
+  }
+
+  async function set(input, value) {
+    const key = String(input ?? "").trim();
+    if (!key || key.length > 256) throw new Error("Invalid storage key");
+    const local = getLocal();
+    const text = String(value ?? "");
+    local.setItem(key, text);
+    if (local.getItem(key) !== text) throw new Error("Storage write failed");
+    checkedSecureKeys.add(key);
+    return true;
+  }
+
+  async function getMany(keys) {
+    if (!Array.isArray(keys) || keys.length > 16) throw new Error("Invalid storage request");
+    const results = [];
+    for (const key of keys) {
+      results.push(await get(key));
+    }
+    return results;
+  }
+
+  return { get, set, getMany };
 }

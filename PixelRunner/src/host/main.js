@@ -378,9 +378,11 @@ const getLocalStorage = () => desktop ? desktop.getStorage() : globalThis.localS
 const hostLicenseStorage = createHostLicenseStorage(getLocalStorage);
 const settingsStorage = createSettingsStorage(getLocalStorage, () => {
   if (desktop) return null;
-  const secure = require("uxp").storage?.secureStorage;
-  if (!secure) throw new Error("UXP secure storage unavailable");
-  return secure;
+  try {
+    return require("uxp").storage?.secureStorage || null;
+  } catch {
+    return null;
+  }
 });
 
 function readHostStorage(key) {
@@ -914,10 +916,18 @@ export function setupPanel(disposeNetwork) {
     typeof location !== "undefined" &&
     String(location.protocol || "").toLowerCase() === "file:";
 
+  const onDomReady = (callback) => {
+    if (document.readyState === "interactive" || document.readyState === "complete") {
+      callback();
+      return;
+    }
+    document.addEventListener("DOMContentLoaded", callback, { once: true });
+  };
+
   if (looksLikeBrowserPreview) {
-    document.addEventListener("DOMContentLoaded", () => {
+    onDomReady(() => {
       setHostStatus("This is the UXP host shell. Open app.html in a browser for UI preview.", "warning");
-    }, { once: true });
+    });
     return;
   }
 
@@ -934,30 +944,36 @@ export function setupPanel(disposeNetwork) {
     return cleanup;
   }
   const unbindVisibility = registerListener(document, "visibilitychange", syncVisibility);
-  if (typeof require === "function") require("uxp").entrypoints?.setup({
-    panels: {
-      mainPanel: {
-        show() { visible = true; syncVisibility(); },
-        hide() { visible = false; monitor?.setVisible(false); },
-        destroy: destroyMonitor
-      }
-    },
-    plugin: {
-      destroy() {
-        unbindVisibility();
-        unmount?.();
-        disposeNetwork?.();
-        view = null;
-        return destroyMonitor();
-      }
+  if (typeof require === "function") {
+    try {
+      require("uxp").entrypoints?.setup({
+        panels: {
+          mainPanel: {
+            show() { visible = true; syncVisibility(); },
+            hide() { visible = false; monitor?.setVisible(false); },
+            destroy: destroyMonitor
+          }
+        },
+        plugin: {
+          destroy() {
+            unbindVisibility();
+            unmount?.();
+            disposeNetwork?.();
+            view = null;
+            return destroyMonitor();
+          }
+        }
+      });
+    } catch (error) {
+      console.warn("[PixelRunner/Host] entrypoints.setup skipped:", error?.message || error);
     }
-  });
-  document.addEventListener("DOMContentLoaded", () => {
+  }
+  onDomReady(() => {
     setHostStatus("正在挂载像素起子 WebView...", "info");
     unmount = mountWebView(target => {
       view = target;
       monitor?.setVisible(false); // A reloaded WebView needs a fresh initial snapshot.
       syncVisibility();
     });
-  }, { once: true });
+  });
 }

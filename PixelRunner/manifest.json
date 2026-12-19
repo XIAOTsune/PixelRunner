@@ -230,7 +230,7 @@
     "webview": {
       "allow": "yes",
       "allowLocalRendering": "yes",
-      "enableMessageBridge": "localOnly",
+      "enableMessageBridge": "localAndRemote",
       "domains": [
         "https://www.runninghub.cn",
         "https://runninghub.cn",

@@ -120,6 +120,29 @@ for (const entry of ["host-entry", "host-network-panel-entry"]) {
   await entries.plugin.destroy();
   assert.equal(removed, 2);
   assert.equal(handlers.message, undefined);
+
+  // Even if entrypoints.setup throws and DOMContentLoaded has already fired, mountWebView still binds.
+  let immediateMounted = false;
+  const fallbackCtx = {
+    console: { log() {}, warn() {}, error() {} },
+    require(name) {
+      if (name === "uxp") return { entrypoints: { setup() { throw new Error("unsupported setup"); } } };
+      if (name === "photoshop") return photoshop;
+      throw Error(`No native addon in ${entry} fallback test`);
+    },
+    document: {
+      readyState: "complete",
+      body: { classList: { add() {} } },
+      getElementById(id) { return id === "pixelrunnerWebview" ? { postMessage() {} } : null; },
+      addEventListener() {}
+    },
+    addEventListener(name) { if (name === "message") immediateMounted = true; },
+    removeEventListener() {},
+    setTimeout, clearTimeout, clearInterval() {}
+  };
+  fallbackCtx.window = fallbackCtx;
+  runInNewContext(host.text, fallbackCtx);
+  assert.equal(immediateMounted, true, "mountWebView must still bind when DOM is already ready and entrypoints.setup throws");
 }
 
 let fallback, unbound;

@@ -35,28 +35,46 @@ for (const ids of [[8, 9], [0], [-1], [1.5], [Infinity], []]) {
 }
 
 const key = "rh_api_key", legacy = new Map([[key, "测试"]]), store = new Map();
-const local = { getItem: k => legacy.get(k) ?? null, removeItem: k => legacy.delete(k) };
+const local = {
+  getItem: k => legacy.get(k) ?? null,
+  setItem: (k, v) => legacy.set(k, String(v)),
+  removeItem: k => legacy.delete(k)
+};
 const secure = {
-  get length() { return store.size; }, key: async i => [...store.keys()][i],
-  setItem: async () => { throw new Error("unavailable"); },
+  get length() { return store.size; },
+  key: async i => [...store.keys()][i],
   getItem: async k => { if (!store.has(k)) throw new Error("not found"); return store.get(k); }
 };
-const settings = createSettingsStorage(() => local, () => secure);
-await assert.rejects(settings.get(key), /unavailable/);
-assert.equal(legacy.get(key), "测试");
-secure.setItem = async () => store.set(key, new Uint8Array([0]));
-await assert.rejects(settings.get(key), /verification/);
-assert.equal(legacy.get(key), "测试");
-store.clear();
-secure.setItem = async (k, v) => store.set(k, v);
-assert.deepEqual(await Promise.all([settings.get(key), settings.set(key, "new"), settings.get(key)]), ["测试", true, "new"]);
-assert.equal(legacy.size, 0);
+const settings = createSettingsStorage(() => local, () => secure, { recoveryTimeoutMs: 60 });
+assert.equal(await settings.get(key), "测试");
+assert.equal(await settings.set(key, "new"), true);
+assert.equal(legacy.get(key), "new");
 assert.deepEqual(await settings.getMany([key, "rh_settings"]), ["new", null]);
 await assert.rejects(settings.getMany(Array(17).fill(key)));
-legacy.set(key, "stale");
-secure.getItem = async () => { throw new Error("decryption"); };
-await assert.rejects(settings.get(key), /decryption/);
-assert.equal(legacy.get(key), "stale");
+
+// Recover a sensitive key previously moved into UXP secureStorage back into localStorage.
+legacy.delete(key);
+store.set(key, new TextEncoder().encode(JSON.stringify("recovered-from-secure")));
+const recoveredSettings = createSettingsStorage(() => local, () => secure, { recoveryTimeoutMs: 60 });
+assert.equal(await recoveredSettings.get(key), "recovered-from-secure");
+assert.equal(legacy.get(key), "recovered-from-secure");
+
+// A failing or hanging secureStorage must never block startup reads or subsequent writes.
+legacy.clear();
+const brokenSecure = { getItem: async () => { throw new Error("decryption"); } };
+const resilientSettings = createSettingsStorage(() => local, () => brokenSecure, { recoveryTimeoutMs: 60 });
+assert.equal(await resilientSettings.get(key), null);
+assert.equal(await resilientSettings.set(key, "saved-ok"), true);
+assert.equal(legacy.get(key), "saved-ok");
+
+legacy.clear();
+let hangingReads = 0;
+const hangingSecure = { getItem: () => { hangingReads += 1; return new Promise(() => {}); } };
+const boundedSettings = createSettingsStorage(() => local, () => hangingSecure, { recoveryTimeoutMs: 60 });
+assert.deepEqual(await boundedSettings.getMany([key, "rh_settings", "pixelrunner.thirdParty.settings.v1"]), [null, null, null]);
+assert.equal(hangingReads, 1, "timeout disables further slow secureStorage probes in the session");
+assert.equal(await boundedSettings.set(key, "after-timeout"), true);
+assert.equal(legacy.get(key), "after-timeout");
 
 const source = { width: 128, height: 8, data: Uint8ClampedArray.from({ length: 4096 }, (_, i) => i % 4 === 3 ? 255 : (i * 11) % 256) };
 assert.notDeepEqual(renderFilmImageData(source, { dispersion: 100 }).data, renderFilmImageData(source, { dispersion: 0 }).data);
