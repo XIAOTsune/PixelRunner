@@ -25,6 +25,8 @@ const RUNNINGHUB_ERROR_KEYS = Object.freeze({
   APIKEY_UNSUPPORTED_FREE_USER: ["errors.runninghub.unsupportedFree", "当前账号或 API Key 类型不支持 API 调用，请核对账号等级和 Key 类型。", "Current account or API Key tier does not support API calls."],
   "802": ["errors.runninghub.invalidApiKey", "API Key 无效或权限不匹配，请检查区域和 Key 类型。", "Invalid API Key or mismatched permissions. Check your region and key type."],
   "811": ["errors.runninghub.invalidApiKey", "API Key 无效或权限不匹配，请检查区域和 Key 类型。", "Invalid API Key or mismatched permissions. Check your region and key type."],
+  "332": ["errors.runninghub.userNotFound", "RunningHub API Key 对应的账号不存在，请检查 Key 和服务区域。", "No RunningHub account found for this API Key. Verify your key and service region."],
+  USER_DOES_NOT_EXIST: ["errors.runninghub.userNotFound", "RunningHub API Key 对应的账号不存在，请检查 Key 和服务区域。", "No RunningHub account found for this API Key. Verify your key and service region."],
   "806": ["errors.runninghub.userNotFound", "RunningHub API Key 对应的账号不存在，请检查 Key 和服务区域。", "No RunningHub account found for this API Key. Verify your key and service region."],
   APIKEY_USER_NOT_FOUND: ["errors.runninghub.userNotFound", "RunningHub API Key 对应的账号不存在，请检查 Key 和服务区域。", "No RunningHub account found for this API Key. Verify your key and service region."],
   APIKEY_UNAUTHORIZED: ["errors.runninghub.invalidApiKey", "API Key 无效或权限不匹配，请检查区域和 Key 类型。", "Invalid API Key or mismatched permissions. Check your region and key type."],

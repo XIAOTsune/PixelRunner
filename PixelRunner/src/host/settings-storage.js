@@ -18,6 +18,7 @@ function withTimeout(promise, timeoutMs) {
 export function createSettingsStorage(getLocal, getSecure, options = {}) {
   const recoveryTimeoutMs = Math.max(50, Number(options.recoveryTimeoutMs) || 1500);
   const checkedSecureKeys = new Set();
+  let secureKeySet = null;
   let secureTimedOut = false;
 
   async function tryRecoverFromSecure(local, key) {
@@ -34,14 +35,16 @@ export function createSettingsStorage(getLocal, getSecure, options = {}) {
 
     try {
       const recovered = await withTimeout((async () => {
-        let present = true;
         if (typeof secure.key === "function" && Number.isInteger(secure.length)) {
-          present = false;
-          for (let i = 0; i < secure.length; i++) {
-            if (await secure.key(i) === key) { present = true; break; }
+          if (!secureKeySet) {
+            const names = new Set();
+            for (let i = 0; i < secure.length; i++) {
+              names.add(await secure.key(i));
+            }
+            secureKeySet = names;
           }
+          if (!secureKeySet.has(key)) return null;
         }
-        if (!present) return null;
         const stored = await secure.getItem(key);
         if (stored == null) return null;
         const text = typeof stored === "string" ? stored : decodeUtf8(stored);

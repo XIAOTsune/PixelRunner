@@ -4,7 +4,7 @@ import { placeSessionToken } from "../src/host/photoshop/service.js";
 import { createSettingsStorage } from "../src/host/settings-storage.js";
 import { createRenderWorker } from "../src/webview/render-worker.js";
 import { renderFilmImageData } from "../src/webview/post-fx/renderer.js";
-import { parseRunningHubApp } from "../src/host/runninghub-parser.js";
+import { fetchRunningHubAppPreview, parseRunningHubApp } from "../src/host/runninghub-parser.js";
 
 const problem = { _obj: "error", message: "descriptor failed" };
 await assert.rejects(checkedBatchPlay({ batchPlay: async () => [{}, problem] }, [{ _obj: "first" }, { _obj: "second" }]), /descriptor failed/);
@@ -100,16 +100,79 @@ try {
   renderer.dispose();
 } finally { Object.assign(globalThis, original); }
 try {
+  // 1) Public app parses in 1 request via POST /api/webapp/detail without apiKey in URL.
+  {
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url: String(url), options });
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          id: "1234567890123456789",
+          name: "公开测试应用",
+          description: "<p>测试说明</p>",
+          covers: [{ thumbnailUri: "https://rh-images.xiaoyaoyou.com/cover.jpg" }],
+          inputNodes: [
+            { nodeId: "2", fieldName: "image", fieldType: "IMAGE", descriptionCn: "主图" },
+            { nodeId: "1", fieldName: "prompt", fieldType: "STRING", descriptionCn: "提示词" }
+          ]
+        }
+      }), { status: 200 });
+    };
+    const parsed = await parseRunningHubApp([{ appId: "1234567890123456789", apiKey: "test-secret" }]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://www.runninghub.cn/api/webapp/detail");
+    assert.equal(calls[0].options.method, "POST");
+    assert.doesNotMatch(calls[0].url, /test-secret|apiKey/i);
+    assert.equal(calls[0].options.headers.Authorization, "Bearer test-secret");
+    assert.equal(parsed.inputs.length, 2);
+    assert.equal(parsed.previewImage, "https://rh-images.xiaoyaoyou.com/cover.jpg");
+    assert.equal(parsed.description, "测试说明");
+
+    const preview = await fetchRunningHubAppPreview([{ appId: "1234567890123456789", apiKey: "test-secret" }]);
+    assert.equal(preview.ok, true);
+    assert.equal(preview.previewImage, "https://rh-images.xiaoyaoyou.com/cover.jpg");
+  }
+
+  // 2) Private/unlisted app falls back to official GET /api/webapp/apiCallDemo?apiKey=...&webappId=...
+  {
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+      const target = String(url);
+      calls.push({ url: target, options });
+      if (target.endsWith("/api/webapp/detail")) {
+        return new Response(JSON.stringify({ code: 403, msg: "private" }), { status: 403 });
+      }
+      if (target.includes("/api/webapp/apiCallDemo")) {
+        assert.match(target, /[?&]apiKey=test-secret(?:&|$)/);
+        assert.match(target, /[?&]webappId=1234567890123456789(?:&|$)/);
+        return new Response(JSON.stringify({
+          code: 0,
+          data: {
+            nodeInfoList: [{ nodeId: "9", fieldName: "prompt", fieldType: "STRING", fieldValue: "hello" }]
+          }
+        }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    const parsed = await parseRunningHubApp([{ appId: "1234567890123456789", apiKey: "test-secret" }]);
+    assert.equal(parsed.inputs.length, 1);
+    assert.equal(parsed.inputs[0].key, "9:prompt");
+    assert.ok(calls.some((call) => call.url.includes("/api/webapp/apiCallDemo")));
+  }
+
+  // 3) Rate limits and server errors abort immediately without hammering; auth errors abort on apiCallDemo.
   for (const status of [401, 403, 404, 429, 503]) {
     const calls = [];
     globalThis.fetch = async (url, options) => {
-      calls.push({ url, options });
+      calls.push({ url: String(url), options });
       return new Response("{}", { status });
     };
     await assert.rejects(parseRunningHubApp([{ appId: "1234567890123456789", apiKey: "test-secret" }]));
-    assert.ok(calls.length > 0 && calls.length <= (status === 404 ? 5 : 1), `${status}: ${calls.length} requests`);
-    for (const { url, options } of calls) {
-      assert.doesNotMatch(url, /test-secret|apiKey/i);
+    const maxBudget = status === 429 || status === 503 ? 1 : status === 401 || status === 403 ? 2 : 6;
+    assert.ok(calls.length > 0 && calls.length <= maxBudget, `${status}: ${calls.length} requests`);
+    assert.doesNotMatch(calls[0].url, /test-secret|apiKey/i);
+    for (const { options } of calls) {
       assert.equal(options.headers.Authorization, "Bearer test-secret");
     }
   }

@@ -153,10 +153,12 @@ try {
   globalThis.fetch = originalFetch;
 }
 
+// GRS credits: prefer POST /client/openapi/getAPIKeyCredits (body apiKey, no secret in URL)
 globalThis.fetch = async (url, options = {}) => {
-  assert.equal(String(url), "https://grsai.dakka.com.cn/client/common/getCredits");
+  assert.equal(String(url), "https://grsai.dakka.com.cn/client/openapi/getAPIKeyCredits");
   assert.equal(options.headers.Authorization, "Bearer sk-test");
-  assert.equal(options.method, "GET");
+  assert.equal(options.method, "POST");
+  assert.deepEqual(JSON.parse(options.body), { apiKey: "sk-test" });
   return {
     ok: true,
     status: 200,
@@ -172,6 +174,37 @@ try {
   assert.equal(account.balance, 12345.5);
   assert.equal(account.balanceDisplay, "12,345.5");
   assert.equal(account.secondaryDisplay, "积分");
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+// GRS credits fallback: fall back to legacy GET /client/common/getCredits?apikey=... when OpenAPI endpoint has no balance
+const grsFallbackCalls = [];
+globalThis.fetch = async (url, options = {}) => {
+  grsFallbackCalls.push({ url: String(url), method: options.method });
+  if (String(url).endsWith("/client/openapi/getAPIKeyCredits")) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ code: -1, data: null, msg: "unsupported" })
+    };
+  }
+  assert.equal(String(url), "https://grsai.dakka.com.cn/client/common/getCredits?apikey=sk-test");
+  assert.equal(options.method, "GET");
+  return {
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ code: 0, data: { credits: 880 }, msg: "success" })
+  };
+};
+try {
+  const account = await fetchThirdPartyGrsAccountStatus([{
+    config: { apiKey: "sk-test", apiUrl: "https://grsai.dakka.com.cn" },
+    region: "cn",
+    timeoutMs: 1000
+  }]);
+  assert.equal(account.balance, 880);
+  assert.equal(grsFallbackCalls.length, 2);
 } finally {
   globalThis.fetch = originalFetch;
 }

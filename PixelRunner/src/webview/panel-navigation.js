@@ -1,8 +1,10 @@
 import { pickLocaleText as text } from "../shared/i18n.js";
 
 export function bindPanelNavigation(modules) {
-  const prefs = modules.state.state.panelPreferences;
-  const save = (backup) => modules.panelPreferences.save(modules.state.STORAGE_KEYS.PANEL_PREFERENCES, prefs, { backup });
+  const prefs = (modules.state.state.panelPreferences ||= { stars: [], compact: false, recent: [] });
+  if (!Array.isArray(prefs.stars)) prefs.stars = [];
+  if (!Array.isArray(prefs.recent)) prefs.recent = [];
+  const save = (backup) => modules.panelPreferences?.save(modules.state.STORAGE_KEYS.PANEL_PREFERENCES, prefs, { backup });
   const compact = document.getElementById("compactLayout");
   if (compact) compact.checked = prefs.compact === true;
   document.body.classList.toggle("compact-layout", compact?.checked === true);

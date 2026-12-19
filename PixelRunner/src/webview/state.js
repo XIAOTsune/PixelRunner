@@ -368,6 +368,7 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
       lastResultTaskId: "",
       lastResultSourceDocument: null
     },
+    panelPreferences: { stars: [], compact: false, recent: [] },
     theme: { ...DEFAULT_THEME }
   };
 

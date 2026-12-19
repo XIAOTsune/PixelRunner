@@ -119,7 +119,7 @@ const loadCatalog = createCatalogLoader("dist/effect-catalog.js", () => {
         const keys = modules.state.STORAGE_KEYS;
         const [favorites, memory] = await modules.runtime.storageGetItems([
           keys.THIRD_PARTY_EFFECT_FAVORITES, keys.THIRD_PARTY_EFFECT_MEMORY
-        ]);
+        ]).catch(() => [null, null]);
         catalog = library;
         restorePreferences(favorites, memory);
       }).finally(() => { initializing = null; });

@@ -151,7 +151,7 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
   }
 
   async function storageGetItems(keys) {
-    if (isPluginRuntime()) return callHost("storage.getItems", [keys]);
+    if (isPluginRuntime()) return callHost("storage.getItems", [keys], { timeoutMs: 15000 });
     return Promise.all(keys.map(key => storageGetItem(key)));
   }
 

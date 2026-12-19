@@ -651,30 +651,55 @@ export async function fetchThirdPartyGrsAccountStatus(args = []) {
   const apiUrl = resolveGrsApiUrl(payload);
   if (!apiKey) throw new Error("请先在第三方支持中配置 GRS API Key");
 
-  const endpoint = `${getGrsHost(apiUrl)}/client/common/getCredits`;
-  const { json, rawText } = await fetchJson(
-    endpoint,
-    { method: "GET", headers: { ...authHeaders(apiKey), Accept: "application/json" } },
-    Math.max(5000, Number(payload.timeoutMs) || 15000)
-  );
-  const credits = findFiniteCreditValue(json && json.data != null ? json.data : json);
-  if (credits === null) {
-    throw new Error(extractApiError(json, rawText) || "GRS 未返回可识别的积分余额");
+  const host = getGrsHost(apiUrl);
+  const timeoutMs = Math.max(5000, Number(payload.timeoutMs) || 15000);
+  const attempts = [
+    {
+      url: `${host}/client/openapi/getAPIKeyCredits`,
+      options: {
+        method: "POST",
+        headers: { ...authHeaders(apiKey), Accept: "application/json" },
+        body: JSON.stringify({ apiKey })
+      }
+    },
+    {
+      // Legacy GRS credits endpoint requires the apikey query parameter; Bearer header alone returns "apikey not found".
+      url: `${host}/client/common/getCredits?apikey=${encodeURIComponent(apiKey)}`,
+      options: {
+        method: "GET",
+        headers: { ...authHeaders(apiKey), Accept: "application/json" }
+      }
+    }
+  ];
+
+  let lastError = null;
+  for (const attempt of attempts) {
+    try {
+      const { json, rawText } = await fetchJson(attempt.url, attempt.options, timeoutMs);
+      const credits = findFiniteCreditValue(json && json.data != null ? json.data : json);
+      if (credits !== null) {
+        return {
+          ok: true,
+          provider: "grs",
+          apiUrl,
+          balance: credits,
+          used: null,
+          currency: "CREDITS",
+          unit: "积分",
+          balanceDisplay: formatGrsCredits(credits),
+          secondaryLabel: "单位",
+          secondaryDisplay: "积分",
+          updatedAt: Date.now(),
+          source: "grs-api-key-credits"
+        };
+      }
+      lastError = new Error(extractApiError(json, rawText) || "GRS 未返回可识别的积分余额");
+    } catch (error) {
+      lastError = error;
+    }
   }
-  return {
-    ok: true,
-    provider: "grs",
-    apiUrl,
-    balance: credits,
-    used: null,
-    currency: "CREDITS",
-    unit: "积分",
-    balanceDisplay: formatGrsCredits(credits),
-    secondaryLabel: "单位",
-    secondaryDisplay: "积分",
-    updatedAt: Date.now(),
-    source: "grs-api-key-credits"
-  };
+
+  throw lastError || new Error("GRS 未返回可识别的积分余额");
 }
 
 function resolveResolution(model, value) {

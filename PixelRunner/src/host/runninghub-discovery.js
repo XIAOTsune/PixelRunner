@@ -237,6 +237,7 @@ function createDiscoveryError(message, code = "NETWORK", status = 0) {
   const error = new Error(String(message || "RunningHub 列表获取失败"));
   error.code = code;
   error.status = status;
+  if (status >= 400 && status < 600) error.httpStatus = status;
   return error;
 }
 

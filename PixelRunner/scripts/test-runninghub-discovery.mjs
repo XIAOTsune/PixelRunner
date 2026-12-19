@@ -237,4 +237,30 @@ function createMockFetch(handler) {
   assert.equal(cnEn.items[0].tags[0], "Retouch");
 }
 
+import { createBridgeResponse } from "../src/host/bridge.js";
+import { getRunningHubSafeError } from "../src/shared/runninghub-error-hints.js";
+
+// 7. Bridge error responses for discovery & parse methods give accurate diagnostics instead of generic task failure
+{
+  const parseFail = new Error("secret internal message");
+  parseFail.code = "PARSE_APP_FAILED";
+  const parseReply = createBridgeResponse({ id: "p1", method: "runninghub.parseApp" }, null, parseFail);
+  assert.match(parseReply.error.message, /无法解析该应用的输入参数/);
+  assert.doesNotMatch(parseReply.error.message, /secret internal|任务执行失败/);
+
+  const userNotFound = new Error("USER_DOES_NOT_EXIST");
+  userNotFound.errorCode = 332;
+  const authReply = createBridgeResponse({ id: "p2", method: "runninghub.parseApp" }, null, userNotFound);
+  assert.match(authReply.error.message, /账号不存在.*332/);
+  assert.match(getRunningHubSafeError("USER_DOES_NOT_EXIST", 332).message, /账号不存在/);
+
+  const blocked = new Error("raw cloudflare text");
+  blocked.code = "BLOCKED";
+  blocked.httpStatus = 403;
+  const blockedReply = createBridgeResponse({ id: "d1", method: "runninghub.listCreatorApps" }, null, blocked);
+  assert.match(blockedReply.error.message, /访问验证/);
+  assert.equal(blockedReply.error.errorCode, "BLOCKED");
+  assert.doesNotMatch(blockedReply.error.message, /raw cloudflare|任务执行失败/);
+}
+
 console.log("RunningHub discovery tests passed.");

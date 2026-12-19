@@ -21,6 +21,7 @@ import { html, trustedHtml } from "../shared/html.js";
     probing: false,
     error: "",
     errorCode: "",
+    notice: null, // { message, type } preserved across render() until next list reload/filter change
     fromCache: false,
     creator: null,
     browseUrl: "",
@@ -374,7 +375,9 @@ import { html, trustedHtml } from "../shared/html.js";
         : pickText("加载更多应用", "Load More Apps");
     }
 
-    if (discoveryState.error) {
+    if (discoveryState.notice && discoveryState.notice.message) {
+      setStatus(discoveryState.notice.message, discoveryState.notice.type || "info");
+    } else if (discoveryState.error) {
       setStatus(
         discoveryState.fromCache
           ? pickText(`实时刷新失败，当前展示本地缓存（${visible.length} 个）。`, `Refresh failed; showing cached list (${visible.length}).`)
@@ -470,6 +473,7 @@ import { html, trustedHtml } from "../shared/html.js";
     discoveryState.locale = locale;
     discoveryState.error = "";
     discoveryState.errorCode = "";
+    discoveryState.notice = null;
     discoveryState.fromCache = false;
 
     if (!append) {
@@ -578,14 +582,16 @@ import { html, trustedHtml } from "../shared/html.js";
     const locale = getLocale();
     const apiKey = String(modules.state.state.settings.apiKey || "").trim();
     if (!apiKey) {
-      setStatus(
-        pickText("添加应用并解析运行参数前，请先到「设置」填入当前区域的 RunningHub API Key。", "Please configure your RunningHub API Key in Settings before adding apps."),
-        "warn"
-      );
+      discoveryState.notice = {
+        message: pickText("添加应用并解析运行参数前，请先到「设置」填入当前区域的 RunningHub API Key。", "Please configure your RunningHub API Key in Settings before adding apps."),
+        type: "warn"
+      };
+      render();
       modules.ui?.logToWorkspace(pickText("未配置 RunningHub API Key，无法解析添加应用。", "RunningHub API Key is required to parse and add apps."), "warn");
       return false;
     }
 
+    discoveryState.notice = null;
     discoveryState.addingAppIds.add(item.appId);
     render();
     try {
@@ -626,16 +632,16 @@ import { html, trustedHtml } from "../shared/html.js";
         pickText(`已从 RunningHub 添加应用：${saved.nextApp.name}`, `Added app from RunningHub: ${saved.nextApp.name}`),
         "success"
       );
-      setStatus(
-        pickText(`已添加「${saved.nextApp.name}」，点击卡片上的「立即使用」即可切换到工作台。`, `Added "${saved.nextApp.name}". Click Use Now to open it in Workspace.`),
-        "success"
-      );
+      discoveryState.notice = {
+        message: pickText(`已添加「${saved.nextApp.name}」，点击卡片上的「立即使用」即可切换到工作台。`, `Added "${saved.nextApp.name}". Click Use Now to open it in Workspace.`),
+        type: "success"
+      };
       return true;
     } catch (error) {
-      setStatus(
-        pickText(`添加失败：${error.message}`, `Failed to add app: ${error.message}`),
-        "error"
-      );
+      discoveryState.notice = {
+        message: pickText(`添加失败：${error.message}`, `Failed to add app: ${error.message}`),
+        type: "error"
+      };
       modules.ui?.logToWorkspace(pickText(`添加应用失败：${error.message}`, `Failed to add app: ${error.message}`), "error");
       return false;
     } finally {
@@ -645,12 +651,20 @@ import { html, trustedHtml } from "../shared/html.js";
   }
 
   async function handleAddAppClick(appId) {
+    if (discoveryState.addingAppIds.has(appId)) return;
     let item = discoveryState.items.find((entry) => entry && entry.appId === appId);
     if (!item) return;
     if (!item.hasSchema) {
-      item = await inspectSingleItem(item);
+      discoveryState.addingAppIds.add(appId);
+      render();
+      try {
+        item = await inspectSingleItem(item, { quiet: true });
+      } finally {
+        discoveryState.addingAppIds.delete(appId);
+      }
     }
     if (item.likelyVideo && modules.apps && typeof modules.apps.openPickerConfirm === "function") {
+      render();
       modules.apps.openPickerConfirm({
         title: pickText("疑似视频 / 音频应用", "Video / Audio App Detected"),
         message: pickText(
@@ -658,6 +672,7 @@ import { html, trustedHtml } from "../shared/html.js";
           `"${item.name}" appears to be a video/audio app and may not paste back into Photoshop directly. Add anyway?`
         ),
         confirmText: pickText("仍然添加", "Add Anyway"),
+        returnView: "discover",
         onConfirm: async () => {
           modules.apps.showAppPickerView("discover");
           await commitDiscoveredApp(item);
@@ -757,6 +772,7 @@ import { html, trustedHtml } from "../shared/html.js";
       if (ioBtn) {
         const nextIo = ioBtn.getAttribute("data-discover-io") || "all";
         discoveryState.ioFilter = nextIo;
+        discoveryState.notice = null;
         render();
         if (nextIo !== "all") {
           void runBackgroundIoProbe(discoveryState.source === "creator" ? 20 : 10);

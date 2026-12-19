@@ -1140,7 +1140,7 @@ import { draftStore } from "./draft-store.js";
         const confirm = state.appPickerConfirm;
         state.appPickerConfirm = null;
         if (confirm && typeof confirm.onCancel === "function") confirm.onCancel();
-        showAppPickerView(confirm && confirm.returnView === "editor" ? "editor" : "picker");
+        showAppPickerView(confirm && confirm.returnView ? confirm.returnView : "picker");
       });
     }
     if (confirmButton) {
