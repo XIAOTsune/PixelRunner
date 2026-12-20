@@ -25,5 +25,203 @@
       "size": 10410410,
       "sha256": "9d7b0fd0b22db4938f33e9cfcab1dd87ce79f893d5167abb5313a4cccda93e2b"
     }
-  }
+  },
+  "history": [
+    {
+      "version": "3.2.1",
+      "tag": "v3.2.1",
+      "publishedAt": "2026-12-19T17:45:50.217Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
+      "notes": "像素起子 3.2.1 · 修复发现应用添加、应用解析、GRS 余额查询与标准版稳定性\n\n• 修复「发现应用」无法一键添加与「手动导入」解析失败：优先使用 RunningHub 应用详情接口（POST /api/webapp/detail）并保留官方 OpenAPI 回退链路，同步修复国内版/国际版应用解析、封面自动补全与 AI 优化。\n• 优化「发现应用」交互与报错提示：修复添加结果/报错提示被重绘吞掉的问题，增加防连点与确认弹窗返回修复，并将解析/发现错误与任务执行错误区分展示。\n• 修复 GRS 第三方积分余额查询失效：优先使用新版 POST /client/openapi/getAPIKeyCredits 接口，并兼容回退旧版余额接口。\n• 增强 UXP 标准版启动与存储稳定性：补齐面板偏好默认值与图形特效库读取容错，优化 UXP 安全存储单次枚举缓存与批量读取超时（配合上一提交的存储与消息桥修复）。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.2.1.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
+          "size": 10410410,
+          "sha256": "9d7b0fd0b22db4938f33e9cfcab1dd87ce79f893d5167abb5313a4cccda93e2b"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.2.1d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-Windows.zip",
+          "size": 11460440,
+          "sha256": "a87872aac3364fb3d4a50be94124a213736f8381520abecc9e4c47fc82a49ef9"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
+          "size": 11213805,
+          "sha256": "24c3d010081486d532a4c4c3fc6e7bc123d3570423dcb07541b2a522fbc5ab71"
+        }
+      }
+    },
+    {
+      "version": "3.2.0",
+      "tag": "v3.2.0",
+      "publishedAt": "2026-12-19T15:56:20.956Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.0",
+      "notes": "像素起子 3.2.0 · 返图更精准，工具与工作台更轻快  • 对齐与校色升级，新增选择性细节补偿：优化返图对齐采样与色彩匹配表现，新增「选择性细节补偿」，在将 AI 返图融合回原图时更好保留原始清晰纹理与边缘细节。  • 本地创意工具全面提速与按需加载：绘画藏色支持分块并行计算，油画工坊接入 WASM SIMD 全尺寸渲染加速，3D 打光照片预览迁入后台 Worker；四项重型创意工具改为按需加载，显著缩短面板启动时间，并支持取消、重试与 CPU 回退。  • 工作台输入与 Photoshop 文档联动：支持直接粘贴剪贴板参考图及快捷提交，实时联动当前 Photoshop 文档与选区状态，并在图片输入区直接显示画面比例建议；面板偏好迁移至宿主存储，跨会话更稳定。  • 画廊资源优化与历史恢复：按需读取原图、及时回收预览内存，并自动持久化近期生成结果，重启面板后可恢复浏览；精简画廊操作按钮，界面更聚焦。  • Midjourney 参考图与多图返图修复：墨墨 Momo 渠道新增参考图自动上传图床，捕获或导入的图片可直接用于 Midjourney 生成；修复多图回贴重试时的漏图问题，余额刷新不再阻塞返图回贴。  • 三端稳定性与版本同步：修复 UXP 面板、Windows 与 macOS 桌面端的多项审计问题，完善 Photoshop 历史回滚、文档校验与本地配置迁移，三端统一同步至 3.2.0 并支持在线检查更新与 SHA-256 校验。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.2.0.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-UXP-3.2.0.zip",
+          "size": 10408573,
+          "sha256": "cb520b32410ec462737beb742d87cccfe8b4f8b071c93619c51450a5fb7c10bd"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.2.0d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-Windows.zip",
+          "size": 11458076,
+          "sha256": "18b959c82dec4d25a5cef5a0299b6fdd5f6958279c43e46b62857a6f029a853a"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.2.0d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.0/PixelRunner-Desktop-3.2.0d-macOS.zip",
+          "size": 11211398,
+          "sha256": "170d84c18b36e3b5daffc49592f411a2f9a928c14d03c621573114362f1949e0"
+        }
+      }
+    },
+    {
+      "version": "3.1.9",
+      "tag": "v3.1.9",
+      "publishedAt": "2026-12-17T14:03:37.915Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.9",
+      "notes": "像素起子 3.1.9 · 从第一次上手到每天修图\n\n• 第一次用？打开「支持与教程」里的「全场景引导 · 跟着做」，从免费的明暗练习开始。30 个场景涵盖图像捕获、模型配置、生成与回贴等操作。引导会标出下一步该点哪里，退出后还能接着学。\n\n• 工作台换上深灰与暖金配色，图像、参数和运行状态更容易分辨。窄面板滚动长表单时，运行按钮会留在底部。想多看几行参数，可以在设置里开启「紧凑布局」。\n\n• 工具箱支持按名称或用途搜索。点星标收藏常用工具，或在「最近」里找回刚用过的工具。\n\n• 漏填必填项时，工作台会带你找到对应位置。缺少 API Key 时，可以直接打开对应的设置。遇到模型超时或大图生成失败，也可以在引导里搜索排查方法。\n\n• 捕获预览图铺满卡片，图片名称和操作按钮浮在图上，去掉了四周的黑边。预览高度随面板调整，紧凑布局下更省空间。预览居中裁切，不影响原图。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.1.9.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-UXP-3.1.9.zip",
+          "size": 10358722,
+          "sha256": "95f1e61278efee0aaba8db13719bc50f30ad81525f7e48e4ce8495fa7f1ad6fb"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.1.9d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip",
+          "size": 11397111,
+          "sha256": "8008db790f79449ec22c93a900ca5727903629e432f3ddb6982792c257d4fa5f"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.1.9d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.9/PixelRunner-Desktop-3.1.9d-macOS.zip",
+          "size": 11155185,
+          "sha256": "571bb6524030965c9672e171c6f563b6b24d85ff87d686f1c353e72103a5a407"
+        }
+      }
+    },
+    {
+      "version": "3.1.7",
+      "tag": "v3.1.7",
+      "publishedAt": "2026-12-15T05:46:02.446Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.7",
+      "notes": "新增绘画藏色、油画工坊和 3D 打光。找带 NEW 标记的按钮就能体验。\n\n• 在「图层辅助」打开「绘画藏色」，给亮部和暗部分别加上珠光或绘画色彩，也可以用画笔局部上色。强度最高可调到 300%，计算时能看到进度和预计剩余时间。已移除肤色和明度保护，仍可调节白色保护。\n• 用「油画工坊」把照片变成油画，调节笔触和厚涂效果。用「3D 打光」拖动灯位，实时预览光影变化。\n• 实时辉光更自然，高光细节更清楚，减少无关边缘发光。\n• RunningHub 充值余额用企业级 API，充值积分用消费级 API。完整的 API Key 仅在新建或重置时可以复制，请及时保存。\n• 改进多任务排队和图片预览，修复部分参考图上传失败的问题。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.1.7.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-UXP-3.1.7.zip",
+          "size": 10320149,
+          "sha256": "c741cd25eedc4746b1235db68efac437eb6d79a28fa38c950415b0745b61cf33"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.1.7d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-Windows.zip",
+          "size": 11355236,
+          "sha256": "c578bc6ed5bda21900ecea914185ff410e4b11f40fe073881957624a356bfac7"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.1.7d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.7/PixelRunner-Desktop-3.1.7d-macOS.zip",
+          "size": 11112555,
+          "sha256": "dca38d2fdaff13dd0f5f457d98265b495c3af5a066c6aa09ff81edde958dac65"
+        }
+      }
+    },
+    {
+      "version": "3.1.6",
+      "tag": "v3.1.6",
+      "publishedAt": "2026-12-14T03:04:14.933Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.6",
+      "notes": "PixelRunner v3.1.6 正式发布\n\n1. 对齐与校色：新增离线人脸对齐与控件分离\n   - 内置离线 MediaPipe Face Landmarker（纯本地 WASM 推理，无需联网），在预览与应用阶段共用人脸关键点形变约束；\n   - 新增独立「人脸对齐」开关，分离像素对齐与校色强度控制范围；\n   - 修复 Windows / macOS 桌面版 CSP 策略拦截本地 WASM 编译导致「模型不可用」的问题，并加固标准 UXP 插件版模型回退分块加载链路与超时自愈能力。\n2. 在线更新：新增实时下载与阶段进度条\n   - 更新弹窗新增实时进度条，支持 HTTP Range 分片与流式下载，实时显示下载百分比、已下载/总大小与当前速率；\n   - 清晰展示连接服务器、下载安装包、SHA-256 完整性校验、写入文件与启动自动更新程序等完整阶段状态。\n3. 第三方图像工作流扩展（Midjourney / Gemini）\n   - 新增 Midjourney（含墨墨 Momo / 麦光等渠道）Base64 参考图直传与多参考图槽位（内容与构图、风格与色调、角色、空间深度），可直接从 Photoshop 捕获画布或导入本地图片；\n   - 扩展 Gemini 图像模型渠道与工作流适配，优化模型列表识别、画布捕获与快捷入口体验。\n4. 工作台运行日志升级\n   - 优化工作台运行日志，新增日志编号追溯、详细错误诊断信息与任务卡片关联，排查问题更直观。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.1.6.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-UXP-3.1.6.zip",
+          "size": 9778301,
+          "sha256": "4d749241fc5b4521e59e3061f7c7490eeda92d5bde9da6336639b4278017679f"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.1.6d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-Windows.zip",
+          "size": 10810103,
+          "sha256": "6b202fc6a7cbfdae41b7ab00adb8b40452d839b6d3bb36bfddacdb44b413a548"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.1.6d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.6/PixelRunner-Desktop-3.1.6d-macOS.zip",
+          "size": 10555292,
+          "sha256": "2f2bada8b2f31756fa80518d6fc184c909c48c052f8ac5c893eb70b03885eb92"
+        }
+      }
+    },
+    {
+      "version": "3.1.5",
+      "tag": "v3.1.5",
+      "publishedAt": "2026-12-11T12:56:37.886Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.5",
+      "notes": "扩展 Midjourney 模型支持，墨墨及其他 NewAPI/自定义接口可识别并调用返回的 MJ 系列模型；修复 ComfyUI 多图空槽自动填充中性灰图，以及效果库原文切换和提示词预设入口。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.1.5.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-UXP-3.1.5.zip",
+          "size": 1973113,
+          "sha256": "6a4c62694ec3cd40ef159cb74b52e5035e205a04c0cc66a9e37f7fdbf9aa371a"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.1.5d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-Windows.zip",
+          "size": 2998191,
+          "sha256": "a6ae87d71a2bb0c140f6f97aeb73c2e065db8f1512dad5229bd7035a7d28f01d"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.1.5d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.5/PixelRunner-Desktop-3.1.5d-macOS.zip",
+          "size": 2728918,
+          "sha256": "bce4b3f77c4ef4426dde3e8dfb732c78cdbc5656ff1121dfa9386fb529bd7043"
+        }
+      }
+    },
+    {
+      "version": "3.1.4",
+      "tag": "v3.1.4",
+      "publishedAt": "2026-12-09T14:24:20.937Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.1.4",
+      "notes": "像素起子 v3.1.4 更新\n\n- 第三方 API 按分辨率延长等待时间，区分超时与手动取消。\n- 网络中断时支持继续下载，修复临时结果文件格式误标及有预览图却无法贴回 Photoshop 的问题。\n- macOS 延续 3.1.3 的 ad hoc 签名和 ZIP 安装方式。",
+      "notesEn": "",
+      "packages": {
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.1.4.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.4/PixelRunner-UXP-3.1.4.zip",
+          "size": 3032984,
+          "sha256": "80f73cdf81f3bdcc1af1c22fababbc87fac3cc00ba329ab2b80c457595c256d4"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.1.4d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.4/PixelRunner-Desktop-3.1.4d-Windows.zip",
+          "size": 2997581,
+          "sha256": "eed7bad8f37db1d2c9b6070fc18246824164d523ecd75f24aeaabac16f1d8dc9"
+        },
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.1.4d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.1.4/PixelRunner-Desktop-3.1.4d-macOS.zip",
+          "size": 2728305,
+          "sha256": "d65183482466cdb06a0ee0ded43ff210b94e3de9df339d323430d5775b1af328"
+        }
+      }
+    }
+  ]
 }
