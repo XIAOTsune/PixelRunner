@@ -10,13 +10,17 @@ import {
   BUILD_FLAVORS,
   UPDATER_RELEASES_PAGE_URL,
   buildUpdateCheckSources,
+  classifyReleaseRelation,
   compareSemver,
   computeSha256Hex,
   isNewerVersion,
+  isOlderVersion,
   matchAssetFlavorByName,
+  mergeReleaseHistory,
   normalizeBuildFlavor,
   normalizeSemver,
   parseGitHubReleaseResponse,
+  parseGitHubReleasesListResponse,
   parseUpdateManifest,
   sha256HexSync
 } from "../src/shared/updater-config.js";
@@ -35,6 +39,11 @@ assert.equal(compareSemver("3.1.10", "3.1.2"), 1);
 assert.equal(compareSemver("3.1.0", "3.1.1"), -1);
 assert.equal(isNewerVersion("3.2.0", "3.1.1d"), true);
 assert.equal(isNewerVersion("3.1.1", "3.1.1d"), false);
+assert.equal(isOlderVersion("3.1.9", "3.2.0"), true);
+assert.equal(isOlderVersion("3.2.0", "3.2.0d"), false);
+assert.equal(classifyReleaseRelation("3.2.1", "3.2.0"), "newer");
+assert.equal(classifyReleaseRelation("3.2.0", "3.2.0d"), "current");
+assert.equal(classifyReleaseRelation("3.1.9", "3.2.0"), "older");
 
 // 2. Build flavor normalization & asset matching
 assert.equal(normalizeBuildFlavor("desktop-win"), BUILD_FLAVORS.DESKTOP_WIN);
@@ -334,6 +343,159 @@ try {
   assert.equal(manual.matchedPackage, null);
   assert.equal(manual.releaseUrl, generated.releaseUrl);
   await assert.rejects(updater.download([{ url: asset.url, expectedSha256: asset.sha256 }]), /重新检查更新/);
+
+  // 7d. History generation, merging, and rollback download verification
+  const prevZipBytes = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x72, 0x6f, 0x6c, 0x6c]);
+  const prevZipSha = crypto.createHash("sha256").update(prevZipBytes).digest("hex");
+  const fixture321 = fs.mkdtempSync(path.join(os.tmpdir(), "pixelrunner-update-321-"));
+  try {
+    for (const name of ["PixelRunner-UXP-3.2.1.zip", "PixelRunner-Desktop-3.2.1d-Windows.zip", "PixelRunner-Desktop-3.2.1d-macOS.zip"]) {
+      fs.writeFileSync(path.join(fixture321, name), prevZipBytes);
+    }
+    execFileSync(
+      process.execPath,
+      [generator, "--version", "3.2.1", "--assets-dir", fixture321, "--history-from", output, "--notes", "v3.2.1 正式版说明", "--out", output],
+      { windowsHide: true }
+    );
+    const manifestWithHistory = JSON.parse(fs.readFileSync(output, "utf8"));
+    assert.equal(manifestWithHistory.version, "3.2.1");
+    assert.deepEqual(manifestWithHistory.history.map((item) => item.version), ["3.2.1", "3.2.0"]);
+    assert.equal(manifestWithHistory.history[1].packages["desktop-win"].sha256, validZipSha);
+
+    const parsedWithHistory = parseUpdateManifest(manifestWithHistory);
+    assert.equal(parsedWithHistory.history.length, 2);
+    assert.equal(parsedWithHistory.history[0].version, "3.2.1");
+    assert.equal(parsedWithHistory.history[1].version, "3.2.0");
+
+    // Re-generating 3.2.1 updates 3.2.1 in place without duplicating entries
+    execFileSync(
+      process.execPath,
+      [generator, "--version", "3.2.1", "--assets-dir", fixture321, "--history-from", output, "--notes", "v3.2.1 更新后说明", "--out", output],
+      { windowsHide: true }
+    );
+    const regenerated = JSON.parse(fs.readFileSync(output, "utf8"));
+    assert.deepEqual(regenerated.history.map((item) => item.version), ["3.2.1", "3.2.0"]);
+    assert.equal(regenerated.history[0].notes, "v3.2.1 更新后说明");
+
+    // GitHub Releases list parsing + merge with manifest history
+    const ghListParsed = parseGitHubReleasesListResponse([
+      { draft: true, tag_name: "v9.9.9" },
+      {
+        tag_name: "v3.1.9",
+        html_url: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.1.9`,
+        published_at: "2026-12-01T00:00:00Z",
+        body: "v3.1.9 历史更新",
+        assets: [{
+          name: "PixelRunner-Desktop-3.1.9d-Windows.zip",
+          size: prevZipBytes.length,
+          browser_download_url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip`,
+          digest: `sha256:${prevZipSha}`
+        }]
+      },
+      {
+        tag_name: "v3.1.8",
+        html_url: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.1.8`,
+        published_at: "2026-11-20T00:00:00Z",
+        body: "无 digest 的更早历史版本",
+        assets: [{
+          name: "PixelRunner-Desktop-3.1.8d-Windows.zip",
+          size: prevZipBytes.length,
+          browser_download_url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.1.8/PixelRunner-Desktop-3.1.8d-Windows.zip`
+        }]
+      }
+    ]);
+    assert.deepEqual(ghListParsed.map((item) => item.version), ["3.1.9", "3.1.8"]);
+    const mergedHistory = mergeReleaseHistory(parsedWithHistory.history, ghListParsed);
+    assert.deepEqual(mergedHistory.map((item) => item.version), ["3.2.1", "3.2.0", "3.1.9", "3.1.8"]);
+
+    // Host updater.getHistory merges manifest + GitHub releases and approves verified rollback downloads
+    const rollbackUpdater = createUpdater("3.2.1", "desktop-win");
+    globalThis.fetch = async (url) => {
+      const reqUrl = String(url);
+      if (reqUrl.includes("update-manifest.json")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(regenerated) };
+      }
+      if (reqUrl.startsWith("https://api.github.com/repos/XIAOTsune/PixelRunner/releases?")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify([
+            {
+              tag_name: "v3.1.9",
+              html_url: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.1.9`,
+              published_at: "2026-12-01T00:00:00Z",
+              body: "v3.1.9 历史更新",
+              assets: [{
+                name: "PixelRunner-Desktop-3.1.9d-Windows.zip",
+                size: prevZipBytes.length,
+                browser_download_url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.1.9/PixelRunner-Desktop-3.1.9d-Windows.zip`,
+                digest: `sha256:${prevZipSha}`
+              }]
+            },
+            {
+              tag_name: "v3.1.8",
+              html_url: `${UPDATER_RELEASES_PAGE_URL}/tag/v3.1.8`,
+              published_at: "2026-11-20T00:00:00Z",
+              body: "无 digest 的更早版本",
+              assets: [{
+                name: "PixelRunner-Desktop-3.1.8d-Windows.zip",
+                size: prevZipBytes.length,
+                browser_download_url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.1.8/PixelRunner-Desktop-3.1.8d-Windows.zip`
+              }]
+            }
+          ])
+        };
+      }
+      return { ok: false, status: 404, text: async () => "not found" };
+    };
+    const historyRes = await rollbackUpdater.getHistory();
+    assert.equal(historyRes.ok, true);
+    assert.deepEqual(historyRes.releases.map((r) => r.version), ["3.2.1", "3.2.0", "3.1.9", "3.1.8"]);
+    assert.equal(historyRes.releases[0].relation, "current");
+    assert.equal(historyRes.releases[1].relation, "older");
+    assert.equal(historyRes.releases[2].relation, "older");
+    assert.equal(historyRes.releases[3].matchedPackage, null, "release without SHA-256 digest must stay manual-only");
+
+    // Rollback to v3.2.0 succeeds with SHA-256 verification
+    const rollbackTarget = historyRes.releases[1].matchedPackage;
+    assert.ok(rollbackTarget);
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => validZipBytes.buffer.slice(0)
+    });
+    const rollbackDl = await rollbackUpdater.download([{
+      url: rollbackTarget.url,
+      expectedSha256: rollbackTarget.sha256
+    }], { storage: mockStorage });
+    assert.equal(rollbackDl.ok, true);
+    assert.equal(rollbackDl.verified, true);
+    assert.equal(rollbackDl.sha256, validZipSha);
+
+    // Unapproved v3.1.8 (missing digest) cannot be downloaded via host bypass
+    await assert.rejects(
+      rollbackUpdater.download([{
+        url: `${UPDATER_RELEASES_PAGE_URL}/download/v3.1.8/PixelRunner-Desktop-3.1.8d-Windows.zip`,
+        expectedSha256: prevZipSha
+      }], { storage: mockStorage }),
+      /重新检查更新/
+    );
+
+    // History fallback still succeeds when GitHub Releases list API is rate-limited (403)
+    globalThis.fetch = async (url) => {
+      const reqUrl = String(url);
+      if (reqUrl.includes("update-manifest.json")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(regenerated) };
+      }
+      return { ok: false, status: 403, text: async () => "rate limited" };
+    };
+    const manifestOnlyHistory = await rollbackUpdater.getHistory();
+    assert.equal(manifestOnlyHistory.ok, true);
+    assert.deepEqual(manifestOnlyHistory.releases.map((r) => r.version), ["3.2.1", "3.2.0"]);
+  } finally {
+    for (const file of fs.readdirSync(fixture321)) fs.unlinkSync(path.join(fixture321, file));
+    fs.rmdirSync(fixture321);
+  }
 } finally {
   globalThis.fetch = originalFetch;
   for (const file of fs.readdirSync(fixture)) fs.unlinkSync(path.join(fixture, file));
@@ -351,7 +513,15 @@ assert.doesNotMatch(appHtmlSrc, /settingsUpdateMirrorUrlInput/);
 assert.doesNotMatch(webviewUpdaterSrc, /customManifestUrl/);
 assert.match(appHtmlSrc, /id="updateProgressBox"/, "update modal must render progress bar container");
 assert.match(appHtmlSrc, /id="updateProgressFill"/, "update modal must render progress bar fill");
+assert.match(appHtmlSrc, /id="btnOpenUpdateHistory"/, "settings must expose history & rollback button");
+assert.match(appHtmlSrc, /id="btnUpdateTabHistory"/, "update modal must render history & rollback tab");
+assert.match(appHtmlSrc, /id="updateHistoryList"/, "update modal must render release history list");
+assert.match(appHtmlSrc, /id="updateRollbackConfirmBox"/, "update modal must render inline rollback confirmation");
+assert.match(appHtmlSrc, /id="btnHistoryExportBackup"/, "rollback detail must offer one-click bundle backup export");
+assert.match(webviewUpdaterSrc, /updater\.getHistory/, "webview updater must query updater.getHistory");
+assert.match(webviewUpdaterSrc, /exportTemplatesAsJson/, "rollback flow must wire bundle backup export");
 assert.match(runtimeSrc, /pixelrunner\.updater\.progress/, "webview runtime must dispatch updater progress events");
 assert.match(hostMainSrc, /pixelrunner\.updater\.progress/, "host bridge must stream updater progress events");
+assert.match(hostMainSrc, /case "updater\.getHistory":/, "host bridge must handle updater.getHistory");
 
 console.log("Online updater config, multi-source fallback, SHA-256, and download verification checks passed.");

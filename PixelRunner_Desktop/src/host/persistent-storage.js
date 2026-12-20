@@ -9,7 +9,7 @@ import {
 import {LICENSE_PUBLIC_KEYS} from "../../../PixelRunner/src/shared/license-public-keys.js";
 
 const keys=["rh_api_key","rh_settings","rh_ai_apps_v2","rh_ai_apps","rh_ai_apps_v1","ai_apps","runninghub_ai_apps","rh_prompt_templates",...[
-  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","theme.v1","locale.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1","comfyui.config.v1"
+  "runninghub.apiProfiles.v1","promptTemplateCategories.v1","promptHistory.v1","promptBundles.v1","activePromptBundle.v1","current_app_id","appFormValues.v1","workspaceMode","quickEntries.v1","workspace.initialized.v1","workspace.backup.v1","builtinBundle.v1","sound_enabled","sound_volume","sound_muted","sound_preset.v1","theme.v1","locale.v1","blendMatch.settings.v1","thirdParty.settings.v1","thirdParty.grs.apiKey","thirdParty.gemini.apiKeys.v1","thirdParty.lastSelection.v1","thirdParty.effectFavorites.v1","thirdParty.effectMemory.v1","panel.v1","guide.v2","comfyui.config.v1","comfyui.workflowPrefs.v1","comfyui.localWorkflows.v1","comfyui.presets.v1","comfyui.refFavorites.v1","runninghub.inviteStatus.v1","updater.state.v1"
 ].map((key)=>`pixelrunner.${key}`)];
 const credentialKeys=[
   "rh_api_key",
@@ -44,6 +44,56 @@ function mergeValue(current,incoming){
     const result={...incoming,...current};for(const key of Object.keys(incoming))result[key]=mergeValue(current[key],incoming[key]);return result;
   }
   return current;
+}
+function normalizeAppsRegion(value){
+  const marker=String(value||"").trim().toLowerCase();
+  return ["global","international","intl","overseas","ai"].includes(marker)?"global":"cn";
+}
+function extractAppsByRegion(payload){
+  const buckets={cn:[],global:[]};
+  if(Array.isArray(payload)){
+    for(const item of payload){
+      if(!item||typeof item!=="object")continue;
+      const region=normalizeAppsRegion(item.region);
+      buckets[region].push({...item,region});
+    }
+    return buckets;
+  }
+  if(payload&&typeof payload==="object"){
+    if(payload.appsByRegion&&typeof payload.appsByRegion==="object"){
+      for(const region of ["cn","global"]){
+        const list=Array.isArray(payload.appsByRegion[region])?payload.appsByRegion[region]:[];
+        for(const item of list){
+          if(!item||typeof item!=="object")continue;
+          buckets[region].push({...item,region});
+        }
+      }
+      return buckets;
+    }
+    if(Array.isArray(payload.apps)){
+      for(const item of payload.apps){
+        if(!item||typeof item!=="object")continue;
+        const region=normalizeAppsRegion(item.region);
+        buckets[region].push({...item,region});
+      }
+      return buckets;
+    }
+  }
+  return buckets;
+}
+function mergeAppsEntry(currentVal,incomingVal){
+  if(isBlank(currentVal))return incomingVal;
+  if(isBlank(incomingVal))return currentVal;
+  if(Array.isArray(currentVal)&&Array.isArray(incomingVal))return mergeValue(currentVal,incomingVal);
+  const currentBuckets=extractAppsByRegion(currentVal);
+  const incomingBuckets=extractAppsByRegion(incomingVal);
+  return {
+    version:3,
+    appsByRegion:{
+      cn:mergeValue(currentBuckets.cn,incomingBuckets.cn),
+      global:mergeValue(currentBuckets.global,incomingBuckets.global)
+    }
+  };
 }
 function usableKey(value){try{return !!validateRunningHubApiKey(value);}catch{return false;}}
 function verifyStoredLicense(entries,keyring=LICENSE_PUBLIC_KEYS){
@@ -101,6 +151,15 @@ function mergeKeyList(current,original,targetKeys,{keyring=LICENSE_PUBLIC_KEYS}=
         ||profiles[0]?.id
         ||"";
       result[key]=JSON.stringify({...source,...local,version:2,profiles,activeApiProfileId});continue;
+    }
+    if(key==="rh_ai_apps_v2"){
+      const incoming=parse(original[key]),existing=parse(current[key]);
+      if(incoming!==null&&typeof incoming==="object"){
+        result[key]=JSON.stringify(mergeAppsEntry(existing,incoming));
+      }else{
+        result[key]=!isBlank(current[key])?current[key]:original[key];
+      }
+      continue;
     }
     if(key==="pixelrunner.promptTemplateCategories.v1"){
       const existingList=Array.isArray(parse(current[key]))?parse(current[key]):[];
@@ -168,16 +227,25 @@ export function createDesktopStorage(addon,{legacy,photoshopMajor=0,keyring=LICE
   if(Object.keys(imported).length){commit(addon,imported,true);entries=snapshot(addon);}
   const marker=parse(entries[originalMarker]);
   const markerVersion=Number(marker?.version||0);
-  if(markerVersion<ORIGINAL_IMPORT_VERSION&&typeof addon.readPhotoshopData==="function"){
+  const needsCredentialBackfill=markerVersion>=ORIGINAL_IMPORT_VERSION
+    &&(!verifyStoredLicense(entries,keyring).active||!usableKey(entries.rh_api_key));
+  if((markerVersion<ORIGINAL_IMPORT_VERSION||needsCredentialBackfill)&&typeof addon.readPhotoshopData==="function"){
     let original;
     try{original=JSON.parse(addon.readPhotoshopData(JSON.stringify({majorVersion:photoshopMajor})));}
-    catch{migrationWarning="原版插件资料暂未导入，桌面版已有资料仍可使用。请保存原版设置并重新启动 Photoshop 后重试。";}
+    catch{
+      if(markerVersion<ORIGINAL_IMPORT_VERSION){
+        migrationWarning="原版插件资料暂未导入，桌面版已有资料仍可使用。请保存原版设置并重新启动 Photoshop 后重试。";
+      }
+    }
     if(original?.found){
       const merged=markerVersion>=1
         ?mergeOriginalCredentials(entries,original.entries,{keyring})
         :mergeOriginalEntries(entries,original.entries,{keyring});
-      merged[originalMarker]=JSON.stringify({version:ORIGINAL_IMPORT_VERSION,source:original.source,importedAt:new Date().toISOString()});
-      commit(addon,merged);entries=snapshot(addon);
+      const changed=Object.keys(merged).some((k)=>merged[k]!==entries[k]);
+      if(markerVersion<ORIGINAL_IMPORT_VERSION||changed){
+        merged[originalMarker]=JSON.stringify({version:ORIGINAL_IMPORT_VERSION,source:original.source,importedAt:new Date().toISOString()});
+        commit(addon,merged);entries=snapshot(addon);
+      }
     }
   }
   // Only remove old copies after the encrypted store has acknowledged migration.

@@ -557,7 +557,7 @@ export function createFormInputs({
             </div>
             ${
               hasAssignedAsset && previewSrc
-                ? `<div class="image-capture-preview"><img src="${runtime.escapeHtml(previewSrc)}" alt="${label}" /></div>`
+                ? `<div class="image-capture-preview"><img src="${runtime.escapeHtml(previewSrc)}" alt="${label}" decoding="async" /></div>`
                 : `
                   <div class="image-capture-stage-empty-inner">
                     <svg class="capture-symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M12 8v8m-4-4h8"/></svg>

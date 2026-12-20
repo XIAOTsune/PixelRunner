@@ -642,15 +642,29 @@ export function createTaskCardsView({
     return html`<details class="running-task-platform-error"><summary>平台返回详情${errorCode ? ` · ${errorCode}` : ""}</summary>${trustedHtml(message)}${trustedHtml(response)}</details>`;
   }
 
+  function isLargeInlineImageSrc(src) {
+    return typeof src === "string" && src.startsWith("data:image/") && src.length > 160000;
+  }
+
   function extractTaskPreviewItems(task) {
     if (!task || typeof task !== "object") return [];
     const results = [];
-    const galleryThumb = index => modules.resultGallery?.findItemByTaskId?.(task.remoteTaskId || task.taskId, index)?.thumbnailSrc;
+    const findGalleryItem = index => modules.resultGallery?.findItemByTaskId?.(task.remoteTaskId || task.taskId, index);
+    const pickCardSrc = (explicitThumb, outputIndex, rawFallback) => {
+      if (explicitThumb) return explicitThumb;
+      const galleryItem = findGalleryItem(outputIndex);
+      if (galleryItem?.thumbnailSrc) return galleryItem.thumbnailSrc;
+      // Avoid stuffing multi-MB inline PNGs into 64x64 cards while the gallery
+      // thumbnail queue is already downsampling the same image asynchronously.
+      if (galleryItem && isLargeInlineImageSrc(rawFallback)) return "";
+      return rawFallback;
+    };
     const outputs = Array.isArray(task.outputs) ? task.outputs : [];
     // Gallery/placement indexes skip empty outputs. Dragging uses the raw task index.
     getValidTaskOutputs(task).forEach((out, outputIndex) => {
       const idx = outputs.indexOf(out);
-      const src = String(out.thumbnailSrc || galleryThumb(outputIndex) || out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
+      const rawFallback = String(out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
+      const src = String(pickCardSrc(String(out.thumbnailSrc || "").trim(), outputIndex, rawFallback)).trim();
       if (src) {
         results.push({
           src,
@@ -662,11 +676,12 @@ export function createTaskCardsView({
       }
     });
     if (results.length === 0) {
-      const directSrc = (task.previewDataUrl || task.dataUrl || task.outputUrl) && String(galleryThumb(0) || task.previewDataUrl || task.dataUrl || task.outputUrl).trim();
+      const rawDirect = String(task.previewDataUrl || task.dataUrl || task.outputUrl || "").trim();
+      const directSrc = rawDirect ? String(pickCardSrc("", 0, rawDirect)).trim() : "";
       if (directSrc) {
         results.push({ src: directSrc, label: String(task.appName || ""), index: 0, source: "task", placed: task.galleryPlaced === true });
-      } else if (modules.resultGallery && typeof modules.resultGallery.findItemByTaskId === "function") {
-        const hit = modules.resultGallery.findItemByTaskId(task.remoteTaskId || task.taskId);
+      } else {
+        const hit = findGalleryItem(0);
         if (hit && hit.thumbnailSrc) {
           results.push({ src: hit.thumbnailSrc, label: String(hit.label || ""), index: 0, source: "gallery", placed: Boolean(hit.returned) || task.galleryPlaced === true });
         }
@@ -797,7 +812,7 @@ export function createTaskCardsView({
       ? `
         <div class="running-task-preview-side">
           <button class="running-task-thumb-btn" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${previewItems[0].outputIndex ?? 0}" title="${taskCompareTitle}">
-            <img draggable="true" data-result-source="${previewItems[0].source || previewItems[0].index}" src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" />
+            <img draggable="true" data-result-source="${previewItems[0].source || previewItems[0].index}" src="${modules.runtime.escapeHtml(previewItems[0].src)}" alt="${appName}" loading="lazy" decoding="async" />
             <span class="running-task-thumb-zoom" aria-hidden="true">⤢</span>
             ${placedBadgeHtml}
           </button>
@@ -807,7 +822,7 @@ export function createTaskCardsView({
         ? `
           <div class="running-task-preview-side is-live-preview">
             <div class="running-task-thumb-btn is-live" title="${modules.runtime.escapeHtml(pickLocaleText("K 采样实时预览", "Live K-Sampler preview"))}">
-              <img src="${modules.runtime.escapeHtml(livePreviewSrc)}" alt="Live Preview" />
+              <img src="${modules.runtime.escapeHtml(livePreviewSrc)}" alt="Live Preview" decoding="async" />
               <span class="running-task-thumb-live-badge">LIVE</span>
             </div>
           </div>
@@ -833,7 +848,7 @@ export function createTaskCardsView({
                 return `
                   <div class="running-task-strip-item${item.placed ? " is-placed" : ""}">
                     <button class="running-task-strip-thumb" type="button" data-action="open-task-in-gallery" data-task-id="${actionTaskId}" data-output-index="${item.outputIndex}" title="${taskCompareTitle}">
-                      <img draggable="true" data-result-source="${item.index}" src="${modules.runtime.escapeHtml(item.src)}" alt="${appName} #${idx + 1}" loading="lazy" />
+                      <img draggable="true" data-result-source="${item.index}" src="${modules.runtime.escapeHtml(item.src)}" alt="${appName} #${idx + 1}" loading="lazy" decoding="async" />
                       <span class="running-task-strip-index">#${idx + 1}</span>
                       ${itemPlacedBadge}
                     </button>

@@ -816,11 +816,10 @@ body[data-theme-style="glass"]::before {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(circle at 12% 10%, var(--accent) 0%, transparent 40%),
-    radial-gradient(circle at 88% 22%, var(--cta) 0%, transparent 42%),
-    radial-gradient(circle at 76% 88%, var(--accent) 0%, transparent 46%),
-    radial-gradient(circle at 16% 84%, rgba(130, 175, 255, 0.55) 0%, transparent 42%);
-  filter: blur(44px) saturate(1.45);
+    radial-gradient(circle at 12% 10%, var(--accent) 0%, transparent 56%),
+    radial-gradient(circle at 88% 22%, var(--cta) 0%, transparent 58%),
+    radial-gradient(circle at 76% 88%, var(--accent) 0%, transparent 62%),
+    radial-gradient(circle at 16% 84%, rgba(130, 175, 255, 0.55) 0%, transparent 56%);
   opacity: 0.34;
 }
 
@@ -858,8 +857,8 @@ body[data-theme-style="glass"] #viewTools .image-splitter-tool-card {
   border-top-color: rgba(255, 255, 255, 0.42);
   border-left-color: rgba(255, 255, 255, 0.28);
   border-bottom-color: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(28px) saturate(1.75) brightness(1.05);
-  -webkit-backdrop-filter: blur(28px) saturate(1.75) brightness(1.05);
+  backdrop-filter: blur(14px) saturate(1.45) brightness(1.04);
+  -webkit-backdrop-filter: blur(14px) saturate(1.45) brightness(1.04);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.36),
     inset 0 -1px 0 rgba(0, 0, 0, 0.2),
@@ -872,8 +871,8 @@ body[data-theme-style="glass"] .view-nav {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.05));
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-top-color: rgba(255, 255, 255, 0.42);
-  backdrop-filter: blur(28px) saturate(1.8);
-  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(14px) saturate(1.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.3),
     0 8px 24px rgba(0, 0, 0, 0.2);
@@ -894,15 +893,13 @@ body[data-theme-style="glass"] .nav-active-indicator {
     0 4px 16px rgba(0, 0, 0, 0.18);
 }
 
-/* Translucent Glacial Buttons & Recessed Frosted Inputs */
+/* Translucent Glacial Buttons & Recessed Frosted Inputs (avoid nested backdrop-filter inside cards) */
 body[data-theme-style="glass"] .secondary-btn,
 body[data-theme-style="glass"] .mini-btn,
 body[data-theme-style="glass"] .ghost-btn {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.07));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.08));
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-top-color: rgba(255, 255, 255, 0.44);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 4px 12px rgba(0, 0, 0, 0.16);
 }
 
@@ -930,11 +927,9 @@ body[data-theme-style="glass"] .metric-pill,
 body[data-theme-style="glass"] .running-task-item,
 body[data-theme-style="glass"] #viewTools .tool-item,
 body[data-theme-style="glass"] .region-segmented {
-  background: rgba(12, 18, 28, 0.28);
+  background: rgba(12, 18, 28, 0.44);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-top-color: rgba(255, 255, 255, 0.26);
-  backdrop-filter: blur(16px) saturate(1.4);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
 }
 
 body[data-theme-style="glass"] .region-segmented-btn.is-active {

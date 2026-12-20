@@ -161,7 +161,7 @@ body {
 }
 
 .panel-view.active {
-  animation: pr3ViewEnter var(--pr3-dur-ui) var(--pr3-ease-spring);
+  animation: none;
 }
 
 /* ---------- 2. Subtle Tactile Press Physics (Lighter 3D Depth) ---------- */
@@ -990,23 +990,23 @@ body[data-theme-style="cream"] .log-entry[data-level="success"] { --log-color: #
 
 /* Custom Background Image Glass Readability Boost */
 body.has-custom-theme-image .view-nav {
-  background: rgba(10, 16, 24, 0.54);
-  backdrop-filter: blur(18px) saturate(1.22);
-  -webkit-backdrop-filter: blur(18px) saturate(1.22);
+  background: rgba(10, 16, 24, 0.56);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
 }
 
 body.has-custom-theme-image .language-settings-card,
 body.has-custom-theme-image .settings-collapsible,
 body.has-custom-theme-image .log-card {
-  background: linear-gradient(180deg, rgba(12, 20, 29, 0.54), rgba(12, 20, 29, 0.36));
-  backdrop-filter: blur(16px) saturate(1.18);
-  -webkit-backdrop-filter: blur(16px) saturate(1.18);
+  background: linear-gradient(180deg, rgba(12, 20, 29, 0.56), rgba(12, 20, 29, 0.38));
+  backdrop-filter: blur(12px) saturate(1.16);
+  -webkit-backdrop-filter: blur(12px) saturate(1.16);
 }
 
 body.has-custom-theme-image .workspace-run-card {
-  background: linear-gradient(180deg, rgba(12, 20, 29, 0.62), rgba(10, 16, 24, 0.72));
-  backdrop-filter: blur(18px) saturate(1.2);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  background: linear-gradient(180deg, rgba(12, 20, 29, 0.64), rgba(10, 16, 24, 0.74));
+  backdrop-filter: blur(12px) saturate(1.18);
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
 }
 
 @media (prefers-reduced-motion: reduce) {

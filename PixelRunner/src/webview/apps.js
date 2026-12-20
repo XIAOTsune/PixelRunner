@@ -507,6 +507,9 @@ import { draftStore } from "./draft-store.js";
   }
 
   async function saveAppsToStorage(apps, options = {}) {
+    if (modules.runtime.isPluginRuntime() && modules.state.state.appsLoaded === false && !options.allowBeforeLoad) {
+      throw new Error("应用列表尚未完成加载，已阻止写入以保护原有应用数据，请重新加载面板后重试。");
+    }
     const normalizedApps = modules.state.normalizeAppList(apps).map((item) => ({
       id: item.id,
       appId: item.appId,
@@ -809,6 +812,7 @@ import { draftStore } from "./draft-store.js";
 
   async function refreshWorkspaceApps(options = {}) {
     modules.state.state.apps = await loadAppsFromStorage();
+    modules.state.state.appsLoaded = true;
     await hydrateCurrentApp({ quiet: true, preserveEmpty: options.preserveEmpty });
     renderSavedAppsList();
     renderAppPickerList();

@@ -6,6 +6,7 @@
   flex-wrap: nowrap !important;
   align-items: center;
   gap: 10px;
+  contain: style;
 }
 
 .running-task-item.has-side-preview .running-task-main {

@@ -169,3 +169,55 @@ test("failed native writes preserve the only legacy copy and never mirror later 
   assert.throws(()=>store.setItem("rh_api_key","failed"));
   assert.equal(store.getItem("rh_api_key"),"updated");
 });
+
+test("mixed-format rh_ai_apps_v2 (v3 object + legacy array) preserves all user apps and newer keys",()=>{
+  const current={
+    rh_ai_apps_v2:JSON.stringify({version:3,appsByRegion:{cn:[{id:"builtin-1",name:"内置应用"}],global:[]}}),
+    rh_api_key:"desktop-key"
+  };
+  const original={
+    rh_ai_apps_v2:JSON.stringify([
+      {id:"builtin-1",name:"旧版内置"},
+      {id:"user-cn",name:"用户自定义国内应用"},
+      {id:"user-global",name:"User Global App",region:"global"}
+    ]),
+    "pixelrunner.panel.v1":JSON.stringify({stars:["user-cn"],compact:true}),
+    "pixelrunner.comfyui.presets.v1":JSON.stringify({wf1:{presetA:{}}}),
+    "pixelrunner.sound_preset.v1":"builtin:chime"
+  };
+  const merged=mergeOriginalEntries(current,original,{keyring:testKeyring});
+  const apps=JSON.parse(merged.rh_ai_apps_v2);
+  assert.equal(apps.version,3);
+  assert.deepEqual(apps.appsByRegion.cn.map((a)=>a.id),["builtin-1","user-cn"]);
+  assert.equal(apps.appsByRegion.cn[0].name,"内置应用");
+  assert.deepEqual(apps.appsByRegion.global.map((a)=>a.id),["user-global"]);
+  assert.equal(merged["pixelrunner.sound_preset.v1"],"builtin:chime");
+  assert.equal(JSON.parse(merged["pixelrunner.panel.v1"]).compact,true);
+  assert.ok(JSON.parse(merged["pixelrunner.comfyui.presets.v1"]).wf1);
+});
+
+test("v2 desktop store backfills license and API key if still missing without resurrecting deleted prompts",()=>{
+  const psInstallId=generateInstallationId();
+  const psActivation=issueTestLicense(psInstallId,"PR-PS-LATE-ACT");
+  const current={
+    "pixelrunner.desktop.importedOriginal.v1":JSON.stringify({version:2,source:"Photoshop 26",importedAt:"2026-12-01T00:00:00.000Z"}),
+    rh_prompt_templates:"[]",
+    rh_api_key:"",
+    [INSTALLATION_ID_STORAGE_KEY]:generateInstallationId()
+  };
+  const original={
+    rh_api_key:"late-ps-key",
+    rh_prompt_templates:'[{"id":"should-not-resurrect"}]',
+    [INSTALLATION_ID_STORAGE_KEY]:psInstallId,
+    [ACTIVATION_STORAGE_KEY]:psActivation
+  };
+  const data=fixture(current,{found:true,source:"Photoshop 26",entries:original});
+  const store=createDesktopStorage(data.addon,{keyring:testKeyring});
+  assert.equal(store.getItem("rh_api_key"),"late-ps-key");
+  assert.equal(store.getItem(INSTALLATION_ID_STORAGE_KEY),psInstallId);
+  assert.equal(store.getItem(ACTIVATION_STORAGE_KEY),psActivation);
+  assert.equal(store.getItem("rh_prompt_templates"),"[]");
+  const nextLaunch=createDesktopStorage(data.addon,{keyring:testKeyring});
+  assert.equal(data.readOriginal,1,"once active license and key exist, no further PS scans run");
+  assert.equal(nextLaunch.getItem(ACTIVATION_STORAGE_KEY),psActivation);
+});

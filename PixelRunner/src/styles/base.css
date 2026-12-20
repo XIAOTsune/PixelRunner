@@ -75,7 +75,12 @@ body.has-glass-theme .overlay-card,
 body.has-glass-theme .workspace-app-card,
 body.has-glass-theme .workspace-input-card,
 body.has-glass-theme .workspace-run-card,
-body.has-glass-theme .log-card,
+body.has-glass-theme .log-card {
+  background-color: rgba(var(--surface-rgb), var(--surface-glass-alpha));
+  backdrop-filter: blur(12px) saturate(1.16);
+  -webkit-backdrop-filter: blur(12px) saturate(1.16);
+}
+
 body.has-glass-theme .input-zone,
 body.has-glass-theme .picker-list,
 body.has-glass-theme .summary-strip,
@@ -86,8 +91,6 @@ body.has-glass-theme .picker-item,
 body.has-glass-theme .list-item,
 body.has-glass-theme .tool-item {
   background-color: rgba(var(--surface-rgb), var(--surface-glass-alpha));
-  backdrop-filter: blur(18px) saturate(1.18);
-  -webkit-backdrop-filter: blur(18px) saturate(1.18);
 }
 
 body.has-glass-theme .surface-card {
@@ -119,7 +122,13 @@ body.has-custom-theme-image .overlay-card,
 body.has-custom-theme-image .workspace-app-card,
 body.has-custom-theme-image .workspace-input-card,
 body.has-custom-theme-image .workspace-run-card,
-body.has-custom-theme-image .log-card,
+body.has-custom-theme-image .log-card {
+  background-color: rgba(10, 18, 26, 0.42);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
+  backdrop-filter: blur(12px) saturate(1.16);
+  -webkit-backdrop-filter: blur(12px) saturate(1.16);
+}
+
 body.has-custom-theme-image .selection-meta,
 body.has-custom-theme-image .diagnostic-box,
 body.has-custom-theme-image .list-shell,
@@ -130,10 +139,8 @@ body.has-custom-theme-image .summary-strip,
 body.has-custom-theme-image .picker-item,
 body.has-custom-theme-image .list-item,
 body.has-custom-theme-image .tool-item {
-  background-color: rgba(10, 18, 26, 0.34);
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.025));
-  backdrop-filter: blur(14px) saturate(1.18);
-  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  background-color: rgba(10, 18, 26, 0.48);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
 }
 
 body.has-custom-theme-image .workspace-app-card,
@@ -142,9 +149,9 @@ body.has-custom-theme-image .workspace-run-card,
 body.has-custom-theme-image .log-card,
 body.has-custom-theme-image .overlay-card {
   background:
-    linear-gradient(180deg, rgba(12, 20, 29, 0.48), rgba(12, 20, 29, 0.28));
-  backdrop-filter: blur(18px) saturate(1.2);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    linear-gradient(180deg, rgba(12, 20, 29, 0.52), rgba(12, 20, 29, 0.34));
+  backdrop-filter: blur(12px) saturate(1.18);
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
 }
 
 body.has-glass-theme .workspace-input-card,
@@ -164,16 +171,14 @@ body.has-custom-theme-image .workspace-app-meta,
 body.has-custom-theme-image .image-capture-stage,
 body.has-custom-theme-image .image-capture-preview {
   background:
-    linear-gradient(180deg, rgba(8, 14, 21, 0.4), rgba(8, 14, 21, 0.26));
-  backdrop-filter: blur(10px) saturate(1.14);
-  -webkit-backdrop-filter: blur(10px) saturate(1.14);
+    linear-gradient(180deg, rgba(8, 14, 21, 0.56), rgba(8, 14, 21, 0.42));
 }
 
 body.has-custom-theme-image .view-nav,
 body.has-custom-theme-image .panel-header-strip {
-  background-color: rgba(12, 20, 29, 0.38);
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  background-color: rgba(12, 20, 29, 0.44);
+  backdrop-filter: blur(12px) saturate(1.18);
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
 }
 
 body.has-custom-theme-image .primary-btn,
@@ -543,6 +548,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  contain: layout style;
 }
 
 .panel-view.is-hidden {

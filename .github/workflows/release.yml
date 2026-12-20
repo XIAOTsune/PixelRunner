@@ -252,6 +252,16 @@ jobs:
           if [ -z "$NOTES" ]; then
             NOTES="PixelRunner ${TAG} 正式发布，包含标准 UXP 通用版、Windows 桌面版与 macOS 桌面版。"
           fi
+          PREV_MANIFEST="/tmp/pixelrunner-prev-update-manifest.json"
+          git fetch origin main >/dev/null 2>&1 || true
+          if git show origin/main:update-manifest.json > "$PREV_MANIFEST" 2>/dev/null; then
+            HISTORY_ARG="--history-from $PREV_MANIFEST"
+          elif [ -f ./update-manifest.json ]; then
+            cp ./update-manifest.json "$PREV_MANIFEST"
+            HISTORY_ARG="--history-from $PREV_MANIFEST"
+          else
+            HISTORY_ARG=""
+          fi
           node ./scripts/generate-update-manifest.mjs \
             --version "$VER" \
             --tag "$TAG" \
@@ -259,6 +269,7 @@ jobs:
             --assets-dir ./release-assets \
             --notes "$NOTES" \
             --notes-en "$INPUT_NOTES_EN" \
+            $HISTORY_ARG \
             --out ./update-manifest.json
           cp ./update-manifest.json ./release-assets/update-manifest.json
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"

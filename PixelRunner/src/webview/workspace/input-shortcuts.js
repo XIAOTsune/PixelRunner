@@ -123,6 +123,17 @@ export function bindInputShortcuts({ modules, container, runButton, hasVisibleMo
     event.dataTransfer.clearData();
     event.dataTransfer.setData(RESULT_TYPE, "1");
     event.dataTransfer.effectAllowed = "copy";
+    if (typeof event.dataTransfer.setDragImage === "function") {
+      // Avoid rasterizing a large remote transparent PNG as an OS drag ghost.
+      const dragAnchor = (image.naturalWidth > 320 || image.naturalHeight > 320)
+        ? (image.closest("button") || image)
+        : image;
+      const w = Math.max(24, Math.min(64, dragAnchor.clientWidth || 48));
+      const h = Math.max(24, Math.min(64, dragAnchor.clientHeight || 48));
+      try {
+        event.dataTransfer.setDragImage(dragAnchor, Math.round(w / 2), Math.round(h / 2));
+      } catch (_) {}
+    }
     if (galleryId) gallery.classList.add("is-dragging-reference");
     // The thumbnail can be detached by a status update before dragend bubbles to the document.
     image.addEventListener("dragend", clearDrag, { once: true });

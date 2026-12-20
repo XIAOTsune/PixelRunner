@@ -245,6 +245,8 @@ import { CAPTURE_RESOLUTION_LIMITS } from "../shared/capture-resolution.js";
     runningHubInviteStatus: "",
     thirdPartySettings: normalizeThirdPartySettings(DEFAULT_THIRD_PARTY_SETTINGS),
     settingsLoaded: false,
+    appsLoaded: false,
+    templatesLoaded: false,
     accountSummary: {
       balance: null,
       points: null,

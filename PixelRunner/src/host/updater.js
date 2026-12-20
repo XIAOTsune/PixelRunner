@@ -1,13 +1,18 @@
 import { fetchWithTimeout, parseJsonSafe } from "../shared/http-utils.js";
 import {
+  MAX_UPDATE_HISTORY_ENTRIES,
   buildUpdateCheckSources,
+  buildUpdateHistoryApiUrl,
+  classifyReleaseRelation,
   computeSha256Hex,
   getBuildFlavorMeta,
   isNewerVersion,
   isSafeUpdateHttpsUrl,
+  mergeReleaseHistory,
   normalizeBuildFlavor,
   normalizeSemver,
   parseGitHubReleaseResponse,
+  parseGitHubReleasesListResponse,
   parseUpdateManifest
 } from "../shared/updater-config.js";
 
@@ -50,34 +55,87 @@ async function fetchUpdateResponse(url, options = {}, timeoutMs = 8000) {
   return response;
 }
 
-// The host selects the package for this build. The UI can only request the
-// exact download returned by the most recent successful update check.
+function formatReleaseForFlavor(release, currentVersion, flavor) {
+  const packages = release && release.packages && typeof release.packages === "object" ? release.packages : {};
+  const matchedPackage = packages[flavor] || null;
+  return {
+    version: release.version,
+    tag: release.tag,
+    publishedAt: release.publishedAt || "",
+    releaseUrl: release.releaseUrl || "",
+    notes: release.notes || "",
+    notesEn: release.notesEn || "",
+    relation: classifyReleaseRelation(release.version, currentVersion),
+    matchedPackage,
+    packages
+  };
+}
+
+function makeApprovedPackageKey(pkg) {
+  if (!pkg || !pkg.url || !pkg.sha256) return "";
+  return `${pkg.url}|${pkg.sha256}`;
+}
+
+// The host selects verified packages for this build. The UI can only request
+// an exact download previously approved by the host from a check or history fetch.
 export function createUpdater(currentVersion, flavor) {
-  let approved = null;
-  let generation = 0;
+  let checkApproved = new Map();
+  let historyApproved = new Map();
+  let checkGeneration = 0;
+  let historyGeneration = 0;
+
+  const registerApproved = (targetMap, pkg) => {
+    const key = makeApprovedPackageKey(pkg);
+    if (key) targetMap.set(key, { ...pkg });
+  };
+
   return {
     async check(args = []) {
-      const id = ++generation;
-      approved = null;
+      const id = ++checkGeneration;
+      checkApproved = new Map();
+      historyApproved = new Map();
       const result = await checkForAppUpdate([{ currentVersion, flavor, timeoutMs: args[0]?.timeoutMs }]);
-      if (id === generation && result.hasUpdate && result.matchedPackage) approved = { ...result.matchedPackage };
+      if (id === checkGeneration) {
+        if (result.matchedPackage) registerApproved(checkApproved, result.matchedPackage);
+        if (Array.isArray(result.history)) {
+          for (const entry of result.history) {
+            if (entry && entry.matchedPackage) registerApproved(checkApproved, entry.matchedPackage);
+          }
+        }
+      }
+      return result;
+    },
+    async getHistory(args = []) {
+      const id = ++historyGeneration;
+      historyApproved = new Map();
+      const result = await fetchUpdateHistory([{
+        currentVersion,
+        flavor,
+        timeoutMs: args[0]?.timeoutMs,
+        limit: args[0]?.limit
+      }]);
+      if (id === historyGeneration && Array.isArray(result.releases)) {
+        for (const entry of result.releases) {
+          if (entry && entry.matchedPackage) registerApproved(historyApproved, entry.matchedPackage);
+        }
+      }
       return result;
     },
     async download(args = [], options = {}) {
-      const pkg = approved;
-      if (!pkg || args[0]?.url !== pkg.url || args[0]?.expectedSha256 !== pkg.sha256) throw new Error("请重新检查更新后再下载匹配的安装包");
+      const reqUrl = String(args[0]?.url || "").trim();
+      const reqSha256 = String(args[0]?.expectedSha256 || "").trim().toLowerCase();
+      const key = reqUrl && reqSha256 ? `${reqUrl}|${reqSha256}` : "";
+      const pkg = (key && (checkApproved.get(key) || historyApproved.get(key))) || null;
+      if (!pkg) throw new Error("请重新检查更新后再下载匹配的安装包");
       return downloadAppUpdatePackage([{ url: pkg.url, fileName: pkg.name, expectedSize: pkg.size, expectedSha256: pkg.sha256 }], options);
     }
   };
 }
 
-async function checkForAppUpdate(args) {
-  const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
-  const currentVersion = normalizeSemver(payload.currentVersion || "0.0.0") || "0.0.0";
-  const flavor = normalizeBuildFlavor(payload.flavor);
-  const flavorMeta = getBuildFlavorMeta(flavor);
-  const perSourceTimeoutMs = Math.max(3000, Math.min(20000, Number(payload.timeoutMs) || 8000));
-  const sources = buildUpdateCheckSources();
+async function fetchManifestFromSources(perSourceTimeoutMs, includeGithubLatestFallback = true) {
+  const sources = buildUpdateCheckSources().filter((source) =>
+    includeGithubLatestFallback ? true : source.kind === "manifest"
+  );
   const errors = [];
 
   for (const source of sources) {
@@ -100,32 +158,114 @@ async function checkForAppUpdate(args) {
       if (!manifest || !manifest.version) {
         throw new Error("更新清单格式无效");
       }
-      const matchedPackage = manifest.packages[flavor] || null;
-      return {
-        ok: true,
-        checkedAt: Date.now(),
-        source: source.id,
-        sourceLabel: source.label,
-        currentVersion,
-        flavor,
-        flavorLabelZh: flavorMeta.labelZh,
-        flavorLabelEn: flavorMeta.labelEn,
-        latestVersion: manifest.version,
-        tag: manifest.tag,
-        hasUpdate: isNewerVersion(manifest.version, currentVersion),
-        publishedAt: manifest.publishedAt,
-        releaseUrl: manifest.releaseUrl,
-        notes: manifest.notes,
-        notesEn: manifest.notesEn,
-        matchedPackage,
-        packages: manifest.packages
-      };
+      return { manifest, source, errors };
     } catch (error) {
       errors.push(`${source.label}: ${String(error && error.message || error || "unknown")}`);
     }
   }
+  return { manifest: null, source: null, errors };
+}
+
+async function checkForAppUpdate(args) {
+  const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
+  const currentVersion = normalizeSemver(payload.currentVersion || "0.0.0") || "0.0.0";
+  const flavor = normalizeBuildFlavor(payload.flavor);
+  const flavorMeta = getBuildFlavorMeta(flavor);
+  const perSourceTimeoutMs = Math.max(3000, Math.min(20000, Number(payload.timeoutMs) || 8000));
+  const { manifest, source, errors } = await fetchManifestFromSources(perSourceTimeoutMs, true);
+
+  if (manifest && source) {
+    const matchedPackage = manifest.packages[flavor] || null;
+    const history = (Array.isArray(manifest.history) ? manifest.history : [manifest])
+      .map((entry) => formatReleaseForFlavor(entry, currentVersion, flavor));
+    return {
+      ok: true,
+      checkedAt: Date.now(),
+      source: source.id,
+      sourceLabel: source.label,
+      currentVersion,
+      flavor,
+      flavorLabelZh: flavorMeta.labelZh,
+      flavorLabelEn: flavorMeta.labelEn,
+      latestVersion: manifest.version,
+      tag: manifest.tag,
+      hasUpdate: isNewerVersion(manifest.version, currentVersion),
+      publishedAt: manifest.publishedAt,
+      releaseUrl: manifest.releaseUrl,
+      notes: manifest.notes,
+      notesEn: manifest.notesEn,
+      matchedPackage,
+      packages: manifest.packages,
+      history
+    };
+  }
 
   throw new Error(`无法连接 GitHub 检查更新（请检查网络或代理设置）。详情：${errors.slice(0, 2).join("；")}`);
+}
+
+async function fetchUpdateHistory(args) {
+  const payload = args && args[0] && typeof args[0] === "object" ? args[0] : {};
+  const currentVersion = normalizeSemver(payload.currentVersion || "0.0.0") || "0.0.0";
+  const flavor = normalizeBuildFlavor(payload.flavor);
+  const flavorMeta = getBuildFlavorMeta(flavor);
+  const perSourceTimeoutMs = Math.max(3000, Math.min(20000, Number(payload.timeoutMs) || 9000));
+  const limit = Math.max(1, Math.min(50, Number(payload.limit) || MAX_UPDATE_HISTORY_ENTRIES));
+
+  const sourcesUsed = [];
+  const errors = [];
+  let manifestHistory = [];
+  let githubReleasesHistory = [];
+
+  const manifestResult = await fetchManifestFromSources(perSourceTimeoutMs, false);
+  if (manifestResult.manifest && manifestResult.source) {
+    sourcesUsed.push(manifestResult.source.id);
+    manifestHistory = Array.isArray(manifestResult.manifest.history)
+      ? manifestResult.manifest.history
+      : [manifestResult.manifest];
+  } else if (manifestResult.errors.length) {
+    errors.push(...manifestResult.errors);
+  }
+
+  try {
+    const listUrl = buildUpdateHistoryApiUrl(limit);
+    const response = await fetchUpdateResponse(
+      listUrl,
+      { method: "GET", headers: { Accept: "application/vnd.github+json" } },
+      perSourceTimeoutMs
+    );
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const rawText = await response.text().catch(() => "");
+    const json = parseJsonSafe(rawText);
+    const parsedList = parseGitHubReleasesListResponse(json, limit);
+    if (parsedList.length > 0) {
+      githubReleasesHistory = parsedList;
+      sourcesUsed.push("github-releases-list-api");
+    } else if (!Array.isArray(json)) {
+      throw new Error("历史版本响应格式无效");
+    }
+  } catch (error) {
+    errors.push(`GitHub Releases API: ${String(error && error.message || error || "unknown")}`);
+  }
+
+  const merged = mergeReleaseHistory(manifestHistory, githubReleasesHistory, limit);
+  if (merged.length === 0) {
+    throw new Error(`无法获取历史版本列表（请检查网络或代理设置）。详情：${errors.slice(0, 2).join("；")}`);
+  }
+
+  const releases = merged.map((entry) => formatReleaseForFlavor(entry, currentVersion, flavor));
+  return {
+    ok: true,
+    fetchedAt: Date.now(),
+    currentVersion,
+    flavor,
+    flavorLabelZh: flavorMeta.labelZh,
+    flavorLabelEn: flavorMeta.labelEn,
+    latestVersion: releases[0] ? releases[0].version : "",
+    sourcesUsed,
+    releases
+  };
 }
 
 const UPDATE_RANGE_CHUNK_BYTES = 512 * 1024;

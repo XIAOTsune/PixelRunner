@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { checkedBatchPlay, withHistory } from "../src/host/photoshop/commands.js";
 import { placeSessionToken } from "../src/host/photoshop/service.js";
 import { createSettingsStorage } from "../src/host/settings-storage.js";
+import { createUxpDataMirror, DISPOSABLE_CACHE_KEYS } from "../src/host/uxp-data-mirror.js";
 import { createRenderWorker } from "../src/webview/render-worker.js";
 import { renderFilmImageData } from "../src/webview/post-fx/renderer.js";
 import { fetchRunningHubAppPreview, parseRunningHubApp } from "../src/host/runninghub-parser.js";
@@ -75,6 +76,74 @@ assert.deepEqual(await boundedSettings.getMany([key, "rh_settings", "pixelrunner
 assert.equal(hangingReads, 1, "timeout disables further slow secureStorage probes in the session");
 assert.equal(await boundedSettings.set(key, "after-timeout"), true);
 assert.equal(legacy.get(key), "after-timeout");
+
+// UXP PluginData mirror: atomic .bak rollover, recovery after localStorage wipe, corrupt primary fallback, and quota eviction
+{
+  const virtualFiles = new Map();
+  const mockUxpStorage = {
+    formats: { utf8: "utf8" },
+    localFileSystem: {
+      async getDataFolder() {
+        return {
+          async getEntry(name) {
+            if (!virtualFiles.has(name)) throw new Error("ENOENT");
+            return { async read() { return virtualFiles.get(name); } };
+          },
+          async createFile(name) {
+            return { async write(content) { virtualFiles.set(name, String(content)); } };
+          }
+        };
+      }
+    }
+  };
+  const diskLocalMap = new Map();
+  let simulateQuotaFull = false;
+  const quotaLocal = {
+    getItem: (k) => diskLocalMap.get(k) ?? null,
+    removeItem: (k) => diskLocalMap.delete(k),
+    setItem(k, v) {
+      if (simulateQuotaFull && DISPOSABLE_CACHE_KEYS.some((ck) => diskLocalMap.has(ck))) {
+        throw new Error("QuotaExceededError");
+      }
+      diskLocalMap.set(k, String(v));
+    }
+  };
+  const mirror1 = createUxpDataMirror(() => mockUxpStorage);
+  const durable = createSettingsStorage(() => quotaLocal, () => null, { mirror: mirror1 });
+  await durable.set("rh_api_key", "mirror-api-key-1");
+  await durable.set("rh_ai_apps_v2", JSON.stringify({ version: 3, appsByRegion: { cn: [{ id: "a1", name: "App1" }], global: [] } }));
+  await durable.set("pixelrunner.license.installationId.v1", "install-id-1");
+  await durable.set("pixelrunner.license.activation.v1", "PRL2.fake.sig");
+  assert.ok(virtualFiles.has("user-data-mirror.v1.json"), "primary mirror file must be created");
+  assert.ok(virtualFiles.has("user-data-mirror.v1.bak"), "backup mirror file must rotate on subsequent writes");
+
+  // Quota eviction: disposable caches get cleared automatically so critical writes succeed
+  diskLocalMap.set(DISPOSABLE_CACHE_KEYS[0], "x".repeat(1024));
+  simulateQuotaFull = true;
+  await durable.set("rh_prompt_templates", JSON.stringify([{ id: "t1", title: "Saved Prompt" }]));
+  simulateQuotaFull = false;
+  assert.equal(diskLocalMap.has(DISPOSABLE_CACHE_KEYS[0]), false, "disposable cache should be evicted on quota failure");
+  assert.equal(JSON.parse(diskLocalMap.get("rh_prompt_templates"))[0].title, "Saved Prompt");
+
+  // Full localStorage wipe -> recover all critical keys via PluginData mirror
+  diskLocalMap.clear();
+  const mirror2 = createUxpDataMirror(() => mockUxpStorage);
+  const restored = createSettingsStorage(() => quotaLocal, () => null, { mirror: mirror2 });
+  const syncStats = await restored.hydrateMirror();
+  assert.equal(syncStats.restored, 5);
+  assert.equal(await restored.get("rh_api_key"), "mirror-api-key-1");
+  assert.equal(await restored.get("pixelrunner.license.installationId.v1"), "install-id-1");
+  assert.equal(await restored.get("pixelrunner.license.activation.v1"), "PRL2.fake.sig");
+  assert.equal(JSON.parse(await restored.get("rh_prompt_templates"))[0].title, "Saved Prompt");
+
+  // Corrupt primary mirror -> recover transparently from .bak
+  diskLocalMap.clear();
+  virtualFiles.set("user-data-mirror.v1.json", "{corrupt-json");
+  const mirror3 = createUxpDataMirror(() => mockUxpStorage);
+  const bakRecovered = createSettingsStorage(() => quotaLocal, () => null, { mirror: mirror3 });
+  assert.equal(await bakRecovered.get("rh_api_key"), "mirror-api-key-1");
+  assert.equal(await bakRecovered.get("pixelrunner.license.activation.v1"), "PRL2.fake.sig");
+}
 
 const source = { width: 128, height: 8, data: Uint8ClampedArray.from({ length: 4096 }, (_, i) => i % 4 === 3 ? 255 : (i * 11) % 256) };
 assert.notDeepEqual(renderFilmImageData(source, { dispersion: 100 }).data, renderFilmImageData(source, { dispersion: 0 }).data);

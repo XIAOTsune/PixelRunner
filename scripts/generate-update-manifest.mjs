@@ -11,7 +11,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  BUILD_FLAVOR_META,
+  MAX_UPDATE_HISTORY_ENTRIES,
   UPDATER_REPO_SLUG,
+  compareSemver,
   matchAssetFlavorByName,
   normalizeSemver
 } from "../PixelRunner/src/shared/updater-config.js";
@@ -26,6 +29,8 @@ function parseArgs(argv) {
     repo: UPDATER_REPO_SLUG,
     assetsDir: "",
     out: path.join(ROOT_DIR, "update-manifest.json"),
+    historyFrom: "",
+    maxHistory: MAX_UPDATE_HISTORY_ENTRIES,
     notes: "",
     notesEn: "",
     notesFile: ""
@@ -37,11 +42,62 @@ function parseArgs(argv) {
     else if (arg === "--repo") opts.repo = String(argv[++i] || "").trim();
     else if (arg === "--assets-dir") opts.assetsDir = String(argv[++i] || "").trim();
     else if (arg === "--out") opts.out = String(argv[++i] || "").trim();
+    else if (arg === "--history-from") opts.historyFrom = String(argv[++i] || "").trim();
+    else if (arg === "--max-history") opts.maxHistory = Math.max(1, Math.min(50, Number(argv[++i]) || MAX_UPDATE_HISTORY_ENTRIES));
     else if (arg === "--notes") opts.notes = String(argv[++i] || "");
     else if (arg === "--notes-en") opts.notesEn = String(argv[++i] || "");
     else if (arg === "--notes-file") opts.notesFile = String(argv[++i] || "").trim();
   }
   return opts;
+}
+
+function sanitizeHistoryEntryForRepo(entry, repo) {
+  if (!entry || typeof entry !== "object") return null;
+  const version = normalizeSemver(entry.version || entry.tag);
+  if (!version) return null;
+  const tag = String(entry.tag || `v${version}`).trim();
+  if (normalizeSemver(tag) !== version) return null;
+  const repoPrefix = `https://github.com/${repo}/releases/`;
+  const rawReleaseUrl = String(entry.releaseUrl || "").trim();
+  if (rawReleaseUrl && !rawReleaseUrl.startsWith(repoPrefix)) return null;
+  const releaseUrl = rawReleaseUrl || `${repoPrefix}tag/${encodeURIComponent(tag)}`;
+  const rawPackages = entry.packages && typeof entry.packages === "object" ? entry.packages : {};
+  const packages = {};
+  for (const flavor of Object.keys(BUILD_FLAVOR_META)) {
+    const pkg = rawPackages[flavor];
+    if (!pkg || typeof pkg !== "object") continue;
+    const name = String(pkg.name || "").trim();
+    const url = String(pkg.url || "").trim();
+    const size = Number(pkg.size);
+    const sha256 = String(pkg.sha256 || "").trim().toLowerCase();
+    const expectedUrl = `${repoPrefix}download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+    if (!name || /[\\/]/.test(name) || matchAssetFlavorByName(name) !== flavor) continue;
+    if (url !== expectedUrl) continue;
+    if (!Number.isSafeInteger(size) || size <= 0 || size > 256 * 1024 * 1024) continue;
+    if (!/^[0-9a-f]{64}$/.test(sha256)) continue;
+    packages[flavor] = { name, url, size, sha256 };
+  }
+  return {
+    version,
+    tag,
+    publishedAt: String(entry.publishedAt || "").trim(),
+    releaseUrl,
+    notes: String(entry.notes || "").trim(),
+    notesEn: String(entry.notesEn || "").trim(),
+    packages
+  };
+}
+
+function loadPreviousHistory(filePath, repo) {
+  if (!filePath || !fs.existsSync(filePath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object") return [];
+    const candidates = [parsed, ...(Array.isArray(parsed.history) ? parsed.history : [])];
+    return candidates.map((item) => sanitizeHistoryEntryForRepo(item, repo)).filter(Boolean);
+  } catch (_) {
+    return [];
+  }
 }
 
 function sha256File(filePath) {
@@ -100,8 +156,7 @@ function main() {
   }
 
   if (Object.keys(packages).length !== 3) throw new Error("Expected one release archive per platform");
-  const output = {
-    schemaVersion: 1,
+  const currentEntry = {
     version,
     tag,
     publishedAt: new Date().toISOString(),
@@ -112,9 +167,28 @@ function main() {
   };
 
   const outPath = path.resolve(opts.out);
+  const historySourcePath = opts.historyFrom ? path.resolve(opts.historyFrom) : outPath;
+  const previousHistory = loadPreviousHistory(historySourcePath, repo);
+  const historyByVersion = new Map();
+  historyByVersion.set(currentEntry.version, currentEntry);
+  for (const prev of previousHistory) {
+    if (!historyByVersion.has(prev.version)) {
+      historyByVersion.set(prev.version, prev);
+    }
+  }
+  const history = Array.from(historyByVersion.values())
+    .sort((left, right) => compareSemver(right.version, left.version))
+    .slice(0, opts.maxHistory);
+
+  const output = {
+    schemaVersion: 1,
+    ...currentEntry,
+    history
+  };
+
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, `${JSON.stringify(output, null, 2)}\n`, "utf8");
-  console.log(`Generated update manifest: ${outPath} (version=${version}, packages=${Object.keys(packages).join(",") || "none"})`);
+  console.log(`Generated update manifest: ${outPath} (version=${version}, packages=${Object.keys(packages).join(",") || "none"}, history=${history.length})`);
 }
 
 main();

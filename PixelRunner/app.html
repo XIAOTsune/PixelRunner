@@ -1003,9 +1003,10 @@
               <div class="action-row">
                 <button id="btnCheckUpdate" class="primary-btn" type="button" data-i18n="settings.update.checkNow">检查更新</button>
                 <button id="btnOpenUpdateModalInline" class="primary-btn" type="button" hidden data-i18n="settings.update.viewAndDownload">查看并下载新版本</button>
+                <button id="btnOpenUpdateHistory" class="secondary-btn" type="button" data-i18n="settings.update.historyAndRollback">历史版本与回退</button>
                 <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
               </div>
-              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」，即可查看新版本并下载适合当前平台的安装包。</div>
+              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」查看新版本，或点击「历史版本与回退」查看过往更新记录与下载旧版本。</div>
             </div>
           </details>
         </div>
@@ -2368,22 +2369,71 @@
       <div class="card-head">
         <div>
           <p class="card-kicker" data-i18n="settings.update.title">在线更新</p>
-          <h3 id="updateModalTitle" class="card-title" data-i18n="settings.update.modalTitle">发现新版本</h3>
+          <h3 id="updateModalTitle" class="card-title" data-i18n="settings.update.modalTitle">版本更新与回退</h3>
         </div>
         <button id="updateModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
+      <div class="update-modal-tabs" role="tablist">
+        <button id="btnUpdateTabLatest" class="update-modal-tab is-active" type="button" role="tab" aria-selected="true" data-i18n="settings.update.tabLatest">最新版本</button>
+        <button id="btnUpdateTabHistory" class="update-modal-tab" type="button" role="tab" aria-selected="false" data-i18n="settings.update.tabHistory">历史版本与回退</button>
+      </div>
       <div class="update-modal-body">
-        <div id="updateModalVersionRange" class="update-modal-version">v3.2.1</div>
-        <div id="updateModalMeta" class="field-hint"></div>
-        <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载后会自动校验文件完整性。请解压安装包，按包内说明安装。</div>
-        <div class="update-notes-section">
-          <span class="field-label" data-i18n="settings.update.releaseNotes">本次更新内容</span>
-          <pre id="updateModalNotes" class="update-notes-box"></pre>
+        <div id="updateLatestPanel" class="update-tab-panel" role="tabpanel">
+          <div id="updateModalVersionRange" class="update-modal-version">v3.2.1</div>
+          <div id="updateModalMeta" class="field-hint"></div>
+          <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载后会自动校验文件完整性。请解压安装包，按包内说明安装。</div>
+          <div class="update-notes-section">
+            <span class="field-label" data-i18n="settings.update.releaseNotes">本次更新内容</span>
+            <pre id="updateModalNotes" class="update-notes-box"></pre>
+          </div>
+          <div class="update-package-box">
+            <span class="field-label" data-i18n="settings.update.matchedPackage">已为你匹配的安装包</span>
+            <div id="updateModalPackageInfo" class="update-package-info"></div>
+          </div>
+          <div class="action-row update-modal-actions">
+            <button id="btnUpdateDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.downloadPackage">下载安装包</button>
+            <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开保存位置</button>
+            <button id="btnUpdateOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
+            <button id="btnUpdateSkipVersion" class="ghost-btn" type="button" data-i18n="settings.update.skipVersion">暂不提示此版本</button>
+          </div>
         </div>
-        <div class="update-package-box">
-          <span class="field-label" data-i18n="settings.update.matchedPackage">已为你匹配的安装包</span>
-          <div id="updateModalPackageInfo" class="update-package-info"></div>
+
+        <div id="updateHistoryPanel" class="update-tab-panel" role="tabpanel" hidden>
+          <div class="update-history-toolbar">
+            <span id="updateHistorySummary" class="field-hint"></span>
+            <button id="btnRefreshUpdateHistory" class="mini-btn" type="button" data-i18n="settings.update.refreshHistory">刷新</button>
+          </div>
+          <div id="updateHistoryList" class="update-history-list" role="listbox" aria-label="历史版本列表" data-i18n-aria-label="settings.update.historyListAria"></div>
+          <div id="updateHistoryDetail" class="update-history-detail" hidden>
+            <div class="update-history-detail-head">
+              <div id="updateHistoryDetailVersion" class="update-modal-version"></div>
+              <div id="updateHistoryDetailMeta" class="field-hint"></div>
+            </div>
+            <div id="updateRollbackWarning" class="update-rollback-warning" hidden data-i18n="settings.update.rollbackWarning">版本回退提示：回退前请先备份配置并关闭 Photoshop，下载校验通过后解压替换或按包内说明重新安装。部分新版配置在旧版本中可能不会生效。</div>
+            <div class="update-notes-section">
+              <span class="field-label" data-i18n="settings.update.historyNotesLabel">该版本更新记录</span>
+              <pre id="updateHistoryDetailNotes" class="update-notes-box update-history-notes-box"></pre>
+            </div>
+            <div class="update-package-box">
+              <span class="field-label" data-i18n="settings.update.matchedPackage">已为你匹配的安装包</span>
+              <div id="updateHistoryDetailPackage" class="update-package-info"></div>
+            </div>
+            <div id="updateRollbackConfirmBox" class="update-rollback-confirm" hidden>
+              <div id="updateRollbackConfirmText" class="update-rollback-confirm-text"></div>
+              <div class="action-row update-modal-actions">
+                <button id="btnConfirmRollbackDownload" class="primary-btn" type="button" data-i18n="settings.update.confirmRollback">确认下载回退包</button>
+                <button id="btnCancelRollbackDownload" class="ghost-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+              </div>
+            </div>
+            <div class="action-row update-modal-actions">
+              <button id="btnHistoryDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.rollbackToVersion">回退到此版本</button>
+              <button id="btnHistoryExportBackup" class="secondary-btn" type="button" hidden data-i18n="settings.update.exportBackupBeforeRollback">先导出资料包备份</button>
+              <button id="btnHistoryOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开保存位置</button>
+              <button id="btnHistoryOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openVersionReleasePage">查看此版本发布页</button>
+            </div>
+          </div>
         </div>
+
         <div id="updateProgressBox" class="update-progress-box" hidden>
           <div class="update-progress-head">
             <span id="updateProgressLabel" class="update-progress-label">准备下载…</span>
@@ -2393,12 +2443,6 @@
             <div id="updateProgressFill" class="update-progress-fill"></div>
           </div>
           <div id="updateProgressMeta" class="update-progress-meta"></div>
-        </div>
-        <div class="action-row update-modal-actions">
-          <button id="btnUpdateDownloadPackage" class="primary-btn" type="button" data-i18n="settings.update.downloadPackage">下载安装包</button>
-          <button id="btnUpdateOpenFolder" class="secondary-btn" type="button" hidden data-i18n="settings.update.openFolder">打开保存位置</button>
-          <button id="btnUpdateOpenReleasePage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
-          <button id="btnUpdateSkipVersion" class="ghost-btn" type="button" data-i18n="settings.update.skipVersion">暂不提示此版本</button>
         </div>
         <div id="updateModalStatus" class="summary-strip" role="status" hidden></div>
       </div>

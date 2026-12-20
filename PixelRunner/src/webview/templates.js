@@ -504,6 +504,9 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   }
 
   async function saveTemplateCategoriesToStorage(categories, options = {}) {
+    if (modules.runtime.isPluginRuntime() && modules.state.state.templatesLoaded === false && !options.allowBeforeLoad) {
+      throw new Error("提示词分类尚未完成加载，已阻止写入以保护原有数据，请重新加载面板后重试。");
+    }
     const normalized = modules.state.normalizeTemplateCategoryList(categories, modules.state.state.templates);
     const previous = modules.state.state.templateCategories;
     modules.state.state.templateCategories = normalized;
@@ -529,6 +532,9 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
   }
 
   async function saveTemplatesToStorage(templates, options = {}) {
+    if (modules.runtime.isPluginRuntime() && modules.state.state.templatesLoaded === false && !options.allowBeforeLoad) {
+      throw new Error("提示词模板尚未完成加载，已阻止写入以保护原有数据，请重新加载面板后重试。");
+    }
     const normalized = normalizeTemplateListWithFallback(templates);
     const categories = modules.state.normalizeTemplateCategoryList(modules.state.state.templateCategories, normalized);
     const previousTemplates = modules.state.state.templates;
@@ -667,6 +673,7 @@ import { parseTransferPackageText as parseCompatibleTransferPackageText } from "
     const templates = await loadTemplatesFromStorage();
     modules.state.state.templates = templates;
     modules.state.state.templateCategories = await loadTemplateCategoriesFromStorage(templates);
+    modules.state.state.templatesLoaded = true;
     syncActiveCategoryIds();
     renderTemplateCategoryControls();
     renderSavedTemplatesList();

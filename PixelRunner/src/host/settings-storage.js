@@ -1,5 +1,6 @@
 import { decodeUtf8 } from "../shared/license-core.js";
 import { isSensitiveKey } from "../shared/storage-policy.js";
+import { DISPOSABLE_CACHE_KEYS, isMirroredCriticalKey } from "./uxp-data-mirror.js";
 
 function withTimeout(promise, timeoutMs) {
   let timer = null;
@@ -11,12 +12,31 @@ function withTimeout(promise, timeoutMs) {
   });
 }
 
+function tryEvictDisposableCaches(local, excludeKey) {
+  if (!local || typeof local.removeItem !== "function") return false;
+  let evicted = false;
+  for (const cacheKey of DISPOSABLE_CACHE_KEYS) {
+    if (cacheKey === excludeKey) continue;
+    try {
+      if (local.getItem(cacheKey) != null) {
+        local.removeItem(cacheKey);
+        evicted = true;
+      }
+    } catch {
+      // Ignore individual eviction failures.
+    }
+  }
+  return evicted;
+}
+
 // Host localStorage (UXP) / encrypted desktop store is the primary synchronous store.
-// For standard UXP users who previously migrated sensitive keys into UXP secureStorage
-// on an earlier 3.2.0 build, perform a one-time bounded-timeout recovery back into local
-// storage on read without ever blocking writes or deadlocking startup.
+// For standard UXP users, critical keys are also mirrored into UXP PluginData so
+// LevelDB localStorage corruption or quota pressure cannot wipe API keys, apps,
+// prompts, or license records. Also performs a one-time bounded-timeout recovery
+// from UXP secureStorage for users upgrading from an earlier 3.2.0 build.
 export function createSettingsStorage(getLocal, getSecure, options = {}) {
   const recoveryTimeoutMs = Math.max(50, Number(options.recoveryTimeoutMs) || 1500);
+  const mirror = options.mirror || null;
   const checkedSecureKeys = new Set();
   let secureKeySet = null;
   let secureTimedOut = false;
@@ -59,6 +79,9 @@ export function createSettingsStorage(getLocal, getSecure, options = {}) {
         } catch {
           // Return recovered value even if backfilling local storage fails.
         }
+        if (mirror && isMirroredCriticalKey(key)) {
+          void mirror.set(key, recovered).catch(() => {});
+        }
       }
       return recovered;
     } catch (error) {
@@ -77,6 +100,23 @@ export function createSettingsStorage(getLocal, getSecure, options = {}) {
     const local = getLocal();
     const existing = local.getItem(key);
     if (existing != null) return existing;
+    if (mirror && isMirroredCriticalKey(key)) {
+      const fromMirror = await mirror.get(key).catch(() => null);
+      if (fromMirror != null) {
+        try {
+          local.setItem(key, fromMirror);
+        } catch {
+          if (tryEvictDisposableCaches(local, key)) {
+            try {
+              local.setItem(key, fromMirror);
+            } catch {
+              // Still return the mirrored value even if localStorage cannot accept backfill.
+            }
+          }
+        }
+        return fromMirror;
+      }
+    }
     return tryRecoverFromSecure(local, key);
   }
 
@@ -85,9 +125,17 @@ export function createSettingsStorage(getLocal, getSecure, options = {}) {
     if (!key || key.length > 256) throw new Error("Invalid storage key");
     const local = getLocal();
     const text = String(value ?? "");
-    local.setItem(key, text);
+    try {
+      local.setItem(key, text);
+    } catch (firstError) {
+      if (!tryEvictDisposableCaches(local, key)) throw firstError;
+      local.setItem(key, text);
+    }
     if (local.getItem(key) !== text) throw new Error("Storage write failed");
     checkedSecureKeys.add(key);
+    if (mirror && isMirroredCriticalKey(key)) {
+      await mirror.set(key, text);
+    }
     return true;
   }
 
@@ -100,5 +148,14 @@ export function createSettingsStorage(getLocal, getSecure, options = {}) {
     return results;
   }
 
-  return { get, set, getMany };
+  async function hydrateMirror() {
+    if (!mirror || typeof mirror.syncWithLocal !== "function") return { restored: 0, mirrored: 0 };
+    try {
+      return await mirror.syncWithLocal(getLocal());
+    } catch {
+      return { restored: 0, mirrored: 0 };
+    }
+  }
+
+  return { get, set, getMany, hydrateMirror };
 }

@@ -185,6 +185,8 @@ import { createWorkspaceLog } from "./workspace-log.js";
   const workspaceLog = createWorkspaceLog(modules, copyText);
   const { logToWorkspace } = workspaceLog;
 
+  let navIndicatorRaf = 0;
+
   function syncNavIndicator(activeTabId) {
     const indicator = modules.runtime.getById("navActiveIndicator");
     if (!indicator) return;
@@ -201,6 +203,18 @@ import { createWorkspaceLog } from "./workspace-log.js";
     indicator.style.width = `${tabRect.width}px`;
     indicator.style.transform = `translate3d(${left}px, 0, 0)`;
     indicator.classList.add("is-ready");
+  }
+
+  function scheduleNavIndicatorSync(activeTabId) {
+    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+      syncNavIndicator(activeTabId);
+      return;
+    }
+    if (navIndicatorRaf) window.cancelAnimationFrame(navIndicatorRaf);
+    navIndicatorRaf = window.requestAnimationFrame(() => {
+      navIndicatorRaf = 0;
+      syncNavIndicator(activeTabId);
+    });
   }
 
   function setActiveView(activeTabId) {
@@ -220,7 +234,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
         view.classList.toggle("is-hidden", !isActive);
       }
     });
-    syncNavIndicator(activeTabId);
+    scheduleNavIndicatorSync(activeTabId);
   }
 
   function bindTabs() {
@@ -230,10 +244,8 @@ import { createWorkspaceLog } from "./workspace-log.js";
       tab.addEventListener("click", () => setActiveView(tabId));
     });
     if (typeof window !== "undefined") {
-      window.addEventListener("resize", () => syncNavIndicator());
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => syncNavIndicator());
-      }
+      window.addEventListener("resize", () => scheduleNavIndicatorSync());
+      scheduleNavIndicatorSync();
     }
     workspaceLog.bind();
   }

@@ -1,7 +1,20 @@
 import { MAX_THUMBNAIL_CHARS } from "../shared/gallery-limits.js";
 
+function paintOpaqueBackdrop(ctx, width, height) {
+  const tile = Math.max(8, Math.round(Math.min(width, height) / 16));
+  ctx.fillStyle = "#18202a";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#222d3a";
+  for (let y = 0; y < height; y += tile) {
+    const offset = ((Math.floor(y / tile)) & 1) * tile;
+    for (let x = offset; x < width; x += tile * 2) {
+      ctx.fillRect(x, y, tile, tile);
+    }
+  }
+}
+
 // Only the selected, full-size image may own an object URL. Cards and thumbnails
-// can outlive the modal (and one another), so they only receive small data URLs.
+// can outlive the modal (and one another), so they only receive small opaque data URLs.
 export async function makeThumbnail(src) {
   const image = new Image();
   if (/^https?:/i.test(src)) image.crossOrigin = "anonymous";
@@ -13,14 +26,26 @@ export async function makeThumbnail(src) {
       image.src = src;
     });
     const longest = Math.max(image.naturalWidth, image.naturalHeight);
-    if (longest <= 320 && src.length <= MAX_THUMBNAIL_CHARS && /^data:image\/(png|jpeg|webp);base64,/i.test(src)) return src;
+    if (
+      longest <= 320 &&
+      src.length <= MAX_THUMBNAIL_CHARS &&
+      (/^data:image\/jpeg;base64,/i.test(src) || (src.length <= 4096 && /^data:image\/(png|webp);base64,/i.test(src)))
+    ) {
+      return src;
+    }
     const canvas = document.createElement("canvas");
+    // Bake transparent areas onto a subtle checkerboard and export as an opaque
+    // JPEG so UXP WebView cards avoid per-frame alpha compositing and slow PNG re-decodes.
     for (const size of [320, 220, 128, 80]) {
-      const scale = Math.min(1, size / longest);
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-      const thumb = canvas.toDataURL("image/webp", size === 320 ? 0.82 : 0.7);
+      const scale = Math.min(1, size / Math.max(1, longest));
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
+      paintOpaqueBackdrop(ctx, width, height);
+      ctx.drawImage(image, 0, 0, width, height);
+      const thumb = canvas.toDataURL("image/jpeg", size === 320 ? 0.82 : 0.72);
       if (thumb.length <= MAX_THUMBNAIL_CHARS) return thumb;
     }
     return "";

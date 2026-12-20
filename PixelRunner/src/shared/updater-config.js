@@ -2,8 +2,10 @@ export const UPDATER_REPO_OWNER = "XIAOTsune";
 export const UPDATER_REPO_NAME = "PixelRunner";
 export const UPDATER_REPO_SLUG = `${UPDATER_REPO_OWNER}/${UPDATER_REPO_NAME}`;
 export const UPDATER_RELEASES_PAGE_URL = `https://github.com/${UPDATER_REPO_SLUG}/releases`;
+export const GITHUB_RELEASES_LIST_URL = `https://api.github.com/repos/${UPDATER_REPO_SLUG}/releases`;
 
 export const UPDATER_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+export const MAX_UPDATE_HISTORY_ENTRIES = 20;
 
 export const BUILD_FLAVORS = Object.freeze({
   UXP_STANDARD: "uxp-standard",
@@ -115,12 +117,25 @@ export function isNewerVersion(latestVersion, currentVersion) {
   return compareSemver(latestVersion, currentVersion) > 0;
 }
 
+export function isOlderVersion(targetVersion, currentVersion) {
+  return compareSemver(targetVersion, currentVersion) < 0;
+}
+
+export function classifyReleaseRelation(releaseVersion, currentVersion) {
+  const diff = compareSemver(releaseVersion, currentVersion);
+  if (diff > 0) return "newer";
+  if (diff < 0) return "older";
+  return "current";
+}
+
 export function isSafeUpdateHttpsUrl(value) {
   try {
     const url = new URL(String(value || "").trim());
     if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return false;
+    const base = url.origin + url.pathname;
     return (url.hostname === "github.com" && url.pathname.startsWith(`/${UPDATER_REPO_SLUG}/releases/`)) ||
-      DEFAULT_UPDATE_MANIFEST_SOURCES.some(source => source.url === url.origin + url.pathname);
+      base === GITHUB_RELEASES_LIST_URL ||
+      DEFAULT_UPDATE_MANIFEST_SOURCES.some(source => source.url === base);
   } catch (_) {
     return false;
   }
@@ -157,9 +172,8 @@ export function matchAssetFlavorByName(fileName) {
   return "";
 }
 
-export function parseUpdateManifest(json) {
+export function parseReleaseRecord(json) {
   if (!json || typeof json !== "object") return null;
-  if (json.schemaVersion !== undefined && json.schemaVersion !== 1) return null;
   const version = normalizeSemver(json.version || json.tag || json.tag_name);
   if (!version) return null;
   const tag = String(json.tag || json.tag_name || `v${version}`).trim();
@@ -174,7 +188,6 @@ export function parseUpdateManifest(json) {
     if (normalized) packages[flavor] = normalized;
   }
   return {
-    schemaVersion: 1,
     version,
     tag,
     publishedAt: String(json.publishedAt || "").trim(),
@@ -182,6 +195,62 @@ export function parseUpdateManifest(json) {
     notes: String(json.notes || "").trim(),
     notesEn: String(json.notesEn || "").trim(),
     packages
+  };
+}
+
+export function mergeReleaseHistory(primaryList = [], secondaryList = [], limit = MAX_UPDATE_HISTORY_ENTRIES) {
+  const byVersion = new Map();
+  const maxItems = Math.max(1, Number(limit) || MAX_UPDATE_HISTORY_ENTRIES);
+
+  const upsert = (entry, preferIncoming) => {
+    if (!entry || !entry.version) return;
+    const existing = byVersion.get(entry.version);
+    if (!existing) {
+      byVersion.set(entry.version, {
+        ...entry,
+        packages: { ...(entry.packages || {}) }
+      });
+      return;
+    }
+    const primary = preferIncoming ? entry : existing;
+    const fallback = preferIncoming ? existing : entry;
+    const mergedPackages = { ...(fallback.packages || {}), ...(primary.packages || {}) };
+    byVersion.set(entry.version, {
+      version: primary.version,
+      tag: primary.tag || fallback.tag,
+      publishedAt: primary.publishedAt || fallback.publishedAt || "",
+      releaseUrl: primary.releaseUrl || fallback.releaseUrl || "",
+      notes: primary.notes || fallback.notes || "",
+      notesEn: primary.notesEn || fallback.notesEn || "",
+      packages: mergedPackages
+    });
+  };
+
+  for (const item of Array.isArray(primaryList) ? primaryList : []) {
+    upsert(item, false);
+  }
+  for (const item of Array.isArray(secondaryList) ? secondaryList : []) {
+    upsert(item, false);
+  }
+
+  return Array.from(byVersion.values())
+    .sort((left, right) => compareSemver(right.version, left.version))
+    .slice(0, maxItems);
+}
+
+export function parseUpdateManifest(json) {
+  if (!json || typeof json !== "object") return null;
+  if (json.schemaVersion !== undefined && json.schemaVersion !== 1) return null;
+  const topLevel = parseReleaseRecord(json);
+  if (!topLevel) return null;
+  const parsedHistory = Array.isArray(json.history)
+    ? json.history.map((item) => parseReleaseRecord(item)).filter(Boolean)
+    : [];
+  const history = mergeReleaseHistory([topLevel], parsedHistory, MAX_UPDATE_HISTORY_ENTRIES);
+  return {
+    schemaVersion: 1,
+    ...topLevel,
+    history
   };
 }
 
@@ -209,8 +278,7 @@ export function parseGitHubReleaseResponse(json) {
     }, flavor, tag);
     if (normalized) packages[flavor] = normalized;
   }
-  return {
-    schemaVersion: 1,
+  const record = {
     version,
     tag: tag || `v${version}`,
     publishedAt: String(json.published_at || json.created_at || "").trim(),
@@ -219,10 +287,37 @@ export function parseGitHubReleaseResponse(json) {
     notesEn: "",
     packages
   };
+  return {
+    schemaVersion: 1,
+    ...record,
+    history: [record]
+  };
+}
+
+export function parseGitHubReleasesListResponse(list, limit = MAX_UPDATE_HISTORY_ENTRIES) {
+  if (!Array.isArray(list)) return [];
+  const parsed = list
+    .map((item) => parseGitHubReleaseResponse(item))
+    .filter(Boolean)
+    .map((item) => ({
+      version: item.version,
+      tag: item.tag,
+      publishedAt: item.publishedAt,
+      releaseUrl: item.releaseUrl,
+      notes: item.notes,
+      notesEn: item.notesEn,
+      packages: item.packages
+    }));
+  return mergeReleaseHistory(parsed, [], limit);
 }
 
 export function buildUpdateCheckSources() {
   return DEFAULT_UPDATE_MANIFEST_SOURCES;
+}
+
+export function buildUpdateHistoryApiUrl(limit = MAX_UPDATE_HISTORY_ENTRIES) {
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || MAX_UPDATE_HISTORY_ENTRIES));
+  return `${GITHUB_RELEASES_LIST_URL}?per_page=${safeLimit}`;
 }
 
 // Pure-JS SHA-256 fallback so host verification works in any UXP / Node runtime without native crypto.

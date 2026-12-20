@@ -212,13 +212,26 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
 
   async function backupWorkspaceFromState() {
     const state = modules.state && modules.state.state ? modules.state.state : {};
+    const inPlugin = isPluginRuntime();
+    const hasAppsInMemory = Array.isArray(state.apps) && state.apps.length > 0;
+    const hasTemplatesInMemory = Array.isArray(state.templates) && state.templates.length > 0;
+    const appsReady = !inPlugin || state.appsLoaded !== false || hasAppsInMemory;
+    const templatesReady = !inPlugin || state.templatesLoaded !== false || hasTemplatesInMemory;
+    let existing = null;
+    if (!appsReady || !templatesReady) {
+      try {
+        existing = await loadWorkspaceBackup();
+      } catch (_) {
+        existing = null;
+      }
+    }
     return saveWorkspaceBackup({
-      apps: state.apps,
-      templates: state.templates,
-      templateCategories: state.templateCategories,
-      quickEntries: state.quickEntries,
-      activePromptBundleId: state.activePromptBundleId,
-      panelPreferences: state.panelPreferences
+      apps: appsReady ? state.apps : (existing && Array.isArray(existing.apps) ? existing.apps : []),
+      templates: templatesReady ? state.templates : (existing && Array.isArray(existing.templates) ? existing.templates : []),
+      templateCategories: templatesReady ? state.templateCategories : (existing && Array.isArray(existing.templateCategories) ? existing.templateCategories : []),
+      quickEntries: appsReady ? state.quickEntries : (existing && Array.isArray(existing.quickEntries) ? existing.quickEntries : []),
+      activePromptBundleId: state.activePromptBundleId || (existing && existing.activePromptBundleId) || "",
+      panelPreferences: state.panelPreferences || (existing && existing.panelPreferences)
     });
   }
 

@@ -1,6 +1,7 @@
 /* global PIXELRUNNER_DISPLAY_VERSION, PIXELRUNNER_BUILD_FLAVOR */
 import { createDocumentMonitor } from "./photoshop/document-monitor.js";
 import { createSettingsStorage } from "./settings-storage.js";
+import { createUxpDataMirror } from "./uxp-data-mirror.js";
 import { acceptGlazeReply, glazeChannel } from "./glaze-channel.js";
 import { createBridgeResponse, getById, registerListener, setHostStatus } from "./bridge.js";
 import { getLocale as getHostLocale, setLocale as setHostLocale } from "./i18n.js";
@@ -376,6 +377,14 @@ export function configureDesktop(getStorage, transport) {
 
 const getLocalStorage = () => desktop ? desktop.getStorage() : globalThis.localStorage;
 const hostLicenseStorage = createHostLicenseStorage(getLocalStorage);
+const uxpDataMirror = createUxpDataMirror(() => {
+  if (desktop) return null;
+  try {
+    return require("uxp").storage || null;
+  } catch {
+    return null;
+  }
+});
 const settingsStorage = createSettingsStorage(getLocalStorage, () => {
   if (desktop) return null;
   try {
@@ -383,7 +392,7 @@ const settingsStorage = createSettingsStorage(getLocalStorage, () => {
   } catch {
     return null;
   }
-});
+}, { mirror: uxpDataMirror });
 
 function readHostStorage(key) {
   return hostLicenseStorage.getItem(key);
@@ -805,6 +814,9 @@ export async function handleBridgeRequest(message, responseTarget) {
       case "updater.check":
         result = await updater.check(message.args);
         break;
+      case "updater.getHistory":
+        result = await updater.getHistory(message.args);
+        break;
       case "updater.downloadPackage":
         result = await updater.download(message.args, {
           onProgress: (progress) => {
@@ -970,6 +982,7 @@ export function setupPanel(disposeNetwork) {
   }
   onDomReady(() => {
     setHostStatus("正在挂载像素起子 WebView...", "info");
+    void settingsStorage.hydrateMirror();
     unmount = mountWebView(target => {
       view = target;
       monitor?.setVisible(false); // A reloaded WebView needs a fresh initial snapshot.

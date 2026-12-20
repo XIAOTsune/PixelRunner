@@ -76,6 +76,7 @@ import { html, renderOption } from "../shared/html.js";
     }
     renderLocaleControl(normalized);
     if (options.persist !== false) {
+      assertSettingsLoadedForPersist();
       await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.LOCALE, normalized);
       await writeSettingsStorage(
         modules.state.state.settings,
@@ -1792,7 +1793,26 @@ import { html, renderOption } from "../shared/html.js";
   let settingsWriteTail = Promise.resolve();
   let pendingSettingsWrite = null;
 
+  function assertSettingsLoadedForPersist() {
+    if (
+      modules.runtime &&
+      typeof modules.runtime.isPluginRuntime === "function" &&
+      modules.runtime.isPluginRuntime() &&
+      modules.state &&
+      modules.state.state &&
+      modules.state.state.settingsLoaded === false
+    ) {
+      throw new Error(
+        pickText(
+          "本地设置尚未加载完成，已阻止写入以防止覆盖原有配置，请重新打开面板后重试。",
+          "Local settings have not finished loading yet. Save was blocked to prevent overwriting existing configuration."
+        )
+      );
+    }
+  }
+
   async function writeSettingsStorage(nextSettings, thirdParty) {
+    assertSettingsLoadedForPersist();
     const value = JSON.stringify({
       pollInterval: nextSettings.pollInterval,
       timeout: nextSettings.timeout,
@@ -1908,9 +1928,15 @@ import { html, renderOption } from "../shared/html.js";
     const storedProfiles = modules.state.normalizeApiProfileList(
       Array.isArray(rawApiProfiles) ? rawApiProfiles : rawApiProfiles && Array.isArray(rawApiProfiles.profiles) ? rawApiProfiles.profiles : []
     );
-    const migratedProfiles = storedProfiles.length || !apiKey
+    const hasExactRegionalKey = Boolean(
+      apiKey && storedProfiles.some((profile) => String(profile.apiKey) === apiKey && profile.region === runningHubRegion)
+    );
+    const migratedProfiles = !apiKey || hasExactRegionalKey
       ? storedProfiles
-      : modules.state.normalizeApiProfileList([{ name: "默认 API", apiKey, region: runningHubRegion }]);
+      : modules.state.normalizeApiProfileList([
+          ...storedProfiles,
+          { name: storedProfiles.length ? "已恢复 API" : "默认 API", apiKey, region: runningHubRegion }
+        ]);
     const activeApiProfileId = String(
       (rawApiProfiles && rawApiProfiles.activeApiProfileId) ||
         (rawSettings && rawSettings.activeApiProfileId) ||
@@ -1926,7 +1952,7 @@ import { html, renderOption } from "../shared/html.js";
     const savedLocaleRaw = String((localeValue) || "").trim();
     const resolvedLocale = savedLocaleRaw || (rawSettings && rawSettings.locale) || modules.state.DEFAULT_SETTINGS.locale;
     return modules.state.normalizeSettings({
-      apiKey: activeProfile ? activeProfile.apiKey : "",
+      apiKey: activeProfile ? activeProfile.apiKey : apiKey,
       runningHubRegion,
       pollInterval: rawSettings && rawSettings.pollInterval,
       timeout: rawSettings && rawSettings.timeout,
@@ -1958,6 +1984,7 @@ import { html, renderOption } from "../shared/html.js";
 
   async function saveSettingsSnapshot(settings) {
     validateRunningHubApiKey(settings?.apiKey);
+    assertSettingsLoadedForPersist();
     const normalized = modules.state.normalizeSettings(settings);
     const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
     const apiProfileState = readApiProfilesFromUi(normalized);
@@ -2005,6 +2032,7 @@ import { html, renderOption } from "../shared/html.js";
   }
 
   async function saveAdvancedSettingsSnapshot(options = {}) {
+    assertSettingsLoadedForPersist();
     const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
     const nextSettings = readAdvancedSettingsForm();
     modules.state.state.activeApiProfileId = nextSettings.activeApiProfileId;
@@ -2020,6 +2048,7 @@ import { html, renderOption } from "../shared/html.js";
   }
 
   async function patchQuickSettings(partial = {}, options = {}) {
+    assertSettingsLoadedForPersist();
     const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
     const nextSettings = modules.state.normalizeSettings({
       ...modules.state.state.settings,
