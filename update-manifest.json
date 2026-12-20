@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "3.2.1",
   "tag": "v3.2.1",
-  "publishedAt": "2026-12-20T04:39:50.616Z",
+  "publishedAt": "2026-12-20T07:02:35.598Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
   "notes": "像素起子 3.2.1 · 在线更新支持历史版本与回退、底层防丢数据加固、辉光与对齐校色大幅升级\n\n• 在线更新新增「历史版本与回退」：支持在面板内查看历史版本更新记录（覆盖 3.1.4~3.2.1），支持安全回退到任意已校验的历史版本，下载全程保持 SHA-256 完整性校验，并提供回退前一键导出资料包备份与跨版本提示。\n• 底层数据防丢失全面加固：新增启动加载写保护锁防止偶发读取异常覆盖原有 API/应用/提示词；标准 UXP 版新增 PluginData 独立镜像备份与 .bak 容灾恢复及配额溢出自动清缓存；桌面版修复跨版本应用格式合并与漏项/授权补导。\n• 辉光与对齐校色升级：实时辉光新增「边缘峰脊抑制」调节滑杆（CPU/WebGL2 全同步）；重构对齐与校色搜索及色彩规划算法，预览分析耗时大幅缩短。\n• UXP 通用版界面与透明图流畅度优化：画廊缩略图与任务卡片改用不透明合成缓存与异步解码，精简玻璃主题嵌套模糊与冗余动画，明显改善含透明通道返图时的切页与拖拽顺滑度。\n• 同步包含 3.2.1 既有修复：修复「发现应用」添加与手动解析、GRS 积分余额查询与三端稳定性。",
   "notesEn": "",
@@ -11,26 +11,26 @@
       "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
       "size": 11232012,
-      "sha256": "fbab309c1c09a4947b5610c0ddeb89f3cf43f32962503228e24e6e6bffc5a48c"
+      "sha256": "e35a9271705db7c04193fc60c37d7c58fc460961a653bad71263f919d0673e00"
     },
     "desktop-win": {
       "name": "PixelRunner-Desktop-3.2.1d-Windows.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-Windows.zip",
-      "size": 11478314,
-      "sha256": "299cf2eb09c1e6fb46970bdcec8070e0f5d4f2541bae7cb5f2dd54ebcbe5b260"
+      "size": 11478311,
+      "sha256": "70ff7cd957b029686793debeae9136aa708917422b7ccde00ace1413dbda1c4c"
     },
     "uxp-standard": {
       "name": "PixelRunner-UXP-3.2.1.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
       "size": 10424388,
-      "sha256": "7b09c0be66b72caae768558f20b482b38adf077a5477d4bbd39d391814bba84d"
+      "sha256": "969881a4c602ff175310ad7edcc9e1f3f8303c2de3a883b53d5a5dd03cc661d3"
     }
   },
   "history": [
     {
       "version": "3.2.1",
       "tag": "v3.2.1",
-      "publishedAt": "2026-12-20T04:39:50.616Z",
+      "publishedAt": "2026-12-20T07:02:35.598Z",
       "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
       "notes": "像素起子 3.2.1 · 在线更新支持历史版本与回退、底层防丢数据加固、辉光与对齐校色大幅升级\n\n• 在线更新新增「历史版本与回退」：支持在面板内查看历史版本更新记录（覆盖 3.1.4~3.2.1），支持安全回退到任意已校验的历史版本，下载全程保持 SHA-256 完整性校验，并提供回退前一键导出资料包备份与跨版本提示。\n• 底层数据防丢失全面加固：新增启动加载写保护锁防止偶发读取异常覆盖原有 API/应用/提示词；标准 UXP 版新增 PluginData 独立镜像备份与 .bak 容灾恢复及配额溢出自动清缓存；桌面版修复跨版本应用格式合并与漏项/授权补导。\n• 辉光与对齐校色升级：实时辉光新增「边缘峰脊抑制」调节滑杆（CPU/WebGL2 全同步）；重构对齐与校色搜索及色彩规划算法，预览分析耗时大幅缩短。\n• UXP 通用版界面与透明图流畅度优化：画廊缩略图与任务卡片改用不透明合成缓存与异步解码，精简玻璃主题嵌套模糊与冗余动画，明显改善含透明通道返图时的切页与拖拽顺滑度。\n• 同步包含 3.2.1 既有修复：修复「发现应用」添加与手动解析、GRS 积分余额查询与三端稳定性。",
       "notesEn": "",
@@ -39,19 +39,19 @@
           "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
           "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
           "size": 11232012,
-          "sha256": "fbab309c1c09a4947b5610c0ddeb89f3cf43f32962503228e24e6e6bffc5a48c"
+          "sha256": "e35a9271705db7c04193fc60c37d7c58fc460961a653bad71263f919d0673e00"
         },
         "desktop-win": {
           "name": "PixelRunner-Desktop-3.2.1d-Windows.zip",
           "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-Windows.zip",
-          "size": 11478314,
-          "sha256": "299cf2eb09c1e6fb46970bdcec8070e0f5d4f2541bae7cb5f2dd54ebcbe5b260"
+          "size": 11478311,
+          "sha256": "70ff7cd957b029686793debeae9136aa708917422b7ccde00ace1413dbda1c4c"
         },
         "uxp-standard": {
           "name": "PixelRunner-UXP-3.2.1.zip",
           "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
           "size": 10424388,
-          "sha256": "7b09c0be66b72caae768558f20b482b38adf077a5477d4bbd39d391814bba84d"
+          "sha256": "969881a4c602ff175310ad7edcc9e1f3f8303c2de3a883b53d5a5dd03cc661d3"
         }
       }
     },
