@@ -118,8 +118,8 @@ function normalizeGpuSharedMask(sharedMask, width, height) {
   };
 }
 
-function buildCpuSharedContentMask(sourceSample, referenceSample, alignment) {
-  const alignedSource = applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
+function buildCpuSharedContentMask(sourceSample, referenceSample, alignment, prewarpedSource = null) {
+  const alignedSource = prewarpedSource || applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
   const result = computeSharedContentReference(alignedSource, referenceSample);
   const encoded = encodeSharedMask(result.mask);
   return {
@@ -485,13 +485,15 @@ export function buildCpuBlendMatchPlanFromSamples(options) {
   if (!existingAlignment || !config.alignmentEnabled || config.faceAlignmentEnabled === false || !existingAlignment.faceStatus) {
     attachFaceAlignment(alignment, options);
   }
+  let prewarpedSource = null;
   if (!alignment.sharedMask) {
     const maskStartedAt = getNowMs();
+    prewarpedSource = applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
     alignment = {
       ...alignment,
       backend: alignment.backend || "cpu",
       trusted: true,
-      sharedMask: buildCpuSharedContentMask(sourceSample, referenceSample, alignment)
+      sharedMask: buildCpuSharedContentMask(sourceSample, referenceSample, alignment, prewarpedSource)
     };
     if (timing) {
       timing.mark("plan CPU 共享掩膜", {
@@ -555,7 +557,9 @@ export function buildCpuBlendMatchPlanFromSamples(options) {
   }
   const alignmentTimings = alignment && alignment.search && alignment.search.timings ? alignment.search.timings : null;
   const colorPlanStartedAt = getNowMs();
-  const colorProfile = colorInferenceAllowed ? buildInternalColorProfile(sourceSample, referenceSample, config, alignment) : null;
+  const colorProfile = colorInferenceAllowed
+    ? buildInternalColorProfile(sourceSample, referenceSample, config, alignment, prewarpedSource)
+    : null;
   // No usable paired pixels (e.g. clipped highlights): never fall back to
   // global statistics that include the excluded replacement.
   if (colorInferenceAllowed && !colorProfile) corrections = buildCorrections(sourceSample.stats, sourceSample.stats, config);
@@ -734,13 +738,15 @@ export function buildTrustedGpuBlendMatchPlanFromSamples(options) {
     if (timing) timing.mark("局部残差网格", { applied: alignment.localDeformation, validTiles: alignment.local.validTiles || 0 });
   }
   attachFaceAlignment(alignment, options);
+  let prewarpedSource = null;
   if (alignment.localDeformation || alignment.faces?.length) {
-    alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment);
+    prewarpedSource = applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
+    alignment.sharedMask = buildCpuSharedContentMask(sourceSample, referenceSample, alignment, prewarpedSource);
     if (!hasColorEvidence(alignment.sharedMask)) {
       return { plan: null, reason: "gpu-local-warp-insufficient-shared-samples" };
     }
   }
-  const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, alignment);
+  const colorProfile = buildInternalColorProfile(sourceSample, referenceSample, config, alignment, prewarpedSource);
   if (timing) {
     timing.mark("GPU plan ColorPlan", {
       ms: Number((getNowMs() - colorStartedAt).toFixed(1)),

@@ -322,6 +322,8 @@
     "strength": "强度",
     "radius": "扩散",
     "threshold": "阈值",
+    "edgeSuppression": "边缘抑制",
+    "edgeSuppressionTitle": "0 为纯亮度光学柔光，保留逆光与大片光源溢光；调高可抑制天空与白墙边缘，聚焦点状与细长光源。",
     "exposure": "曝光",
     "highlightColor": "高光颜色",
     "chromatic": "色散",

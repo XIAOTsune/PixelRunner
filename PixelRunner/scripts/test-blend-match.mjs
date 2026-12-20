@@ -691,4 +691,57 @@ for (const limit of [0, 255]) {
 }
 assert.equal(stableProfile.tonalChroma, null, "one exposure band cannot support split-tone inference");
 
+// Full default-config affine accuracy & performance regression guard.
+{
+  const w = 384, h = 384;
+  const makeTextured = (dx = 0, dy = 0, sx = 1, sy = 1, rotDeg = 0) => {
+    const data = new Uint8Array(w * h * 4);
+    const rad = -rotDeg * Math.PI / 180;
+    const c = Math.cos(rad), s = Math.sin(rad);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const lx = x - w / 2, ly = y - h / 2;
+        const px = (lx * c - ly * s) / sx + w / 2 + dx;
+        const py = (lx * s + ly * c) / sy + h / 2 + dy;
+        const v1 = Math.sin(px * 0.13) * Math.cos(py * 0.11) * 60 + Math.sin((px + py) * 0.05) * 50 + 128;
+        const v2 = ((Math.floor(px / 23) + Math.floor(py / 19)) % 2 === 0 ? 35 : -35);
+        const i = (y * w + x) * 4;
+        data[i] = Math.max(0, Math.min(255, Math.round(v1 + v2)));
+        data[i + 1] = Math.max(0, Math.min(255, Math.round(v1 * 0.9 - v2 * 0.4 + 12)));
+        data[i + 2] = Math.max(0, Math.min(255, Math.round(v1 * 0.8 + Math.sin(px * 0.07) * 30 + 20)));
+        data[i + 3] = 255;
+      }
+    }
+    return { width: w, height: h, scaleX: 4, scaleY: 4, data, stats: buildStats({ width: w, height: h, data }) };
+  };
+  const affineRef = makeTextured(0, 0, 1, 1, 0);
+  const affineSrc = makeTextured(3, -2, 1.015, 0.99, 1.25);
+  const affinePlan = buildCpuBlendMatchPlanFromSamples({
+    documentId: 99,
+    layerId: 100,
+    layerName: "default-config-affine-perf",
+    bounds: { left: 0, top: 0, right: w * 4, bottom: h * 4 },
+    previewCacheKey: "default-config-affine-perf",
+    config: getBlendMatchConfig({}),
+    sourceSample: affineSrc,
+    referenceSample: affineRef
+  });
+  const timings = affinePlan.alignment.search?.timings || {};
+  assert.ok(affinePlan.alignment.applied, "full default-config affine shift must be detected");
+  assert.ok(Math.abs(affinePlan.alignment.sampleDx + 3) <= 1, `sampleDx mismatch: ${affinePlan.alignment.sampleDx}`);
+  assert.ok(Math.abs(affinePlan.alignment.sampleDy - 2) <= 1, `sampleDy mismatch: ${affinePlan.alignment.sampleDy}`);
+  assert.ok(Math.abs(affinePlan.alignment.rotation + 1.25) <= 0.3, `rotation mismatch: ${affinePlan.alignment.rotation}`);
+  assert.ok(Math.abs(affinePlan.alignment.scaleXPercent - (100 / 1.015)) <= 0.6, `scaleX mismatch: ${affinePlan.alignment.scaleXPercent}`);
+  assert.ok(Math.abs(affinePlan.alignment.scaleYPercent - (100 / 0.99)) <= 0.6, `scaleY mismatch: ${affinePlan.alignment.scaleYPercent}`);
+  assert.ok(timings.refineMs < 500, `affine refine must stay fast (<500ms), got ${timings.refineMs}ms`);
+  console.log(`Default-config 384x384 affine benchmark: refine=${timings.refineMs}ms, global=${timings.globalSearchMs}ms, total=${timings.totalMs}ms.`);
+}
+
+{
+  const gpuAlignmentSource = await readFile(new URL("../src/webview/blend-match/gpu/webgl-alignment.js", import.meta.url), "utf8");
+  for (const token of ["SCORE_COMBINED_SHADER", "reducePairLevels", "distinctSecond"]) {
+    assert.ok(gpuAlignmentSource.includes(token), `webgl-alignment.js must retain optimization token: ${token}`);
+  }
+}
+
 console.log("Blend-match reference tests passed. Run tests/blend-match-webgl.html in a WebGL2 browser for GPU readback coverage.");

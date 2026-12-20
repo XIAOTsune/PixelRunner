@@ -1,6 +1,6 @@
 (function initGlowPreviewEngineModule(global) {
   const modules = (global.PixelRunnerModules = global.PixelRunnerModules || {});
-  const GLOW_ALGORITHM_VERSION = "engine-local-light-v19-cross-star-v2";
+  const GLOW_ALGORITHM_VERSION = "engine-local-light-v20-edge-suppression-v1";
 
   function createCanvas(width, height) {
     const canvas = document.createElement("canvas");
@@ -113,6 +113,7 @@
       source.whiteProtect,
       source.skinProtect,
       source.darkProtect,
+      source.edgeSuppression,
       source.triggerMode
     ].join("|");
   }

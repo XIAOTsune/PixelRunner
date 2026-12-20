@@ -86,6 +86,7 @@
     uniform float uWhiteProtect;
     uniform float uSkinProtect;
     uniform float uDarkProtect;
+    uniform float uEdgeSuppression;
     uniform float uChromaBoost;
     uniform float uLowEnergyCutoff;
     uniform float uTriggerMode;
@@ -146,7 +147,12 @@
       float brightPass = thresholdGate;
       float contrastScore = smooth01(uContrastLow, uContrastHigh, contrast);
       float specularScore = smooth01(uSpecularLow, uSpecularHigh, specular);
-      float brightEnergy = pow(saturate(brightPass), uTriggerMode > 0.5 ? (uTriggerMode < 1.5 ? 1.58 : 1.42) : 1.16);
+      float brightExponent = uTriggerMode > 0.5 ? (uTriggerMode < 1.5 ? 1.58 : 1.42) : 1.16;
+      float strictBrightEnergy = pow(saturate(brightPass), brightExponent);
+      float opticalHeadroom = max(0.08, 1.0 - uThresholdHigh + uThresholdKnee * 0.25);
+      float opticalBrightEnergy = pow(saturate(brightPass / opticalHeadroom), brightExponent);
+      float brightEnergy = mix(opticalBrightEnergy, strictBrightEnergy, uEdgeSuppression);
+      float localBoostScale = 0.25 + 0.75 * uEdgeSuppression;
       float specularPass =
         pow(specularScore, 1.16) *
         secondaryThresholdGate *
@@ -168,8 +174,9 @@
         (1.0 - smooth01(0.9, 1.0, lum));
       float dark = 1.0 - smooth01(0.18, 0.42, brightness);
       float midtoneReject = 1.0 - smooth01(0.48, 0.72, brightness);
+      float whiteSuppression = uEdgeSuppression * uEdgeSuppression;
       float protectionBase = saturate(
-        whiteFlat * uWhiteProtect +
+        whiteFlat * uWhiteProtect * whiteSuppression +
         skinColor * uSkinProtect * 0.9 +
         dark * uDarkProtect +
         midtoneReject * 0.62
@@ -196,27 +203,32 @@
       float opticalPointGate = uTriggerMode > 0.5
         ? smooth01(uTriggerMode < 1.5 ? 0.2 : 0.14, uTriggerMode < 1.5 ? 0.72 : 0.58, opticalPointSignal)
         : 1.0;
-      float opticalAreaGuard = uTriggerMode > 0.5
+      float rawOpticalAreaGuard = uTriggerMode > 0.5
         ? (uTriggerMode < 1.5 ? 0.16 + opticalPointGate * 0.84 : 0.28 + opticalPointGate * 0.72)
+        : 1.0;
+      float opticalAreaGuard = uTriggerMode > 0.5
+        ? mix(1.0, rawOpticalAreaGuard, uEdgeSuppression)
         : 1.0;
       float emissionEnergy = uTriggerMode > 0.5
         ? (
             brightEnergy * (uTriggerMode < 1.5 ? 0.98 : 1.1) * (1.0 + colorReflection * 0.12) * opticalAreaGuard +
-            specularPass * (uTriggerMode < 1.5 ? 0.82 : 0.64) +
+            specularPass * (uTriggerMode < 1.5 ? 0.82 : 0.64) * localBoostScale +
             coloredEmitter * (uTriggerMode < 1.5 ? 0.42 : 0.5) +
-            rimPass * (uTriggerMode < 1.5 ? 0.018 : 0.05)
+            rimPass * (uTriggerMode < 1.5 ? 0.018 : 0.05) * localBoostScale
           )
-        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 +
-          coloredEmitter * 0.38 + rimPass * 0.028 + contrastScore * secondaryThresholdGate * 0.24;
+        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 * localBoostScale +
+          coloredEmitter * 0.38 + rimPass * 0.028 * localBoostScale +
+          contrastScore * secondaryThresholdGate * 0.24 * localBoostScale;
       float surround = min(
         min(opposingPair(vec2(uProbe.x, 0.0)), opposingPair(vec2(0.0, uProbe.y))),
         min(opposingPair(uProbe), opposingPair(vec2(uProbe.x, -uProbe.y)))
       );
       float ridge = smooth01(uContrastLow, uContrastHigh * 1.4, metrics.b - surround);
-      emissionEnergy *= max(specularScore, contrastScore * 0.8) * (0.035 + 0.965 * ridge);
+      float focusGate = max(specularScore, contrastScore * 0.8) * (0.035 + 0.965 * ridge);
+      emissionEnergy *= mix(1.0, focusGate, uEdgeSuppression);
       float neutralClothReject = whiteFlat * (1.0 - specularScore * 0.42) * (1.0 - nearClipException * 0.35) * (1.0 - colorReflection * 0.32);
       emissionEnergy *= 1.0 - protection * (uTriggerMode > 0.5 ? (uTriggerMode < 1.5 ? 0.93 : 0.9) : 0.86);
-      emissionEnergy *= 1.0 - neutralClothReject * (uTriggerMode > 0.5 ? 0.94 : 0.82);
+      emissionEnergy *= max(0.0, 1.0 - neutralClothReject * whiteSuppression * (uTriggerMode > 0.5 ? 0.94 : 0.82));
       emissionEnergy *= smooth01(uLowEnergyCutoff * 0.62, uLowEnergyCutoff * 2.6, emissionEnergy);
       emissionEnergy = uTriggerMode > 0.5
         ? saturate(pow(emissionEnergy, uTriggerMode < 1.5 ? 1.12 : 1.08) * (uTriggerMode < 1.5 ? 1.08 : 1.14))
@@ -479,6 +491,7 @@
         gl.uniform1f(gl.getUniformLocation(program, "uWhiteProtect"), sourceParams.whiteProtect);
         gl.uniform1f(gl.getUniformLocation(program, "uSkinProtect"), sourceParams.skinProtect);
         gl.uniform1f(gl.getUniformLocation(program, "uDarkProtect"), sourceParams.darkProtect);
+        gl.uniform1f(gl.getUniformLocation(program, "uEdgeSuppression"), sourceParams.edgeSuppression);
         gl.uniform1f(gl.getUniformLocation(program, "uChromaBoost"), sourceParams.chromaBoost);
         gl.uniform1f(gl.getUniformLocation(program, "uLowEnergyCutoff"), sourceParams.lowEnergyCutoff || 0.046);
         gl.uniform1f(gl.getUniformLocation(program, "uTriggerMode"), Number(sourceParams.triggerMode) || 0);

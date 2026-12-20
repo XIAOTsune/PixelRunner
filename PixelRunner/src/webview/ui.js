@@ -22,6 +22,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
     strength: 40,
     radius: 20,
     threshold: 20,
+    edgeSuppression: 45,
     saturation: 0,
     brightnessBias: 0,
     colorEnabled: false,
@@ -591,6 +592,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
     const glowStreakLengthInput = runtime.getById("glowStreakLengthInput");
     const glowStreakVisibleInput = runtime.getById("glowStreakVisibleInput");
     const glowThresholdInput = runtime.getById("glowThresholdInput");
+    const glowEdgeSuppressionInput = runtime.getById("glowEdgeSuppressionInput");
     const glowBrightnessBiasInput = runtime.getById("glowBrightnessBiasInput");
     const glowColorEnabledInput = runtime.getById("glowColorEnabledInput");
     const glowColorAmountInput = runtime.getById("glowColorAmountInput");
@@ -607,6 +609,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
     const glowStreakVisibleParamValue = runtime.getById("glowStreakVisibleParamValue");
     const glowThresholdLabel = runtime.getById("glowThresholdLabel");
     const glowThresholdParamValue = runtime.getById("glowThresholdParamValue");
+    const glowEdgeSuppressionParamValue = runtime.getById("glowEdgeSuppressionParamValue");
     const glowExposureParamValue = runtime.getById("glowExposureParamValue");
     const glowColorParamValue = runtime.getById("glowColorParamValue");
     const glowChromaticParamValue = runtime.getById("glowChromaticParamValue");
@@ -701,6 +704,22 @@ import { createWorkspaceLog } from "./workspace-log.js";
 
     const isOpticalGlowStyle = (style) => style === "starburst" || style === "anamorphic";
 
+    const getGlowDefaultEdgeSuppression = (style) => {
+      if (modules.glowPresets && typeof modules.glowPresets.getDefaultEdgeSuppression === "function") {
+        return modules.glowPresets.getDefaultEdgeSuppression(style);
+      }
+      const defaults = { none: 0, whiteSoft: 15, darkSoft: 30, shine: 45, starburst: 100, anamorphic: 80 };
+      return defaults[style] ?? GLOW_DEFAULTS.edgeSuppression;
+    };
+
+    const applyGlowStyleDefaults = (style) => {
+      const defaultEdgeSuppression = getGlowDefaultEdgeSuppression(style);
+      if (glowEdgeSuppressionInput) {
+        glowEdgeSuppressionInput.dataset.default = String(defaultEdgeSuppression);
+        glowEdgeSuppressionInput.value = String(defaultEdgeSuppression);
+      }
+    };
+
     const readGlowState = () => {
       const style = readGlowStyle();
       const thresholdSlider = readGlowSlider(glowThresholdInput, GLOW_DEFAULTS.threshold, 0, 100);
@@ -709,6 +728,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
         strength: readGlowSlider(glowStrengthInput, GLOW_DEFAULTS.strength, 0, 100),
         radius: isOpticalGlowStyle(style) ? GLOW_DEFAULTS.radius : readGlowSlider(glowRadiusInput, GLOW_DEFAULTS.radius, 1, 500),
         threshold: isOpticalGlowStyle(style) ? thresholdSlider : mapThresholdSliderToEffective(thresholdSlider),
+        edgeSuppression: readGlowSlider(glowEdgeSuppressionInput, getGlowDefaultEdgeSuppression(style), 0, 100),
         saturation: 0,
         brightnessBias: readGlowSlider(glowBrightnessBiasInput, GLOW_DEFAULTS.brightnessBias, -100, 100),
         colorEnabled: !!(glowColorEnabledInput && glowColorEnabledInput.checked),
@@ -751,9 +771,9 @@ import { createWorkspaceLog } from "./workspace-log.js";
         return `${base} / 星芒长度 ${state.starLength} / 旋转 ${state.starRotation}° / 显示 ${state.starVisible}%`;
       }
       if (state.style === "anamorphic") {
-        return `${base} / 拉丝长度 ${state.streakLength} / 显示 ${state.streakVisible}%`;
+        return `${base} / 边缘抑制 ${state.edgeSuppression} / 拉丝长度 ${state.streakLength} / 显示 ${state.streakVisible}%`;
       }
-      return `${base} / 扩散 ${state.radius} / 曝光 ${state.brightnessBias} / 颜色 ${state.colorEnabled ? `${state.colorHex} ${state.colorAmount}%` : "关"} / 色散 ${state.chromaticEnabled ? state.chromatic : "关"}`;
+      return `${base} / 边缘抑制 ${state.edgeSuppression} / 扩散 ${state.radius} / 曝光 ${state.brightnessBias} / 颜色 ${state.colorEnabled ? `${state.colorHex} ${state.colorAmount}%` : "关"} / 色散 ${state.chromaticEnabled ? state.chromatic : "关"}`;
     };
 
     const updateGlowLabels = () => {
@@ -777,6 +797,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       if (glowStreakLengthParamValue) glowStreakLengthParamValue.textContent = String(state.streakLength);
       if (glowStreakVisibleParamValue) glowStreakVisibleParamValue.textContent = String(state.streakVisible);
       if (glowThresholdParamValue) glowThresholdParamValue.textContent = `${(state.threshold / 100).toFixed(2)}`;
+      if (glowEdgeSuppressionParamValue) glowEdgeSuppressionParamValue.textContent = String(state.edgeSuppression);
       if (glowExposureParamValue) glowExposureParamValue.textContent = String(state.brightnessBias);
       if (glowColorParamValue) glowColorParamValue.textContent = state.colorEnabled ? `${state.colorAmount}%` : pickText("关", "Off");
       if (glowChromaticParamValue) glowChromaticParamValue.textContent = state.chromaticEnabled ? String(state.chromatic) : pickText("关", "Off");
@@ -1129,6 +1150,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
         state.streakLength,
         state.streakVisible,
         state.threshold,
+        state.edgeSuppression,
         state.brightnessBias,
         state.colorEnabled ? state.colorHex : "color-off",
         state.colorEnabled ? state.colorAmount : 0,
@@ -1397,6 +1419,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       glowStreakLengthInput,
       glowStreakVisibleInput,
       glowThresholdInput,
+      glowEdgeSuppressionInput,
       glowBrightnessBiasInput,
       glowColorAmountInput,
       glowChromaticInput
@@ -1445,6 +1468,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       glowStreakLengthInput,
       glowStreakVisibleInput,
       glowThresholdInput,
+      glowEdgeSuppressionInput,
       glowBrightnessBiasInput,
       glowColorEnabledInput,
       glowColorAmountInput,
@@ -1455,6 +1479,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       .filter(Boolean)
       .forEach((input) => {
         input.addEventListener("input", () => {
+          if (input === glowStyleInput) applyGlowStyleDefaults(readGlowStyle());
           updateGlowLabels();
           if (glowSliderDragging) {
             requestLiveGlowPreviewDuringDrag();
@@ -1463,6 +1488,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
           }
         });
         input.addEventListener("change", () => {
+          if (input === glowStyleInput) applyGlowStyleDefaults(readGlowStyle());
           updateGlowLabels();
           stopSliderDragging();
           scheduleGlowPreviewUpdate("full");
@@ -1474,6 +1500,7 @@ import { createWorkspaceLog } from "./workspace-log.js";
       if (glowStrengthInput) glowStrengthInput.value = String(GLOW_DEFAULTS.strength);
       if (glowRadiusInput) glowRadiusInput.value = String(GLOW_DEFAULTS.radius);
       if (glowThresholdInput) glowThresholdInput.value = String(GLOW_DEFAULTS.threshold);
+      applyGlowStyleDefaults(GLOW_DEFAULTS.style);
       if (glowBrightnessBiasInput) glowBrightnessBiasInput.value = String(GLOW_DEFAULTS.brightnessBias);
       if (glowColorEnabledInput) glowColorEnabledInput.checked = GLOW_DEFAULTS.colorEnabled;
       if (glowColorAmountInput) glowColorAmountInput.value = String(GLOW_DEFAULTS.colorAmount);
@@ -1492,8 +1519,12 @@ import { createWorkspaceLog } from "./workspace-log.js";
 
     document.querySelectorAll("[data-glow-style-pill]").forEach((pill) => {
       pill.addEventListener("click", () => {
+        const currentStyle = readGlowStyle();
         const nextStyle = String(pill.getAttribute("data-glow-style-pill") || GLOW_DEFAULTS.style);
         if (glowStyleInput) glowStyleInput.value = nextStyle;
+        if (nextStyle !== currentStyle) {
+          applyGlowStyleDefaults(nextStyle);
+        }
         updateGlowLabels();
         scheduleGlowPreviewUpdate("full");
       });

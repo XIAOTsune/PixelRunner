@@ -322,6 +322,8 @@
     "strength": "Strength",
     "radius": "Spread",
     "threshold": "Threshold",
+    "edgeSuppression": "Edge Suppress",
+    "edgeSuppressionTitle": "0 keeps full optical bloom on backlit edges and broad lights; higher values suppress broad surfaces and single-sided edges to focus on point lights.",
     "exposure": "Exposure",
     "highlightColor": "Tint",
     "chromatic": "Chromatic",

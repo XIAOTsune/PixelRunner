@@ -52,6 +52,7 @@
       whiteProtect: 1,
       skinProtect: 0,
       darkProtect: 1,
+      edgeSuppression: 0,
       knee: 0.18,
       chromaBoost: 0,
       smallWeight: 0,
@@ -65,6 +66,7 @@
       whiteProtect: 0.94,
       skinProtect: 0,
       darkProtect: 0.62,
+      edgeSuppression: 30,
       knee: 0.17,
       chromaBoost: 0.14,
       smallWeight: 0.52,
@@ -78,6 +80,7 @@
       whiteProtect: 0.9,
       skinProtect: 0,
       darkProtect: 0.5,
+      edgeSuppression: 15,
       knee: 0.26,
       chromaBoost: 0.2,
       smallWeight: 0.3,
@@ -91,6 +94,7 @@
       whiteProtect: 0.8,
       skinProtect: 0,
       darkProtect: 0.44,
+      edgeSuppression: 45,
       knee: 0.22,
       chromaBoost: 0.34,
       smallWeight: 0.34,
@@ -104,6 +108,7 @@
       whiteProtect: 0.96,
       skinProtect: 0,
       darkProtect: 0.72,
+      edgeSuppression: 100,
       knee: 0.06,
       chromaBoost: 0.18,
       smallWeight: 0.16,
@@ -117,6 +122,7 @@
       whiteProtect: 0.94,
       skinProtect: 0,
       darkProtect: 0.7,
+      edgeSuppression: 80,
       knee: 0.07,
       chromaBoost: 0.16,
       smallWeight: 0.12,
@@ -127,12 +133,30 @@
     }
   };
 
+  function getDefaultEdgeSuppression(style) {
+    const normalizedStyle = normalizeStyle(style);
+    const preset = STYLE_PRESETS[normalizedStyle] || STYLE_PRESETS.shine;
+    return clamp(preset.edgeSuppression, 0, 100, 45);
+  }
+
   function normalizeGlowParams(config = {}) {
     const style = normalizeStyle(config.style);
     const preset = STYLE_PRESETS[style];
     const strength = style === "none" ? 0 : clamp(config.strength, 0, 100, 47);
     const radius = clamp(config.radius, 1, 500, 81);
     const threshold = clamp(config.threshold, 0, 100, 81);
+    const defaultEdgeSuppression = getDefaultEdgeSuppression(style);
+    const edgeSuppression = style === "none"
+      ? 0
+      : clamp(
+          config.edgeSuppression === undefined || config.edgeSuppression === null || config.edgeSuppression === ""
+            ? defaultEdgeSuppression
+            : config.edgeSuppression,
+          0,
+          100,
+          defaultEdgeSuppression
+        );
+    const edgeSuppressionRatio = edgeSuppression / 100;
     const saturation = clamp(config.saturation, -100, 100, 81);
     const brightnessBias = clamp(config.brightnessBias, -100, 100, 0);
     const colorShift = clamp(config.colorShift, -100, 100, 0);
@@ -282,6 +306,7 @@
           whiteProtect: preset.whiteProtect,
           skinProtect: preset.skinProtect,
           darkProtect: preset.darkProtect,
+          edgeSuppression: edgeSuppressionRatio,
           triggerMode: style === "starburst" ? 1 : 2
         }
       : {
@@ -311,6 +336,7 @@
           whiteProtect: preset.whiteProtect,
           skinProtect: preset.skinProtect,
           darkProtect: preset.darkProtect,
+          edgeSuppression: edgeSuppressionRatio,
           triggerMode: 0
         };
 
@@ -319,6 +345,7 @@
       strength,
       radius,
       threshold,
+      edgeSuppression,
       saturation,
       brightnessBias,
       colorShift,
@@ -442,6 +469,7 @@
 
   modules.glowPresets = {
     clamp,
+    getDefaultEdgeSuppression,
     normalizeGlowParams
   };
 })(window);

@@ -46,7 +46,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
     }
   `;
 
-  const SCORE_SHADER = `#version 300 es
+  const SCORE_COMBINED_SHADER = `#version 300 es
     precision highp float;
     precision highp sampler2D;
     uniform sampler2D uSourceGrad;
@@ -57,7 +57,8 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
     uniform float uStride;
     uniform vec4 uRegion;
     in vec2 vUv;
-    out vec4 outColor;
+    layout(location = 0) out vec4 outMoments;
+    layout(location = 1) out vec4 outDirection;
 
     const int TILE = 16;
 
@@ -76,8 +77,10 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       vec4 candidate = texelFetch(uCandidates, ivec2(pixel.x, 0), 0);
       vec4 affine = texelFetch(uCandidates, ivec2(pixel.x, 1), 0);
       vec2 offset = candidate.xy;
-      vec2 scale = max(vec2(0.85), candidate.zw);
+      vec2 invScale = 1.0 / max(vec2(0.85), candidate.zw);
       float rotation = affine.x;
+      float c = cos(-rotation);
+      float s = sin(-rotation);
       int tileIndex = pixel.y;
       ivec2 tile = ivec2(tileIndex % uTiles.x, tileIndex / uTiles.x);
       float stepValue = max(1.0, uStride);
@@ -87,74 +90,6 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       float sumAA = 0.0;
       float sumBB = 0.0;
       float sumAB = 0.0;
-      float count = 0.0;
-
-      for (int localY = 0; localY < TILE; localY++) {
-        float y = 1.0 + (float(tile.y * TILE + localY) * stepValue);
-        if (y >= uSize.y - 1.0) continue;
-        for (int localX = 0; localX < TILE; localX++) {
-          float x = 1.0 + (float(tile.x * TILE + localX) * stepValue);
-          if (x >= uSize.x - 1.0) continue;
-          if (x < uRegion.x || y < uRegion.y || x >= uRegion.z || y >= uRegion.w) continue;
-          vec2 local = vec2(x, y) - center;
-          float c = cos(-rotation);
-          float s = sin(-rotation);
-          vec2 rotated = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
-          vec2 sourcePixel = center + rotated / scale + offset;
-          if (sourcePixel.x < 1.0 || sourcePixel.x >= uSize.x - 1.0 || sourcePixel.y < 1.0 || sourcePixel.y >= uSize.y - 1.0) continue;
-          float a = sourceGradAt(sourcePixel).r;
-          float b = referenceGradAt(vec2(x, y)).r;
-          if (a < 8.0 && b < 8.0) continue;
-          sumA += a;
-          sumB += b;
-          sumAA += a * a;
-          sumBB += b * b;
-          sumAB += a * b;
-          count += 1.0;
-        }
-      }
-
-      outColor = vec4(sumA, sumB, sumAA, sumBB);
-    }
-  `;
-
-  const SCORE_SUM_SHADER = `#version 300 es
-    precision highp float;
-    precision highp sampler2D;
-    uniform sampler2D uSourceGrad;
-    uniform sampler2D uReferenceGrad;
-    uniform sampler2D uCandidates;
-    uniform vec2 uSize;
-    uniform ivec2 uTiles;
-    uniform float uStride;
-    uniform vec4 uRegion;
-    in vec2 vUv;
-    out vec4 outColor;
-
-    const int TILE = 16;
-
-    vec4 sourceGradAt(vec2 pixel) {
-      ivec2 safePixel = clamp(ivec2(floor(pixel + 0.5)), ivec2(0), ivec2(uSize) - ivec2(1));
-      return texelFetch(uSourceGrad, safePixel, 0);
-    }
-
-    vec4 referenceGradAt(vec2 pixel) {
-      ivec2 safePixel = clamp(ivec2(floor(pixel + 0.5)), ivec2(0), ivec2(uSize) - ivec2(1));
-      return texelFetch(uReferenceGrad, safePixel, 0);
-    }
-
-    void main() {
-      ivec2 pixel = ivec2(gl_FragCoord.xy);
-      vec4 candidate = texelFetch(uCandidates, ivec2(pixel.x, 0), 0);
-      vec4 affine = texelFetch(uCandidates, ivec2(pixel.x, 1), 0);
-      vec2 offset = candidate.xy;
-      vec2 scale = max(vec2(0.85), candidate.zw);
-      float rotation = affine.x;
-      int tileIndex = pixel.y;
-      ivec2 tile = ivec2(tileIndex % uTiles.x, tileIndex / uTiles.x);
-      float stepValue = max(1.0, uStride);
-      vec2 center = uSize * 0.5;
-      float sumAB = 0.0;
       float directionSum = 0.0;
       float overlapSum = 0.0;
       float count = 0.0;
@@ -162,21 +97,25 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       for (int localY = 0; localY < TILE; localY++) {
         float y = 1.0 + (float(tile.y * TILE + localY) * stepValue);
         if (y >= uSize.y - 1.0) continue;
+        if (y < uRegion.y || y >= uRegion.w) continue;
+        float ly = y - center.y;
         for (int localX = 0; localX < TILE; localX++) {
           float x = 1.0 + (float(tile.x * TILE + localX) * stepValue);
           if (x >= uSize.x - 1.0) continue;
-          if (x < uRegion.x || y < uRegion.y || x >= uRegion.z || y >= uRegion.w) continue;
-          vec2 local = vec2(x, y) - center;
-          float c = cos(-rotation);
-          float s = sin(-rotation);
-          vec2 rotated = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
-          vec2 sourcePixel = center + rotated / scale + offset;
+          if (x < uRegion.x || x >= uRegion.z) continue;
+          float lx = x - center.x;
+          vec2 rotated = vec2(lx * c - ly * s, lx * s + ly * c);
+          vec2 sourcePixel = center + rotated * invScale + offset;
           if (sourcePixel.x < 1.0 || sourcePixel.x >= uSize.x - 1.0 || sourcePixel.y < 1.0 || sourcePixel.y >= uSize.y - 1.0) continue;
           vec4 sourceGrad = sourceGradAt(sourcePixel);
           vec4 referenceGrad = referenceGradAt(vec2(x, y));
           float a = sourceGrad.r;
           float b = referenceGrad.r;
           if (a < 8.0 && b < 8.0) continue;
+          sumA += a;
+          sumB += b;
+          sumAA += a * a;
+          sumBB += b * b;
           sumAB += a * b;
           float denom = max(0.001, a * b);
           float cosValue = ((sourceGrad.g * referenceGrad.g) + (sourceGrad.b * referenceGrad.b)) / denom;
@@ -186,24 +125,33 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
         }
       }
 
-      outColor = vec4(sumAB, count, directionSum, overlapSum);
+      outMoments = vec4(sumA, sumB, sumAA, sumBB);
+      outDirection = vec4(sumAB, count, directionSum, overlapSum);
     }
   `;
 
-  // All candidate-tile values stay on the GPU. Each pass halves the tile axis,
-  // and only the fixed-size top-K candidate summary is read by JavaScript.
-  const REDUCE_SUM_SHADER = `#version 300 es
+  // All candidate-tile values stay on the GPU. Each MRT pass halves the tile
+  // axis for both moments and direction simultaneously using pooled FBOs.
+  const REDUCE_PAIR_SHADER = `#version 300 es
     precision highp float;
     precision highp sampler2D;
-    uniform sampler2D uInput;
+    uniform sampler2D uInputA;
+    uniform sampler2D uInputB;
     uniform ivec2 uInputSize;
-    out vec4 outColor;
+    layout(location = 0) out vec4 outA;
+    layout(location = 1) out vec4 outB;
     void main() {
       ivec2 pixel = ivec2(gl_FragCoord.xy);
       int y0 = pixel.y * 2;
-      vec4 value = texelFetch(uInput, ivec2(pixel.x, min(y0, uInputSize.y - 1)), 0);
-      if (y0 + 1 < uInputSize.y) value += texelFetch(uInput, ivec2(pixel.x, y0 + 1), 0);
-      outColor = value;
+      int row0 = min(y0, uInputSize.y - 1);
+      vec4 a = texelFetch(uInputA, ivec2(pixel.x, row0), 0);
+      vec4 b = texelFetch(uInputB, ivec2(pixel.x, row0), 0);
+      if (y0 + 1 < uInputSize.y) {
+        a += texelFetch(uInputA, ivec2(pixel.x, y0 + 1), 0);
+        b += texelFetch(uInputB, ivec2(pixel.x, y0 + 1), 0);
+      }
+      outA = a;
+      outB = b;
     }
   `;
 
@@ -397,10 +345,66 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
     return { width, height, texture, framebuffer, internalFormat, format };
   }
 
+  function createPairRenderTarget(gl, width, height) {
+    const texA = createFloatTexture(gl, width, height, null);
+    const texB = createFloatTexture(gl, width, height, null);
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texA, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, texB, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteTexture(texA);
+      gl.deleteTexture(texB);
+      throw new Error("WebGL2 MRT float framebuffer is incomplete");
+    }
+    return { width, height, textureA: texA, textureB: texB, framebuffer };
+  }
+
+  function destroyPairTarget(gl, target) {
+    if (!target) return;
+    if (target.textureA) gl.deleteTexture(target.textureA);
+    if (target.textureB) gl.deleteTexture(target.textureB);
+    if (target.framebuffer) gl.deleteFramebuffer(target.framebuffer);
+  }
+
   function destroyTarget(gl, target) {
     if (!target) return;
     if (target.texture) gl.deleteTexture(target.texture);
     if (target.framebuffer) gl.deleteFramebuffer(target.framebuffer);
+  }
+
+  function pickRepresentativeScales(scaleCandidates) {
+    if (!Array.isArray(scaleCandidates) || scaleCandidates.length <= 3) {
+      return Array.isArray(scaleCandidates) && scaleCandidates.length ? scaleCandidates : [1];
+    }
+    const sorted = scaleCandidates.slice().sort((a, b) => a - b);
+    const minScale = sorted[0];
+    const maxScale = sorted[sorted.length - 1];
+    const midLow = 1 - (1 - minScale) * 0.55;
+    const midHigh = 1 + (maxScale - 1) * 0.55;
+    const nearest = (target) => sorted.reduce((best, cur) => (Math.abs(cur - target) < Math.abs(best - target) ? cur : best), 1);
+    return Array.from(new Set([1, nearest(midLow), nearest(midHigh)])).sort((a, b) => Math.abs(a - 1) - Math.abs(b - 1));
+  }
+
+  function pickNeighborScales(scaleCandidates, centerScale, includeUnit = true) {
+    if (!Array.isArray(scaleCandidates) || scaleCandidates.length <= 1) return [1];
+    const sorted = scaleCandidates.slice().sort((a, b) => a - b);
+    let nearestIdx = 0;
+    let nearestDiff = Infinity;
+    for (let i = 0; i < sorted.length; i += 1) {
+      const diff = Math.abs(sorted[i] - centerScale);
+      if (diff < nearestDiff) {
+        nearestDiff = diff;
+        nearestIdx = i;
+      }
+    }
+    const picked = [sorted[nearestIdx]];
+    if (nearestIdx > 0) picked.push(sorted[nearestIdx - 1]);
+    if (nearestIdx + 1 < sorted.length) picked.push(sorted[nearestIdx + 1]);
+    if (includeUnit && !picked.some((s) => Math.abs(s - 1) < 1e-6)) picked.push(1);
+    return picked;
   }
 
   function buildScaleCandidates(maxScalePercent, enabled) {
@@ -498,18 +502,16 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       this.programs = {
         sobel: createProgram(gl, LUMA_SOBEL_SHADER),
-        score: createProgram(gl, SCORE_SHADER),
-        scoreSum: createProgram(gl, SCORE_SUM_SHADER),
-        reduce: createProgram(gl, REDUCE_SUM_SHADER),
+        scoreCombined: createProgram(gl, SCORE_COMBINED_SHADER),
+        reducePair: createProgram(gl, REDUCE_PAIR_SHADER),
         summary: createProgram(gl, CANDIDATE_SUMMARY_SHADER),
         mask: createProgram(gl, MASK_SHADER),
         maskSmooth: createProgram(gl, MASK_SMOOTH_SHADER)
       };
       this.locations = {
         sobel: queryLocations(gl, this.programs.sobel, ["uImage", "uSize"]),
-        score: queryLocations(gl, this.programs.score, ["uSourceGrad", "uReferenceGrad", "uCandidates", "uSize", "uTiles", "uStride", "uRegion"]),
-        scoreSum: queryLocations(gl, this.programs.scoreSum, ["uSourceGrad", "uReferenceGrad", "uCandidates", "uSize", "uTiles", "uStride", "uRegion"]),
-        reduce: queryLocations(gl, this.programs.reduce, ["uInput", "uInputSize"]),
+        scoreCombined: queryLocations(gl, this.programs.scoreCombined, ["uSourceGrad", "uReferenceGrad", "uCandidates", "uSize", "uTiles", "uStride", "uRegion"]),
+        reducePair: queryLocations(gl, this.programs.reducePair, ["uInputA", "uInputB", "uInputSize"]),
         summary: queryLocations(gl, this.programs.summary, ["uMoments", "uDirection"]),
         mask: queryLocations(gl, this.programs.mask, ["uSource", "uReference", "uSourceGrad", "uReferenceGrad", "uSize", "uTransform", "uRotation", "uTone", "uToneOffset"]),
         maskSmooth: queryLocations(gl, this.programs.maskSmooth, ["uMask", "uSize", "uRadius", "uStep"])
@@ -526,8 +528,8 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       this.referenceTexture = null;
       this.sourceGradTarget = null;
       this.referenceGradTarget = null;
-      this.scoreTarget = null;
-      this.scoreSumTarget = null;
+      this.scorePairTarget = null;
+      this.reducePairLevels = [];
       this.summaryTarget = null;
       this.maskTarget = null;
       this.maskSmoothTarget = null;
@@ -599,8 +601,9 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       if (this.candidateTexture) gl.deleteTexture(this.candidateTexture);
       destroyTarget(gl, this.sourceGradTarget);
       destroyTarget(gl, this.referenceGradTarget);
-      destroyTarget(gl, this.scoreTarget);
-      destroyTarget(gl, this.scoreSumTarget);
+      destroyPairTarget(gl, this.scorePairTarget);
+      this.reducePairLevels.forEach((level) => destroyPairTarget(gl, level));
+      this.reducePairLevels = [];
       destroyTarget(gl, this.summaryTarget);
       destroyTarget(gl, this.maskTarget);
       destroyTarget(gl, this.maskSmoothTarget);
@@ -609,8 +612,12 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       this.candidateTexture = null;
       this.sourceGradTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
       this.referenceGradTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA32F, gl.RGBA);
-      this.scoreTarget = createRenderTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
-      this.scoreSumTarget = createRenderTarget(gl, safeBatchSize, scoreHeight, gl.RGBA32F, gl.RGBA);
+      this.scorePairTarget = createPairRenderTarget(gl, safeBatchSize, scoreHeight);
+      let reduceHeight = scoreHeight;
+      while (reduceHeight > 1) {
+        reduceHeight = Math.max(1, Math.ceil(reduceHeight / 2));
+        this.reducePairLevels.push(createPairRenderTarget(gl, safeBatchSize, reduceHeight));
+      }
       this.summaryTarget = createRenderTarget(gl, safeBatchSize, 1, gl.RGBA32F, gl.RGBA);
       this.maskTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA8, gl.RGBA);
       this.maskSmoothTarget = createRenderTarget(gl, safeWidth, safeHeight, gl.RGBA8, gl.RGBA);
@@ -642,24 +649,28 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       gl.bindVertexArray(null);
     }
 
-    reduceVertical(target, batchSize, height) {
+    reduceVerticalPair(batchSize, height) {
       const gl = this.gl;
-      let source = target;
+      let source = this.scorePairTarget;
       let sourceHeight = height;
-      while (sourceHeight > 1) {
-        const nextHeight = Math.max(1, Math.ceil(sourceHeight / 2));
-        const next = createRenderTarget(gl, batchSize, nextHeight, gl.RGBA32F, gl.RGBA);
+      let levelIndex = 0;
+      gl.useProgram(this.programs.reducePair);
+      gl.uniform1i(this.locations.reducePair.uInputA, 0);
+      gl.uniform1i(this.locations.reducePair.uInputB, 1);
+      while (sourceHeight > 1 && levelIndex < this.reducePairLevels.length) {
+        const next = this.reducePairLevels[levelIndex];
+        const nextHeight = next.height;
         gl.bindFramebuffer(gl.FRAMEBUFFER, next.framebuffer);
         gl.viewport(0, 0, batchSize, nextHeight);
-        gl.useProgram(this.programs.reduce);
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, source.texture);
-        gl.uniform1i(this.locations.reduce.uInput, 0);
-        gl.uniform2i(this.locations.reduce.uInputSize, batchSize, sourceHeight);
+        gl.bindTexture(gl.TEXTURE_2D, source.textureA);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, source.textureB);
+        gl.uniform2i(this.locations.reducePair.uInputSize, batchSize, sourceHeight);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        if (source !== target) destroyTarget(gl, source);
         source = next;
         sourceHeight = nextHeight;
+        levelIndex += 1;
       }
       return source;
     }
@@ -684,32 +695,29 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.maxBatchSize, 2, gl.RGBA, gl.FLOAT, candidateData);
       gl.bindVertexArray(this.vao);
       const activeRegion = region || { left: 0, top: 0, right: width, bottom: height };
-      const renderScore = (programName, target) => {
-        const locations = this.locations[programName];
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-        gl.viewport(0, 0, batchSize, scoreHeight);
-        gl.useProgram(this.programs[programName]);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sourceGradTarget.texture);
-        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.referenceGradTarget.texture);
-        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.candidateTexture);
-        gl.uniform1i(locations.uSourceGrad, 0); gl.uniform1i(locations.uReferenceGrad, 1); gl.uniform1i(locations.uCandidates, 2);
-        gl.uniform2f(locations.uSize, width, height); gl.uniform2i(locations.uTiles, tilesX, tilesY); gl.uniform1f(locations.uStride, stride);
-        gl.uniform4f(locations.uRegion, activeRegion.left, activeRegion.top, activeRegion.right, activeRegion.bottom);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      };
-      renderScore("score", this.scoreTarget);
-      renderScore("scoreSum", this.scoreSumTarget);
-      const reducedMoments = this.reduceVertical(this.scoreTarget, batchSize, scoreHeight);
-      const reducedDirection = this.reduceVertical(this.scoreSumTarget, batchSize, scoreHeight);
+      const scoreLocations = this.locations.scoreCombined;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.scorePairTarget.framebuffer);
+      gl.viewport(0, 0, batchSize, scoreHeight);
+      gl.useProgram(this.programs.scoreCombined);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sourceGradTarget.texture);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.referenceGradTarget.texture);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.candidateTexture);
+      gl.uniform1i(scoreLocations.uSourceGrad, 0);
+      gl.uniform1i(scoreLocations.uReferenceGrad, 1);
+      gl.uniform1i(scoreLocations.uCandidates, 2);
+      gl.uniform2f(scoreLocations.uSize, width, height);
+      gl.uniform2i(scoreLocations.uTiles, tilesX, tilesY);
+      gl.uniform1f(scoreLocations.uStride, stride);
+      gl.uniform4f(scoreLocations.uRegion, activeRegion.left, activeRegion.top, activeRegion.right, activeRegion.bottom);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const reduced = this.reduceVerticalPair(batchSize, scoreHeight);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.summaryTarget.framebuffer);
       gl.viewport(0, 0, batchSize, 1);
       gl.useProgram(this.programs.summary);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, reducedMoments.texture);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, reducedDirection.texture);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, reduced.textureA);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, reduced.textureB);
       gl.uniform1i(this.locations.summary.uMoments, 0); gl.uniform1i(this.locations.summary.uDirection, 1);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      if (reducedMoments !== this.scoreTarget) destroyTarget(gl, reducedMoments);
-      if (reducedDirection !== this.scoreSumTarget) destroyTarget(gl, reducedDirection);
       gl.bindVertexArray(null);
       // The GPU has already reduced every candidate to four floats (at most 1.5 KiB).
       // A single read retains the original index and unquantized direction/overlap.
@@ -718,7 +726,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       return candidates.map((candidate, i) => ({
         candidate, score: values[4 * i], sampleCount: values[4 * i + 1],
         directionAgreement: values[4 * i + 2], edgeOverlap: values[4 * i + 3]
-      })).sort((a, b) => b.score - a.score).slice(0, 8);
+      })).sort((a, b) => b.score - a.score).slice(0, 12);
     }
 
     searchGlobal(width, height, sampleOffset, scaleCandidates, stride, batchSize) {
@@ -730,10 +738,11 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       let translationSecond = -1;
       let scoreCalls = 0;
       const topCandidates = [];
+      const competitorPool = [];
       const stages = [];
       const updateTopCandidates = (candidate) => {
         if (!candidate || !Number.isFinite(Number(candidate.score))) return;
-        topCandidates.push({
+        const entry = {
           dx: Number((Number(candidate.dx) || 0).toFixed(3)),
           dy: Number((Number(candidate.dy) || 0).toFixed(3)),
           scale: Number((Number(candidate.scale) || 1).toFixed(6)),
@@ -742,9 +751,15 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
           directionAgreement: Number((Number(candidate.directionAgreement) || 0).toFixed(6)),
           edgeOverlap: Number((Number(candidate.edgeOverlap) || 0).toFixed(6)),
           stage: String(candidate.stage || "")
-        });
+        };
+        topCandidates.push(entry);
         topCandidates.sort((a, b) => Number(b.score) - Number(a.score));
         if (topCandidates.length > 8) topCandidates.length = 8;
+        competitorPool.push(entry);
+        if (competitorPool.length > 96) {
+          competitorPool.sort((a, b) => Number(b.score) - Number(a.score));
+          competitorPool.length = 64;
+        }
       };
       const update = (dx, dy, scale, summary, stageName) => {
         scoreCalls += 1;
@@ -792,7 +807,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
           second = score;
         }
       };
-      const runGrid = (stageName, maxOffset, step, centerDx, centerDy, activeStride, radius = null) => {
+      const runGrid = (stageName, maxOffset, step, centerDx, centerDy, activeStride, scales, radius = null) => {
         const dxValues = buildOffsetCandidates(maxOffset, step, centerDx, radius);
         const dyValues = buildOffsetCandidates(maxOffset, step, centerDy, radius);
         const stage = {
@@ -805,43 +820,64 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
           radius: radius === null || radius === undefined ? maxOffset : radius,
           dxCandidates: dxValues.length,
           dyCandidates: dyValues.length,
-          scaleCandidates: scaleCandidates.length,
-          candidates: dxValues.length * dyValues.length * scaleCandidates.length,
+          scaleCandidates: scales.length,
+          candidates: dxValues.length * dyValues.length * scales.length,
           bestBefore: { ...best },
           bestAfter: null
         };
-        scaleCandidates.forEach((scale) => {
-          let pending = [];
-          const flush = () => {
-            if (!pending.length) return;
-            const summaries = this.scoreCandidateBatch(pending, activeStride);
-            summaries.forEach((summary) => {
-              const candidate = summary.candidate;
-              if (!candidate) return;
-              update(candidate.dx, candidate.dy, candidate.scale || candidate.scaleX || 1, summary, stage.name);
-            });
-            pending = [];
-          };
+        let pending = [];
+        const flush = () => {
+          if (!pending.length) return;
+          const summaries = this.scoreCandidateBatch(pending, activeStride);
+          summaries.forEach((summary) => {
+            const candidate = summary.candidate;
+            if (!candidate) return;
+            update(candidate.dx, candidate.dy, candidate.scale || candidate.scaleX || 1, summary, stage.name);
+          });
+          pending = [];
+        };
+        scales.forEach((scale) => {
           dyValues.forEach((dy) => {
             dxValues.forEach((dx) => {
               pending.push({ dx, dy, scale });
               if (pending.length >= batchSize) flush();
             });
           });
-          flush();
         });
+        flush();
         stage.bestAfter = { ...best };
         stages.push(stage);
       };
-      runGrid("coarse-global-translation-scale", sampleOffset, coarseStep, 0, 0, coarseStride);
+      const coarseScales = coarseStep > 1 ? pickRepresentativeScales(scaleCandidates) : scaleCandidates;
+      runGrid("coarse-global-translation-scale", sampleOffset, coarseStep, 0, 0, coarseStride, coarseScales);
+      if (scaleCandidates.length > coarseScales.length) {
+        runGrid("coarse-scale-sweep", sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), scaleCandidates, 0);
+      }
       if (coarseStep > 1) {
         const refineRadius = Math.min(sampleOffset, Math.max(3, coarseStep * 2));
-        runGrid("mid-global-translation-scale-refine", sampleOffset, Math.max(1, Math.floor(coarseStep / 2)), best.dx, best.dy, Math.max(1, stride), refineRadius);
-        runGrid("fine-global-translation-scale-refine", sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), Math.min(sampleOffset, 2));
+        const midScales = pickNeighborScales(scaleCandidates, best.scale, true);
+        runGrid("mid-global-translation-scale-refine", sampleOffset, Math.max(1, Math.floor(coarseStep / 2)), best.dx, best.dy, Math.max(1, stride), midScales, refineRadius);
+        if (scaleCandidates.length > midScales.length) {
+          runGrid("mid-scale-sweep", sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), scaleCandidates, 0);
+        }
+        const fineScales = pickNeighborScales(scaleCandidates, best.scale, true);
+        runGrid("fine-global-translation-scale-refine", sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), fineScales, Math.min(sampleOffset, 2));
       }
+      // Exclude immediate same-peak neighbors (within +/-2px or coarseStep) when
+      // measuring peak distinctiveness so smooth photos do not falsely fail scoreGap.
+      const peakRadius = Math.max(2, coarseStep);
+      let distinctSecond = -1;
+      for (const entry of competitorPool) {
+        const dist = Math.hypot(entry.dx - best.dx, entry.dy - best.dy);
+        const scaleDiff = Math.abs(entry.scale - best.scale);
+        if (dist > peakRadius || scaleDiff > 0.014) {
+          if (entry.score > distinctSecond) distinctSecond = entry.score;
+        }
+      }
+      const effectiveSecond = distinctSecond > -0.5 ? distinctSecond : second;
       const rankedTopCandidates = topCandidates.map((candidate, index) => {
         const next = topCandidates[index + 1] || null;
-        const secondScore = next ? next.score : second;
+        const secondScore = index === 0 ? effectiveSecond : (next ? next.score : effectiveSecond);
         const scoreGap = Number(candidate.score) - Math.max(0, Number.isFinite(secondScore) ? secondScore : -1);
         return {
           ...candidate,
@@ -849,7 +885,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
           scoreGap: Number.isFinite(scoreGap) ? Number(scoreGap.toFixed(6)) : -1
         };
       });
-      const bestSecondScore = Math.max(0, Number(second) || -1);
+      const bestSecondScore = Math.max(0, Number(effectiveSecond) || -1);
       const bestScoreGap = Number(best.score) - bestSecondScore;
       const validationSummary = {
         schemaVersion: 1,
@@ -878,7 +914,8 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       };
       return {
         best,
-        second,
+        second: effectiveSecond,
+        distinctSecond: effectiveSecond,
         translationBase,
         translationSecond,
         coarseStep,
@@ -1062,7 +1099,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       timings.mask = roundMs(nowMs() - maskStartedAt);
       timings.total = roundMs(nowMs() - startedAt);
 
-      const second = Math.max(0, globalSearch.second, globalSearch.translationSecond, affineRefine.secondScore);
+      const second = Math.max(0, globalSearch.distinctSecond);
       const confidence = Math.max(0, Math.min(1, (best.score - second) * 3 + Math.max(0, best.score - 0.22)));
       const docDx = -best.dx * sourceSample.scaleX;
       const docDy = -best.dy * sourceSample.scaleY;
@@ -1162,8 +1199,9 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       if (!gl) return;
       destroyTarget(gl, this.sourceGradTarget);
       destroyTarget(gl, this.referenceGradTarget);
-      destroyTarget(gl, this.scoreTarget);
-      destroyTarget(gl, this.scoreSumTarget);
+      destroyPairTarget(gl, this.scorePairTarget);
+      this.reducePairLevels.forEach((level) => destroyPairTarget(gl, level));
+      this.reducePairLevels = [];
       destroyTarget(gl, this.summaryTarget);
       destroyTarget(gl, this.maskTarget);
       destroyTarget(gl, this.maskSmoothTarget);
@@ -1178,8 +1216,7 @@ import { base64ToUint8Array } from "../../../shared/binary-base64.js";
       this.candidateTexture = null;
       this.sourceGradTarget = null;
       this.referenceGradTarget = null;
-      this.scoreTarget = null;
-      this.scoreSumTarget = null;
+      this.scorePairTarget = null;
       this.summaryTarget = null;
       this.maskTarget = null;
       this.maskSmoothTarget = null;

@@ -293,28 +293,6 @@ function smoothstep(edge0, edge1, value) {
   return t * t * (3 - 2 * t);
 }
 
-function weightedStatsWhere(values, weights, predicate) {
-  let sum = 0;
-  let sumSq = 0;
-  let weight = 0;
-  for (let i = 0; i < values.length; i += 1) {
-    if (predicate && !predicate(i)) continue;
-    const w = weights ? Number(weights[i]) || 0 : 1;
-    if (w <= 0) continue;
-    const value = Number(values[i]) || 0;
-    sum += value * w;
-    sumSq += value * value * w;
-    weight += w;
-  }
-  if (weight <= 0) return { mean: 0, std: 1, weight: 0 };
-  const mean = sum / weight;
-  return {
-    mean,
-    std: Math.sqrt(Math.max(0.0001, sumSq / weight - mean * mean)),
-    weight
-  };
-}
-
 function weightedPercentiles(values, weights, percentiles, predicate, min = 0, max = 255, bins = 256) {
   const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
   const safeMax = Number.isFinite(Number(max)) && Number(max) > safeMin ? Number(max) : safeMin + 1;
@@ -322,13 +300,15 @@ function weightedPercentiles(values, weights, percentiles, predicate, min = 0, m
   const histogram = new Float64Array(binCount);
   let totalWeight = 0;
   const scale = (binCount - 1) / (safeMax - safeMin);
+  const maxBin = binCount - 1;
   for (let i = 0; i < values.length; i += 1) {
-    if (predicate && !predicate(i)) continue;
-    const weight = weights ? Number(weights[i]) || 0 : 1;
+    const weight = weights ? weights[i] : 1;
     if (weight <= 0) continue;
-    const value = Math.max(safeMin, Math.min(safeMax, Number(values[i]) || 0));
-    const bin = Math.max(0, Math.min(binCount - 1, Math.round((value - safeMin) * scale)));
-    histogram[bin] += weight;
+    if (predicate && !predicate(i)) continue;
+    const raw = values[i];
+    const value = raw < safeMin ? safeMin : (raw > safeMax ? safeMax : raw);
+    const bin = Math.round((value - safeMin) * scale);
+    histogram[bin < 0 ? 0 : (bin > maxBin ? maxBin : bin)] += weight;
     totalWeight += weight;
   }
   if (totalWeight <= 0) return null;
@@ -356,34 +336,59 @@ function weightedPercentiles(values, weights, percentiles, predicate, min = 0, m
   };
 }
 
-function weightedRobustMappedStats(length, weights, predicate, getValue, min, max, bins, minClipRadius) {
-  const values = new Float32Array(Math.max(0, Number(length) || 0));
-  for (let i = 0; i < values.length; i += 1) {
-    if (predicate && !predicate(i)) continue;
-    values[i] = Number(getValue(i)) || 0;
+function finalizeRobustHistogram(histogram, binCount, totalWeight, safeMin, safeMax) {
+  const step = (safeMax - safeMin) / Math.max(1, binCount - 1);
+  const t20 = totalWeight * 0.2;
+  const t50 = totalWeight * 0.5;
+  const t80 = totalWeight * 0.8;
+  let low = safeMax, median = safeMax, high = safeMax;
+  let got20 = false, got50 = false, got80 = false;
+  let acc = 0;
+  for (let bin = 0; bin < binCount; bin += 1) {
+    acc += histogram[bin];
+    if (!got20 && acc >= t20) { low = safeMin + bin * step; got20 = true; }
+    if (!got50 && acc >= t50) { median = safeMin + bin * step; got50 = true; }
+    if (!got80 && acc >= t80) { high = safeMin + bin * step; got80 = true; break; }
   }
-  const quantiles = weightedPercentiles(values, weights, [0.2, 0.5, 0.8], predicate, min, max, bins);
-  if (!quantiles) return { center: 0, mean: 0, median: 0, spread: 0, weight: 0 };
-  const low = Number(quantiles.values[0.2]) || 0;
-  const median = Number(quantiles.values[0.5]) || 0;
-  const high = Number(quantiles.values[0.8]) || 0;
-  const spread = Math.max(0, (high - low) / 1.6);
-  const clipRadius = Math.max(Number(minClipRadius) || 0, spread * 2.25);
+  return { low, median, high, spread: Math.max(0, (high - low) / 1.6) };
+}
+
+function weightedRobustPairedDeltaMasked(referenceValues, sourceValues, weights, flags, maskBit, options = {}) {
+  const length = Math.min(referenceValues.length, sourceValues.length);
+  const safeMin = Number.isFinite(Number(options.min)) ? Number(options.min) : -255;
+  const safeMax = Number.isFinite(Number(options.max)) && Number(options.max) > safeMin ? Number(options.max) : 255;
+  const binCount = Math.max(16, Math.floor(Number(options.bins) || 511));
+  const minClipRadius = Number(options.minClipRadius) || 3;
+  const histogram = new Float64Array(binCount);
+  const scale = (binCount - 1) / (safeMax - safeMin);
+  const maxBin = binCount - 1;
+  let totalWeight = 0;
+  for (let i = 0; i < length; i += 1) {
+    const w = weights[i];
+    if (w <= 0 || (flags[i] & maskBit) === 0) continue;
+    const diff = referenceValues[i] - sourceValues[i];
+    const clamped = diff < safeMin ? safeMin : (diff > safeMax ? safeMax : diff);
+    const bin = Math.round((clamped - safeMin) * scale);
+    histogram[bin < 0 ? 0 : (bin > maxBin ? maxBin : bin)] += w;
+    totalWeight += w;
+  }
+  if (totalWeight <= 0) return { center: 0, mean: 0, median: 0, spread: 0, weight: 0 };
+  const { median, spread } = finalizeRobustHistogram(histogram, binCount, totalWeight, safeMin, safeMax);
+  const clipRadius = Math.max(minClipRadius, spread * 2.25);
+  const clipLo = median - clipRadius;
+  const clipHi = median + clipRadius;
   let clippedSum = 0;
   let rawSum = 0;
-  let totalWeight = 0;
-  for (let i = 0; i < values.length; i += 1) {
-    if (predicate && !predicate(i)) continue;
-    const weight = weights ? Number(weights[i]) || 0 : 1;
-    if (weight <= 0) continue;
-    const value = values[i];
-    clippedSum += Math.max(median - clipRadius, Math.min(median + clipRadius, value)) * weight;
-    rawSum += value * weight;
-    totalWeight += weight;
+  for (let i = 0; i < length; i += 1) {
+    const w = weights[i];
+    if (w <= 0 || (flags[i] & maskBit) === 0) continue;
+    const diff = referenceValues[i] - sourceValues[i];
+    clippedSum += (diff < clipLo ? clipLo : (diff > clipHi ? clipHi : diff)) * w;
+    rawSum += diff * w;
   }
   return {
-    center: totalWeight > 0 ? clippedSum / totalWeight : median,
-    mean: totalWeight > 0 ? rawSum / totalWeight : median,
+    center: clippedSum / totalWeight,
+    mean: rawSum / totalWeight,
     median,
     spread,
     weight: totalWeight
@@ -392,35 +397,49 @@ function weightedRobustMappedStats(length, weights, predicate, getValue, min, ma
 
 function weightedRobustPairedDelta(referenceValues, sourceValues, weights, predicate, options = {}) {
   const length = Math.min(referenceValues.length, sourceValues.length);
-  const optionMin = Number(options.min);
-  const optionMax = Number(options.max);
-  return weightedRobustMappedStats(
-    length,
-    weights,
-    predicate,
-    (index) => (Number(referenceValues[index]) || 0) - (Number(sourceValues[index]) || 0),
-    Number.isFinite(optionMin) ? optionMin : -255,
-    Number.isFinite(optionMax) ? optionMax : 255,
-    Number(options.bins) || 511,
-    Number(options.minClipRadius) || 3
-  );
+  const safeMin = Number.isFinite(Number(options.min)) ? Number(options.min) : -255;
+  const safeMax = Number.isFinite(Number(options.max)) && Number(options.max) > safeMin ? Number(options.max) : 255;
+  const binCount = Math.max(16, Math.floor(Number(options.bins) || 511));
+  const minClipRadius = Number(options.minClipRadius) || 3;
+  const histogram = new Float64Array(binCount);
+  const scale = (binCount - 1) / (safeMax - safeMin);
+  const maxBin = binCount - 1;
+  let totalWeight = 0;
+  for (let i = 0; i < length; i += 1) {
+    const w = weights ? weights[i] : 1;
+    if (w <= 0) continue;
+    if (predicate && !predicate(i)) continue;
+    const diff = referenceValues[i] - sourceValues[i];
+    const clamped = diff < safeMin ? safeMin : (diff > safeMax ? safeMax : diff);
+    const bin = Math.round((clamped - safeMin) * scale);
+    histogram[bin < 0 ? 0 : (bin > maxBin ? maxBin : bin)] += w;
+    totalWeight += w;
+  }
+  if (totalWeight <= 0) return { center: 0, mean: 0, median: 0, spread: 0, weight: 0 };
+  const { median, spread } = finalizeRobustHistogram(histogram, binCount, totalWeight, safeMin, safeMax);
+  const clipRadius = Math.max(minClipRadius, spread * 2.25);
+  const clipLo = median - clipRadius;
+  const clipHi = median + clipRadius;
+  let clippedSum = 0;
+  let rawSum = 0;
+  for (let i = 0; i < length; i += 1) {
+    const w = weights ? weights[i] : 1;
+    if (w <= 0) continue;
+    if (predicate && !predicate(i)) continue;
+    const diff = referenceValues[i] - sourceValues[i];
+    clippedSum += (diff < clipLo ? clipLo : (diff > clipHi ? clipHi : diff)) * w;
+    rawSum += diff * w;
+  }
+  return {
+    center: clippedSum / totalWeight,
+    mean: rawSum / totalWeight,
+    median,
+    spread,
+    weight: totalWeight
+  };
 }
 
-function weightedChromaStats(uValues, vValues, weights, predicate) {
-  let sum = 0;
-  let sumSq = 0;
-  let weight = 0;
-  for (let i = 0; i < uValues.length; i += 1) {
-    if (predicate && !predicate(i)) continue;
-    const w = weights ? Number(weights[i]) || 0 : 1;
-    if (w <= 0) continue;
-    const u = Number(uValues[i]) || 0;
-    const v = Number(vValues[i]) || 0;
-    const value = Math.hypot(u, v);
-    sum += value * w;
-    sumSq += value * value * w;
-    weight += w;
-  }
+function finalizeWeightedStats(sum, sumSq, weight) {
   if (weight <= 0) return { mean: 0, std: 1, weight: 0 };
   const mean = sum / weight;
   return {
@@ -584,11 +603,11 @@ function estimateTonalChroma(source, reference, weights, valid, globalU, globalV
     ? { shadowU, shadowV, highlightU, highlightV } : null;
 }
 
-export function buildInternalColorProfile(sourceSample, referenceSample, config, alignment) {
+export function buildInternalColorProfile(sourceSample, referenceSample, config, alignment, prewarpedSource = null) {
   if (!sourceSample || !referenceSample || !sourceSample.data || !referenceSample.data || sourceSample.width !== referenceSample.width || sourceSample.height !== referenceSample.height) {
     return null;
   }
-  const alignedSource = applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
+  const alignedSource = prewarpedSource || applyGlobalAndLocalWarp(sourceSample, alignment, sourceSample) || sourceSample;
   const width = Math.max(1, Number(sourceSample.width) || 1);
   const height = Math.max(1, Number(sourceSample.height) || 1);
   const sourceChannels = buildYuvChannels(alignedSource.data, width, height);
@@ -600,63 +619,149 @@ export function buildInternalColorProfile(sourceSample, referenceSample, config,
   const luminanceAmount = total * Math.max(0, Math.min(1.15, Number(config && config.luminanceStrength) / 100 || 0));
   const colorAmount = total * Math.max(0, Math.min(1.2, Number(config && config.colorStrength) / 100 || 0));
   const saturationAmount = total * Math.max(-1, Math.min(1.05, Number(config && config.saturationStrength) / 100 || 0));
-  const validAny = (i) => sourceChannels.alpha[i] > 0.08 && sourceChannels.y[i] >= 8 && sourceChannels.y[i] <= 248 && referenceChannels.y[i] >= 6 && referenceChannels.y[i] <= 250;
-  const validMidStrict = (i) => sourceChannels.alpha[i] > 0.08 && sourceChannels.y[i] >= 42 && sourceChannels.y[i] <= 218 && referenceChannels.y[i] >= 32 && referenceChannels.y[i] <= 232;
-  const strictY = weightedStatsWhere(sourceChannels.y, weights, validMidStrict);
-  const validMid = strictY.weight > 24 ? validMidStrict : validAny;
-  const validShadow = (i) => sourceChannels.alpha[i] > 0.08 && sourceChannels.y[i] < 112 && sourceChannels.y[i] >= 12;
-  const validHighlight = (i) => sourceChannels.alpha[i] > 0.08 && sourceChannels.y[i] > 146 && sourceChannels.y[i] <= 248;
-  const validNeutral = (i) => {
-    if (!validMid(i)) return false;
-    const sourceNeutral = sourceChannels.saturation[i] <= 0.34 && Math.hypot(sourceChannels.u[i], sourceChannels.v[i]) <= 42;
-    const referenceNeutral = referenceChannels.saturation[i] <= 0.38 && Math.hypot(referenceChannels.u[i], referenceChannels.v[i]) <= 48;
-    return sourceNeutral || referenceNeutral;
-  };
-  const sourceY = weightedStatsWhere(sourceChannels.y, weights, validMid);
-  const referenceY = weightedStatsWhere(referenceChannels.y, weights, validMid);
+  const totalPixels = width * height;
+  const sAlpha = sourceChannels.alpha;
+  const sY = sourceChannels.y, rY = referenceChannels.y;
+  const sU = sourceChannels.u, rU = referenceChannels.u;
+  const sV = sourceChannels.v, rV = referenceChannels.v;
+  const sSat = sourceChannels.saturation, rSat = referenceChannels.saturation;
+  // Pass 1: check strict midtone support and build pixel classification flags.
+  const flags = new Uint8Array(totalPixels);
+  let strictMidWeight = 0;
+  for (let i = 0; i < totalPixels; i += 1) {
+    const w = weights[i];
+    if (w <= 0 || sAlpha[i] <= 0.08) continue;
+    const sy = sY[i], ry = rY[i];
+    let f = 0;
+    if (sy >= 8 && sy <= 248 && ry >= 6 && ry <= 250) f |= 1; // validAny
+    if (sy >= 42 && sy <= 218 && ry >= 32 && ry <= 232) { f |= 2; strictMidWeight += w; } // validMidStrict
+    if (sy < 112 && sy >= 12) f |= 4; // validShadow
+    if (sy > 146 && sy <= 248) f |= 8; // validHighlight
+    flags[i] = f;
+  }
+  const midBit = strictMidWeight > 24 ? 2 : 1;
+
+  // Pass 2: compute all 16 weighted channel moments + neutral/chroma-ratio masks in ONE fused loop.
+  let sYSum = 0, sYSq = 0, rYSum = 0, rYSq = 0, midW = 0;
+  let sShSum = 0, sShSq = 0, rShSum = 0, rShSq = 0, shW = 0;
+  let sHiSum = 0, sHiSq = 0, rHiSum = 0, rHiSq = 0, hiW = 0;
+  let sUSum = 0, sUSq = 0, rUSum = 0, rUSq = 0;
+  let sVSum = 0, sVSq = 0, rVSum = 0, rVSq = 0;
+  let sNUSum = 0, sNUSq = 0, rNUSum = 0, rNUSq = 0;
+  let sNVSum = 0, sNVSq = 0, rNVSum = 0, rNVSq = 0, neuW = 0;
+  let sSatSum = 0, sSatSq = 0, rSatSum = 0, rSatSq = 0;
+  let sChrSum = 0, sChrSq = 0, rChrSum = 0, rChrSq = 0;
+  const chromaRatioBins = 481;
+  const chromaRatioHist = new Float64Array(chromaRatioBins);
+  const chromaRatioScale = (chromaRatioBins - 1) / 2.4;
+  let chromaRatioWeight = 0;
+  for (let i = 0; i < totalPixels; i += 1) {
+    const f = flags[i];
+    if (!f) continue;
+    const w = weights[i];
+    const sy = sY[i], ry = rY[i];
+    if (f & midBit) {
+      const su = sU[i], ru = rU[i], sv = sV[i], rv = rV[i];
+      const ss = sSat[i], rs = rSat[i];
+      const sc = Math.sqrt(su * su + sv * sv);
+      const rc = Math.sqrt(ru * ru + rv * rv);
+      sYSum += sy * w; sYSq += sy * sy * w;
+      rYSum += ry * w; rYSq += ry * ry * w;
+      sUSum += su * w; sUSq += su * su * w;
+      rUSum += ru * w; rUSq += ru * ru * w;
+      sVSum += sv * w; sVSq += sv * sv * w;
+      rVSum += rv * w; rVSq += rv * rv * w;
+      sSatSum += ss * w; sSatSq += ss * ss * w;
+      rSatSum += rs * w; rSatSq += rs * rs * w;
+      sChrSum += sc * w; sChrSq += sc * sc * w;
+      rChrSum += rc * w; rChrSq += rc * rc * w;
+      midW += w;
+      if ((ss <= 0.34 && sc <= 42) || (rs <= 0.38 && rc <= 48)) {
+        flags[i] = f | 16; // validNeutral
+        sNUSum += su * w; sNUSq += su * su * w;
+        rNUSum += ru * w; rNUSq += ru * ru * w;
+        sNVSum += sv * w; sNVSq += sv * sv * w;
+        rNVSum += rv * w; rNVSq += rv * rv * w;
+        neuW += w;
+      }
+      if (sc > 4 && rc > 4) {
+        flags[i] = flags[i] | 32; // validChromaRatio
+        const lr = Math.log(rc / sc);
+        const cl = lr < -1.2 ? -1.2 : (lr > 1.2 ? 1.2 : lr);
+        const bin = Math.round((cl + 1.2) * chromaRatioScale);
+        chromaRatioHist[bin < 0 ? 0 : (bin >= chromaRatioBins ? chromaRatioBins - 1 : bin)] += w;
+        chromaRatioWeight += w;
+      }
+    }
+    if (f & 4) {
+      sShSum += sy * w; sShSq += sy * sy * w;
+      rShSum += ry * w; rShSq += ry * ry * w;
+      shW += w;
+    }
+    if (f & 8) {
+      sHiSum += sy * w; sHiSq += sy * sy * w;
+      rHiSum += ry * w; rHiSq += ry * ry * w;
+      hiW += w;
+    }
+  }
+  const sourceY = finalizeWeightedStats(sYSum, sYSq, midW);
+  const referenceY = finalizeWeightedStats(rYSum, rYSq, midW);
   if (Math.min(sourceY.weight, referenceY.weight) <= 12) return null;
-  const sourceShadowY = weightedStatsWhere(sourceChannels.y, weights, validShadow);
-  const referenceShadowY = weightedStatsWhere(referenceChannels.y, weights, validShadow);
-  const sourceHighlightY = weightedStatsWhere(sourceChannels.y, weights, validHighlight);
-  const referenceHighlightY = weightedStatsWhere(referenceChannels.y, weights, validHighlight);
-  const sourceU = weightedStatsWhere(sourceChannels.u, weights, validMid);
-  const referenceU = weightedStatsWhere(referenceChannels.u, weights, validMid);
-  const sourceV = weightedStatsWhere(sourceChannels.v, weights, validMid);
-  const referenceV = weightedStatsWhere(referenceChannels.v, weights, validMid);
-  const sourceNeutralU = weightedStatsWhere(sourceChannels.u, weights, validNeutral);
-  const referenceNeutralU = weightedStatsWhere(referenceChannels.u, weights, validNeutral);
-  const sourceNeutralV = weightedStatsWhere(sourceChannels.v, weights, validNeutral);
-  const referenceNeutralV = weightedStatsWhere(referenceChannels.v, weights, validNeutral);
-  const sourceSat = weightedStatsWhere(sourceChannels.saturation, weights, validMid);
-  const referenceSat = weightedStatsWhere(referenceChannels.saturation, weights, validMid);
-  const sourceChroma = weightedChromaStats(sourceChannels.u, sourceChannels.v, weights, validMid);
-  const referenceChroma = weightedChromaStats(referenceChannels.u, referenceChannels.v, weights, validMid);
-  const lumaDeltaStats = weightedRobustPairedDelta(referenceChannels.y, sourceChannels.y, weights, validMid);
-  const shadowDeltaStats = weightedRobustPairedDelta(referenceChannels.y, sourceChannels.y, weights, validShadow);
-  const highlightDeltaStats = weightedRobustPairedDelta(referenceChannels.y, sourceChannels.y, weights, validHighlight);
-  const uDeltaStats = weightedRobustPairedDelta(referenceChannels.u, sourceChannels.u, weights, validMid);
-  const vDeltaStats = weightedRobustPairedDelta(referenceChannels.v, sourceChannels.v, weights, validMid);
-  const neutralUDeltaStats = weightedRobustPairedDelta(referenceChannels.u, sourceChannels.u, weights, validNeutral);
-  const neutralVDeltaStats = weightedRobustPairedDelta(referenceChannels.v, sourceChannels.v, weights, validNeutral);
-  const saturationDeltaStats = weightedRobustPairedDelta(referenceChannels.saturation, sourceChannels.saturation, weights, validMid, {
+  const sourceShadowY = finalizeWeightedStats(sShSum, sShSq, shW);
+  const referenceShadowY = finalizeWeightedStats(rShSum, rShSq, shW);
+  const sourceHighlightY = finalizeWeightedStats(sHiSum, sHiSq, hiW);
+  const referenceHighlightY = finalizeWeightedStats(rHiSum, rHiSq, hiW);
+  const sourceU = finalizeWeightedStats(sUSum, sUSq, midW);
+  const referenceU = finalizeWeightedStats(rUSum, rUSq, midW);
+  const sourceV = finalizeWeightedStats(sVSum, sVSq, midW);
+  const referenceV = finalizeWeightedStats(rVSum, rVSq, midW);
+  const sourceNeutralU = finalizeWeightedStats(sNUSum, sNUSq, neuW);
+  const referenceNeutralU = finalizeWeightedStats(rNUSum, rNUSq, neuW);
+  const sourceNeutralV = finalizeWeightedStats(sNVSum, sNVSq, neuW);
+  const referenceNeutralV = finalizeWeightedStats(rNVSum, rNVSq, neuW);
+  const sourceSat = finalizeWeightedStats(sSatSum, sSatSq, midW);
+  const referenceSat = finalizeWeightedStats(rSatSum, rSatSq, midW);
+  const sourceChroma = finalizeWeightedStats(sChrSum, sChrSq, midW);
+  const referenceChroma = finalizeWeightedStats(rChrSum, rChrSq, midW);
+  const validAny = (i) => (flags[i] & 1) !== 0;
+
+  const lumaDeltaStats = weightedRobustPairedDeltaMasked(rY, sY, weights, flags, midBit);
+  const shadowDeltaStats = weightedRobustPairedDeltaMasked(rY, sY, weights, flags, 4);
+  const highlightDeltaStats = weightedRobustPairedDeltaMasked(rY, sY, weights, flags, 8);
+  const uDeltaStats = weightedRobustPairedDeltaMasked(rU, sU, weights, flags, midBit);
+  const vDeltaStats = weightedRobustPairedDeltaMasked(rV, sV, weights, flags, midBit);
+  const neutralUDeltaStats = weightedRobustPairedDeltaMasked(rU, sU, weights, flags, 16);
+  const neutralVDeltaStats = weightedRobustPairedDeltaMasked(rV, sV, weights, flags, 16);
+  const saturationDeltaStats = weightedRobustPairedDeltaMasked(rSat, sSat, weights, flags, midBit, {
     min: -1,
     max: 1,
     bins: 401,
     minClipRadius: 0.025
   });
-  const chromaRatioStats = weightedRobustMappedStats(
-    sourceChannels.u.length,
-    weights,
-    (index) => validMid(index) && Math.hypot(sourceChannels.u[index], sourceChannels.v[index]) > 4 && Math.hypot(referenceChannels.u[index], referenceChannels.v[index]) > 4,
-    (index) => Math.log(
-      Math.hypot(referenceChannels.u[index], referenceChannels.v[index]) /
-      Math.max(4, Math.hypot(sourceChannels.u[index], sourceChannels.v[index]))
-    ),
-    -1.2,
-    1.2,
-    481,
-    0.04
-  );
+  let chromaRatioStats = { center: 0, mean: 0, median: 0, spread: 0, weight: 0 };
+  if (chromaRatioWeight > 0) {
+    const { median, spread } = finalizeRobustHistogram(chromaRatioHist, chromaRatioBins, chromaRatioWeight, -1.2, 1.2);
+    const clipRadius = Math.max(0.04, spread * 2.25);
+    const clipLo = median - clipRadius;
+    const clipHi = median + clipRadius;
+    let clippedSum = 0, rawSum = 0;
+    for (let i = 0; i < totalPixels; i += 1) {
+      if ((flags[i] & 32) === 0) continue;
+      const w = weights[i];
+      const sc = Math.sqrt(sU[i] * sU[i] + sV[i] * sV[i]);
+      const rc = Math.sqrt(rU[i] * rU[i] + rV[i] * rV[i]);
+      const lr = Math.log(rc / (sc > 4 ? sc : 4));
+      clippedSum += (lr < clipLo ? clipLo : (lr > clipHi ? clipHi : lr)) * w;
+      rawSum += lr * w;
+    }
+    chromaRatioStats = {
+      center: clippedSum / chromaRatioWeight,
+      mean: rawSum / chromaRatioWeight,
+      median,
+      spread,
+      weight: chromaRatioWeight
+    };
+  }
   const lumaDeltaRaw = lumaDeltaStats.center;
   const uRawDelta = uDeltaStats.center;
   const vRawDelta = vDeltaStats.center;

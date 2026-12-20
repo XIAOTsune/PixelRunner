@@ -56,12 +56,6 @@ export function buildSobelField(luma, width, height) {
   return { gx: gxOut, gy: gyOut, mag };
 }
 
-function sampleNearest(buffer, width, height, x, y) {
-  const ix = Math.max(0, Math.min(width - 1, Math.round(x)));
-  const iy = Math.max(0, Math.min(height - 1, Math.round(y)));
-  return buffer[iy * width + ix];
-}
-
 function sampleFloatBilinear(buffer, width, height, x, y) {
   const sx = Math.max(0, Math.min(width - 1, x));
   const sy = Math.max(0, Math.min(height - 1, y));
@@ -97,36 +91,82 @@ function scoreAffineTransform(source, reference, width, height, transform, strid
   let sumBB = 0;
   let sumAB = 0;
   let count = 0;
-  const cx = width / 2;
-  const cy = height / 2;
+  const step = Math.max(1, Number(stride) || 1);
   const scaleX = Math.max(0.92, Math.min(1.08, Number(transform && transform.scaleX) || 1));
   const scaleY = Math.max(0.92, Math.min(1.08, Number(transform && transform.scaleY) || 1));
-  const rotation = ((Number(transform && transform.rotation) || 0) * Math.PI) / 180;
-  const cos = Math.cos(-rotation);
-  const sin = Math.sin(-rotation);
+  const rotationDeg = Number(transform && transform.rotation) || 0;
   const dx = Number(transform && transform.dx) || 0;
   const dy = Number(transform && transform.dy) || 0;
   const startX = Math.max(1, region ? region.left : 1);
   const endX = Math.min(width - 1, region ? region.right : width - 1);
   const startY = Math.max(1, region ? region.top : 1);
   const endY = Math.min(height - 1, region ? region.bottom : height - 1);
-  for (let y = startY; y < endY; y += stride) {
-    const refRow = y * width;
-    for (let x = startX; x < endX; x += stride) {
-      const localX = x - cx;
+  const maxW = width - 1;
+  const maxH = height - 1;
+
+  // Pure integer translation fast path (exact same sampled grid as affine path).
+  if (rotationDeg === 0 && scaleX === 1 && scaleY === 1 && Number.isInteger(dx) && Number.isInteger(dy)) {
+    const minY = Math.max(startY, 1 - dy);
+    const maxY = Math.min(endY, maxH - dy);
+    const minX = Math.max(startX, 1 - dx);
+    const maxX = Math.min(endX, maxW - dx);
+    const firstY = minY <= startY ? startY : startY + Math.ceil((minY - startY) / step) * step;
+    const firstX = minX <= startX ? startX : startX + Math.ceil((minX - startX) / step) * step;
+    for (let y = firstY; y < maxY; y += step) {
+      const refRow = y * width;
+      const srcRow = (y + dy) * width + dx;
+      for (let x = firstX; x < maxX; x += step) {
+        const a = source[srcRow + x];
+        const b = reference[refRow + x];
+        if (a < 8 && b < 8) continue;
+        sumA += a;
+        sumB += b;
+        sumAA += a * a;
+        sumBB += b * b;
+        sumAB += a * b;
+        count += 1;
+      }
+    }
+  } else {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const rotation = (rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(-rotation);
+    const sin = Math.sin(-rotation);
+    const invScaleX = 1 / scaleX;
+    const invScaleY = 1 / scaleY;
+    const ax = cos * invScaleX;
+    const bx = -sin * invScaleX;
+    const ay = sin * invScaleY;
+    const by = cos * invScaleY;
+    const stepX = ax * step;
+    const stepY = ay * step;
+    const baseLocalX = startX - cx;
+    const rowBaseX = cx + baseLocalX * ax + dx;
+    const rowBaseY = cy + baseLocalX * ay + dy;
+    for (let y = startY; y < endY; y += step) {
+      const refRow = y * width;
       const localY = y - cy;
-      const sourceX = cx + ((localX * cos - localY * sin) / scaleX) + dx;
-      const sourceY = cy + ((localX * sin + localY * cos) / scaleY) + dy;
-      if (sourceX < 1 || sourceX >= width - 1 || sourceY < 1 || sourceY >= height - 1) continue;
-      const a = sampleNearest(source, width, height, sourceX, sourceY);
-      const b = reference[refRow + x];
-      if (a < 8 && b < 8) continue;
-      sumA += a;
-      sumB += b;
-      sumAA += a * a;
-      sumBB += b * b;
-      sumAB += a * b;
-      count += 1;
+      let sourceX = rowBaseX + localY * bx;
+      let sourceY = rowBaseY + localY * by;
+      for (let x = startX; x < endX; x += step) {
+        if (sourceX >= 1 && sourceX < maxW && sourceY >= 1 && sourceY < maxH) {
+          const ix = (sourceX + 0.5) | 0;
+          const iy = (sourceY + 0.5) | 0;
+          const a = source[iy * width + ix];
+          const b = reference[refRow + x];
+          if (a >= 8 || b >= 8) {
+            sumA += a;
+            sumB += b;
+            sumAA += a * a;
+            sumBB += b * b;
+            sumAB += a * b;
+            count += 1;
+          }
+        }
+        sourceX += stepX;
+        sourceY += stepY;
+      }
     }
   }
   if (count < 64) return -1;
@@ -334,27 +374,6 @@ function buildOffsetCandidates(maxOffset, step = 1, center = 0, radius = null) {
   });
 }
 
-function buildStretchPairs(maxStretch, enabled) {
-  if (!enabled || !(maxStretch > 0)) return [[0, 0]];
-  const values = buildSymmetricCandidates(maxStretch, true, maxStretch <= 1.5 ? 0.25 : 0.5);
-  const pairs = [[0, 0]];
-  const addPair = (x, y) => {
-    const key = `${Number(x).toFixed(3)},${Number(y).toFixed(3)}`;
-    if (!pairs.some((pair) => `${Number(pair[0]).toFixed(3)},${Number(pair[1]).toFixed(3)}` === key)) {
-      pairs.push([x, y]);
-    }
-  };
-  values.forEach((value) => {
-    if (Math.abs(value) < 0.0001) return;
-    addPair(0, value);
-    addPair(value, 0);
-    addPair(value, value);
-    addPair(value, -value);
-    addPair(-value, value);
-  });
-  return pairs.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
-}
-
 function refineTranslationAlignment(sourceGrad, refGrad, width, height, base, baseSecondScore, sampleOffset, stride) {
   const offsetWindow = Math.max(1, Math.min(2, Math.round(sampleOffset / 5)));
   const refineStride = Math.max(1, stride);
@@ -387,37 +406,145 @@ function refineTranslationAlignment(sourceGrad, refGrad, width, height, base, ba
 }
 
 function refineAffineAlignment(sourceGrad, refGrad, width, height, base, baseSecondScore, config, sampleOffset, stride) {
-  const rotationCandidates = buildSymmetricCandidates(config.alignmentMaxRotation, true, 0.25);
-  const maxStretch = Math.max(0, Number(config.alignmentMaxStretch) || 0);
-  const stretchPairs = buildStretchPairs(maxStretch, config.alignmentScaleEnabled);
+  const maxRotation = Math.max(0, Number(config.alignmentMaxRotation) || 0);
+  const rotationCandidates = buildSymmetricCandidates(maxRotation, true, 0.25);
+  const maxStretch = config.alignmentScaleEnabled ? Math.max(0, Number(config.alignmentMaxStretch) || 0) : 0;
+  const stretchStep = maxStretch <= 1.5 ? 0.25 : 0.5;
+  const stretchValues = buildSymmetricCandidates(maxStretch, maxStretch > 0, stretchStep);
   const offsetWindow = Math.max(1, Math.min(2, Math.round(sampleOffset / 5)));
   const refineStride = Math.max(1, stride);
+  const baseScale = Math.max(0.92, Math.min(1.08, Number(base && base.scale) || 1));
+  const minDx = (Number(base && base.dx) || 0) - offsetWindow;
+  const maxDx = (Number(base && base.dx) || 0) + offsetWindow;
+  const minDy = (Number(base && base.dy) || 0) - offsetWindow;
+  const maxDy = (Number(base && base.dy) || 0) + offsetWindow;
+  const minScale = Math.max(0.92, baseScale * (1 - maxStretch / 100));
+  const maxScale = Math.min(1.08, baseScale * (1 + maxStretch / 100));
+  const clampScale = (value) => Math.max(minScale, Math.min(maxScale, value));
+  const clampRot = (value) => Math.max(-maxRotation, Math.min(maxRotation, value));
+
   let best = {
-    dx: base.dx,
-    dy: base.dy,
-    scaleX: base.scale,
-    scaleY: base.scale,
+    dx: Number(base && base.dx) || 0,
+    dy: Number(base && base.dy) || 0,
+    scaleX: baseScale,
+    scaleY: baseScale,
     rotation: 0,
-    score: base.score
+    score: Number(base && base.score) || -1
   };
   let second = Number(baseSecondScore) || -1;
-  for (let dy = base.dy - offsetWindow; dy <= base.dy + offsetWindow; dy += 1) {
-    for (let dx = base.dx - offsetWindow; dx <= base.dx + offsetWindow; dx += 1) {
-      rotationCandidates.forEach((rotation) => {
-        stretchPairs.forEach(([stretchX, stretchY]) => {
-          const scaleX = Math.max(0.92, Math.min(1.08, base.scale * (1 + stretchX / 100)));
-          const scaleY = Math.max(0.92, Math.min(1.08, base.scale * (1 + stretchY / 100)));
-          const score = scoreAffineTransform(sourceGrad, refGrad, width, height, { dx, dy, scaleX, scaleY, rotation }, refineStride);
-          if (score > best.score) {
-            second = best.score;
-            best = { dx, dy, scaleX, scaleY, rotation, score };
-          } else if (score > second) {
-            second = score;
-          }
-        });
-      });
+  const visited = new Set();
+
+  const evaluate = (dx, dy, scaleX, scaleY, rotation) => {
+    const safeDx = Math.max(minDx, Math.min(maxDx, Math.round(dx)));
+    const safeDy = Math.max(minDy, Math.min(maxDy, Math.round(dy)));
+    const safeScaleX = clampScale(scaleX);
+    const safeScaleY = clampScale(scaleY);
+    const safeRot = clampRot(rotation);
+    const key = `${safeDx}|${safeDy}|${Math.round(safeScaleX * 100000)}|${Math.round(safeScaleY * 100000)}|${Math.round(safeRot * 1000)}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    const score = scoreAffineTransform(
+      sourceGrad,
+      refGrad,
+      width,
+      height,
+      { dx: safeDx, dy: safeDy, scaleX: safeScaleX, scaleY: safeScaleY, rotation: safeRot },
+      refineStride
+    );
+    if (score > best.score) {
+      second = best.score;
+      best = { dx: safeDx, dy: safeDy, scaleX: safeScaleX, scaleY: safeScaleY, rotation: safeRot, score };
+    } else if (score > second) {
+      second = score;
+    }
+  };
+
+  // Seed exact starting point at refineStride.
+  evaluate(best.dx, best.dy, best.scaleX, best.scaleY, 0);
+
+  // Pass 1: Decoupled coordinate sweeps around global optimum (~70 evals instead of 15,375).
+  if (rotationCandidates.length > 1) {
+    const anchor = { ...best };
+    for (const rotation of rotationCandidates) {
+      evaluate(anchor.dx, anchor.dy, anchor.scaleX, anchor.scaleY, rotation);
     }
   }
+
+  if (stretchValues.length > 1) {
+    const anchor = { ...best };
+    for (const v of stretchValues) {
+      const s = baseScale * (1 + v / 100);
+      evaluate(anchor.dx, anchor.dy, s, anchor.scaleY, anchor.rotation);
+    }
+    const afterX = { ...best };
+    for (const v of stretchValues) {
+      const s = baseScale * (1 + v / 100);
+      evaluate(afterX.dx, afterX.dy, afterX.scaleX, s, afterX.rotation);
+    }
+    // Check isotropic and anti-symmetric diagonal directions in (scaleX, scaleY).
+    for (const v of stretchValues) {
+      if (Math.abs(v) < 0.0001) continue;
+      const sp = baseScale * (1 + v / 100);
+      const sm = baseScale * (1 - v / 100);
+      evaluate(anchor.dx, anchor.dy, sp, sp, anchor.rotation);
+      evaluate(anchor.dx, anchor.dy, sp, sm, anchor.rotation);
+    }
+  }
+
+  // Re-center translation with the updated rotation/stretch.
+  {
+    const anchor = { ...best };
+    for (let dy = minDy; dy <= maxDy; dy += 1) {
+      for (let dx = minDx; dx <= maxDx; dx += 1) {
+        evaluate(dx, dy, anchor.scaleX, anchor.scaleY, anchor.rotation);
+      }
+    }
+  }
+
+  // Pass 2: Coupled fine polish around the converged basin (~45 evals).
+  if (rotationCandidates.length > 1) {
+    const anchor = { ...best };
+    for (const dRot of [-0.5, -0.25, 0.25, 0.5]) {
+      evaluate(anchor.dx, anchor.dy, anchor.scaleX, anchor.scaleY, anchor.rotation + dRot);
+    }
+  }
+  if (stretchValues.length > 1) {
+    const anchor = { ...best };
+    const fineStep = 0.0025;
+    for (const sy of [-fineStep, 0, fineStep]) {
+      for (const sx of [-fineStep, 0, fineStep]) {
+        evaluate(anchor.dx, anchor.dy, anchor.scaleX + sx, anchor.scaleY + sy, anchor.rotation);
+      }
+    }
+    if (stretchStep > 0.25) {
+      const anchor2 = { ...best };
+      for (const sy of [-0.005, 0, 0.005]) {
+        for (const sx of [-0.005, 0, 0.005]) {
+          evaluate(anchor2.dx, anchor2.dy, anchor2.scaleX + sx, anchor2.scaleY + sy, anchor2.rotation);
+        }
+      }
+    }
+  }
+  if (rotationCandidates.length > 1 && stretchValues.length > 1) {
+    const anchor = { ...best };
+    for (const dRot of [-0.25, 0.25]) {
+      for (const delta of [-0.0025, 0, 0.0025]) {
+        evaluate(anchor.dx, anchor.dy, anchor.scaleX + delta, anchor.scaleY + delta, anchor.rotation + dRot);
+        if (delta !== 0) {
+          evaluate(anchor.dx, anchor.dy, anchor.scaleX + delta, anchor.scaleY - delta, anchor.rotation + dRot);
+        }
+      }
+    }
+  }
+  {
+    const anchor = { ...best };
+    for (let dy = anchor.dy - 1; dy <= anchor.dy + 1; dy += 1) {
+      for (let dx = anchor.dx - 1; dx <= anchor.dx + 1; dx += 1) {
+        evaluate(dx, dy, anchor.scaleX, anchor.scaleY, anchor.rotation);
+      }
+    }
+  }
+
   return {
     ...best,
     secondScore: second
@@ -472,6 +599,38 @@ function getLargeOffsetStep(sampleOffset) {
   return 1;
 }
 
+function pickRepresentativeScales(scaleCandidates) {
+  if (!Array.isArray(scaleCandidates) || scaleCandidates.length <= 3) {
+    return Array.isArray(scaleCandidates) && scaleCandidates.length ? scaleCandidates : [1];
+  }
+  const sorted = scaleCandidates.slice().sort((a, b) => a - b);
+  const minScale = sorted[0];
+  const maxScale = sorted[sorted.length - 1];
+  const midLow = 1 - (1 - minScale) * 0.55;
+  const midHigh = 1 + (maxScale - 1) * 0.55;
+  const nearest = (target) => sorted.reduce((best, cur) => (Math.abs(cur - target) < Math.abs(best - target) ? cur : best), 1);
+  return Array.from(new Set([1, nearest(midLow), nearest(midHigh)])).sort((a, b) => Math.abs(a - 1) - Math.abs(b - 1));
+}
+
+function pickNeighborScales(scaleCandidates, centerScale, includeUnit = true) {
+  if (!Array.isArray(scaleCandidates) || scaleCandidates.length <= 1) return [1];
+  const sorted = scaleCandidates.slice().sort((a, b) => a - b);
+  let nearestIdx = 0;
+  let nearestDiff = Infinity;
+  for (let i = 0; i < sorted.length; i += 1) {
+    const diff = Math.abs(sorted[i] - centerScale);
+    if (diff < nearestDiff) {
+      nearestDiff = diff;
+      nearestIdx = i;
+    }
+  }
+  const picked = [sorted[nearestIdx]];
+  if (nearestIdx > 0) picked.push(sorted[nearestIdx - 1]);
+  if (nearestIdx + 1 < sorted.length) picked.push(sorted[nearestIdx + 1]);
+  if (includeUnit && !picked.some((s) => Math.abs(s - 1) < 1e-6)) picked.push(1);
+  return picked;
+}
+
 function searchGlobalAlignment(sourceGrad, refGrad, width, height, sampleOffset, scaleCandidates, stride) {
   const coarseStep = getLargeOffsetStep(sampleOffset);
   const coarseStride = Math.max(1, Math.floor((Number(stride) || 1) * (coarseStep >= 6 ? 1.65 : coarseStep >= 4 ? 1.35 : 1)));
@@ -479,6 +638,7 @@ function searchGlobalAlignment(sourceGrad, refGrad, width, height, sampleOffset,
   let second = -1;
   let translationBase = { dx: 0, dy: 0, scale: 1, score: -1 };
   let translationSecond = -1;
+  const visited = new Set();
   const update = (dx, dy, scale, score) => {
     if (Math.abs(scale - 1) < 0.000001) {
       if (score > translationBase.score) {
@@ -495,23 +655,37 @@ function searchGlobalAlignment(sourceGrad, refGrad, width, height, sampleOffset,
       second = score;
     }
   };
-  const runGrid = (maxOffset, step, centerDx, centerDy, activeStride, radius = null) => {
+  const runGrid = (maxOffset, step, centerDx, centerDy, activeStride, scales, radius = null) => {
     const dxValues = buildOffsetCandidates(maxOffset, step, centerDx, radius);
     const dyValues = buildOffsetCandidates(maxOffset, step, centerDy, radius);
-    scaleCandidates.forEach((scale) => {
+    scales.forEach((scale) => {
+      const scaleKey = Math.round(scale * 100000);
       dyValues.forEach((dy) => {
         dxValues.forEach((dx) => {
+          const key = `${dx}|${dy}|${scaleKey}|${activeStride}`;
+          if (visited.has(key)) return;
+          visited.add(key);
           const score = scoreTransform(sourceGrad, refGrad, width, height, dx, dy, scale, activeStride);
           update(dx, dy, scale, score);
         });
       });
     });
   };
-  runGrid(sampleOffset, coarseStep, 0, 0, coarseStride);
+  const coarseScales = coarseStep > 1 ? pickRepresentativeScales(scaleCandidates) : scaleCandidates;
+  runGrid(sampleOffset, coarseStep, 0, 0, coarseStride, coarseScales);
+  if (scaleCandidates.length > coarseScales.length) {
+    // Sweep all scale candidates at the top translation before refining.
+    runGrid(sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), scaleCandidates, 0);
+  }
   if (coarseStep > 1) {
     const refineRadius = Math.min(sampleOffset, Math.max(3, coarseStep * 2));
-    runGrid(sampleOffset, Math.max(1, Math.floor(coarseStep / 2)), best.dx, best.dy, Math.max(1, stride), refineRadius);
-    runGrid(sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), Math.min(sampleOffset, 2));
+    const midScales = pickNeighborScales(scaleCandidates, best.scale, true);
+    runGrid(sampleOffset, Math.max(1, Math.floor(coarseStep / 2)), best.dx, best.dy, Math.max(1, stride), midScales, refineRadius);
+    if (scaleCandidates.length > midScales.length) {
+      runGrid(sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), scaleCandidates, 0);
+    }
+    const fineScales = pickNeighborScales(scaleCandidates, best.scale, true);
+    runGrid(sampleOffset, 1, best.dx, best.dy, Math.max(1, stride), fineScales, Math.min(sampleOffset, 2));
   }
   return {
     best,
@@ -558,13 +732,14 @@ function searchGlobalAlignmentWithCpuPyramid(sourceSample, referenceSample, sour
   const proxyStartedAt = getNowMs();
   const proxySourceField = buildSobelField(buildLuma(sourceProxy.data, sourceProxy.width, sourceProxy.height), sourceProxy.width, sourceProxy.height);
   const proxyReferenceField = buildSobelField(buildLuma(referenceProxy.data, referenceProxy.width, referenceProxy.height), referenceProxy.width, referenceProxy.height);
+  const proxyScales = pickRepresentativeScales(scaleCandidates);
   const proxySearch = searchGlobalAlignment(
     proxySourceField.mag,
     proxyReferenceField.mag,
     sourceProxy.width,
     sourceProxy.height,
     proxyOffset,
-    [1],
+    proxyScales,
     Math.max(1, Math.round((Number(stride) || 1) / Math.max(factorX, factorY)))
   );
   const proxyMs = Number((getNowMs() - proxyStartedAt).toFixed(1));
@@ -583,9 +758,9 @@ function searchGlobalAlignmentWithCpuPyramid(sourceSample, referenceSample, sour
   const seed = {
     dx: Math.max(-sampleOffset, Math.min(sampleOffset, Math.round(proxyBest.dx * factorX))),
     dy: Math.max(-sampleOffset, Math.min(sampleOffset, Math.round(proxyBest.dy * factorY))),
-    scale: 1
+    scale: Number(proxyBest.scale) || 1
   };
-  seed.cpuScore = scoreTransform(sourceGrad, refGrad, width, height, seed.dx, seed.dy, 1, Math.max(1, stride));
+  seed.cpuScore = scoreTransform(sourceGrad, refGrad, width, height, seed.dx, seed.dy, seed.scale, Math.max(1, stride));
   const seedRadius = Math.min(sampleOffset, Math.max(
     getLargeOffsetStep(sampleOffset) * 2,
     Math.ceil(Math.max(factorX, factorY) * 3)
@@ -1011,10 +1186,12 @@ function searchGlobalAlignmentAroundSeed(sourceGrad, refGrad, width, height, sam
   const coarseStep = getLargeOffsetStep(sampleOffset);
   const coarseStride = Math.max(1, Math.floor((Number(stride) || 1) * (coarseStep >= 6 ? 1.65 : coarseStep >= 4 ? 1.35 : 1)));
   const searchRadius = Math.max(1, Math.min(sampleOffset, Math.round(Number(radius) || 3)));
-  let best = { dx: Math.round(Number(seed && seed.dx) || 0), dy: Math.round(Number(seed && seed.dy) || 0), scale: Number(seed && seed.scale) || 1, score: Number(seed && seed.cpuScore) || -1 };
+  const seedScale = Number(seed && seed.scale) || 1;
+  let best = { dx: Math.round(Number(seed && seed.dx) || 0), dy: Math.round(Number(seed && seed.dy) || 0), scale: seedScale, score: Number(seed && seed.cpuScore) || -1 };
   let second = -1;
   let translationBase = { dx: 0, dy: 0, scale: 1, score: -1 };
   let translationSecond = -1;
+  const visited = new Set();
   const update = (dx, dy, scale, score) => {
     if (Math.abs(scale - 1) < 0.000001) {
       if (score > translationBase.score) {
@@ -1031,20 +1208,32 @@ function searchGlobalAlignmentAroundSeed(sourceGrad, refGrad, width, height, sam
       second = score;
     }
   };
-  const runGrid = (step, activeStride, activeRadius) => {
+  const runGrid = (step, activeStride, activeRadius, scales) => {
     const dxValues = buildOffsetCandidates(sampleOffset, step, best.dx, activeRadius);
     const dyValues = buildOffsetCandidates(sampleOffset, step, best.dy, activeRadius);
-    scaleCandidates.forEach((scale) => {
+    scales.forEach((scale) => {
+      const scaleKey = Math.round(scale * 100000);
       dyValues.forEach((dy) => {
         dxValues.forEach((dx) => {
+          const key = `${dx}|${dy}|${scaleKey}|${activeStride}`;
+          if (visited.has(key)) return;
+          visited.add(key);
           const score = scoreTransform(sourceGrad, refGrad, width, height, dx, dy, scale, activeStride);
           update(dx, dy, scale, score);
         });
       });
     });
   };
-  runGrid(Math.max(1, Math.floor(coarseStep / 2)), Math.max(1, stride), searchRadius);
-  runGrid(1, Math.max(1, stride), Math.min(sampleOffset, 2));
+  // Stage 1: Locate translation around seed using seedScale (and unit scale if different).
+  const initialScales = Math.abs(seedScale - 1) < 1e-6 ? [1] : [seedScale, 1];
+  runGrid(Math.max(1, Math.floor(coarseStep / 2)), Math.max(1, stride), searchRadius, initialScales);
+  // Stage 2: Sweep all scale candidates at the converged translation (and immediate +/-1 neighbors).
+  if (scaleCandidates.length > 1) {
+    runGrid(1, Math.max(1, stride), 0, scaleCandidates);
+  }
+  // Stage 3: Fine 1px polish across the top neighboring scales (plus scale=1 for conservative model choice).
+  const fineScales = pickNeighborScales(scaleCandidates, best.scale, true);
+  runGrid(1, Math.max(1, stride), Math.min(sampleOffset, 2), fineScales);
   if (translationBase.score < 0) {
     const translationScore = scoreTransform(sourceGrad, refGrad, width, height, best.dx, best.dy, 1, Math.max(1, stride));
     translationBase = { dx: best.dx, dy: best.dy, scale: 1, score: translationScore };

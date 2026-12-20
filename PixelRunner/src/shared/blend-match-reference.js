@@ -2,31 +2,36 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, Number(value) || 0));
 }
 
-function luma(data, index) {
-  return 0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2];
-}
-
-function alpha(data, index) {
-  return clamp(data[index + 3] / 255, 0, 1);
-}
-
 function buildGradient(sample) {
   const { width, height, data } = sample;
-  const gx = new Float32Array(width * height);
-  const gy = new Float32Array(width * height);
-  const magnitude = new Float32Array(width * height);
-  const at = (x, y) => {
-    const safeX = clamp(x, 0, width - 1);
-    const safeY = clamp(y, 0, height - 1);
-    const index = (safeY * width + safeX) * 4;
-    return alpha(data, index) <= 0.02 ? 0 : luma(data, index);
-  };
+  const total = width * height;
+  const lumaPlane = new Float32Array(total);
+  for (let pixel = 0, index = 0; pixel < total; pixel += 1, index += 4) {
+    const a = data[index + 3] / 255;
+    lumaPlane[pixel] = a <= 0.02
+      ? 0
+      : 0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2];
+  }
+  const gx = new Float32Array(total);
+  const gy = new Float32Array(total);
+  const magnitude = new Float32Array(total);
   for (let y = 1; y < height - 1; y += 1) {
+    const row = y * width;
     for (let x = 1; x < width - 1; x += 1) {
-      const index = y * width + x;
-      gx[index] = -at(x - 1, y - 1) + at(x + 1, y - 1) - 2 * at(x - 1, y) + 2 * at(x + 1, y) - at(x - 1, y + 1) + at(x + 1, y + 1);
-      gy[index] = -at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1) + at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1);
-      magnitude[index] = Math.hypot(gx[index], gy[index]);
+      const i = row + x;
+      const tl = lumaPlane[i - width - 1];
+      const tc = lumaPlane[i - width];
+      const tr = lumaPlane[i - width + 1];
+      const ml = lumaPlane[i - 1];
+      const mr = lumaPlane[i + 1];
+      const bl = lumaPlane[i + width - 1];
+      const bc = lumaPlane[i + width];
+      const br = lumaPlane[i + width + 1];
+      const dx = -tl + tr - 2 * ml + 2 * mr - bl + br;
+      const dy = -tl - 2 * tc - tr + bl + 2 * bc + br;
+      gx[i] = dx;
+      gy[i] = dy;
+      magnitude[i] = Math.sqrt(dx * dx + dy * dy);
     }
   }
   return { gx, gy, magnitude };
@@ -35,51 +40,64 @@ function buildGradient(sample) {
 function estimateStructuralTone(source, reference, sourceGradient, referenceGradient) {
   let sourceSum = 0;
   let referenceSum = 0;
-  const sourceRgb = [0, 0, 0];
-  const referenceRgb = [0, 0, 0];
+  let srcR = 0, srcG = 0, srcB = 0;
+  let refR = 0, refG = 0, refB = 0;
   let weight = 0;
-  for (let pixel = 0; pixel < source.width * source.height; pixel += 1) {
-    const index = pixel * 4;
-    const sourceAlpha = alpha(source.data, index);
-    const referenceAlpha = alpha(reference.data, index);
-    const sourceEdge = sourceGradient.magnitude[pixel];
-    const referenceEdge = referenceGradient.magnitude[pixel];
-    const edgeAgreement = Math.min(sourceEdge, referenceEdge) / Math.max(1, Math.max(sourceEdge, referenceEdge));
+  const sData = source.data;
+  const rData = reference.data;
+  const sMag = sourceGradient.magnitude;
+  const rMag = referenceGradient.magnitude;
+  const total = source.width * source.height;
+  const inv255 = 1 / 255;
+  for (let pixel = 0, index = 0; pixel < total; pixel += 1, index += 4) {
+    const sourceAlpha = sData[index + 3] * inv255;
+    const referenceAlpha = rData[index + 3] * inv255;
+    const sourceEdge = sMag[pixel];
+    const referenceEdge = rMag[pixel];
+    const maxEdge = sourceEdge > referenceEdge ? sourceEdge : referenceEdge;
+    const minEdge = sourceEdge < referenceEdge ? sourceEdge : referenceEdge;
+    const edgeAgreement = minEdge / (maxEdge > 1 ? maxEdge : 1);
     const currentWeight = sourceAlpha * referenceAlpha * (0.04 + edgeAgreement * 0.96);
-    sourceSum += luma(source.data, index) * currentWeight;
-    referenceSum += luma(reference.data, index) * currentWeight;
-    for (let channel = 0; channel < 3; channel += 1) {
-      sourceRgb[channel] += source.data[index + channel] * currentWeight;
-      referenceRgb[channel] += reference.data[index + channel] * currentWeight;
-    }
+    const sr = sData[index], sg = sData[index + 1], sb = sData[index + 2];
+    const rr = rData[index], rg = rData[index + 1], rb = rData[index + 2];
+    sourceSum += (0.2126 * sr + 0.7152 * sg + 0.0722 * sb) * currentWeight;
+    referenceSum += (0.2126 * rr + 0.7152 * rg + 0.0722 * rb) * currentWeight;
+    srcR += sr * currentWeight;
+    srcG += sg * currentWeight;
+    srcB += sb * currentWeight;
+    refR += rr * currentWeight;
+    refG += rg * currentWeight;
+    refB += rb * currentWeight;
     weight += currentWeight;
   }
-  const sourceMean = sourceSum / Math.max(1, weight);
-  const referenceMean = referenceSum / Math.max(1, weight);
+  const safeWeight = weight > 1 ? weight : 1;
+  const sourceMean = sourceSum / safeWeight;
+  const referenceMean = referenceSum / safeWeight;
   const gain = clamp(referenceMean / Math.max(1, sourceMean), 0.72, 1.34);
-  const offsets = sourceRgb.map((value, channel) => {
-    const sourceChannelMean = value / Math.max(1, weight);
-    const referenceChannelMean = referenceRgb[channel] / Math.max(1, weight);
-    return clamp(referenceChannelMean - sourceChannelMean * gain, -36, 36);
-  });
+  const offsets = [
+    clamp(refR / safeWeight - (srcR / safeWeight) * gain, -36, 36),
+    clamp(refG / safeWeight - (srcG / safeWeight) * gain, -36, 36),
+    clamp(refB / safeWeight - (srcB / safeWeight) * gain, -36, 36)
+  ];
   return { gain, offsets, weight };
 }
 
 function softenMask(mask, width, height) {
   const out = new Float32Array(mask.length);
+  const inv9 = 1 / 9;
   for (let y = 0; y < height; y += 1) {
+    const yPrev = y > 0 ? (y - 1) * width : 0;
+    const yCurr = y * width;
+    const yNext = y + 1 < height ? (y + 1) * width : (height - 1) * width;
     for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      let count = 0;
-      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
-        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-          const sampleX = clamp(x + offsetX, 0, width - 1);
-          const sampleY = clamp(y + offsetY, 0, height - 1);
-          sum += mask[sampleY * width + sampleX];
-          count += 1;
-        }
-      }
-      out[y * width + x] = clamp(sum / count, 0, 1);
+      const xPrev = x > 0 ? x - 1 : 0;
+      const xNext = x + 1 < width ? x + 1 : width - 1;
+      const sum =
+        mask[yPrev + xPrev] + mask[yPrev + x] + mask[yPrev + xNext] +
+        mask[yCurr + xPrev] + mask[yCurr + x] + mask[yCurr + xNext] +
+        mask[yNext + xPrev] + mask[yNext + x] + mask[yNext + xNext];
+      const avg = sum * inv9;
+      out[yCurr + x] = avg < 0 ? 0 : (avg > 1 ? 1 : avg);
     }
   }
   return out;
@@ -90,83 +108,114 @@ export function computeSharedContentReference(source, reference) {
     throw new Error("reference-size-mismatch");
   }
   const { width, height } = source;
+  const total = width * height;
   const sourceGradient = buildGradient(source);
   const referenceGradient = buildGradient(reference);
   const tone = estimateStructuralTone(source, reference, sourceGradient, referenceGradient);
-  const changed = new Float32Array(width * height);
-  const residualCue = new Float32Array(width * height);
-  const shared = new Float32Array(width * height);
+  const gain = tone.gain;
+  const offR = tone.offsets[0], offG = tone.offsets[1], offB = tone.offsets[2];
+  const sData = source.data;
+  const rData = reference.data;
+  const sMag = sourceGradient.magnitude;
+  const rMag = referenceGradient.magnitude;
+  const sGx = sourceGradient.gx, sGy = sourceGradient.gy;
+  const rGx = referenceGradient.gx, rGy = referenceGradient.gy;
+  const changed = new Float32Array(total);
+  const residualCue = new Float32Array(total);
+  const shared = new Float32Array(total);
+  const inv255 = 1 / 255;
   let alphaMismatchCount = 0;
   let structuralMismatchCount = 0;
-  for (let pixel = 0; pixel < width * height; pixel += 1) {
-    const index = pixel * 4;
-    const sourceAlpha = alpha(source.data, index);
-    const referenceAlpha = alpha(reference.data, index);
+  for (let pixel = 0, index = 0; pixel < total; pixel += 1, index += 4) {
+    const sourceAlpha = sData[index + 3] * inv255;
+    const referenceAlpha = rData[index + 3] * inv255;
     const alphaMismatch = Math.abs(sourceAlpha - referenceAlpha) > 0.12;
-    const sourceEdge = sourceGradient.magnitude[pixel];
-    const referenceEdge = referenceGradient.magnitude[pixel];
-    const edge = Math.max(sourceEdge, referenceEdge);
-    const edgeAgreement = Math.min(sourceEdge, referenceEdge) / Math.max(1, edge);
-    const direction = (sourceGradient.gx[pixel] * referenceGradient.gx[pixel] + sourceGradient.gy[pixel] * referenceGradient.gy[pixel]) / Math.max(1, sourceEdge * referenceEdge);
-    const normalizedSource = [0, 1, 2].map((channel) => clamp(source.data[index + channel] * tone.gain + tone.offsets[channel], 0, 255));
-    const referenceRgb = [reference.data[index], reference.data[index + 1], reference.data[index + 2]];
-    const sourceValue = 0.2126 * normalizedSource[0] + 0.7152 * normalizedSource[1] + 0.0722 * normalizedSource[2];
-    const residual = Math.abs(sourceValue - luma(reference.data, index));
-    const sourceOpponent = [normalizedSource[0] - normalizedSource[1], normalizedSource[2] - normalizedSource[1]];
-    const referenceOpponent = [referenceRgb[0] - referenceRgb[1], referenceRgb[2] - referenceRgb[1]];
-    const chromaResidual = Math.hypot(sourceOpponent[0] - referenceOpponent[0], sourceOpponent[1] - referenceOpponent[1]);
+    const sourceEdge = sMag[pixel];
+    const referenceEdge = rMag[pixel];
+    const edge = sourceEdge > referenceEdge ? sourceEdge : referenceEdge;
+    const minEdge = sourceEdge < referenceEdge ? sourceEdge : referenceEdge;
+    const edgeAgreement = minEdge / (edge > 1 ? edge : 1);
+    const edgeProd = sourceEdge * referenceEdge;
+    const direction = (sGx[pixel] * rGx[pixel] + sGy[pixel] * rGy[pixel]) / (edgeProd > 1 ? edgeProd : 1);
+    let nsR = sData[index] * gain + offR;
+    let nsG = sData[index + 1] * gain + offG;
+    let nsB = sData[index + 2] * gain + offB;
+    nsR = nsR < 0 ? 0 : (nsR > 255 ? 255 : nsR);
+    nsG = nsG < 0 ? 0 : (nsG > 255 ? 255 : nsG);
+    nsB = nsB < 0 ? 0 : (nsB > 255 ? 255 : nsB);
+    const rr = rData[index], rg = rData[index + 1], rb = rData[index + 2];
+    const sourceValue = 0.2126 * nsR + 0.7152 * nsG + 0.0722 * nsB;
+    const refValue = 0.2126 * rr + 0.7152 * rg + 0.0722 * rb;
+    const residual = Math.abs(sourceValue - refValue);
+    const dRG = (nsR - nsG) - (rr - rg);
+    const dBG = (nsB - nsG) - (rb - rg);
+    const chromaResidual = Math.sqrt(dRG * dRG + dBG * dBG);
     const structuralMismatch = edge > 12 && (edgeAgreement < 0.38 || direction < 0.12);
-    const lumaCue = clamp((residual - 12) / 34, 0, 1);
-    const colorCue = clamp((chromaResidual - 16) / 52, 0, 1) * 0.86;
-    residualCue[pixel] = Math.max(lumaCue, colorCue);
-    changed[pixel] = residualCue[pixel] * (structuralMismatch || alphaMismatch ? 1 : 0);
+    const rawLumaCue = (residual - 12) / 34;
+    const lumaCue = rawLumaCue < 0 ? 0 : (rawLumaCue > 1 ? 1 : rawLumaCue);
+    const rawColorCue = (chromaResidual - 16) / 52;
+    const colorCue = (rawColorCue < 0 ? 0 : (rawColorCue > 1 ? 1 : rawColorCue)) * 0.86;
+    const cue = lumaCue > colorCue ? lumaCue : colorCue;
+    residualCue[pixel] = cue;
+    changed[pixel] = structuralMismatch || alphaMismatch ? cue : 0;
     if (alphaMismatch) alphaMismatchCount += 1;
     if (structuralMismatch) structuralMismatchCount += 1;
   }
   // Multi-scale geodesic growth fills smooth interiors of inserted/replaced
   // objects, but it can only travel through a persistent normalized residual.
+  const next = new Float32Array(total);
   for (const step of [1, 2, 4, 8, 16, 32, 64]) {
-    const next = new Float32Array(changed);
+    next.set(changed);
     for (let y = 0; y < height; y += 1) {
+      const row = y * width;
       for (let x = 0; x < width; x += 1) {
-        const pixel = y * width + x;
-        if (residualCue[pixel] < 0.22 || changed[pixel] >= 0.92) continue;
+        const pixel = row + x;
+        const cue = residualCue[pixel];
+        if (cue < 0.22 || changed[pixel] >= 0.92) continue;
         let support = 0;
         let samples = 0;
         for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+          const sampleY = y + offsetY * step;
+          if (sampleY < 0 || sampleY >= height) continue;
+          const sRow = sampleY * width;
           for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
             if (!offsetX && !offsetY) continue;
             const sampleX = x + offsetX * step;
-            const sampleY = y + offsetY * step;
-            if (sampleX < 0 || sampleY < 0 || sampleX >= width || sampleY >= height) continue;
-            support += changed[sampleY * width + sampleX];
+            if (sampleX < 0 || sampleX >= width) continue;
+            support += changed[sRow + sampleX];
             samples += 1;
           }
         }
-        const neighbourhood = support / Math.max(1, samples);
-        if (neighbourhood > 0.035) next[pixel] = Math.max(changed[pixel], residualCue[pixel] * clamp(neighbourhood * 3.2, 0, 1));
+        const neighbourhood = support / (samples > 1 ? samples : 1);
+        if (neighbourhood > 0.035) {
+          const scaled = neighbourhood * 3.2;
+          const grown = cue * (scaled > 1 ? 1 : scaled);
+          if (grown > changed[pixel]) next[pixel] = grown;
+        }
       }
     }
     changed.set(next);
   }
   for (let y = 0; y < height; y += 1) {
+    const yPrev = y > 0 ? (y - 1) * width : 0;
+    const yCurr = y * width;
+    const yNext = y + 1 < height ? (y + 1) * width : (height - 1) * width;
     for (let x = 0; x < width; x += 1) {
-      const pixel = y * width + x;
-      let neighbourhoodChanges = 0;
-      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
-        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-          const sampleX = clamp(x + offsetX, 0, width - 1);
-          const sampleY = clamp(y + offsetY, 0, height - 1);
-          neighbourhoodChanges += changed[sampleY * width + sampleX] > 0.5 ? 1 : 0;
-        }
-      }
+      const xPrev = x > 0 ? x - 1 : 0;
+      const xNext = x + 1 < width ? x + 1 : width - 1;
+      const neighbourhoodChanges =
+        (changed[yPrev + xPrev] > 0.5 ? 1 : 0) + (changed[yPrev + x] > 0.5 ? 1 : 0) + (changed[yPrev + xNext] > 0.5 ? 1 : 0) +
+        (changed[yCurr + xPrev] > 0.5 ? 1 : 0) + (changed[yCurr + x] > 0.5 ? 1 : 0) + (changed[yCurr + xNext] > 0.5 ? 1 : 0) +
+        (changed[yNext + xPrev] > 0.5 ? 1 : 0) + (changed[yNext + x] > 0.5 ? 1 : 0) + (changed[yNext + xNext] > 0.5 ? 1 : 0);
+      const pixel = yCurr + x;
       const index = pixel * 4;
-      const persistentChange = neighbourhoodChanges >= 2 ? clamp(changed[pixel] * 1.5, 0, 1) : 0;
-      shared[pixel] = alpha(source.data, index) * alpha(reference.data, index) * (1 - persistentChange);
+      const persistentChange = neighbourhoodChanges >= 2 ? Math.min(1, changed[pixel] * 1.5) : 0;
+      shared[pixel] = (sData[index + 3] * inv255) * (rData[index + 3] * inv255) * (1 - persistentChange);
     }
   }
   const softMask = softenMask(softenMask(shared, width, height), width, height);
-  const effectiveWeight = softMask.reduce((sum, value) => sum + value, 0);
+  let effectiveWeight = 0;
+  for (let i = 0; i < softMask.length; i += 1) effectiveWeight += softMask[i];
   const sharedRatio = effectiveWeight / Math.max(1, softMask.length);
   return {
     width,

@@ -306,6 +306,7 @@
 
 .glow-slider-stack[data-style="none"] .glow-effect-control,
 .glow-slider-stack[data-style="none"] .glow-bloom-control,
+.glow-slider-stack[data-style="none"] .glow-edge-suppress-control,
 .glow-slider-stack[data-style="none"] .glow-tone-control,
 .glow-slider-stack[data-style="none"] .glow-star-control,
 .glow-slider-stack[data-style="none"] .glow-streak-control {
@@ -318,6 +319,7 @@
 }
 
 .glow-slider-stack[data-style="starburst"] .glow-bloom-control,
+.glow-slider-stack[data-style="starburst"] .glow-edge-suppress-control,
 .glow-slider-stack[data-style="starburst"] .glow-streak-control,
 .glow-slider-stack[data-style="anamorphic"] .glow-bloom-control,
 .glow-slider-stack[data-style="anamorphic"] .glow-star-control {

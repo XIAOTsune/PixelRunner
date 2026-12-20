@@ -101,8 +101,22 @@
   // backends use this same estimate. A fixed floor keeps shadows below the knee.
   const linear = Float32Array.from({ length: 256 }, (_, i) => srgbToLinear(i / 255));
   function resolveSourceParams(imageData, source) {
-    if (source.triggerMode) return source;
     const { width, height, data } = imageData;
+    const baseRadius = Math.max(1, Math.min(24, Math.floor(Number(source.localRadius) || 4)));
+    const scaledRadius = source.triggerMode
+      ? baseRadius
+      : Math.round(clamp(Math.max(width, height) * (baseRadius / 500), baseRadius, 18));
+    const parsedEdgeSuppression = Number(source.edgeSuppression);
+    const edgeSuppression = Number.isFinite(parsedEdgeSuppression)
+      ? clamp(parsedEdgeSuppression, 0, 1)
+      : 1;
+    if (source.triggerMode) {
+      return {
+        ...source,
+        localRadius: scaledRadius,
+        edgeSuppression
+      };
+    }
     const step = Math.max(1, Math.ceil(Math.sqrt(width * height / 65536)));
     const bins = new Uint32Array(256);
     let count = 0;
@@ -123,6 +137,8 @@
     const scale = clamp(white / 255 * 1.05, 0.36, 1);
     return {
       ...source,
+      localRadius: scaledRadius,
+      edgeSuppression,
       thresholdLow: source.thresholdLow * scale * 0.88,
       thresholdHigh: source.thresholdHigh * scale,
       contrastLow: source.contrastLow * scale,
@@ -154,8 +170,12 @@
       saturationMap[pixel] = maxChannel <= 0 ? 0 : (maxChannel - minChannel) / maxChannel;
     }
 
-    const localMean = blurFloat(luma, width, height, params.source.localRadius);
-    const localPeakMean = blurFloat(maxChannelMap, width, height, params.source.localRadius);
+    const sourceParams = resolveSourceParams(imageData, params.source);
+    const radius = sourceParams.localRadius;
+    const edgeSuppression = sourceParams.edgeSuppression;
+    const whiteSuppression = edgeSuppression * edgeSuppression;
+    const localMean = blurFloat(luma, width, height, radius);
+    const localPeakMean = blurFloat(maxChannelMap, width, height, radius);
     const localContrast = new Float32Array(total);
     const lumaMask = new Float32Array(total);
     const contrastMask = new Float32Array(total);
@@ -165,8 +185,6 @@
     const protectMask = new Float32Array(total);
     const sourceMask = new Float32Array(total);
     const sourceLayer = createLayer(width, height);
-    const sourceParams = resolveSourceParams(imageData, params.source);
-    const radius = sourceParams.localRadius;
     const inv255 = 1 / 255;
     const thresholdLow = sourceParams.thresholdLow;
     const thresholdHigh = sourceParams.thresholdHigh;
@@ -197,7 +215,12 @@
       const brightPass = thresholdGate;
       const contrastScore = smoothstep(sourceParams.contrastLow, sourceParams.contrastHigh, contrast);
       const specularScore = smoothstep(sourceParams.specularLow, sourceParams.specularHigh, specular);
-      const brightEnergy = Math.pow(clamp(brightPass, 0, 1), triggerMode ? (triggerMode === 1 ? 1.58 : 1.42) : 1.16);
+      const brightExponent = triggerMode ? (triggerMode === 1 ? 1.58 : 1.42) : 1.16;
+      const strictBrightEnergy = Math.pow(clamp(brightPass, 0, 1), brightExponent);
+      const opticalHeadroom = Math.max(0.08, 1 - thresholdHigh + thresholdKnee * 0.25);
+      const opticalBrightEnergy = Math.pow(clamp(brightPass / opticalHeadroom, 0, 1), brightExponent);
+      const brightEnergy = opticalBrightEnergy + (strictBrightEnergy - opticalBrightEnergy) * edgeSuppression;
+      const localBoostScale = 0.25 + 0.75 * edgeSuppression;
       const specularPass =
         Math.pow(specularScore, 1.16) *
         secondaryThresholdGate *
@@ -220,7 +243,7 @@
       const dark = 1 - smoothstep(0.18, 0.42, brightness);
       const midtoneReject = 1 - smoothstep(0.48, 0.72, brightness);
       const protectionBase = clamp(
-        whiteFlat * whiteProtect +
+        whiteFlat * whiteProtect * whiteSuppression +
           skinColor * skinProtect * 0.9 +
           dark * sourceParams.darkProtect +
           midtoneReject * 0.62,
@@ -255,39 +278,47 @@
       const opticalPointGate = triggerMode
         ? smoothstep(triggerMode === 1 ? 0.2 : 0.14, triggerMode === 1 ? 0.72 : 0.58, opticalPointSignal)
         : 1;
-      const opticalAreaGuard = triggerMode
+      const rawOpticalAreaGuard = triggerMode
         ? (triggerMode === 1 ? 0.16 + opticalPointGate * 0.84 : 0.28 + opticalPointGate * 0.72)
+        : 1;
+      const opticalAreaGuard = triggerMode
+        ? 1 - edgeSuppression + edgeSuppression * rawOpticalAreaGuard
         : 1;
       let emissionEnergy = triggerMode
         ? (
             brightEnergy * (triggerMode === 1 ? 0.98 : 1.1) * (1 + colorReflection * 0.12) * opticalAreaGuard +
-            specularPass * (triggerMode === 1 ? 0.82 : 0.64) +
+            specularPass * (triggerMode === 1 ? 0.82 : 0.64) * localBoostScale +
             coloredEmitter * (triggerMode === 1 ? 0.42 : 0.5) +
-            rimPass * (triggerMode === 1 ? 0.018 : 0.05)
+            rimPass * (triggerMode === 1 ? 0.018 : 0.05) * localBoostScale
           )
-        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 +
-          coloredEmitter * 0.38 + rimPass * 0.028 + contrastScore * secondaryThresholdGate * 0.24;
+        : brightEnergy * (0.82 + colorReflection * 0.12) + specularPass * 0.45 * localBoostScale +
+          coloredEmitter * 0.38 + rimPass * 0.028 * localBoostScale +
+          contrastScore * secondaryThresholdGate * 0.24 * localBoostScale;
       // A silhouette has a dark neighbour on only one side. A small light
       // or a bright line rises above both neighbours along at least one axis.
-      if (emissionEnergy > 0 && prominence > 0) {
-        const x = pixel % width;
-        const row = pixel - x;
-        const left = Math.max(0, x - radius), right = Math.min(width - 1, x + radius);
-        const top = Math.max(0, row - radius * width), bottom = Math.min(total - width, row + radius * width);
-        const surround = Math.min(
-          Math.max(signal[row + left], signal[row + right]),
-          Math.max(signal[top + x], signal[bottom + x]),
-          Math.max(signal[top + left], signal[bottom + right]),
-          Math.max(signal[top + right], signal[bottom + left])
-        );
-        const ridge = smoothstep(sourceParams.contrastLow, sourceParams.contrastHigh * 1.4, signal[pixel] - surround);
-        emissionEnergy *= prominence * (0.035 + 0.965 * ridge);
-      } else {
-        emissionEnergy = 0;
+      // edgeSuppression blends smoothly between full optical bloom (0) and
+      // strict point/ridge-only extraction (1).
+      if (emissionEnergy > 0 && edgeSuppression > 0) {
+        let focusGate = 0;
+        if (prominence > 0) {
+          const x = pixel % width;
+          const row = pixel - x;
+          const left = Math.max(0, x - radius), right = Math.min(width - 1, x + radius);
+          const top = Math.max(0, row - radius * width), bottom = Math.min(total - width, row + radius * width);
+          const surround = Math.min(
+            Math.max(signal[row + left], signal[row + right]),
+            Math.max(signal[top + x], signal[bottom + x]),
+            Math.max(signal[top + left], signal[bottom + right]),
+            Math.max(signal[top + right], signal[bottom + left])
+          );
+          const ridge = smoothstep(sourceParams.contrastLow, sourceParams.contrastHigh * 1.4, signal[pixel] - surround);
+          focusGate = prominence * (0.035 + 0.965 * ridge);
+        }
+        emissionEnergy *= 1 - edgeSuppression + edgeSuppression * focusGate;
       }
       const neutralClothReject = whiteFlat * (1 - specularScore * 0.42) * (1 - nearClipException * 0.35) * (1 - colorReflection * 0.32);
       emissionEnergy *= 1 - protection * (triggerMode ? (triggerMode === 1 ? 0.93 : 0.9) : 0.86);
-      emissionEnergy *= 1 - neutralClothReject * (triggerMode ? 0.94 : 0.82);
+      emissionEnergy *= Math.max(0, 1 - neutralClothReject * whiteSuppression * (triggerMode ? 0.94 : 0.82));
       emissionEnergy *= smoothstep(lowEnergyCutoff * 0.62, lowEnergyCutoff * 2.6, emissionEnergy);
       emissionEnergy = triggerMode
         ? clamp(Math.pow(emissionEnergy, triggerMode === 1 ? 1.12 : 1.08) * (triggerMode === 1 ? 1.08 : 1.14), 0, 1)

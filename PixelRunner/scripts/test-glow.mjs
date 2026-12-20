@@ -187,6 +187,12 @@ for (const style of ["none", "darkSoft", "whiteSoft", "shine", "starburst", "ana
   const styleParams = presets.normalizeGlowParams({ style });
   assert.equal(styleParams.source.skinProtect, 0, `${style} must keep glow skin-tone protection disabled`);
 }
+assert.equal(presets.normalizeGlowParams({ style: "whiteSoft" }).edgeSuppression, 15, "whiteSoft default edgeSuppression");
+assert.equal(presets.normalizeGlowParams({ style: "darkSoft" }).edgeSuppression, 30, "darkSoft default edgeSuppression");
+assert.equal(presets.normalizeGlowParams({ style: "shine" }).edgeSuppression, 45, "shine default edgeSuppression");
+assert.equal(presets.normalizeGlowParams({ style: "anamorphic" }).edgeSuppression, 80, "anamorphic default edgeSuppression");
+assert.equal(presets.normalizeGlowParams({ style: "shine", edgeSuppression: -25 }).edgeSuppression, 0, "edgeSuppression must clamp at 0");
+assert.equal(presets.normalizeGlowParams({ style: "shine", edgeSuppression: 250 }).edgeSuppression, 100, "edgeSuppression must clamp at 100");
 
 const disabled = presets.normalizeGlowParams({ style: "none", strength: 100 });
 assert.equal(disabled.strength, 0, "none style must normalize to zero strength");
@@ -327,6 +333,18 @@ assert.notEqual(
   sourceKey,
   "sourceFeatherRadius must invalidate the source cache"
 );
+const edgeSuppressParams = presets.normalizeGlowParams({
+  style: "shine",
+  strength: 40,
+  radius: 90,
+  threshold: 20,
+  edgeSuppression: 0
+});
+assert.notEqual(
+  modules.glowPreviewEngine.getSourceCacheKey(edgeSuppressParams, 1000, 667),
+  sourceKey,
+  "edgeSuppression must invalidate the source cache"
+);
 assert.equal(
   modules.glowPreviewEngine.getSourceCacheKey(tintOnlyParams, 1000, 667),
   sourceKey,
@@ -364,24 +382,33 @@ assert.ok(neonActivity > darkActivity, "colored neon must remain a valid glow so
 assert.ok(sumRgb(glowLayer) > 0, "synthetic image must produce visible glow energy");
 
 // Compare a uniform field, a hard silhouette and a small light of the same color.
-function peakEmission(color, shape = "point") {
+function peakEmission(color, shape = "point", edgeSuppression = 100) {
   const image = new TestImageData(31, 31);
   for (let p = 0; p < image.width * image.height; p += 1) {
     const lit = shape === "flat" || (shape === "edge" ? p % image.width >= 15 : p === 15 * image.width + 15);
     image.data.set(lit ? color : [8, 8, 8, 255], p * 4);
   }
-  const { sourceLayer } = modules.glowSourceMask.buildSourceMask(image, radialParams, { includeDebug: false });
+  const testParams = presets.normalizeGlowParams({ style: "shine", strength: 40, radius: 20, threshold: 3, edgeSuppression });
+  const { sourceLayer } = modules.glowSourceMask.buildSourceMask(image, testParams, { includeDebug: false });
   return Math.max(...sourceLayer.r, ...sourceLayer.g, ...sourceLayer.b);
 }
 for (const color of [[235, 50, 50, 255], [0, 0, 255, 255], [255, 230, 0, 255], [255, 255, 255, 255]]) {
-  assert.equal(peakEmission(color, "flat"), 0, "uniform color must not count as local contrast");
+  assert.equal(peakEmission(color, "flat", 100), 0, "uniform color must not count as local contrast at full edge suppression");
 }
 const whiteLamp = [255, 255, 255, 255];
-assert.ok(peakEmission(whiteLamp, "edge") < peakEmission(whiteLamp) * 0.1, "one-sided edges must not form a bright outline");
-assert.ok(peakEmission([0, 0, 255, 255]) > 0, "compact blue lights must still glow");
-assert.ok(peakEmission([170, 170, 170, 255]) > 0, "low-key scenes must retain relative highlights");
-assert.equal(peakEmission([80, 80, 80, 255]), 0, "scene adaptation must not promote shadows");
-assert.equal(peakEmission([255, 255, 255, 0]), 0, "invisible RGB must not leak into glow");
+assert.ok(peakEmission(whiteLamp, "edge", 100) < peakEmission(whiteLamp, "point", 100) * 0.1, "one-sided edges must not form a bright outline at full edge suppression");
+assert.ok(peakEmission(whiteLamp, "flat", 0) > 0.3, "zero edge suppression must preserve optical bloom on broad bright lights");
+assert.ok(peakEmission(whiteLamp, "edge", 0) > peakEmission(whiteLamp, "point", 0) * 0.5, "zero edge suppression must preserve backlit edge bloom");
+const edgeCurve = [0, 30, 60, 100].map((level) => peakEmission(whiteLamp, "edge", level));
+for (let index = 1; index < edgeCurve.length; index += 1) {
+  assert.ok(edgeCurve[index] <= edgeCurve[index - 1], "edge emission must decrease monotonically as edgeSuppression increases");
+}
+assert.ok(peakEmission([0, 0, 255, 255], "point", 100) > 0, "compact blue lights must still glow");
+assert.ok(peakEmission([170, 170, 170, 255], "point", 100) > 0, "low-key scenes must retain relative highlights");
+assert.equal(peakEmission([80, 80, 80, 255], "point", 100), 0, "scene adaptation must not promote shadows");
+assert.equal(peakEmission([80, 80, 80, 255], "point", 0), 0, "zero edge suppression must still keep shadows dark");
+assert.equal(peakEmission([255, 255, 255, 0], "point", 100), 0, "invisible RGB must not leak into glow");
+assert.equal(peakEmission([255, 255, 255, 0], "point", 0), 0, "invisible RGB must not leak into glow at zero edge suppression");
 
 const starSyntheticParams = presets.normalizeGlowParams({ style: "starburst", strength: 70, starVisible: 100 });
 const starSynthetic = modules.glowSourceMask.buildSourceMask(synthetic, starSyntheticParams, { includeDebug: false });
@@ -544,7 +571,15 @@ assert.equal(edgeStreak.b[3 * edgeSeed.width + 96], 0, "clipped streaks must not
 assert.equal(edgeStreak.r[4 * edgeSeed.width + 5], 0, "streak geometry must preserve the source color");
 
 const shaderSource = fs.readFileSync(path.join(repoRoot, "src/webview/glow/gpu/webgl-compositor.js"), "utf8");
+const gpuSourceMaskSource = fs.readFileSync(path.join(repoRoot, "src/webview/glow/gpu/webgl-source-mask.js"), "utf8");
 const gpuBlurSource = fs.readFileSync(path.join(repoRoot, "src/webview/glow/gpu/webgl-pyramid-blur.js"), "utf8");
+for (const token of [
+  "uniform float uEdgeSuppression;",
+  "mix(1.0, focusGate, uEdgeSuppression)",
+  "mix(opticalBrightEnergy, strictBrightEnergy, uEdgeSuppression)"
+]) {
+  assert.ok(gpuSourceMaskSource.includes(token), `WebGL2 source mask must retain shared edgeSuppression token: ${token}`);
+}
 for (const token of [
   "mappedPeak = peak * response / (1.0 + peak * response)",
   "return energy * (mappedPeak / peak)",
