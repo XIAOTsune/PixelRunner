@@ -293,9 +293,21 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --notes "$BODY"
+            gh release edit "$TAG" --tag "$TAG" --title "PixelRunner ${TAG}" --notes "$BODY" --draft=false --latest
           else
-            gh release create "$TAG" release-assets/* --title "PixelRunner ${TAG}" --notes "$BODY"
+            gh release create "$TAG" release-assets/* --title "PixelRunner ${TAG}" --notes "$BODY" --latest
+          fi
+          # Remove any orphaned draft releases left over from previous tag deletions
+          ORPHAN_DRAFTS="$(gh api "repos/${{ github.repository }}/releases?per_page=30" \
+            --jq ".[] | select(.draft == true and (.tag_name == \"${TAG}\" or .name == \"PixelRunner ${TAG}\")) | .id" || true)"
+          for DRAFT_ID in $ORPHAN_DRAFTS; do
+            echo "Deleting orphaned draft release id=${DRAFT_ID} for ${TAG}"
+            gh api -X DELETE "repos/${{ github.repository }}/releases/${DRAFT_ID}" >/dev/null 2>&1 || true
+          done
+          IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+          if [ "$IS_DRAFT" != "false" ]; then
+            echo "ERROR: Release ${TAG} is still in draft state (isDraft=${IS_DRAFT})."
+            exit 1
           fi
 
       - name: Checkout main for update manifest
