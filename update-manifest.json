@@ -2,56 +2,56 @@
   "schemaVersion": 1,
   "version": "3.2.1",
   "tag": "v3.2.1",
-  "publishedAt": "2026-12-19T17:45:50.217Z",
+  "publishedAt": "2026-12-20T04:39:50.616Z",
   "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
-  "notes": "像素起子 3.2.1 · 修复发现应用添加、应用解析、GRS 余额查询与标准版稳定性\n\n• 修复「发现应用」无法一键添加与「手动导入」解析失败：优先使用 RunningHub 应用详情接口（POST /api/webapp/detail）并保留官方 OpenAPI 回退链路，同步修复国内版/国际版应用解析、封面自动补全与 AI 优化。\n• 优化「发现应用」交互与报错提示：修复添加结果/报错提示被重绘吞掉的问题，增加防连点与确认弹窗返回修复，并将解析/发现错误与任务执行错误区分展示。\n• 修复 GRS 第三方积分余额查询失效：优先使用新版 POST /client/openapi/getAPIKeyCredits 接口，并兼容回退旧版余额接口。\n• 增强 UXP 标准版启动与存储稳定性：补齐面板偏好默认值与图形特效库读取容错，优化 UXP 安全存储单次枚举缓存与批量读取超时（配合上一提交的存储与消息桥修复）。",
+  "notes": "像素起子 3.2.1 · 在线更新支持历史版本与回退、底层防丢数据加固、辉光与对齐校色大幅升级\n\n• 在线更新新增「历史版本与回退」：支持在面板内查看历史版本更新记录（覆盖 3.1.4~3.2.1），支持安全回退到任意已校验的历史版本，下载全程保持 SHA-256 完整性校验，并提供回退前一键导出资料包备份与跨版本提示。\n• 底层数据防丢失全面加固：新增启动加载写保护锁防止偶发读取异常覆盖原有 API/应用/提示词；标准 UXP 版新增 PluginData 独立镜像备份与 .bak 容灾恢复及配额溢出自动清缓存；桌面版修复跨版本应用格式合并与漏项/授权补导。\n• 辉光与对齐校色升级：实时辉光新增「边缘峰脊抑制」调节滑杆（CPU/WebGL2 全同步）；重构对齐与校色搜索及色彩规划算法，预览分析耗时大幅缩短。\n• UXP 通用版界面与透明图流畅度优化：画廊缩略图与任务卡片改用不透明合成缓存与异步解码，精简玻璃主题嵌套模糊与冗余动画，明显改善含透明通道返图时的切页与拖拽顺滑度。\n• 同步包含 3.2.1 既有修复：修复「发现应用」添加与手动解析、GRS 积分余额查询与三端稳定性。",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
       "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
-      "size": 11213805,
-      "sha256": "24c3d010081486d532a4c4c3fc6e7bc123d3570423dcb07541b2a522fbc5ab71"
+      "size": 11232012,
+      "sha256": "fbab309c1c09a4947b5610c0ddeb89f3cf43f32962503228e24e6e6bffc5a48c"
     },
     "desktop-win": {
       "name": "PixelRunner-Desktop-3.2.1d-Windows.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-Windows.zip",
-      "size": 11460440,
-      "sha256": "a87872aac3364fb3d4a50be94124a213736f8381520abecc9e4c47fc82a49ef9"
+      "size": 11478314,
+      "sha256": "299cf2eb09c1e6fb46970bdcec8070e0f5d4f2541bae7cb5f2dd54ebcbe5b260"
     },
     "uxp-standard": {
       "name": "PixelRunner-UXP-3.2.1.zip",
       "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
-      "size": 10410410,
-      "sha256": "9d7b0fd0b22db4938f33e9cfcab1dd87ce79f893d5167abb5313a4cccda93e2b"
+      "size": 10424388,
+      "sha256": "7b09c0be66b72caae768558f20b482b38adf077a5477d4bbd39d391814bba84d"
     }
   },
   "history": [
     {
       "version": "3.2.1",
       "tag": "v3.2.1",
-      "publishedAt": "2026-12-19T17:45:50.217Z",
+      "publishedAt": "2026-12-20T04:39:50.616Z",
       "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.1",
-      "notes": "像素起子 3.2.1 · 修复发现应用添加、应用解析、GRS 余额查询与标准版稳定性\n\n• 修复「发现应用」无法一键添加与「手动导入」解析失败：优先使用 RunningHub 应用详情接口（POST /api/webapp/detail）并保留官方 OpenAPI 回退链路，同步修复国内版/国际版应用解析、封面自动补全与 AI 优化。\n• 优化「发现应用」交互与报错提示：修复添加结果/报错提示被重绘吞掉的问题，增加防连点与确认弹窗返回修复，并将解析/发现错误与任务执行错误区分展示。\n• 修复 GRS 第三方积分余额查询失效：优先使用新版 POST /client/openapi/getAPIKeyCredits 接口，并兼容回退旧版余额接口。\n• 增强 UXP 标准版启动与存储稳定性：补齐面板偏好默认值与图形特效库读取容错，优化 UXP 安全存储单次枚举缓存与批量读取超时（配合上一提交的存储与消息桥修复）。",
+      "notes": "像素起子 3.2.1 · 在线更新支持历史版本与回退、底层防丢数据加固、辉光与对齐校色大幅升级\n\n• 在线更新新增「历史版本与回退」：支持在面板内查看历史版本更新记录（覆盖 3.1.4~3.2.1），支持安全回退到任意已校验的历史版本，下载全程保持 SHA-256 完整性校验，并提供回退前一键导出资料包备份与跨版本提示。\n• 底层数据防丢失全面加固：新增启动加载写保护锁防止偶发读取异常覆盖原有 API/应用/提示词；标准 UXP 版新增 PluginData 独立镜像备份与 .bak 容灾恢复及配额溢出自动清缓存；桌面版修复跨版本应用格式合并与漏项/授权补导。\n• 辉光与对齐校色升级：实时辉光新增「边缘峰脊抑制」调节滑杆（CPU/WebGL2 全同步）；重构对齐与校色搜索及色彩规划算法，预览分析耗时大幅缩短。\n• UXP 通用版界面与透明图流畅度优化：画廊缩略图与任务卡片改用不透明合成缓存与异步解码，精简玻璃主题嵌套模糊与冗余动画，明显改善含透明通道返图时的切页与拖拽顺滑度。\n• 同步包含 3.2.1 既有修复：修复「发现应用」添加与手动解析、GRS 积分余额查询与三端稳定性。",
       "notesEn": "",
       "packages": {
-        "uxp-standard": {
-          "name": "PixelRunner-UXP-3.2.1.zip",
-          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
-          "size": 10410410,
-          "sha256": "9d7b0fd0b22db4938f33e9cfcab1dd87ce79f893d5167abb5313a4cccda93e2b"
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
+          "size": 11232012,
+          "sha256": "fbab309c1c09a4947b5610c0ddeb89f3cf43f32962503228e24e6e6bffc5a48c"
         },
         "desktop-win": {
           "name": "PixelRunner-Desktop-3.2.1d-Windows.zip",
           "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-Windows.zip",
-          "size": 11460440,
-          "sha256": "a87872aac3364fb3d4a50be94124a213736f8381520abecc9e4c47fc82a49ef9"
+          "size": 11478314,
+          "sha256": "299cf2eb09c1e6fb46970bdcec8070e0f5d4f2541bae7cb5f2dd54ebcbe5b260"
         },
-        "desktop-macos": {
-          "name": "PixelRunner-Desktop-3.2.1d-macOS.zip",
-          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-Desktop-3.2.1d-macOS.zip",
-          "size": 11213805,
-          "sha256": "24c3d010081486d532a4c4c3fc6e7bc123d3570423dcb07541b2a522fbc5ab71"
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.2.1.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.1/PixelRunner-UXP-3.2.1.zip",
+          "size": 10424388,
+          "sha256": "7b09c0be66b72caae768558f20b482b38adf077a5477d4bbd39d391814bba84d"
         }
       }
     },
