@@ -176,17 +176,40 @@ npm --prefix PixelRunner test
 ## 合作伙伴
 
 <p align="center">
-  <a href="https://www.runninghub.ai/call-api?source=github">
-    <img src="runninghub合作/主横幅预览.png" width="100%" alt="RunningHub API，提供模型服务与免费测试入口" />
+  <a href="https://www.runninghub.ai/call-api/llm/models?source=github&inviteCode=qs9zvbim">
+    <img src="runninghub合作/主横幅预览.png" width="100%" alt="RunningHub API — Access 400+ leading AI models via API, Test the API for Free" />
   </a>
 </p>
 
 <p align="center">
-  <strong>本项目由 RunningHub 提供支持。</strong><br />
-  <a href="https://www.runninghub.ai/call-api?source=github">免费测试 API</a>
+  <strong>本项目由 RunningHub 提供支持 · 单一接口直连 400+ 主流大模型 · 免费测试</strong><br />
+  <a href="https://www.runninghub.cn/call-api/llm/models?source=github&inviteCode=eervi6km"><strong>国内版免费测试 API（runninghub.cn）</strong></a>
   &nbsp; · &nbsp;
-  <a href="mailto:zhenyuedong@haima.me">合作与折扣咨询</a>
+  <a href="https://www.runninghub.ai/call-api/llm/models?source=github&inviteCode=qs9zvbim"><strong>国际版免费测试 API（runninghub.ai）</strong></a>
+  &nbsp; · &nbsp;
+  <a href="mailto:zhenyuedong@haima.me">折扣获取与免费测试联系</a>
 </p>
+
+### RunningHub API 核心亮点
+
+Access **400+** leading AI models via API — Seedance, Kling, MiniMax, Nano Banana, Veo, and more — at highly competitive prices. High-Concurrency Support · Free API Testing · End-to-End Encryption.
+
+- **Seedance 满血版 API 接入全网骨折价**：在线工具 **Seedance 2.6（720p）低至 0.15 元/秒**，**Seedance 2.6 Flash（720p）低至 0.05 元/秒**，节省 60%–80% 成本。
+- **超稳定高并发高折扣**：随用随充、按需弹性付费，不捆绑、不排队、不抽卡。
+- **全链路在线创作工具**：无限画布、ComfyUI、Agent 等在线工具，支持从剧本到成片全链路制作。
+- **一站式全模态接入**：统一接入 LLM API、多模态 API、工作流 API 与 AI 应用。
+- **丰富模型生态**：400+ 主流模型（支持国际版权限），8000+ 版本任选。
+- **规模化生产验证**：数千家企业信赖，700 万 C 端月活验证。
+
+### 限时活动与会员好礼
+
+购买指定会员，享多重创作好礼：
+
+- **模型折扣**：Seedance 2.6 低至 **0.15 元/秒** · HappyWan 低至 **0.09 元/秒** · Kling 4.5 低至 **0.12 元/秒** · PixVerse V7 低至 **0.14 元/秒**（Seedance 2.6 Flash 720p 低至 **0.05 元/秒**）
+- **免费生成**：限时加赠指定模型免费生成次数
+- **积分加赠**：指定会员额外赠送积分
+
+> 国内版邀请码：`eervi6km`（[直达国内版](https://www.runninghub.cn/call-api/llm/models?source=github&inviteCode=eervi6km)） · 国际版邀请码：`qs9zvbim`（[直达国际版](https://www.runninghub.ai/call-api/llm/models?source=github&inviteCode=qs9zvbim)） · 合作与折扣咨询：<a href="mailto:zhenyuedong@haima.me">zhenyuedong@haima.me</a>
 
 ## 许可证
 

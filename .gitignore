@@ -43,3 +43,6 @@ uxp-debug.log*
 
 # Local planning and research notes
 /plans/
+
+# Local DLC tools and data
+/dlc/
