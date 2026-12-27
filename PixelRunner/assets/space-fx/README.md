@@ -1,12 +1,12 @@
 # Space FX Built-In Assets
 
-This folder contains optional runtime assets for the Space FX panel.
+This folder retains reference assets for the Space FX panel.
 
-## Generated Smoke Atlas
+## Legacy Smoke Atlas
 
 `generated/smoke-atlas.png` is a transparent PNG atlas converted from a black-background smoke/fluid reference sheet.
 
-`generated/smoke-atlas.json` stores detected frame rectangles. The webview loads these files lazily when the airflow effect is rendered. If the files are missing, Space FX falls back to the procedural airflow algorithm.
+`generated/smoke-atlas.json` stores detected frame rectangles. The airflow effect no longer reads the atlas. Refraction, mist and scattered light are generated from the same procedural field in `src/webview/space-airflow.js`.
 
 ## Rebuild
 

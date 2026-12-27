@@ -96,55 +96,52 @@ const airflowParams = {
   effect: "airflow",
   angle: 0,
   intensity: 45,
+  glowColorEnabled: false,
   glow: 42
 };
-const airflowWidth = source.width;
-const airflowHeight = source.height;
-const airflowField = new Float32Array(airflowWidth * airflowHeight * 4);
-const smokeTexture = new Float32Array(airflowField.length);
-for (let index = 0; index < airflowField.length; index += 4) {
-  airflowField[index] = 0.65;
-  airflowField[index + 1] = -0.3;
-  airflowField[index + 2] = 0.28;
-  airflowField[index + 3] = 0.72;
-  smokeTexture[index] = 0.68;
-  smokeTexture[index + 3] = 0.24;
+const airflowContext = prepareSpaceFxRenderContext(source.width, source.height, airflowParams);
+function airLayer(outputMode, overrides = {}, image = source, renderContext = airflowContext) {
+  return renderSpaceFxImageData(image, image.width, image.height, { ...airflowParams, ...overrides }, null,
+    { outputMode, includeMap: false, renderContext });
 }
-const airflowContext = {
-  effect: "airflow",
-  width: airflowWidth,
-  height: airflowHeight,
-  field: {
-    data: airflowField,
-    width: airflowWidth,
-    height: airflowHeight,
-    smokeTexture: { data: smokeTexture, width: airflowWidth, height: airflowHeight }
-  }
-};
-const airflowWarp = renderSpaceFxImageData(source, airflowWidth, airflowHeight, airflowParams, null, {
-  outputMode: "warp",
-  includeMap: false,
-  renderContext: airflowContext
-});
-const airflowSmoke = renderSpaceFxImageData(source, airflowWidth, airflowHeight, airflowParams, null, {
-  outputMode: "smoke",
-  includeMap: false,
-  renderContext: airflowContext
-});
-const airflowGlow = renderSpaceFxImageData(source, airflowWidth, airflowHeight, airflowParams, null, {
-  outputMode: "glow",
-  includeMap: false,
-  renderContext: airflowContext
-});
+const airflowWarp = airLayer("warp");
+const airflowSmoke = airLayer("smoke");
+const airflowGlow = airLayer("glow");
 assert.equal(maxAlpha(airflowWarp.imageData), 255, "airflow warp remains independently opaque");
+assert.notDeepEqual(airflowWarp.imageData.data, source.data, "the pressure field actually bends the image");
 assert.ok(maxAlpha(airflowSmoke.imageData) > 0, "airflow smoke is emitted as a separate transparent layer");
 assert.ok(maxAlpha(airflowGlow.imageData) > 0, "airflow glow is emitted as a separate transparent layer");
-const zeroSmoke = renderSpaceFxImageData(source, airflowWidth, airflowHeight, { ...airflowParams, intensity: 0 }, null, {
-  outputMode: "smoke",
-  includeMap: false,
-  renderContext: airflowContext
-});
-assert.equal(maxAlpha(zeroSmoke.imageData), 0, "zero airflow intensity produces a strictly transparent smoke output");
+assert.equal(maxAlpha(airLayer("smoke", { intensity: 0 }).imageData), 0, "zero refraction removes the mist");
+assert.deepEqual(airLayer("composite", { glow: 0 }, source, null).imageData.data, airflowWarp.imageData.data,
+  "turning off scattering gives pure refraction with no extra color or change in displacement");
+const airTint = { glowColorEnabled: true, glowColorHex: "#bd6de2", glowColor: 100 };
+assert.deepEqual(airLayer("warp", airTint, source, null).imageData.data, airflowWarp.imageData.data, "tint cannot change the warp");
+
+// A neutral plate must remain neutral. Two differently lit halves must not share a global color.
+const plate = new ImageData(source.width, source.height);
+for (let i = 0; i < plate.data.length; i += 4) plate.data.set([73, 73, 73, 255], i);
+const gray = airLayer("composite", {}, plate).imageData.data;
+for (let i = 0; i < gray.length; i += 4) {
+  if (gray[i] !== gray[i + 1] || gray[i] !== gray[i + 2]) assert.fail("untinted airflow added a color cast");
+  const x = (i / 4) % plate.width;
+  plate.data.set(x < 48 ? [230, 80, 30, 255] : [20, 80, 220, 255], i);
+  if (x === 48) plate.data.set([0, 255, 0, 0], i);
+}
+for (const mode of ["smoke", "glow"]) {
+  const local = airLayer(mode, {}, plate).imageData.data;
+  const picked = airLayer(mode, airTint, plate).imageData.data;
+  let warm = 0, cool = 0;
+  for (let i = 0; i < local.length; i += 4) {
+    const x = (i / 4) % plate.width;
+    assert.equal(local[i + 3], picked[i + 3], "color selection only changes RGB");
+    if (x === 48) assert.equal(local[i + 3], 0, "no light outside the document matte");
+    if (!local[i + 3]) continue;
+    assert.deepEqual([...picked.subarray(i, i + 3)], [189, 109, 226], "100% tint uses the selected color");
+    if (x < 46 && local[i] > local[i + 2]) warm++;
+    if (x > 50 && local[i] < local[i + 2]) cool++;
+  }
+  assert.ok(warm && cool, `${mode} picks up both local color temperatures`);
+}
 
 const sourceText = await readFile(new URL("../src/webview/space-fx.js", import.meta.url), "utf8");
 const hostText = await readFile(new URL("../src/host/main.js", import.meta.url), "utf8");
@@ -152,6 +149,13 @@ const serviceText = await readFile(new URL("../src/host/photoshop/service.js", i
 assert.match(sourceText, /PREVIEW_CAPTURE_MAX_DIMENSION = 2200/);
 assert.ok(sourceText.includes("drawImageToImageData(fullImage, 0)"), "final warp reads the full captured dimensions");
 const { renderWarp } = await import("../src/webview/space-warp.js");
+const ink = new ImageData(4, 1);
+ink.data.set([255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0]);
+const inkField = { width: 1, height: 1, data: new Float32Array([1, 0, 0, 0.5]) };
+const shiftInk = () => renderWarp(ink, { effect: "airflow", field: inkField }, () => {});
+assert.deepEqual([...(await shiftInk()).slice(0, 8)], [0, 0, 0, 255, 255, 255, 255, 255], "a displaced ink line leaves no ghost");
+inkField.data[0] = 0.5;
+assert.deepEqual([...(await shiftInk()).slice(8)], [255, 255, 255, 255, 255, 0, 0, 0], "invisible RGB cannot bleed into the edge");
 for (const [effect, angle] of [["heat", 90], ["slash", -24], ["airflow", 0]]) {
   const params = { ...heatParams, effect, angle };
   const off = { ...params, intensity: 0, glow: 0 };
@@ -216,8 +220,6 @@ for (const [params, context, expected] of [[heatParams, heatContext, warp], [air
 }
 assert.match(sourceText, /stageBlobForPlacement/);
 assert.doesNotMatch(sourceText, /toDataURL/);
-assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, params, "glow")'));
-assert.ok(sourceText.includes('renderFieldLayerToCanvas(renderContext, outputCanvas, params, "smoke")'));
 assert.doesNotMatch(sourceText, /softenAirflowResult/, "the old second softening pass stays removed");
 assert.match(hostText, /photoshop.captureLicensedSpaceFxSource/);
 assert.match(hostText, /fullResolution: true/);

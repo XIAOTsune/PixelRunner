@@ -1,6 +1,7 @@
 import { stageBlobForPlacement } from "./placement-transfer.js";
 import { createRenderWorker } from "./render-worker.js";
 import { clamp, lerp, renderWarp, sampleBilinear, sampleFieldBilinear } from "./space-warp.js";
+import { buildAirflowField, createAirflowLight, renderAirflowRows } from "./space-airflow.js";
 
 let warpWorker;
 export function setSpaceWarpWorker(script) {
@@ -22,7 +23,6 @@ async function drawWarp(source, canvas, params, { field, effect }) {
   const PREVIEW_CAPTURE_MAX_DIMENSION = 2200;
   const PREVIEW_DEBOUNCE_MS = 90;
   const DISPLACEMENT_FIELD_MAX_DIMENSION = 420;
-  const SPACE_FX_ASSET_BASE = "assets/space-fx/generated/";
 
   const PRESETS = {
     heat: {
@@ -40,14 +40,14 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     },
     airflow: {
       label: "气流",
-      intensity: 34,
+      intensity: 38,
       range: 78,
       feather: 76,
       angle: 0,
-      detail: 48,
-      glow: 38,
+      detail: 65,
+      glow: 55,
       glowColor: 64,
-      glowColorEnabled: true,
+      glowColorEnabled: false,
       glowColorHex: "#9fdcff",
       brush: 78
     },
@@ -89,12 +89,6 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     hasContent: false,
     open: false,
     compareOriginal: false,
-    smokeAsset: {
-      status: "idle",
-      promise: null,
-      image: null,
-      meta: null
-    },
     view: {
       scale: 1,
       x: 0,
@@ -138,16 +132,6 @@ async function drawWarp(source, canvas, params, { field, effect }) {
   function displacementStrength(intensity, base, slope) {
     // Ramp the old minimum down to zero without changing the presets above 10%.
     return base * Math.min(1, intensity / 0.1) + intensity * slope;
-  }
-
-  function getAirflowVeil(progress, signedNorm, texture, detail) {
-    const longWave = Math.sin(progress * (8 + detail * 10) + texture * 1.15);
-    const strandWave = Math.sin(progress * (18 + detail * 18) + signedNorm * (2.1 + detail * 2.6) + texture * 1.35);
-    const softStrand = Math.pow(Math.max(0, 0.5 + strandWave * 0.5), 2.7);
-    return {
-      drift: longWave * 0.58 + strandWave * 0.22 + texture * 0.2,
-      strand: softStrand
-    };
   }
 
   function hash2(x, y) {
@@ -218,13 +202,15 @@ async function drawWarp(source, canvas, params, { field, effect }) {
   const sliders = ["intensity", "range", "feather", "angle", "detail", "brush", "glow", "glowColor", "core", "halo"]
     .map(key => ({ key, prefix: `spaceFx${key[0].toUpperCase()}${key.slice(1)}` }));
   const sharedLabels = {
-    range: ["range", "影响范围"], feather: ["feather", "边缘柔和"], brush: ["brush", "画笔粗细"], glow: ["glow", "光效强度"]
+    range: ["range", "影响范围"], feather: ["feather", "边缘柔和"], brush: ["brush", "画笔粗细"],
+    glow: ["glow", "光效强度"], glowColor: ["glowColor", "光效颜色"]
   };
   const effectLabels = {
     heat: { intensity: ["heatForce", "热浪折射"], detail: ["heatDetail", "波纹密度"] },
     airflow: {
-      intensity: ["airForce", "气流推力"], detail: ["airDetail", "涡流细节"],
-      feather: ["airFeather", "消散"], brush: ["airBrush", "气流宽度"]
+      intensity: ["airForce", "气流折射"], range: ["airLength", "气流长度"], detail: ["airDetail", "涡流细节"],
+      feather: ["airFeather", "两端消散"], brush: ["airBrush", "气流宽度"],
+      glow: ["airGlow", "散射强度"], glowColor: ["airTint", "自定义染色"]
     },
     slash: {
       intensity: ["slashForce", "切割折射"], range: ["slashLength", "刀光长度"], feather: ["slashTaper", "两端收尖"],
@@ -239,6 +225,8 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     const path = hasActivePath();
     if (slash) {
       setLocalizedText(getById("spaceFxHeroNote"), "tools.spaceFx.slashNote", "点击定位刀光，或手绘一笔决定长度与方向。外晕和亮芯会分别写入滤色图层。");
+    } else if (effect === "airflow") {
+      setLocalizedText(getById("spaceFxHeroNote"), "tools.spaceFx.airNote", "点击定位或手绘风向。默认从画面取色，散射调至 0 只保留空气折射。");
     } else {
       setLocalizedText(getById("spaceFxHeroNote"), "tools.spaceFx.heroNote", "点击定位中心，或手绘路径控制走向。");
     }
@@ -249,7 +237,7 @@ async function drawWarp(source, canvas, params, { field, effect }) {
       const field = input.closest("label");
       const label = effectLabels[effect][key] || sharedLabels[key];
       if (label) setLocalizedText(field.querySelector(".field-label"), `tools.spaceFx.${label[0]}`, label[1]);
-      const pathControlled = path && (key === "angle" || (slash && key === "range"));
+      const pathControlled = path && (key === "angle" || (effect !== "heat" && key === "range"));
       field.classList.toggle("is-path-controlled", pathControlled);
       input.disabled = pathControlled;
       input.value = String(state.params[key]);
@@ -281,7 +269,10 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     const colorPickerInput = getById("spaceFxGlowColorPickerInput");
     const colorAmountInput = getById("spaceFxGlowColorInput");
     if (colorEnabledInput) colorEnabledInput.checked = state.params.glowColorEnabled !== false;
-    if (colorPickerInput) colorPickerInput.value = String(state.params.glowColorHex || "#7ddfff");
+    if (colorPickerInput) {
+      colorPickerInput.value = String(state.params.glowColorHex || "#7ddfff");
+      colorPickerInput.disabled = state.params.glowColorEnabled === false;
+    }
     if (colorAmountInput) colorAmountInput.disabled = state.params.glowColorEnabled === false;
     if (modules.ui && typeof modules.ui.syncAllSliderFills === "function") {
       modules.ui.syncAllSliderFills(getById("spaceFxModal") || document);
@@ -308,36 +299,6 @@ async function drawWarp(source, canvas, params, { field, effect }) {
       image.onerror = () => reject(new Error("空间特效读取图像失败"));
       image.src = dataUrl;
     });
-  }
-
-  function loadSmokeAsset() {
-    if (state.smokeAsset.status === "ready") return Promise.resolve(state.smokeAsset);
-    if (state.smokeAsset.status === "missing") return Promise.resolve(null);
-    if (state.smokeAsset.promise) return state.smokeAsset.promise;
-    state.smokeAsset.status = "loading";
-    state.smokeAsset.promise = Promise.all([
-      fetch(`${SPACE_FX_ASSET_BASE}smoke-atlas.json`, { cache: "force-cache" }).then((response) => {
-        if (!response.ok) throw new Error(`烟雾素材索引不可用：${response.status}`);
-        return response.json();
-      }),
-      new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("烟雾素材图集不可用"));
-        image.src = `${SPACE_FX_ASSET_BASE}smoke-atlas.png`;
-      })
-    ]).then(([meta, image]) => {
-      state.smokeAsset.meta = meta;
-      state.smokeAsset.image = image;
-      state.smokeAsset.status = "ready";
-      return state.smokeAsset;
-    }).catch((error) => {
-      state.smokeAsset.status = "missing";
-      state.smokeAsset.promise = null;
-      console.warn("[PixelRunner] Space FX smoke asset unavailable:", error);
-      return null;
-    });
-    return state.smokeAsset.promise;
   }
 
   function getScaledSize(width, height, maxDimension) {
@@ -529,106 +490,6 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     return best;
   }
 
-  function getPathFieldInfo(x, y, fieldWidth, fieldHeight, sourceWidth, sourceHeight) {
-    const sourceX = x / Math.max(1, fieldWidth - 1) * sourceWidth;
-    const sourceY = y / Math.max(1, fieldHeight - 1) * sourceHeight;
-    return getPathInfo(sourceX, sourceY, sourceWidth, sourceHeight);
-  }
-
-  function getAirflowAnchorInfo(x, y, fieldWidth, fieldHeight, sourceWidth, sourceHeight, params) {
-    const pathInfo = getPathFieldInfo(x, y, fieldWidth, fieldHeight, sourceWidth, sourceHeight);
-    if (pathInfo) return pathInfo;
-    const basis = getLocalBasis(params);
-    const sourceX = x / Math.max(1, fieldWidth - 1) * sourceWidth;
-    const sourceY = y / Math.max(1, fieldHeight - 1) * sourceHeight;
-    const cx = state.centerX * sourceWidth;
-    const cy = state.centerY * sourceHeight;
-    const rx = sourceX - cx;
-    const ry = sourceY - cy;
-    const along = rx * basis.dirX + ry * basis.dirY;
-    const across = rx * basis.normalX + ry * basis.normalY;
-    const maxSide = Math.max(sourceWidth, sourceHeight);
-    const range = clamp(params.range, 10, 100, 62) / 100;
-    const length = maxSide * (0.26 + range * 0.66);
-    const progress = clamp((along / Math.max(1, length) + 1) * 0.5, 0, 1, 0.5);
-    return {
-      distance: Math.abs(across),
-      signed: across,
-      progress,
-      dirX: basis.dirX,
-      dirY: basis.dirY,
-      normalX: basis.normalX,
-      normalY: basis.normalY,
-      along
-    };
-  }
-
-  function buildAirflowDisplacementField(width, height, params, smokeAsset = null) {
-    const maxSide = Math.max(width, height);
-    const fieldScale = Math.min(1, DISPLACEMENT_FIELD_MAX_DIMENSION / Math.max(1, maxSide));
-    const fieldWidth = Math.max(24, Math.round(width * fieldScale));
-    const fieldHeight = Math.max(24, Math.round(height * fieldScale));
-    const field = new Float32Array(fieldWidth * fieldHeight * 4);
-    const intensity = clamp(params.intensity, 0, 100, 48) / 100;
-    const range = clamp(params.range, 10, 100, 78) / 100;
-    const feather = clamp(params.feather, 0, 100, 76) / 100;
-    const detail = clamp(params.detail, 0, 100, 48) / 100;
-    const glow = clamp(params.glow, 0, 100, 38) / 100;
-    const brushScale = clamp(params.brush, 8, 120, 78) / 78;
-    const coreWidth = maxSide * (0.045 + range * 0.18) * (0.72 + brushScale * 0.55);
-    const outerWidth = coreWidth * (2.35 + feather * 3.75);
-    const strengthPx = Math.min(maxSide * displacementStrength(intensity, 0.0022, 0.024), coreWidth * 0.34);
-    const scale = 0.0024 + detail * 0.0065;
-    const textureMap = smokeAsset && smokeAsset.image && smokeAsset.meta
-      ? buildSmokeTextureField(fieldWidth, fieldHeight, width, height, params, smokeAsset)
-      : null;
-    const textureSample = [0, 0, 0, 0];
-
-    for (let y = 0; y < fieldHeight; y += 1) {
-      for (let x = 0; x < fieldWidth; x += 1) {
-        const info = getAirflowAnchorInfo(x, y, fieldWidth, fieldHeight, width, height, params);
-        const index = (y * fieldWidth + x) * 4;
-        if (!info) continue;
-        const mask = 1 - smoothstep(coreWidth * 0.18, outerWidth, info.distance);
-        if (mask <= 0) continue;
-        const signedNorm = info.signed / Math.max(1, coreWidth);
-        const textureA = (fbm(x * scale + info.progress * 4.1, y * scale * 0.72 + 7.4) - 0.5) * 2;
-        const textureB = (fbm(x * scale * 0.48 - 5.2, y * scale * 1.28 + info.progress * 3.6) - 0.5) * 2;
-        let assetAlpha = 0;
-        let assetGradX = 0;
-        let assetGradY = 0;
-        if (textureMap) {
-          sampleFieldBilinear(textureMap.data, textureMap.width, textureMap.height, x, y, textureSample);
-          assetAlpha = clamp(textureSample[0], 0, 1, 0);
-          assetGradX = clamp(textureSample[1], -1, 1, 0);
-          assetGradY = clamp(textureSample[2], -1, 1, 0);
-        }
-        const assetTexture = (assetAlpha - 0.35) * 1.7 + assetGradX * 0.45 + assetGradY * 0.22;
-        const textureMix = textureMap ? textureA * 0.35 + textureB * 0.2 + assetTexture * 0.72 : textureA * 0.72 + textureB * 0.28;
-        const veil = getAirflowVeil(info.progress, signedNorm, textureMix, detail);
-        // Fade distortion, lit strands and smoke together, including the freehand tail.
-        const longTaper = info.along == null
-          ? smoothstep(0, 0.06, info.progress) * (1 - smoothstep(0.9 - feather * 0.26, 1, info.progress))
-          : 1 - smoothstep(0.76, 1.08, Math.abs(info.along) / Math.max(1, maxSide * (0.28 + range * 0.68)));
-        const envelope = Math.pow(mask, 1.85) * longTaper;
-        const curl = Math.sin(info.progress * (5.8 + detail * 4.2) + textureB * 1.4 + assetAlpha * 2.1) * 0.32;
-        const assetWeight = textureMap ? smoothstep(0.04, 0.62, assetAlpha) : 0;
-        const localEnvelope = envelope * (textureMap ? (0.42 + assetWeight * 0.88) : 1);
-        const normalPush = (veil.drift * 0.82 + textureB * 0.14 + assetGradY * 0.58 * assetWeight) * strengthPx * localEnvelope;
-        const tangentialFlow = (0.05 + veil.strand * 0.12 + curl * 0.12 + assetGradX * 0.32 * assetWeight) * strengthPx * localEnvelope;
-        const mist = (1 - smoothstep(0.32, 1.72, Math.abs(signedNorm))) * localEnvelope;
-        const strand = Math.max(veil.strand * 0.55, assetAlpha * 0.95) * (1 - smoothstep(0.18, 1.18, Math.abs(signedNorm))) * localEnvelope;
-        field[index] = info.normalX * normalPush - info.dirX * tangentialFlow;
-        field[index + 1] = info.normalY * normalPush - info.dirY * tangentialFlow;
-        field[index + 2] = (strand * 0.72 + mist * 0.14 + assetWeight * envelope * 0.22) * glow;
-        field[index + 3] = clamp(localEnvelope + assetWeight * envelope * 0.32, 0, 1, 0);
-      }
-    }
-
-    blurDisplacementField(field, fieldWidth, fieldHeight, detail);
-    return { data: field, width: fieldWidth, height: fieldHeight, smokeTexture: textureMap };
-  }
-
   function buildStandardDisplacementField(width, height, params) {
     const maxSide = Math.max(width, height);
     const fieldScale = Math.min(1, DISPLACEMENT_FIELD_MAX_DIMENSION / Math.max(1, maxSide));
@@ -657,102 +518,18 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     return { data: field, line, width: fieldWidth, height: fieldHeight };
   }
 
-  function prepareSpaceFxRenderContext(width, height, params, smokeAsset = null) {
+  function prepareSpaceFxRenderContext(width, height, params) {
     const effect = String(params.effect || "heat");
-    return {
-      effect,
-      width,
-      height,
-      field: effect === "airflow"
-        ? buildAirflowDisplacementField(width, height, params, smokeAsset)
-        : buildStandardDisplacementField(width, height, params)
-    };
-  }
-
-  function blurDisplacementField(field, width, height, detail) {
-    const temp = new Float32Array(field.length);
-    const passes = detail > 0.62 ? 1 : 2;
-    for (let pass = 0; pass < passes; pass += 1) {
-      temp.set(field);
-      for (let y = 0; y < height; y += 1) {
-        for (let x = 0; x < width; x += 1) {
-          const index = (y * width + x) * 4;
-          const x0 = Math.max(0, x - 1);
-          const x1 = Math.min(width - 1, x + 1);
-          const y0 = Math.max(0, y - 1);
-          const y1 = Math.min(height - 1, y + 1);
-          for (let c = 0; c < 4; c += 1) {
-            field[index + c] = (
-              temp[index + c] * 4 +
-              temp[(y * width + x0) * 4 + c] * 2 +
-              temp[(y * width + x1) * 4 + c] * 2 +
-              temp[(y0 * width + x) * 4 + c] * 2 +
-              temp[(y1 * width + x) * 4 + c] * 2 +
-              temp[(y0 * width + x0) * 4 + c] +
-              temp[(y0 * width + x1) * 4 + c] +
-              temp[(y1 * width + x0) * 4 + c] +
-              temp[(y1 * width + x1) * 4 + c]
-            ) / 16;
-          }
-        }
-      }
+    if (effect === "airflow") {
+      // Keep the narrow wakes at preview resolution even when exporting large documents.
+      const scale = Math.max(width, height) / PREVIEW_MAX_DIMENSION;
+      const w = Math.max(2, Math.round(width / scale)), h = Math.max(2, Math.round(height / scale));
+      const { centerX, centerY } = state;
+      const field = buildAirflowField({ width: w, height: h, scale, centerX, centerY, ...getLocalBasis(params) },
+        { ...PRESETS.airflow, ...params }, getPathSegments(w - 1, h - 1));
+      return { effect, width, height, field };
     }
-  }
-
-  function buildSmokeTextureField(fieldWidth, fieldHeight, sourceWidth, sourceHeight, params, smokeAsset) {
-    const frames = smokeAsset.meta && Array.isArray(smokeAsset.meta.frames) ? smokeAsset.meta.frames : [];
-    if (!frames.length) return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = fieldWidth;
-    canvas.height = fieldHeight;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return null;
-    const anchors = getSmokeAnchors(sourceWidth, sourceHeight, params);
-    const sx = fieldWidth / Math.max(1, sourceWidth);
-    const sy = fieldHeight / Math.max(1, sourceHeight);
-    const range = clamp(params.range, 10, 100, 78) / 100;
-    const intensity = clamp(params.intensity, 0, 100, 48) / 100;
-    ctx.clearRect(0, 0, fieldWidth, fieldHeight);
-    ctx.globalCompositeOperation = "lighter";
-    anchors.forEach((anchor, index) => {
-      const frame = pickSmokeFrame(frames, index * 7 + Math.round(anchor.progress * 19), index % 3 !== 0);
-      if (!frame) return;
-      const sourceW = Math.max(1, Number(frame.w) || 1);
-      const sourceH = Math.max(1, Number(frame.h) || 1);
-      const aspect = sourceW / sourceH;
-      const targetLong = Math.max(sourceWidth, sourceHeight) * (0.08 + range * 0.16) * anchor.scale;
-      const targetW = (aspect >= 1 ? targetLong : targetLong * aspect) * sx;
-      const targetH = (aspect >= 1 ? targetLong / aspect : targetLong) * sy;
-      ctx.save();
-      ctx.translate(anchor.x * sx, anchor.y * sy);
-      ctx.rotate(anchor.angle + (hash2(index * 2.1, 7.3) - 0.5) * 0.85);
-      ctx.globalAlpha = clamp(anchor.alpha * (0.78 + intensity * 0.72), 0, 0.78, 0);
-      ctx.drawImage(smokeAsset.image, frame.x, frame.y, sourceW, sourceH, -targetW / 2, -targetH / 2, targetW, targetH);
-      ctx.restore();
-    });
-
-    const pixels = ctx.getImageData(0, 0, fieldWidth, fieldHeight).data;
-    const data = new Float32Array(fieldWidth * fieldHeight * 4);
-    const alphaAt = (x, y) => {
-      const xx = Math.max(0, Math.min(fieldWidth - 1, x));
-      const yy = Math.max(0, Math.min(fieldHeight - 1, y));
-      const index = (yy * fieldWidth + xx) * 4;
-      const luma = (pixels[index] + pixels[index + 1] + pixels[index + 2]) / (3 * 255);
-      return Math.max(pixels[index + 3] / 255, luma);
-    };
-    for (let y = 0; y < fieldHeight; y += 1) {
-      for (let x = 0; x < fieldWidth; x += 1) {
-        const index = (y * fieldWidth + x) * 4;
-        const alpha = Math.pow(alphaAt(x, y), 0.72);
-        const gx = (alphaAt(x + 1, y) - alphaAt(x - 1, y)) * 2.8;
-        const gy = (alphaAt(x, y + 1) - alphaAt(x, y - 1)) * 2.8;
-        data[index] = alpha;
-        data[index + 1] = gx;
-        data[index + 2] = gy;
-        data[index + 3] = Math.sqrt(gx * gx + gy * gy);
-      }
-    }
-    return { data, width: fieldWidth, height: fieldHeight };
+    return { effect, width, height, field: buildStandardDisplacementField(width, height, params) };
   }
 
   function slashHalfLength(maxSide, range) {
@@ -926,10 +703,7 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     return { imageData, maxAlpha };
   }
 
-  async function renderSlashLayerToCanvas(renderContext, canvas, params, mode) {
-    const style = createSlashLight(params);
-    if (!style[mode]) return { maxAlpha: 0 };
-    const { width, height } = renderContext;
+  async function renderLayerStrips({ width, height }, canvas, renderRows) {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
@@ -937,172 +711,19 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     let maxAlpha = 0;
     for (let y = 0; y < height; y += rows) {
       if (y) await new Promise(resolve => setTimeout(resolve, 0));
-      const strip = renderSlashRows(renderContext, style, mode, y, Math.min(rows, height - y));
+      const strip = renderRows(y, Math.min(rows, height - y));
       if (strip.maxAlpha) ctx.putImageData(strip.imageData, 0, y);
       maxAlpha = Math.max(maxAlpha, strip.maxAlpha);
     }
     return { maxAlpha };
   }
 
-  function renderAirflowImageData(sourceImageData, width, height, params, startedAt, smokeAsset = null, options = {}) {
-    const outputMode = String(options.outputMode || "composite");
-    const includeMap = options.includeMap !== false && outputMode === "composite";
-    const src = sourceImageData.data;
-    const out = new ImageData(width, height);
-    const map = includeMap ? new ImageData(width, height) : null;
-    const dst = out.data;
-    const mapData = map && map.data;
-    const sample = [0, 0, 0, 0];
-    const fieldSample = [0, 0, 0, 0];
-    const smokeSample = [0, 0, 0, 0];
-    const renderContext = options.renderContext && options.renderContext.effect === "airflow"
-      ? options.renderContext
-      : prepareSpaceFxRenderContext(width, height, params, smokeAsset);
-    const field = renderContext.field;
-    const fallbackColor = [159, 220, 255];
-    const glowColor = getGlowColor(params, fallbackColor);
-    const detail = clamp(params.detail, 0, 100, 48) / 100;
-    const intensity = clamp(params.intensity, 0, 100, 48) / 100;
-    const sampleSharpness = 0.24 + detail * 0.28;
-    const fieldXScale = (field.width - 1) / Math.max(1, width - 1);
-    const fieldYScale = (field.height - 1) / Math.max(1, height - 1);
-
-    for (let y = 0; y < height; y += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const index = (y * width + x) * 4;
-        sampleFieldBilinear(field.data, field.width, field.height, x * fieldXScale, y * fieldYScale, fieldSample);
-        const dx = fieldSample[0];
-        const dy = fieldSample[1];
-        const light = clamp(fieldSample[2], 0, 1.3, 0);
-        const mask = clamp(fieldSample[3], 0, 1, 0);
-        sampleBilinear(src, width, height, x + dx, y + dy, sample, sampleSharpness);
-        const baseMix = clamp(mask * (0.74 + Math.min(1, Math.abs(dx) + Math.abs(dy)) * 0.035), 0, 0.98, 0);
-        let r = src[index] * (1 - baseMix) + sample[0] * baseMix;
-        let g = src[index + 1] * (1 - baseMix) + sample[1] * baseMix;
-        let b = src[index + 2] * (1 - baseMix) + sample[2] * baseMix;
-        let smokeAlpha = 0;
-        if (outputMode !== "warp" && field.smokeTexture) {
-          sampleFieldBilinear(field.smokeTexture.data, field.smokeTexture.width, field.smokeTexture.height, x * fieldXScale, y * fieldYScale, smokeSample);
-          smokeAlpha = clamp(smokeSample[0] * mask * intensity * (0.12 + intensity * 0.2), 0, 0.34, 0);
-        }
-        const smokeLift = 0.72 + clamp(smokeSample[3], 0, 1, 0) * 0.18;
-        const smokeR = 142 * smokeLift;
-        const smokeG = 172 * smokeLift;
-        const smokeB = 190 * smokeLift;
-        const sparkle = light * light * 0.2;
-        const glowAlpha = clamp(light * 0.72 + sparkle + Math.pow(mask, 1.7) * 0.018 * clamp(params.glow, 0, 100, 0) / 100, 0, 0.86, 0);
-        const whiteMix = clamp(sparkle * 2.4, 0, 0.72, 0);
-        const lightR = lerp(glowColor[0], 255, whiteMix);
-        const lightG = lerp(glowColor[1], 255, whiteMix);
-        const lightB = lerp(glowColor[2], 255, whiteMix);
-
-        if (outputMode === "smoke") {
-          r = smokeR;
-          g = smokeG;
-          b = smokeB;
-        } else if (outputMode === "glow") {
-          r = lightR;
-          g = lightG;
-          b = lightB;
-        } else if (outputMode === "composite") {
-          r = lerp(r, smokeR, smokeAlpha);
-          g = lerp(g, smokeG, smokeAlpha);
-          b = lerp(b, smokeB, smokeAlpha);
-          r = screenChannel(r, lightR, glowAlpha);
-          g = screenChannel(g, lightG, glowAlpha);
-          b = screenChannel(b, lightB, glowAlpha);
-        }
-        dst[index] = clamp(r, 0, 255, 0);
-        dst[index + 1] = clamp(g, 0, 255, 0);
-        dst[index + 2] = clamp(b, 0, 255, 0);
-        dst[index + 3] = outputMode === "smoke"
-          ? clamp(smokeAlpha * 255, 0, 255, 0)
-          : outputMode === "glow"
-            ? clamp(glowAlpha * 255, 0, 255, 0)
-            : src[index + 3];
-
-        if (mapData) {
-          mapData[index] = clamp(128 + dx * 1.6, 0, 255, 128);
-          mapData[index + 1] = clamp(28 + mask * 210 + light * 24, 0, 255, 0);
-          mapData[index + 2] = clamp(128 + dy * 1.6, 0, 255, 128);
-          mapData[index + 3] = 255;
-        }
-      }
-    }
-
-    return {
-      imageData: out,
-      mapImageData: map,
-      elapsedMs: Math.round(performance.now() - startedAt)
-    };
+  function airflowLight(source, params) {
+    const settings = { ...PRESETS.airflow, ...params };
+    return createAirflowLight(source, settings, hexToRgb(settings.glowColorHex, [255, 255, 255]));
   }
 
-  function getSmokeAnchors(width, height, params) {
-    const maxSide = Math.max(width, height);
-    const range = clamp(params.range, 10, 100, 78) / 100;
-    const brush = clamp(params.brush, 8, 120, 78) / 78;
-    const basis = getLocalBasis(params);
-    const anchors = [];
-    const path = getPathSegments(width, height);
-    if (path && path.segments.length) {
-      const count = clamp(Math.round(path.totalLength / Math.max(90, maxSide * 0.12)), 4, 14, 6);
-      for (let i = 0; i < count; i += 1) {
-        const progress = count <= 1 ? 0.5 : i / (count - 1);
-        const target = progress * path.totalLength;
-        let segment = path.segments[path.segments.length - 1];
-        for (let s = 0; s < path.segments.length; s += 1) {
-          const item = path.segments[s];
-          if (target >= item.startLength && target <= item.startLength + item.length) {
-            segment = item;
-            break;
-          }
-        }
-        const localT = clamp((target - segment.startLength) / Math.max(1, segment.length), 0, 1, 0);
-        const dirX = segment.vx / segment.length;
-        const dirY = segment.vy / segment.length;
-        const normalX = -dirY;
-        const normalY = dirX;
-        const jitter = (hash2(i * 17.7, count * 3.1) - 0.5) * maxSide * (0.025 + range * 0.045);
-        anchors.push({
-          x: segment.ax + segment.vx * localT + normalX * jitter,
-          y: segment.ay + segment.vy * localT + normalY * jitter,
-          angle: Math.atan2(dirY, dirX),
-          progress,
-          scale: (0.72 + range * 0.8) * (0.76 + brush * 0.38) * (0.82 + hash2(i * 8.1, 2.4) * 0.46),
-          alpha: 0.22 + hash2(i * 5.2, 8.8) * 0.22
-        });
-      }
-      return anchors;
-    }
-
-    const cx = state.centerX * width;
-    const cy = state.centerY * height;
-    const length = maxSide * (0.18 + range * 0.46);
-    const count = 7;
-    for (let i = 0; i < count; i += 1) {
-      const progress = count <= 1 ? 0.5 : i / (count - 1);
-      const along = (progress - 0.5) * length * 2;
-      const across = (hash2(i * 9.3, 4.2) - 0.5) * maxSide * (0.08 + range * 0.12);
-      anchors.push({
-        x: cx + basis.dirX * along + basis.normalX * across,
-        y: cy + basis.dirY * along + basis.normalY * across,
-        angle: Math.atan2(basis.dirY, basis.dirX),
-        progress,
-        scale: (0.82 + range * 0.72) * (0.82 + hash2(i * 3.7, 9.2) * 0.42),
-        alpha: 0.18 + hash2(i * 4.9, 2.6) * 0.18
-      });
-    }
-    return anchors;
-  }
-
-  function pickSmokeFrame(frames, index, preferStreak) {
-    const filtered = frames.filter((frame) => preferStreak ? frame.type === "streak" : frame.type !== "column");
-    const pool = filtered.length ? filtered : frames;
-    if (!pool.length) return null;
-    return pool[index % pool.length];
-  }
-
-  function renderSpaceFxImageData(sourceImageData, width, height, params, smokeAsset = null, options = {}) {
+  function renderSpaceFxImageData(sourceImageData, width, height, params, _legacyAtlas = null, options = {}) {
     const startedAt = performance.now();
     const effect = String(params.effect || "heat");
     const renderContext = options.renderContext
@@ -1110,14 +731,14 @@ async function drawWarp(source, canvas, params, { field, effect }) {
       && options.renderContext.width === width
       && options.renderContext.height === height
       ? options.renderContext
-      : prepareSpaceFxRenderContext(width, height, params, smokeAsset);
-    if (effect === "airflow") {
-      return renderAirflowImageData(sourceImageData, width, height, params, startedAt, smokeAsset, {
-        ...options,
-        renderContext
-      });
-    }
+      : prepareSpaceFxRenderContext(width, height, params);
     const outputMode = String(options.outputMode || "composite");
+    if (effect === "airflow") {
+      const map = options.includeMap !== false && outputMode === "composite" ? new ImageData(width, height) : null;
+      const style = outputMode === "warp" ? null : airflowLight(sourceImageData, params);
+      const { imageData } = renderAirflowRows(renderContext, style, outputMode, 0, height, sourceImageData, map?.data);
+      return { imageData, mapImageData: map, elapsedMs: Math.round(performance.now() - startedAt) };
+    }
     if (effect === "slash" && (outputMode === "core" || outputMode === "halo")) {
       const { imageData } = renderSlashRows(renderContext, createSlashLight(params), outputMode, 0, height);
       return { imageData, mapImageData: null, elapsedMs: Math.round(performance.now() - startedAt) };
@@ -1224,8 +845,9 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     return canvas;
   }
 
-  function renderPreparedSourceToCanvas(source, canvas, params, smokeAsset, options = {}) {
-    const result = renderSpaceFxImageData(source.imageData, source.width, source.height, params, smokeAsset, options);
+  function renderToCanvas(image, canvas, maxDimension, params) {
+    const source = drawImageToImageData(image, maxDimension);
+    const result = renderSpaceFxImageData(source.imageData, source.width, source.height, params);
     canvas.width = source.width;
     canvas.height = source.height;
     const ctx = canvas.getContext("2d");
@@ -1238,52 +860,17 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     };
   }
 
-  function renderFieldLayerToCanvas(renderContext, canvas, params, outputMode) {
-    const startedAt = performance.now();
-    const field = renderContext.field;
-    const effect = renderContext.effect;
+  function renderHeatGlowToCanvas(renderContext, canvas, params) {
+    const { field } = renderContext;
     const layer = new ImageData(field.width, field.height);
     const dst = layer.data;
-    const fallbackColor = effect === "airflow" ? [159, 220, 255] : [255, 210, 135];
-    const glowColor = getGlowColor(params, fallbackColor);
-    const intensity = clamp(params.intensity, 0, 100, 48) / 100;
+    const glowColor = getGlowColor(params, [255, 210, 135]);
     let maxAlpha = 0;
-    for (let pixelIndex = 0; pixelIndex < field.width * field.height; pixelIndex += 1) {
-      const index = pixelIndex * 4;
-      const light = clamp(field.data[index + 2], 0, 1.5, 0);
-      const mask = clamp(field.data[index + 3], 0, 1, 0);
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let alpha = 0;
-      if (outputMode === "smoke" && effect === "airflow" && field.smokeTexture) {
-        const smokeStrength = clamp(field.smokeTexture.data[index], 0, 1, 0);
-        const smokeEdge = clamp(field.smokeTexture.data[index + 3], 0, 1, 0);
-        alpha = clamp(smokeStrength * mask * intensity * (0.12 + intensity * 0.2), 0, 0.34, 0);
-        const lift = 0.72 + smokeEdge * 0.18;
-        r = 142 * lift;
-        g = 172 * lift;
-        b = 190 * lift;
-      } else if (outputMode === "glow") {
-        if (effect === "airflow") {
-          const sparkle = light * light * 0.2;
-          alpha = clamp(light * 0.72 + sparkle + Math.pow(mask, 1.7) * 0.018 * clamp(params.glow, 0, 100, 0) / 100, 0, 0.86, 0);
-          const whiteMix = clamp(sparkle * 2.4, 0, 0.72, 0);
-          r = lerp(glowColor[0], 255, whiteMix);
-          g = lerp(glowColor[1], 255, whiteMix);
-          b = lerp(glowColor[2], 255, whiteMix);
-        } else {
-          alpha = clamp(light * 0.42, 0, 0.66, 0);
-          r = glowColor[0];
-          g = glowColor[1];
-          b = glowColor[2];
-        }
-      }
-      dst[index] = clamp(r, 0, 255, 0);
-      dst[index + 1] = clamp(g, 0, 255, 0);
-      dst[index + 2] = clamp(b, 0, 255, 0);
-      dst[index + 3] = clamp(alpha * 255, 0, 255, 0);
-      if (alpha > maxAlpha) maxAlpha = alpha;
+    for (let index = 0; index < dst.length; index += 4) {
+      const alpha = clamp(field.data[index + 2], 0, 1.5, 0) * 0.42;
+      for (let c = 0; c < 3; c++) dst[index + c] = glowColor[c];
+      dst[index + 3] = alpha * 255;
+      maxAlpha = Math.max(maxAlpha, alpha);
     }
 
     const fieldCanvas = document.createElement("canvas");
@@ -1297,18 +884,7 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(fieldCanvas, 0, 0, field.width, field.height, 0, 0, canvas.width, canvas.height);
-    return {
-      width: canvas.width,
-      height: canvas.height,
-      elapsedMs: Math.round(performance.now() - startedAt),
-      maxAlpha
-    };
-  }
-
-  async function renderToCanvas(image, canvas, maxDimension, params, options = {}) {
-    const source = drawImageToImageData(image, maxDimension);
-    const smokeAsset = String(params.effect || "heat") === "airflow" ? await loadSmokeAsset() : null;
-    return renderPreparedSourceToCanvas(source, canvas, params, smokeAsset, options);
+    return { maxAlpha };
   }
 
   function getFullDocumentBounds(captured, fallbackWidth = 1, fallbackHeight = 1) {
@@ -1409,8 +985,8 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     const rangeEl = overlay.querySelector(".space-fx-control-range");
     const drawOverlay = getById("spaceFxDrawOverlay");
     const drawPath = getById("spaceFxDrawPath");
-    // Straight guides would obscure the blade and misrepresent its curved silhouette.
-    const hideGuides = hasActivePath() || state.isDrawing || effect === "slash";
+    // A straight guide would obscure the blade or the fine airflow strands.
+    const hideGuides = hasActivePath() || state.isDrawing || effect !== "heat";
     for (const guide of [center, line, rangeEl]) {
       if (guide) guide.hidden = hideGuides;
     }
@@ -1428,7 +1004,7 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     if (rangeEl && !hideGuides) {
       const base = Math.min(metrics.renderedWidth, metrics.renderedHeight);
       const width = base * (0.24 + range * 0.56);
-      const height = base * (effect === "airflow" ? 0.16 + range * 0.26 : 0.28 + range * 0.42);
+      const height = base * (0.28 + range * 0.42);
       rangeEl.style.left = `${cx}px`;
       rangeEl.style.top = `${cy}px`;
       rangeEl.style.width = `${width}px`;
@@ -1752,8 +1328,14 @@ async function drawWarp(source, canvas, params, { field, effect }) {
       return;
     }
     const params = { ...state.params };
-    const lightOnly = params.effect === "slash" && params.intensity === 0;
-    if (lightOnly && (!params.glow || (!params.core && !params.halo))) {
+    const airflow = params.effect === "airflow";
+    const lightOnly = (airflow || params.effect === "slash") && params.intensity === 0;
+    if (airflow && lightOnly && !params.glow) {
+      const warning = "请提高气流折射或散射强度。";
+      setStatus(modules.i18n?.t("tools.spaceFx.emptyAir", undefined, warning) || warning, "warn");
+      return;
+    }
+    if (!airflow && lightOnly && (!params.glow || (!params.core && !params.halo))) {
       const warning = "没有可应用的刀光。请开启切割折射、亮芯或外晕，并检查光效总强度。";
       setStatus(modules.i18n?.t("tools.spaceFx.emptySlash", undefined, warning) || warning, "warn");
       return;
@@ -1764,14 +1346,13 @@ async function drawWarp(source, canvas, params, { field, effect }) {
     try {
       const fullCapture = await captureFullResolutionSource();
       const fullImage = await loadImage(fullCapture.dataUrl);
-      const source = lightOnly
+      const source = lightOnly && !airflow
         ? { width: fullImage.naturalWidth, height: fullImage.naturalHeight }
         : drawImageToImageData(fullImage, 0);
       fullCapture.dataUrl = "";
       fullCapture.base64 = "";
       fullImage.src = "";
-      const smokeAsset = String(params.effect || "heat") === "airflow" ? await loadSmokeAsset() : null;
-      const renderContext = prepareSpaceFxRenderContext(source.width, source.height, params, smokeAsset);
+      const renderContext = prepareSpaceFxRenderContext(source.width, source.height, params);
       const outputCanvas = document.createElement("canvas");
       const label = getPresetLabel(params.effect);
 
@@ -1789,28 +1370,37 @@ async function drawWarp(source, canvas, params, { field, effect }) {
       if (!lightOnly) {
         setStatus("正在生成全分辨率变形层...", "info");
         await drawWarp(source, outputCanvas, params, renderContext);
-        source.imageData = null;
-        await placeLayer("变形", "normal");
       }
-      if (params.effect === "airflow" && smokeAsset) {
-        setStatus("正在生成独立烟雾层...", "info");
-        const smoke = renderFieldLayerToCanvas(renderContext, outputCanvas, params, "smoke");
-        await placeLayer("烟雾", "normal", smoke.maxAlpha);
-      }
-      if (params.effect === "slash") {
+      const airLight = airflow && params.glow ? airflowLight(source.imageData, params) : null;
+      source.imageData = null;
+      if (!lightOnly) await placeLayer("变形", "normal");
+      if (airflow) {
+        if (airLight) {
+          for (const [mode, name, blend] of [["smoke", "薄雾", "normal"], ["glow", "散射光", "screen"]]) {
+            if (mode === "smoke" && !airLight.mist) continue;
+            setStatus(`正在生成气流${name}层...`, "info");
+            const layer = await renderLayerStrips(renderContext, outputCanvas, (top, rows) =>
+              renderAirflowRows(renderContext, airLight, mode, top, rows));
+            await placeLayer(name, blend, layer.maxAlpha);
+          }
+        }
+      } else if (params.effect === "slash") {
+        const style = createSlashLight(params);
         for (const [mode, name] of [["halo", "外晕"], ["core", "亮芯"]]) {
+          if (!style[mode]) continue;
           setStatus(`正在生成刀光${name}层...`, "info");
-          const layer = await renderSlashLayerToCanvas(renderContext, outputCanvas, params, mode);
+          const layer = await renderLayerStrips(renderContext, outputCanvas, (top, rows) =>
+            renderSlashRows(renderContext, style, mode, top, rows));
           await placeLayer(name, "screen", layer.maxAlpha);
         }
       } else {
         setStatus("正在生成独立光效层...", "info");
-        const glow = renderFieldLayerToCanvas(renderContext, outputCanvas, params, "glow");
+        const glow = renderHeatGlowToCanvas(renderContext, outputCanvas, params);
         await placeLayer("光效", "screen", glow.maxAlpha);
       }
       const layerCount = layers.length;
       if (!layerCount) {
-        setStatus("没有可见的光效，请调整刀光位置或强度。", "warn");
+        setStatus("没有可见的效果，请调整位置或强度。", "warn");
         setMeta("未生成图层。");
         return;
       }

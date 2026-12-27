@@ -236,7 +236,19 @@ async function checkEffects() {
   spacePreset("heat");
   check(core.closest("label").hidden && byId("spaceFxBrushGroup").hidden && !byId("spaceFxRangeInput").disabled, "heat hides irrelevant controls");
   spacePreset("airflow");
-  check(!byId("spaceFxBrushInput").disabled, "point airflow still uses brush width");
+  check(!byId("spaceFxBrushInput").disabled && !byId("spaceFxRangeInput").disabled, "point airflow uses width and length");
+  const tint = byId("spaceFxGlowColorEnabledInput");
+  check(!tint.checked && byId("spaceFxGlowColorInput").disabled && byId("spaceFxGlowColorPickerInput").disabled, "airflow starts with scene colors");
+  tint.click();
+  check(!byId("spaceFxGlowColorInput").disabled && !byId("spaceFxGlowColorPickerInput").disabled, "custom tint enables both controls");
+  tint.click();
+  byId("btnSpaceFxDraw").click();
+  check(byId("spaceFxAngleInput").disabled && byId("spaceFxRangeInput").disabled, "the drawn wind sets length and direction");
+  const wind = options => spaceFx.prepareSpaceFxRenderContext(96, 48, { effect: "airflow", ...options }).field.data;
+  const drawnWind = wind();
+  check(same(drawnWind, wind({ angle: 70, range: 10 })), "a drawn gust ignores pinned angle and length");
+  byId("btnSpaceFxPointMode").click();
+  check(!same(drawnWind, wind()), "point airflow does not follow a saved stroke");
   spacePreset("slash");
   check(core.value === "49", "switching presets keeps user changes");
   core.dispatchEvent(new MouseEvent("dblclick"));
@@ -249,6 +261,10 @@ async function checkEffects() {
   canvas.height = 400;
   ctx.fillStyle = "#172134";
   ctx.fillRect(0, 0, 800, 400);
+  ctx.fillStyle = "#ee8959";
+  ctx.fillRect(0, 0, 400, 400);
+  ctx.fillStyle = "#ffeeca";
+  for (let x = 10; x < 800; x += 30) ctx.fillRect(x, 0, 2, 400);
   const dataUrl = canvas.toDataURL();
   const placed = [];
   workspace.setModalOpen = () => {};
@@ -274,21 +290,25 @@ async function checkEffects() {
   await apply();
   check(placed.map(item => item.blendMode).join() === "normal,screen,screen", "three layers in bottom-to-top order");
   check(placed[1].layerName.endsWith("外晕") && placed[2].layerName.endsWith("亮芯"), "separate named light layers");
-  for (const item of placed) {
-    check(item.targetDocumentId === 44 && item.anchorTransparentCanvas && item.targetBounds.right === 800, "preserve registered bounds");
-    const image = new Image();
-    step(`decode ${item.layerName}`);
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = () => reject(new Error(`invalid PNG for ${item.layerName}`));
-      image.src = item.dataUrl;
-    });
-    check(image.width === 800 && image.height === 400, "full-size PNG");
-    ctx.globalCompositeOperation = item.blendMode === "screen" ? "screen" : "source-over";
-    ctx.drawImage(image, 0, 0);
+  async function verifyLayers() {
+    ctx.clearRect(0, 0, 800, 400);
+    for (const item of placed) {
+      check(item.targetDocumentId === 44 && item.anchorTransparentCanvas && item.targetBounds.right === 800, "preserve registered bounds");
+      const image = new Image();
+      step(`decode ${item.layerName}`);
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error(`invalid PNG for ${item.layerName}`));
+        image.src = item.dataUrl;
+      });
+      check(image.width === 800 && image.height === 400, "full-size PNG");
+      ctx.globalCompositeOperation = item.blendMode === "screen" ? "screen" : "source-over";
+      ctx.drawImage(image, 0, 0);
+    }
+    const preview = byId("spaceFxResultCanvas").getContext("2d").getImageData(0, 0, 800, 400).data;
+    check(ctx.getImageData(0, 0, 800, 400).data.every((v, i) => Math.abs(v - preview[i]) <= 4), "composited PNGs match preview");
   }
-  const preview = byId("spaceFxResultCanvas").getContext("2d").getImageData(0, 0, 800, 400).data;
-  check(ctx.getImageData(0, 0, 800, 400).data.every((v, i) => Math.abs(v - preview[i]) <= 4), "composited PNGs match preview");
+  await verifyLayers();
   placed.length = 0;
   change("spaceFxIntensityInput", 0);
   change("spaceFxHaloInput", 0);
@@ -297,6 +317,25 @@ async function checkEffects() {
   change("spaceFxCoreInput", 0);
   byId("btnSpaceFxApply").click();
   check(placed.length === 1 && byId("spaceFxHint").dataset.status === "warn", "empty slash warns without writing a layer");
+
+  placed.length = 0;
+  spacePreset("airflow");
+  await spaceFx.openModal();
+  await apply();
+  check(placed.map(item => item.blendMode).join() === "normal,normal,screen", "airflow layers in bottom-to-top order");
+  check(placed[1].layerName.endsWith("薄雾") && placed[2].layerName.endsWith("散射光"), "independent mist and scattering");
+  await verifyLayers();
+  placed.length = 0;
+  change("spaceFxGlowInput", 0);
+  await apply();
+  check(placed.length === 1 && placed[0].layerName.endsWith("变形"), "pure airflow refraction skips both light layers");
+  placed.length = 0;
+  change("spaceFxIntensityInput", 0);
+  byId("btnSpaceFxApply").click();
+  check(!placed.length && byId("spaceFxHint").dataset.status === "warn", "empty airflow warns without writing a layer");
+  change("spaceFxGlowInput", 60);
+  await apply();
+  check(placed.length === 1 && placed[0].layerName.endsWith("散射光"), "scattering alone does not duplicate the original");
 }
 
 async function checkInputShortcuts() {
@@ -689,7 +728,7 @@ try {
   const report = output.match(/>gallery passed: ([^<]+)<\/body>/);
   if (!report) throw new Error(output.match(/<body[^>]*>[^<]*/)?.[0] || output.slice(-400));
   console.log(report[1]);
-  console.log("Effects passed: preset switching, slider and effect resets, WebGL film and halation, point and path modes, slash PNG layer compositing");
+  console.log("Effects passed: preset switching, slider and effect resets, WebGL film and halation, point and path modes, slash and airflow PNG layer compositing");
   console.log("Gallery DOM passed: 30 thumbnails, 60 switches, preview, focus, zoom, split, close, restore, current-document placement, delete, clear");
   console.log("Workspace DOM passed: live canvas and selection ratio hints, paste, shortcuts, stale imports, file/task/gallery drops and ComfyUI masks");
 } finally {
