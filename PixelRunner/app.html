@@ -1033,7 +1033,7 @@
 
   <div id="appPickerModal" class="overlay-modal">
     <div id="appPickerBackdrop" class="overlay-backdrop"></div>
-    <section class="overlay-card resizable-overlay-card">
+    <section class="overlay-card resizable-overlay-card app-picker-modal-card">
       <div class="card-head">
         <div>
           <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
@@ -1049,16 +1049,15 @@
       </div>
 
       <div id="appPickerListView" class="app-picker-view">
-        <div class="picker-topbar">
+        <div class="picker-topbar app-picker-filter-bar">
           <label class="field app-picker-search-field">
-            <span class="field-label" data-i18n="workspace.appPicker.searchLabel">搜索应用</span>
+            <span class="field-label app-picker-sr-label" data-i18n="workspace.appPicker.searchLabel">搜索应用</span>
             <input id="appPickerSearchInput" class="field-input" type="search" placeholder="输入应用名称或应用 ID 进行筛选" data-i18n-placeholder="workspace.appPicker.searchPlaceholder" />
           </label>
-        </div>
-
-        <div class="picker-toolbar">
-          <span class="picker-caption" data-i18n="workspace.appPicker.savedApps">已保存应用</span>
-          <span id="appPickerStats" class="picker-stats">0 / 0</span>
+          <div class="picker-toolbar app-picker-stats-inline">
+            <span class="picker-caption app-picker-sr-label" data-i18n="workspace.appPicker.savedApps">已保存应用</span>
+            <span id="appPickerStats" class="picker-stats">0 / 0</span>
+          </div>
         </div>
 
         <div id="appPickerList" class="picker-list"></div>

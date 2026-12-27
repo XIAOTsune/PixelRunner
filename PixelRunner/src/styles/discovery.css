@@ -1,12 +1,59 @@
 /* RunningHub App Discovery inside #appPickerModal */
+.overlay-card.app-picker-modal-card {
+  margin: 6px auto;
+  height: calc(100% - 12px);
+  max-height: calc(100% - 12px);
+  min-height: 320px;
+  padding: 8px;
+  gap: 6px;
+}
+
+.overlay-card.app-picker-modal-card > .card-head {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.overlay-card.app-picker-modal-card > .card-head .card-kicker {
+  display: none;
+}
+
+.overlay-card.app-picker-modal-card > .card-head .card-title {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+
+.overlay-card.app-picker-modal-card #appPickerModalClose {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 2px 0 var(--cta-strong);
+}
+
+.overlay-card.app-picker-modal-card .app-picker-view {
+  gap: 6px;
+}
+
+.overlay-card.app-picker-modal-card #appPickerSearchInput {
+  height: 28px;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
 .app-picker-mode-tabs {
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  padding: 4px;
-  margin-bottom: 10px;
-  border-radius: 10px;
+  gap: 4px;
+  padding: 2px;
+  margin-bottom: 0;
+  border-radius: 8px;
   background: var(--panel-soft, rgba(255, 255, 255, 0.04));
   border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
 }
@@ -14,9 +61,10 @@
 .app-picker-mode-tab {
   appearance: none;
   border: 1px solid transparent;
-  border-radius: 7px;
-  padding: 6px 10px;
-  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  line-height: 1.25;
   font-weight: 700;
   color: var(--muted, #9aa4b2);
   background: transparent;
@@ -38,7 +86,7 @@
 .app-picker-discover-view {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-height: 0;
   flex: 1 1 0;
   overflow: hidden;
@@ -394,6 +442,7 @@
 }
 
 body[data-theme-style="cream"] .app-picker-mode-tabs,
+body[data-theme-style="cream"] .app-picker-stats-inline .picker-stats,
 body[data-theme-style="cream"] .discover-source-tabs,
 body[data-theme-style="cream"] .discover-card,
 body[data-theme-style="cream"] .discover-fallback-bar {

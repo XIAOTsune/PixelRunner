@@ -602,20 +602,19 @@ import { draftStore } from "./draft-store.js";
     const comfyUiButton = getComfyUiPickerButton();
     const specialApps = `<div class="app-picker-special-grid" aria-label="${pickText("特殊应用", "Special apps")}">${quickEntryButton}${comfyUiButton}${thirdPartyButton}</div>`;
 
-    if (visibleApps.length === 0) {
-      listEl.innerHTML =
-        regionApps.length === 0
-          ? `${specialApps}<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("还没有已保存应用", "No saved apps yet"))}</strong><p>${runtime.escapeHtml(pickText("可以逛逛作者主页精选应用，或点击“手动导入”粘贴应用 ID。", "Browse featured creator apps or switch to Manual Import."))}</p><div class="picker-empty-actions"><button class="primary-btn" type="button" data-action="open-discover-apps">${runtime.escapeHtml(pickText("发现作者精选应用", "Browse Creator Apps"))}</button></div></div>`
-          : `${specialApps}<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("没有匹配结果", "No matching results"))}</strong><p>${runtime.escapeHtml(pickText("换个关键词再试试。", "Try a different keyword."))}</p></div>`;
-      return;
-    }
+    const itemsHtml =
+      visibleApps.length === 0
+        ? regionApps.length === 0
+          ? `<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("还没有已保存应用", "No saved apps yet"))}</strong><p>${runtime.escapeHtml(pickText("可以逛逛作者主页精选应用，或点击“手动导入”粘贴应用 ID。", "Browse featured creator apps or switch to Manual Import."))}</p><div class="picker-empty-actions"><button class="primary-btn" type="button" data-action="open-discover-apps">${runtime.escapeHtml(pickText("发现作者精选应用", "Browse Creator Apps"))}</button></div></div>`
+          : `<div class="picker-empty"><strong>${runtime.escapeHtml(pickText("没有匹配结果", "No matching results"))}</strong><p>${runtime.escapeHtml(pickText("换个关键词再试试。", "Try a different keyword."))}</p></div>`
+        : visibleApps
+            .map((app) => {
+              const isActive = state.workspaceMode === "app" && state.currentApp && String(state.currentApp.id) === String(app.id);
+              return `<article class="picker-item app-picker-card app-picker-tile is-draggable ${isActive ? "active" : ""}" draggable="true" data-app-id="${runtime.escapeHtml(String(app.id || ""))}"><button class="app-picker-card-main" type="button" value="${runtime.escapeHtml(String(app.id || ""))}" data-action="select-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}">${renderAppThumb(app)}<span class="picker-item-title">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</span><span class="picker-item-meta">${runtime.escapeHtml(modules.state.getAppDisplayId(app))}</span></button><div class="app-picker-card-actions"><button class="mini-btn app-picker-icon-btn" type="button" data-action="edit-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("编辑应用", "Edit app")}" aria-label="${pickText("编辑应用", "Edit app")}">✎</button><button class="mini-btn app-picker-icon-btn" type="button" data-action="delete-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("删除应用", "Delete app")}" aria-label="${pickText("删除应用", "Delete app")}">⌫</button></div></article>`;
+            })
+            .join("");
 
-    listEl.innerHTML = specialApps + visibleApps
-      .map((app) => {
-        const isActive = state.workspaceMode === "app" && state.currentApp && String(state.currentApp.id) === String(app.id);
-        return `<article class="picker-item app-picker-card app-picker-tile is-draggable ${isActive ? "active" : ""}" draggable="true" data-app-id="${runtime.escapeHtml(String(app.id || ""))}"><button class="app-picker-card-main" type="button" value="${runtime.escapeHtml(String(app.id || ""))}" data-action="select-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}">${renderAppThumb(app)}<span class="picker-item-title">${runtime.escapeHtml(modules.state.getAppDisplayName(app))}</span><span class="picker-item-meta">${runtime.escapeHtml(modules.state.getAppDisplayId(app))}</span></button><div class="app-picker-card-actions"><button class="mini-btn app-picker-icon-btn" type="button" data-action="edit-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("编辑应用", "Edit app")}" aria-label="${pickText("编辑应用", "Edit app")}">✎</button><button class="mini-btn app-picker-icon-btn" type="button" data-action="delete-picker-app" data-app-id="${runtime.escapeHtml(String(app.id || ""))}" title="${pickText("删除应用", "Delete app")}" aria-label="${pickText("删除应用", "Delete app")}">⌫</button></div></article>`;
-      })
-      .join("");
+    listEl.innerHTML = `${specialApps}<div class="app-picker-items-grid">${itemsHtml}</div>`;
   }
 
   function renderSavedAppsList() {
@@ -974,6 +973,8 @@ import { draftStore } from "./draft-store.js";
       openButton.addEventListener("click", () => {
         state.appPickerKeyword = "";
         if (searchInput) searchInput.value = "";
+        const modalCard = document.querySelector("#appPickerModal .app-picker-modal-card");
+        if (modalCard) modalCard.style.height = "";
         renderAppPickerList();
         showAppPickerView("picker");
         modules.workspace.setModalOpen("appPickerModal", true);

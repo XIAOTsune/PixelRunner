@@ -5,8 +5,52 @@
   gap: 8px;
 }
 
+.app-picker-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .app-picker-search-field {
   min-width: 0;
+}
+
+.app-picker-filter-bar .app-picker-search-field {
+  flex: 1 1 auto;
+  gap: 0;
+}
+
+.app-picker-sr-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.app-picker-stats-inline {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.app-picker-stats-inline .picker-stats {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: var(--field-radius, 6px);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  background: var(--panel-soft, rgba(255, 255, 255, 0.04));
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .picker-caption,
@@ -25,27 +69,41 @@
 }
 
 #appPickerList {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+#appPickerList .app-picker-special-grid {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  min-width: 0;
+  padding: 6px;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+}
+
+#appPickerList .app-picker-items-grid {
+  flex: 1 1 0;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   align-content: start;
   gap: 8px;
-  min-height: 320px;
-  max-height: min(62vh, 560px);
-  padding: 1px 2px 8px;
+  padding: 7px 6px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
-#appPickerList[data-layout="compact"] {
+#appPickerList[data-layout="compact"] .app-picker-items-grid {
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 5px;
-  padding-bottom: 6px;
-}
-
-#appPickerList .app-picker-special-grid {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-  min-width: 0;
+  padding: 6px;
 }
 
 .picker-item,
@@ -380,10 +438,10 @@
 
 #appPickerList .app-picker-special-card {
   min-width: 0;
-  min-height: 58px;
+  min-height: 48px;
   justify-content: center;
-  gap: 3px;
-  padding: 6px 6px 6px 12px;
+  gap: 2px;
+  padding: 5px 6px 5px 11px;
   border-width: 1px;
   border-radius: 8px;
   box-shadow: none;
@@ -391,8 +449,8 @@
 
 #appPickerList .app-picker-special-card::before {
   left: 5px;
-  top: 7px;
-  bottom: 7px;
+  top: 6px;
+  bottom: 6px;
   width: 2px;
 }
 
@@ -422,8 +480,8 @@
 }
 
 #appPickerList[data-layout="compact"] .app-picker-special-card {
-  min-height: 46px;
-  padding: 6px 8px 6px 13px;
+  min-height: 40px;
+  padding: 5px 7px 5px 11px;
   border-width: 1px;
   box-shadow: none;
 }
