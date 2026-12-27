@@ -387,23 +387,6 @@
   font-size: 11px;
 }
 
-.space-fx-brush-group {
-  transition: opacity 160ms ease;
-}
-
-.space-fx-brush-group.is-contextual-muted {
-  opacity: 0.56;
-}
-
-.space-fx-brush-group.is-contextual-muted:hover,
-.space-fx-brush-group.is-contextual-muted:focus-within {
-  opacity: 1;
-}
-
-.space-fx-slider-stack-single {
-  grid-template-columns: minmax(0, 1fr) !important;
-}
-
 /* Action Footer Hierarchy (Secondary tools + Prominent Apply CTA) */
 .studio-action-footer {
   display: flex;
@@ -437,6 +420,62 @@
   min-height: 38px;
   font-weight: 800;
   letter-spacing: 0.02em;
+}
+
+/* Only the parameter list scrolls. Keep the image and Apply visible in a dock. */
+.overlay-card:is(.post-fx-modal-card, .space-fx-modal-card) {
+  height: min(calc(100vh - 32px), 1060px);
+  overflow-x: hidden;
+}
+
+.post-fx-workbench,
+.space-fx-workbench {
+  display: grid;
+  flex: 1;
+  min-height: 280px;
+  grid-template-areas: "preview controls" "preview actions";
+  grid-template-columns: minmax(0, 1fr) var(--fx-controls-width);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+}
+
+.post-fx-inline-preview, .space-fx-inline-preview { grid-area: preview; }
+.post-fx-controls-panel, .space-fx-controls-panel { grid-area: controls; }
+.post-fx-controls-panel > *, .space-fx-controls-panel > * { flex-shrink: 0; }
+.post-fx-control-grid, .space-fx-modal-actions { grid-area: actions; }
+
+@media (max-width: 860px) {
+  :is(.post-fx-modal-card, .space-fx-modal-card) .card-kicker,
+  .post-fx-modal-hero .subtle-note { display: none; }
+  :is(.post-fx-modal-card, .space-fx-modal-card) .card-title { margin: 0; }
+
+  .post-fx-workbench, .space-fx-workbench {
+    grid-template-areas: "preview" "controls" "actions";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 42% minmax(0, 1fr) auto;
+    min-height: 390px;
+  }
+
+  :is(.post-fx-workbench, .space-fx-workbench):has(> [hidden]) {
+    grid-template-rows: 0 minmax(0, 1fr) auto;
+  }
+
+  .post-fx-inline-preview, .space-fx-inline-preview {
+    padding: 5px;
+    gap: 4px;
+  }
+
+  .post-fx-preview-tile figcaption, .space-fx-lab-tile figcaption { display: none; }
+  .post-fx-preview-meta, .space-fx-preview-meta { min-height: 0; padding: 2px 4px; }
+}
+
+@media (max-width: 860px) and (max-height: 800px) {
+  .post-fx-modal-hero, .space-fx-modal-hero .space-fx-modal-badges { display: none; }
+  .post-fx-controls-panel, .space-fx-controls-panel { padding: 7px; gap: 7px; }
+  .post-fx-effect-catalog { gap: 4px; }
+  .post-fx-effect-catalog .post-fx-effect-card { min-height: 30px; padding: 4px 7px; }
+  .post-fx-effect-card:not([data-post-fx-effect="film"]) { justify-content: center; }
+  .post-fx-effect-card:not([data-post-fx-effect="film"]) span { display: none; }
 }
 
 /* Blend Match Wide Side-by-Side Workbench & Split Badges */
@@ -592,6 +631,16 @@
     rgba(255, 255, 255, 0.14) 100%
   );
   cursor: pointer;
+}
+
+/* A thin track with a larger drag target, independent of text-field min-height. */
+:is(.post-fx-workbench, .space-fx-workbench) input.field-input[type="range"] {
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  border-block: 7px solid transparent;
+  background-clip: padding-box;
+  box-shadow: none;
 }
 
 .studio-modal-card input[type="range"]:not(.blend-match-preview-split)::-webkit-slider-thumb {

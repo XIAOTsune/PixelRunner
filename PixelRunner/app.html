@@ -87,7 +87,7 @@
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
               <button id="btnHeaderUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-              <span class="version-text"><!--desktop:version-->v3.2.1<!--/desktop:version--></span>
+              <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
           </div>
@@ -153,7 +153,7 @@
               <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logBody">
                 <span class="log-toggle-chevron" aria-hidden="true"></span>
                 <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
-                <span id="logLatestPreview" class="log-latest-preview">v3.2.1</span>
+                <span id="logLatestPreview" class="log-latest-preview">v3.2.2</span>
               </button>
               <button id="logIssueBadge" class="log-action" type="button" aria-controls="logBody" hidden></button>
               <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear" data-i18n-title="workspace.log.clearHint">清空</button>
@@ -181,7 +181,7 @@
           </div>
           <div class="panel-header-side">
             <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text"><!--desktop:version-->v3.2.1<!--/desktop:version--></span>
+            <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -461,7 +461,7 @@
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
             <button id="btnSettingsUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-            <span class="version-text"><!--desktop:version-->v3.2.1<!--/desktop:version--></span>
+            <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -990,7 +990,7 @@
             <div class="form-stack collapsible-body">
               <div class="update-version-row">
                 <span class="field-label" data-i18n="settings.update.currentLabel">当前版本</span>
-                <span id="updateCurrentVersionText" class="update-current-version">v3.2.1</span>
+                <span id="updateCurrentVersionText" class="update-current-version">v3.2.2</span>
               </div>
               <div class="update-proxy-tip" data-i18n="settings.update.proxyHint">提示：检查更新和下载安装包通过 GitHub 提供，国内网络建议先开启网络代理（挂梯子），连接更稳定。</div>
               <label class="update-checkbox-field">
@@ -1475,16 +1475,16 @@
         <div class="space-fx-modal-badges">
           <span id="spaceFxStateBadge" class="status-chip" data-i18n="tools.preview.waitingCapture">等待捕获</span>
           <span id="spaceFxTypeBadge" class="status-chip" data-i18n="tools.spaceFx.presets.heat">热浪</span>
-          <span id="spaceFxIntensityBadge" class="status-chip">强度 34%</span>
+          <span id="spaceFxIntensityBadge" class="status-chip">强度 48%</span>
           <span id="spaceFxGlowBadge" class="status-chip">光效 12%</span>
         </div>
-        <p class="subtle-note" data-i18n="tools.spaceFx.heroNote">可点击定位，也可以开启手绘路径，让刀光和气流沿着你画出的轨迹生成。</p>
+        <p id="spaceFxHeroNote" class="subtle-note" data-i18n="tools.spaceFx.heroNote">点击定位中心，或手绘路径控制走向。</p>
       </div>
 
       <div class="space-fx-workbench">
         <div id="spaceFxInlinePreview" class="space-fx-inline-preview" hidden>
           <div class="space-fx-lab-grid">
-            <figure class="space-fx-lab-tile space-fx-lab-tile-wide">
+            <figure class="space-fx-lab-tile">
               <div id="spaceFxPreviewViewport" class="space-fx-preview-viewport">
                 <img id="spaceFxSourceImage" class="space-fx-base-image" alt="空间特效原图" />
                 <canvas id="spaceFxResultCanvas" class="space-fx-lab-image is-active" aria-label="空间特效预览结果"></canvas>
@@ -1530,16 +1530,16 @@
             <div class="studio-group-heading" data-i18n="tools.spaceFx.groupShape">形态与强度</div>
             <div class="space-fx-slider-stack">
               <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.intensity">效果强度</span><span id="spaceFxIntensityValue" class="studio-param-value">34</span></span>
-                <input id="spaceFxIntensityInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="34" data-default="48" />
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.intensity">效果强度</span><span id="spaceFxIntensityValue" class="studio-param-value">48</span></span>
+                <input id="spaceFxIntensityInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="48" data-default="48" />
               </label>
               <label class="field space-fx-slider-field">
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.range">影响范围</span><span id="spaceFxRangeValue" class="studio-param-value">62</span></span>
                 <input id="spaceFxRangeInput" class="field-input glow-strength-slider" type="range" min="10" max="100" step="1" value="62" data-default="62" />
               </label>
               <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.feather">边缘柔和</span><span id="spaceFxFeatherValue" class="studio-param-value">48</span></span>
-                <input id="spaceFxFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="48" data-default="54" />
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.feather">边缘柔和</span><span id="spaceFxFeatherValue" class="studio-param-value">54</span></span>
+                <input id="spaceFxFeatherInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="54" data-default="54" />
               </label>
               <label class="field space-fx-slider-field">
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.angle">方向</span><span id="spaceFxAngleValue" class="studio-param-value">90°</span></span>
@@ -1548,6 +1548,10 @@
               <label class="field space-fx-slider-field">
                 <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.detail">纹理细节</span><span id="spaceFxDetailValue" class="studio-param-value">58</span></span>
                 <input id="spaceFxDetailInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="58" data-default="58" />
+              </label>
+              <label id="spaceFxBrushGroup" hidden class="field space-fx-slider-field">
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.brush">画笔粗细</span><span id="spaceFxBrushValue" class="studio-param-value">42</span></span>
+                <input id="spaceFxBrushInput" class="field-input glow-strength-slider" type="range" min="8" max="120" step="1" value="42" data-default="42" />
               </label>
             </div>
           </div>
@@ -1564,37 +1568,35 @@
                   <span class="field-label" data-i18n="tools.spaceFx.glowColor">光效颜色</span>
                   <span class="glow-inline-control">
                     <input id="spaceFxGlowColorEnabledInput" type="checkbox" checked />
-                    <input id="spaceFxGlowColorPickerInput" class="glow-color-picker" type="color" value="#7ddfff" />
-                    <span id="spaceFxGlowColorValue" class="studio-param-value">64</span>
+                    <input id="spaceFxGlowColorPickerInput" class="glow-color-picker" type="color" value="#ffd27a" />
+                    <span id="spaceFxGlowColorValue" class="studio-param-value">28</span>
                   </span>
                 </span>
-                <input id="spaceFxGlowColorInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="64" data-default="28" />
+                <input id="spaceFxGlowColorInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="28" data-default="28" />
+              </label>
+              <label class="field space-fx-slider-field" data-space-fx-slash hidden>
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.core">亮芯</span><span id="spaceFxCoreValue" class="studio-param-value">92</span></span>
+                <input id="spaceFxCoreInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="92" data-default="92" />
+              </label>
+              <label class="field space-fx-slider-field" data-space-fx-slash hidden>
+                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.halo">外晕</span><span id="spaceFxHaloValue" class="studio-param-value">64</span></span>
+                <input id="spaceFxHaloInput" class="field-input glow-strength-slider" type="range" min="0" max="100" step="1" value="64" data-default="64" />
               </label>
             </div>
           </div>
+        </div>
 
-          <div id="spaceFxBrushGroup" class="studio-param-group space-fx-brush-group">
-            <div class="studio-group-heading" data-i18n="tools.spaceFx.groupBrush">路径画笔</div>
-            <div class="space-fx-slider-stack space-fx-slider-stack-single">
-              <label class="field space-fx-slider-field">
-                <span class="glow-param-line"><span class="field-label" data-i18n="tools.spaceFx.brush">画笔粗细</span><span id="spaceFxBrushValue" class="studio-param-value">42</span></span>
-                <input id="spaceFxBrushInput" class="field-input glow-strength-slider" type="range" min="8" max="120" step="1" value="42" data-default="42" />
-              </label>
-            </div>
+        <div class="studio-action-footer space-fx-modal-actions">
+          <div class="studio-action-secondary-row">
+            <button id="btnSpaceFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="btnSpaceFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+            <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled data-i18n="tools.spaceFx.exportMap">生成置换图</button>
           </div>
-
-          <div class="studio-action-footer space-fx-modal-actions">
-            <div class="studio-action-secondary-row">
-              <button id="btnSpaceFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
-              <button id="btnSpaceFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
-              <button id="btnSpaceFxMap" class="secondary-btn" type="button" disabled data-i18n="tools.spaceFx.exportMap">生成置换图</button>
-            </div>
-            <button id="btnSpaceFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.spaceFx.apply">应用特效</button>
-          </div>
+          <button id="btnSpaceFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.spaceFx.apply">应用特效</button>
         </div>
       </div>
 
-      <div id="spaceFxHint" class="summary-strip" data-i18n="tools.spaceFx.hint">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
+      <div id="spaceFxHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.spaceFx.hint">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
     </section>
   </div>
 
@@ -1690,7 +1692,7 @@
           <span id="postFxPresetBadgeModal" class="status-chip" data-i18n="tools.postFx.presetNatural">自然胶片</span>
           <span class="status-chip" data-i18n="tools.postFx.stampedBadge">盖印当前可见内容</span>
         </div>
-          <p class="subtle-note" data-i18n="tools.postFx.heroNote">从效果目录选择一种全图后期；预览阶段使用最长边 4000px 的压缩图像，应用时会重新读取原始尺寸并生成新的结果层。</p>
+        <p class="subtle-note" data-i18n="tools.postFx.heroNote">从效果目录选择一种全图后期；预览使用最长边 4000px，应用时按原尺寸输出新图层。</p>
       </div>
 
       <div class="post-fx-workbench">
@@ -1717,9 +1719,9 @@
 
         <div class="post-fx-controls-panel">
           <input id="postFxEffectTypeInput" type="hidden" value="film" />
-          <div class="post-fx-section-title" data-i18n="tools.postFx.catalogTitle">效果目录</div>
-          <div class="post-fx-effect-catalog" role="listbox" aria-label="镜头与后期效果">
-            <button class="post-fx-effect-card active" type="button" data-post-fx-effect="film" aria-pressed="true"><strong data-i18n="tools.postFx.catalog.filmTitle">胶片质感</strong><span data-i18n="tools.postFx.catalog.filmDesc">自然、CCD、蓝调</span></button>
+          <div class="post-fx-effect-catalog" role="group" aria-label="镜头与后期效果">
+            <button class="post-fx-effect-card active" type="button" data-post-fx-effect="film" aria-pressed="true"><strong data-i18n="tools.postFx.catalog.filmTitle">摄影成像</strong><span data-i18n="tools.postFx.catalog.filmDesc">自然、CCD、蓝调</span></button>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.catalogTitle">风格化</div>
             <button class="post-fx-effect-card" type="button" data-post-fx-effect="crt" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.crtTitle">CRT 显像管</strong><span data-i18n="tools.postFx.catalog.crtDesc">扫描线与 RGB 荫罩</span></button>
             <button class="post-fx-effect-card" type="button" data-post-fx-effect="pixelate" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.pixelateTitle">像素化</strong><span data-i18n="tools.postFx.catalog.pixelateDesc">块状重采样与色阶</span></button>
             <button class="post-fx-effect-card" type="button" data-post-fx-effect="wind" aria-pressed="false"><strong data-i18n="tools.postFx.catalog.windTitle">风切拖影</strong><span data-i18n="tools.postFx.catalog.windDesc">全图方向性拖曳</span></button>
@@ -1733,7 +1735,6 @@
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="crt" hidden>
             <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.crtTitle">CRT 显像管</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.strength">强度</span><span id="postFxCrtStrengthValue">72%</span></span><input id="postFxCrtStrengthInput" class="field-input" type="range" min="0" max="100" value="72" /></label>
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtPixelGrid">像素格</span><span id="postFxCrtPixelGridValue">58%</span></span><input id="postFxCrtPixelGridInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtScanlines">扫描线</span><span id="postFxCrtScanlinesValue">46%</span></span><input id="postFxCrtScanlinesInput" class="field-input" type="range" min="0" max="100" value="46" /></label>
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.crtCurvature">曲面</span><span id="postFxCrtCurvatureValue">34%</span></span><input id="postFxCrtCurvatureInput" class="field-input" type="range" min="0" max="100" value="34" /></label>
@@ -1768,49 +1769,50 @@
             </div>
           </div>
 
-          <div id="postFxFinishOptions" class="post-fx-finish-options">
+          <div id="postFxFinishOptions" class="post-fx-finish-options" hidden>
             <div class="post-fx-section-title" data-i18n="tools.postFx.finishTitle">质感收尾</div>
-            <label class="freq-sep-check-field post-fx-check-field"><input id="postFxFilmFinishInput" type="checkbox" checked /><span data-i18n="tools.postFx.overlayFilm">叠加自然胶片质感</span></label>
+            <label class="freq-sep-check-field post-fx-check-field"><input id="postFxFilmFinishInput" type="checkbox" /><span><span data-i18n="tools.postFx.overlayFilm">叠加胶片：</span> <span id="postFxFinishPreset" data-i18n="tools.postFx.presetNatural">自然胶片</span></span></label>
           </div>
           <div class="post-fx-effect-controls" data-post-fx-effect-controls="film">
-            <div class="post-fx-section-title" data-i18n="tools.postFx.catalog.filmTitle">胶片质感</div>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.presetLabel">成像预设</div>
             <div class="studio-segmented post-fx-preset-pills" role="group" aria-label="胶片预设">
               <button class="studio-segmented-btn is-active" type="button" data-post-fx-preset-pill="natural" aria-pressed="true" data-i18n="tools.postFx.presetNatural">自然胶片</button>
               <button class="studio-segmented-btn" type="button" data-post-fx-preset-pill="ccd" aria-pressed="false" data-i18n="tools.postFx.presetCcd">CCD 直闪</button>
               <button class="studio-segmented-btn" type="button" data-post-fx-preset-pill="blueHour" aria-pressed="false" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</button>
             </div>
             <select id="postFxPresetInput" class="studio-sr-select" aria-label="胶片预设" tabindex="-1"><option value="natural" selected data-i18n="tools.postFx.presetNatural">自然胶片</option><option value="ccd" data-i18n="tools.postFx.presetCcd">CCD 直闪</option><option value="blueHour" data-i18n="tools.postFx.presetBlueHour">蓝调 Live</option></select>
-            <p id="postFxPresetDescription" class="post-fx-preset-description" data-i18n="tools.postFx.presetNaturalDesc">均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。</p>
+            <p id="postFxPresetDescription" class="post-fx-preset-description" data-i18n="tools.postFx.presetNaturalDesc">保留线稿黑位，阴影微冷，高光柔暖。适合给插画统一色调。</p>
+            <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.filmAmount">胶片强度</span><span id="postFxAmountValue">68%</span></span><input id="postFxAmountInput" class="field-input" type="range" min="0" max="100" value="68" /></label>
+            <div class="post-fx-section-title" data-i18n="tools.postFx.textureTitle">镜头质感</div>
             <div class="post-fx-slider-grid">
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.filmAmount">胶片强度</span><span id="postFxAmountValue">68%</span></span><input id="postFxAmountInput" class="field-input" type="range" min="0" max="100" value="68" /></label>
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halation">卤化</span><span id="postFxHalationValue">24%</span></span><input id="postFxHalationInput" class="field-input" type="range" min="0" max="100" value="24" /></label>
-              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grain">颗粒</span><span id="postFxGrainValue">16%</span></span><input id="postFxGrainInput" class="field-input" type="range" min="0" max="100" value="16" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grain">颗粒</span><span id="postFxGrainValue">28%</span></span><input id="postFxGrainInput" class="field-input" type="range" min="0" max="100" value="28" /></label>
               <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.vignette">暗角</span><span id="postFxVignetteValue">12%</span></span><input id="postFxVignetteInput" class="field-input" type="range" min="0" max="100" value="12" /></label>
+              <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.dispersion">色散</span><span id="postFxDispersionValue">3%</span></span><input id="postFxDispersionInput" class="field-input" type="range" min="0" max="100" value="3" /></label>
             </div>
             <details class="post-fx-advanced-details">
-              <summary data-i18n="tools.postFx.moreFilmDetails">更多胶片细节</summary>
+              <summary data-i18n="tools.postFx.moreFilmDetails">微调镜头质感</summary>
               <div class="post-fx-slider-grid">
                 <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halationThreshold">卤化阈值</span><span id="postFxHalationThresholdValue">68%</span></span><input id="postFxHalationThresholdInput" class="field-input" type="range" min="25" max="95" value="68" /></label>
                 <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.halationRadius">卤化半径</span><span id="postFxHalationRadiusValue">14px</span></span><input id="postFxHalationRadiusInput" class="field-input" type="range" min="1" max="50" value="14" /></label>
                 <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grainSize">颗粒尺寸</span><span id="postFxGrainSizeValue">2px</span></span><input id="postFxGrainSizeInput" class="field-input" type="range" min="1" max="8" value="2" /></label>
                 <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.grainColor">彩色颗粒</span><span id="postFxGrainColorValue">18%</span></span><input id="postFxGrainColorInput" class="field-input" type="range" min="0" max="100" value="18" /></label>
-                <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.dispersion">色散</span><span id="postFxDispersionValue">10%</span></span><input id="postFxDispersionInput" class="field-input" type="range" min="0" max="100" value="10" /></label>
                 <label class="field post-fx-field"><span class="glow-param-line"><span class="field-label" data-i18n="tools.postFx.dispersionRadius">色散范围</span><span id="postFxDispersionRadiusValue">58%</span></span><input id="postFxDispersionRadiusInput" class="field-input" type="range" min="0" max="100" value="58" /></label>
               </div>
               <label class="freq-sep-check-field post-fx-check-field"><input id="postFxDispersionHighlightsInput" type="checkbox" /><span data-i18n="tools.postFx.dispersionHighlights">色散仅作用于亮部</span></label>
             </details>
           </div>
+        </div>
 
-          <div class="studio-action-footer post-fx-control-grid">
-            <div class="studio-action-secondary-row">
-              <button id="btnPostFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
-              <button id="btnPostFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
-              <button id="btnPostFxReseed" class="secondary-btn" type="button" data-i18n="tools.postFx.reseed">重掷颗粒</button>
-            </div>
-            <div class="studio-action-primary-row">
-              <button id="btnPostFxCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
-              <button id="btnPostFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.postFx.apply">应用到盖印图层</button>
-            </div>
+        <div class="studio-action-footer post-fx-control-grid">
+          <div class="studio-action-secondary-row">
+            <button id="btnPostFxRecapture" class="secondary-btn" type="button" data-i18n="tools.preview.recapture">重新捕获</button>
+            <button id="btnPostFxReset" class="secondary-btn" type="button" data-i18n="common.actions.reset">重置</button>
+            <button id="btnPostFxReseed" class="secondary-btn" type="button" data-i18n="tools.postFx.reseed">重掷颗粒</button>
+          </div>
+          <div class="studio-action-primary-row">
+            <button id="btnPostFxCancel" class="secondary-btn" type="button" data-i18n="common.actions.cancel">取消</button>
+            <button id="btnPostFxApply" class="primary-btn studio-apply-btn" type="button" disabled data-i18n="tools.postFx.apply">应用到盖印图层</button>
           </div>
         </div>
       </div>
@@ -2379,7 +2381,7 @@
       </div>
       <div class="update-modal-body">
         <div id="updateLatestPanel" class="update-tab-panel" role="tabpanel">
-          <div id="updateModalVersionRange" class="update-modal-version">v3.2.1</div>
+          <div id="updateModalVersionRange" class="update-modal-version">v3.2.2</div>
           <div id="updateModalMeta" class="field-hint"></div>
           <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载后会自动校验文件完整性。请解压安装包，按包内说明安装。</div>
           <div class="update-notes-section">

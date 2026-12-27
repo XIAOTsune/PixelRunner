@@ -1,8 +1,5 @@
 .overlay-card.space-fx-modal-card {
   width: min(96vw, 1440px);
-  min-height: min(86vh, 920px);
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 
 .space-fx-modal-hero {
@@ -22,16 +19,7 @@
 }
 
 .space-fx-workbench {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  align-items: stretch;
-  min-height: 0;
-}
-
-.space-fx-workbench.is-side-by-side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+  --fx-controls-width: 340px;
 }
 
 .space-fx-inline-preview {
@@ -52,6 +40,8 @@
 
 .space-fx-lab-grid {
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: 1fr;
   gap: 8px;
 }
@@ -66,19 +56,6 @@
   border-radius: 8px;
   border: 1px solid rgba(117, 216, 199, 0.34);
   background: rgba(6, 12, 16, 0.94);
-}
-
-.space-fx-lab-tile-wide {
-  min-height: 240px;
-  height: clamp(260px, 42vh, 620px);
-}
-
-.space-fx-workbench.is-side-by-side .space-fx-lab-tile-wide {
-  height: clamp(280px, 48vh, 620px);
-}
-
-.space-fx-workbench:not(.is-side-by-side) .space-fx-lab-tile-wide {
-  height: clamp(260px, 36vh, 460px);
 }
 
 .space-fx-preview-viewport {
@@ -250,14 +227,10 @@
 }
 
 .space-fx-controls-panel {
-  position: sticky;
-  top: 0;
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
-  gap: 12px;
+  gap: 9px;
   min-width: 0;
-  max-height: calc(100vh - 128px);
   overflow: auto;
   padding: 10px;
   border-radius: 8px;
@@ -314,64 +287,22 @@
   background: rgba(15, 36, 43, 0.54);
 }
 
+.space-fx-slider-field.is-path-controlled {
+  opacity: 0.55;
+}
+
 .space-fx-color-field {
   background:
     linear-gradient(135deg, rgba(19, 48, 59, 0.78), rgba(22, 36, 47, 0.58)),
     radial-gradient(circle at 78% 28%, rgba(125, 223, 255, 0.18), transparent 42%);
 }
 
-.space-fx-modal-actions .secondary-btn,
 .space-fx-modal-actions .primary-btn {
   min-height: 38px;
 }
 
-@media (max-width: 980px) {
-  .overlay-card.space-fx-modal-card {
-    width: min(96vw, 860px);
-    min-height: auto;
-  }
-
-  .space-fx-controls-panel {
-    position: static;
-    max-height: none;
-    overflow: visible;
-  }
-
-  .space-fx-workbench {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .space-fx-lab-tile-wide {
-    min-height: 220px;
-    height: clamp(240px, 36vh, 420px);
-  }
-
-  .space-fx-inline-preview {
-    min-height: 0;
-  }
-}
-
-@media (max-width: 760px) {
-  .overlay-card.space-fx-modal-card {
-    width: calc(100vw - 20px);
-  }
-
-  .space-fx-lab-tile-wide {
-    min-height: 220px;
-    height: 220px;
-  }
-
-  .space-fx-preview-viewport {
-    min-height: 0;
-    height: 100%;
-  }
-
+@media (max-width: 389px) {
   .space-fx-slider-stack {
-    grid-template-columns: 1fr;
-  }
-
-  .space-fx-preset-row {
     grid-template-columns: 1fr;
   }
 }

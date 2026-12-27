@@ -169,9 +169,6 @@ body[data-theme-preset="focus"] #btnDonateSettings {
 
 .overlay-card.post-fx-modal-card {
   width: min(96vw, 1320px);
-  min-height: min(86vh, 880px);
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 
 .post-fx-modal-hero {
@@ -193,11 +190,7 @@ body[data-theme-preset="focus"] #btnDonateSettings {
 }
 
 .post-fx-workbench {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
-  gap: 14px;
-  align-items: stretch;
-  min-height: 0;
+  --fx-controls-width: 390px;
 }
 
 .post-fx-inline-preview {
@@ -220,7 +213,7 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  height: clamp(320px, 56vh, 660px);
+  flex: 1;
   margin: 0;
   overflow: hidden;
   border-radius: 8px;
@@ -347,7 +340,6 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  max-height: calc(100vh - 136px);
   overflow: auto;
   padding: 10px;
   border-radius: 8px;
@@ -366,8 +358,8 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   flex-direction: column;
   align-items: flex-start;
   gap: 3px;
-  min-height: 58px;
-  padding: 9px 10px;
+  min-height: 44px;
+  padding: 6px 8px;
   border: 1px solid rgba(184, 143, 102, 0.3);
   border-radius: 7px;
   color: rgba(244, 234, 223, 0.82);
@@ -380,6 +372,31 @@ body[data-theme-preset="focus"] #btnDonateSettings {
 .post-fx-effect-card strong {
   font-size: 12px;
   font-weight: 750;
+}
+
+.post-fx-effect-catalog > .post-fx-section-title,
+.post-fx-effect-card[data-post-fx-effect="film"] {
+  grid-column: 1 / -1;
+}
+
+.post-fx-effect-card[data-post-fx-effect="film"] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 38px;
+}
+
+.post-fx-effect-controls {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.post-fx-advanced-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  padding: 6px 2px;
 }
 
 .post-fx-effect-card span {
@@ -414,12 +431,6 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   border: 1px solid rgba(184, 143, 102, 0.26);
   border-radius: 7px;
   background: rgba(25, 21, 22, 0.46);
-}
-
-@media (max-width: 520px) {
-  .post-fx-effect-catalog {
-    grid-template-columns: 1fr;
-  }
 }
 
 .post-fx-section-title {
@@ -459,35 +470,14 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   padding: 2px 4px;
 }
 
-.post-fx-control-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  padding-top: 2px;
+.post-fx-field .glow-param-line > span:last-child {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.post-fx-control-grid .primary-btn,
-.post-fx-control-grid .secondary-btn {
-  min-height: 38px;
-}
-
-@media (max-width: 860px) {
-  .post-fx-workbench {
-    grid-template-columns: 1fr;
-  }
-
-  .post-fx-controls-panel {
-    max-height: none;
-  }
-
-  .post-fx-preview-tile {
-    height: clamp(260px, 46vh, 500px);
-  }
-}
-
-@media (max-width: 520px) {
-  .post-fx-slider-grid,
-  .post-fx-control-grid {
+@media (max-width: 339px) {
+  .post-fx-slider-grid {
     grid-template-columns: 1fr;
   }
 }

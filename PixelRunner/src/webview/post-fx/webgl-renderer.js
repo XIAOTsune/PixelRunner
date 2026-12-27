@@ -76,7 +76,7 @@
     }
 
     float linearToSrgb(float value) {
-      float v = max(0.0, value);
+      float v = saturate(value);
       return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
     }
 
@@ -93,14 +93,6 @@
       return float(value) / 4294967295.0;
     }
 
-    float grainNoise(vec2 pixel, float grainSize, float seed) {
-      float radius = max(1.0, floor(grainSize + 0.5));
-      float fine = (hashNoise(pixel, seed + 3.0) + hashNoise(pixel + vec2(5.0, -7.0), seed + 31.0)) * 0.5;
-      float medium = hashNoise(pixel + vec2(-radius * 2.0, radius * 3.0), seed + 67.0);
-      float broad = hashNoise(pixel + vec2(radius * 5.0, -radius * 4.0), seed + 113.0);
-      return fine * 0.52 + medium * 0.32 + broad * 0.16;
-    }
-
     float valueNoise(vec2 point, float seed) {
       vec2 cell = floor(point);
       vec2 local = smoothstep(vec2(0.0), vec2(1.0), fract(point));
@@ -111,6 +103,11 @@
 
     float luminance(vec3 color) {
       return dot(color, vec3(0.2126, 0.7152, 0.0722));
+    }
+
+    float grainNoise(vec2 pixel, float grainSize, float seed) {
+      float size = max(1.0, floor(grainSize + 0.5));
+      return mix(hashNoise(pixel, seed + 3.0), valueNoise(pixel / size, seed + 67.0), 0.68);
     }
 
     vec3 applyCrt(vec2 uv, vec3 base) {
@@ -259,18 +256,18 @@
       return vec3(red, center.g, blue);
     }
 
-    vec3 sampleHalation(vec2 uv, float threshold, float radiusPx) {
+    float sampleHalation(vec2 uv, float threshold, float radiusPx) {
       vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-      vec3 sum = vec3(0.0);
+      float sum = 0.0;
       float weightSum = 0.0;
       for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
           vec2 offset = vec2(float(x), float(y)) * texel * radiusPx * 0.5;
-          vec3 color = texture(uSource, clamp(uv + offset, 0.0, 1.0)).rgb;
-          float bright = smoothstep(threshold - 0.1, threshold + 0.12, luminance(color));
+          vec4 color = texture(uSource, clamp(uv + offset, 0.0, 1.0));
+          float bright = smoothstep(threshold - 0.1, threshold + 0.12, luminance(color.rgb));
           float distance = float(x * x + y * y);
           float weight = exp(-distance * 0.42);
-          sum += color * bright * weight;
+          sum += color.a * bright * weight;
           weightSum += weight;
         }
       }
@@ -292,33 +289,25 @@
       float exposure = pow(2.0, uExposure / 100.0);
       linear *= exposure;
       float luma = luminance(linear);
-      float shadowMask = 1.0 - smoothstep(0.08, 0.58, luma);
-      float highlightMask = smoothstep(0.56, 1.0, luma);
-      float lift = (uShadowLift / 100.0) * shadowMask * 0.12;
-      linear += vec3(lift);
-      float roll = uHighlightRollOff / 100.0;
-      if (roll > 0.0) {
-        linear = 0.58 + (linear - 0.58) / (1.0 + roll * max(linear - 0.58, 0.0) * 3.2);
-      }
-      float toneLuma = luminance(linear);
-      float saturation = 1.0 + uSaturation / 100.0;
-      linear = vec3(toneLuma) + (linear - vec3(toneLuma)) * saturation;
+      float shadows = 1.0 - smoothstep(0.04, 0.46, luma);
+      float lift = uShadowLift / 100.0 * shadows * 0.14 * luma / (luma + 0.036);
+      float shoulder = max(0.0, luma - 0.58);
+      float toneLuma = luma + lift - shoulder + shoulder / (1.0 + uHighlightRollOff / 100.0 * shoulder * 3.2);
+      float gain = toneLuma / max(luma, 0.000001) * (1.0 + uSaturation / 100.0);
       float warmth = uWarmth / 100.0;
-      linear.r += warmth * 0.035 * (0.35 + highlightMask * 0.65);
-      linear.b -= warmth * 0.026 * (0.35 + highlightMask * 0.65);
-      float fade = mix(0.018, 0.012, uAmount / 100.0);
-      vec3 graded = linearToSrgb(mix(linear, vec3(0.055), fade));
-      float contrast = 1.0 + uContrast / 100.0 * 0.72;
-      graded = (graded - vec3(0.5)) * contrast + vec3(0.5);
+      float tint = toneLuma * (warmth * 0.36 - max(0.0, warmth) * 0.72 * shadows);
+      linear = toneLuma + (linear - luma) * gain + vec3(tint, 0.0, -tint * 0.85);
+      vec3 graded = linearToSrgb(linear);
+      graded += (uContrast / 100.0 * 0.48) * (graded - 0.5) * 4.0 * graded * (1.0 - graded);
       vec3 outputColor = filmEnabled > 0.5 ? mix(source, graded, uAmount / 100.0) : source;
 
       if (filmEnabled > 0.5 && uHalation > 0.0) {
         float threshold = uHalationThreshold / 100.0;
         float radiusPx = max(1.0, uHalationRadius * min(uResolution.x, uResolution.y) / 1200.0);
-        vec3 halo = sampleHalation(vUv, threshold, radiusPx);
-        float haloMask = smoothstep(threshold - 0.1, threshold + 0.12, luminance(source));
-        float strength = uHalation / 100.0 * uAmount / 100.0 * 0.34 * haloMask;
-        outputColor += halo * vec3(1.1, 0.3, 0.08) * strength;
+        // Threshold emitters, not receivers: a bright edge spills into its dark surroundings.
+        float halo = sampleHalation(vUv, threshold, radiusPx);
+        float strength = uHalation / 100.0 * uAmount / 100.0 * 0.34;
+        outputColor += (1.0 - outputColor) * halo * vec3(1.1, 0.3, 0.08) * strength;
       }
 
       float grainStrength = filmEnabled * uGrain / 100.0 * uAmount / 100.0 * 0.22;
@@ -331,8 +320,9 @@
         float shadowWeight = 1.0 - smoothstep(0.10, 0.52, grainLuma);
         float highlightWeight = smoothstep(0.58, 0.92, grainLuma);
         float toneWeight = clamp(0.92 + shadowWeight * 0.24 - highlightWeight * 0.58, 0.26, 1.18);
-        mono *= grainStrength * toneWeight;
-        chroma *= grainStrength * toneWeight * (uGrainColor / 100.0) * 0.08;
+        float pixelGrainStrength = grainStrength * toneWeight * smoothstep(0.0, 0.08, grainLuma);
+        mono *= pixelGrainStrength;
+        chroma *= pixelGrainStrength * (uGrainColor / 100.0) * 0.08;
         outputColor += vec3(
           mono + chroma * 0.55,
           mono - chroma * 0.20,

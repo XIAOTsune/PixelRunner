@@ -19,8 +19,7 @@ const styleSource = await readAppStyles();
 assert.match(webglSource, /getContext\("webgl2"/, "post FX exposes a WebGL2 renderer");
 assert.match(webglSource, /returnDataUrl === false/, "preview rendering can avoid PNG encode/readback");
 assert.match(webglSource, /grainNoise/, "WebGL grain uses mixed pixel noise");
-assert.match(rendererSource, /Multi-scale grain with four hash calls/, "CPU grain uses an efficient multi-scale mix");
-assert.match(webglSource, /float medium = hashNoise\(pixel/, "WebGL grain uses an efficient multi-scale mix");
+assert.match(webglSource, /valueNoise\(pixel \/ size/, "WebGL grain samples clusters at the chosen size");
 assert.match(webglSource, /MAX_RENDER_PIXELS = 12000000/, "WebGL avoids oversized framebuffer truncation");
 assert.match(webglSource, /scanlineCount = 18\.0/, "WebGL CRT scanlines scale with normalized image height");
 assert.match(rendererSource, /scanlineCount = 18 \+ lines \* 142/, "CPU CRT scanlines scale with normalized image height");
@@ -42,8 +41,15 @@ assert.doesNotMatch(appSource, /postFxExposureInput|postFxContrastInput|postFxSa
 assert.match(appSource, /id="postFxPresetDescription"/, "preset descriptions are visible in the panel");
 assert.match(appSource, /id="postFxDispersionHighlightsInput" type="checkbox"\s*\/>/, "highlight-only dispersion defaults off");
 assert.match(appSource, /id="postFxCrtConvergenceInput"/, "CRT convergence has a dedicated control");
-assert.match(webviewSource, /crtConvergence: value\("postFxCrtConvergenceInput"/, "UI reads CRT convergence changes");
-assert.match(webviewSource, /shatterCracks: value\("postFxShatterCracksInput"/, "UI reads shatter crack changes");
+assert.doesNotMatch(appSource, /postFxCrtStrengthInput/, "CRT uses the shared amount slider only");
+const sliderGroups = webviewSource.match(/const sliderGroups = \{[\s\S]*?\n  \};/)[0];
+const sliderDefaults = normalizePostFxParams();
+for (const [, name] of appSource.matchAll(/id="postFx(\w+)Input"[^>]*type="range"/g)) {
+  const key = name[0].toLowerCase() + name.slice(1);
+  assert.ok(Object.hasOwn(sliderDefaults, key), `${key} has a renderer default`);
+  assert.match(sliderGroups, new RegExp(`\\b${key}:`), `${key} is bound to a reset group`);
+  assert.ok(appSource.includes(`id="postFx${name}Value"`), `${key} has a readout`);
+}
 assert.match(appSource, /最长边 4000px/, "the panel explains the 4000px preview");
 assert.match(styleSource, /\.tool-post-fx-card[\s\S]*?background: var\(--workspace-card-background\)/, "post FX entry uses the shared surface color configuration");
 
@@ -119,6 +125,14 @@ assert.notDeepEqual(Array.from(shatterSoft.data), Array.from(shatterCracked.data
 const pixelGrid = renderPostFxImageData(source, { ...POST_FX_DEFAULTS, effectType: "pixelate", filmFinish: false, pixelBlockSize: 4, pixelDither: 0, pixelEdgePreserve: 0, pixelLevels: 2 });
 assert.equal(pixelGrid.data[0], pixelGrid.data[4], "pixelation keeps adjacent pixels in a stable block grid");
 
+const ramp = { width: 256, height: 1, data: new Uint8ClampedArray(256 * 4) };
+for (let value = 0; value < 256; value++) ramp.data.set([value, value, value, 255], value * 4);
+const graded = renderFilmImageData(ramp, { amount: 100, grain: 0, vignette: 0, halation: 0, dispersion: 0 }).data;
+assert.deepEqual([...graded.slice(0, 4)], [0, 0, 0, 255], "the tone curve preserves solid black ink");
+for (let i = 4; i < graded.length; i++) assert.ok(graded[i] >= graded[i - 4], "film curve is monotone");
+assert.ok(graded[64 * 4] < graded[64 * 4 + 2] && graded[224 * 4] > graded[224 * 4 + 2], "cool shadows and warm highlights");
+assert.ok(graded[255 * 4] > graded[245 * 4] && graded[255 * 4] < 255, "bright whites roll off without clipping");
+
 const flatSize = 192;
 const flatSource = {
   width: flatSize,
@@ -131,7 +145,7 @@ for (let index = 0; index < flatSource.data.length; index += 4) {
   flatSource.data[index + 2] = 112;
   flatSource.data[index + 3] = 255;
 }
-const flatGrain = renderFilmImageData(flatSource, {
+const grainSettings = {
   ...FILM_DEFAULTS,
   amount: 100,
   exposure: 0,
@@ -147,7 +161,8 @@ const flatGrain = renderFilmImageData(flatSource, {
   vignette: 0,
   dispersion: 0,
   seed: 4817
-});
+};
+const flatGrain = renderFilmImageData(flatSource, grainSettings);
 const samples = new Float64Array(flatSize * flatSize);
 let sampleMean = 0;
 for (let index = 0; index < samples.length; index += 1) {
@@ -174,12 +189,22 @@ function directionalCorrelation(dx, dy) {
   return product / Math.max(1, count) / Math.max(0.0001, sampleVariance);
 }
 const directionalCorrelations = [
-  [1, 0], [0, 1], [1, 1], [1, -1], [3, 0], [0, 3], [3, 3], [3, -3], [5, 2], [2, -5]
+  // Compare equal distances within a cluster; beyond two cells no bands should remain.
+  [1, 0], [0, 1], [1, 1], [1, -1], [6, 0], [0, 6], [6, 6], [6, -6], [6, 2], [2, -6]
 ].map(([dx, dy]) => directionalCorrelation(dx, dy));
 assert.ok(
-  Math.max(...directionalCorrelations.map(Math.abs)) < 0.08,
+  Math.max(...directionalCorrelations.slice(4).map(Math.abs)) < 0.08 &&
+  Math.abs(directionalCorrelations[0] - directionalCorrelations[1]) < 0.04 &&
+  Math.abs(directionalCorrelations[2] - directionalCorrelations[3]) < 0.04,
   `film grain must not contain directional bands: ${directionalCorrelations.map((value) => value.toFixed(3)).join(", ")}`
 );
+function adjacentVariation(grainSize) {
+  const { data } = renderFilmImageData(flatSource, { ...grainSettings, grainSize });
+  let sum = 0;
+  for (let i = 4; i < data.length; i += 4) sum += Math.abs(data[i] - data[i - 4]);
+  return sum;
+}
+assert.ok(adjacentVariation(8) < adjacentVariation(1) * 0.65, "larger grains form visible clusters instead of reseeding noise");
 
 function grainStatistics(level, grainColor = 100) {
   const image = {
@@ -229,6 +254,7 @@ function grainStatistics(level, grainColor = 100) {
     colorDifference: colorDifference / pixelCount
   };
 }
+assert.equal(grainStatistics(0).deviation, 0, "grain leaves solid black ink clean");
 const darkGrain = grainStatistics(32);
 const midGrain = grainStatistics(112);
 const highlightGrain = grainStatistics(224);

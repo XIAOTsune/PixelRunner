@@ -152,6 +152,64 @@ const serviceText = await readFile(new URL("../src/host/photoshop/service.js", i
 assert.match(sourceText, /PREVIEW_CAPTURE_MAX_DIMENSION = 2200/);
 assert.ok(sourceText.includes("drawImageToImageData(fullImage, 0)"), "final warp reads the full captured dimensions");
 const { renderWarp } = await import("../src/webview/space-warp.js");
+for (const [effect, angle] of [["heat", 90], ["slash", -24], ["airflow", 0]]) {
+  const params = { ...heatParams, effect, angle };
+  const off = { ...params, intensity: 0, glow: 0 };
+  const context = prepareSpaceFxRenderContext(source.width, source.height, off);
+  const result = renderSpaceFxImageData(source, source.width, source.height, off, null, { renderContext: context });
+  assert.deepEqual(result.imageData.data, source.data, `${effect}: zero intensity and glow must preserve the source`);
+  assert.deepEqual(await renderWarp(source, { ...off, field: context.field }, () => {}), source.data, `${effect}: zero warp in worker`);
+  const lightOnly = { ...off, glow: 50 };
+  const light = renderSpaceFxImageData(source, source.width, source.height, lightOnly, null, { outputMode: "glow" });
+  assert.ok(maxAlpha(light.imageData) > 0, `${effect}: glow remains independently adjustable`);
+
+  const preview = prepareSpaceFxRenderContext(1000, 500, params).field;
+  const full = prepareSpaceFxRenderContext(4000, 2000, params).field;
+  assert.equal(preview.data.length, full.data.length);
+  for (let i = 0; i < preview.data.length; i++) {
+    const scale = i % 4 < 2 ? 4 : 1; // Pixel offsets scale, light and mask do not.
+    if (Math.abs(full.data[i] - preview.data[i] * scale) > 0.0001) {
+      assert.fail(`${effect}: preview and output disagree at field index ${i}`);
+    }
+  }
+}
+const slashSource = createSynthetic(800, 400);
+const slashParams = { effect: "slash", angle: 0, range: 72, brush: 34, feather: 38, intensity: 56, detail: 54, glow: 56, core: 92, halo: 64 };
+const slashContext = prepareSpaceFxRenderContext(800, 400, slashParams);
+function slashLayer(outputMode, overrides = {}, renderContext = slashContext) {
+  return renderSpaceFxImageData(slashSource, 800, 400, { ...slashParams, ...overrides }, null,
+    { outputMode, includeMap: false, renderContext }).imageData;
+}
+const core = slashLayer("core");
+const halo = slashLayer("halo");
+const slashWarp = slashLayer("warp");
+const composite = slashLayer("composite");
+const alphaAt = (image, x, y) => image.data[(800 * y + x) * 4 + 3];
+assert.ok(alphaAt(core, 400, 200) > 200 && alphaAt(core, 400, 208) < 5, "the bright edge is narrow and crosses the pin");
+assert.ok(alphaAt(halo, 400, 208) > 40, "soft halo extends beyond the core");
+const tint = { glowColorHex: "#7ddfff", glowColor: 100 };
+const centerIndex = (200 * 800 + 400) * 4;
+assert.equal(slashLayer("halo", tint).data[centerIndex], 125, "full tint matches the selected color");
+assert.equal(slashLayer("halo", { ...tint, glowColor: 0 }).data[centerIndex], 255, "zero tint gives neutral white");
+assert.equal(slashLayer("halo", { ...tint, glowColorEnabled: false }).data[centerIndex], 255, "disabling tint gives neutral white");
+assert.ok(alphaAt(core, 120, 223) > 0 && alphaAt(core, 120, 223) < 100, "the blade tapers toward the tip");
+assert.equal(alphaAt(halo, 70, 227), 0, "no light beyond the tip");
+assert.ok(alphaAt(slashLayer("core", { detail: 0 }), 400, 204) > alphaAt(core, 400, 204), "sharpness narrows the core");
+assert.ok(alphaAt(slashLayer("core", { feather: 100 }, null), 120, 223) < alphaAt(core, 120, 223), "taper controls the ends");
+assert.ok(alphaAt(slashLayer("halo", { brush: 90 }, null), 400, 220) > alphaAt(halo, 400, 220), "width works in point mode");
+for (const [mode, other, layer] of [["core", "halo", core], ["halo", "core", halo]]) {
+  assert.equal(maxAlpha(slashLayer(mode, { [mode]: 0 })), 0);
+  assert.equal(maxAlpha(slashLayer(mode, { glow: 0 })), 0);
+  assert.deepEqual(slashLayer(mode, { [other]: 0 }).data, layer.data, `${mode} is independent of ${other}`);
+}
+assert.deepEqual(await renderWarp(slashSource, { ...slashParams, field: slashContext.field }, () => {}), slashWarp.data);
+for (let i = 0; i < slashWarp.data.length; i += 4) {
+  for (let c = 0; c < 3; c++) {
+    let v = slashWarp.data[i + c];
+    for (const layer of [halo, core]) v += (255 - v) * layer.data[i + c] * layer.data[i + 3] / (255 * 255);
+    if (Math.abs(v - composite.data[i + c]) > 2) assert.fail(`preview differs from independent Screen layers at pixel ${i / 4}`);
+  }
+}
 for (const [params, context, expected] of [[heatParams, heatContext, warp], [airflowParams, airflowContext, airflowWarp]]) {
   const pixels = await renderWarp(source, { ...params, field: context.field }, () => {});
   assert.deepEqual(pixels, expected.imageData.data, `${params.effect} full-size warp matches reference`);

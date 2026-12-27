@@ -16,7 +16,7 @@ const DEFAULT_FILM_PARAMS = Object.freeze({
   vignette: 12,
   vignetteMidpoint: 62,
   vignetteFeather: 68,
-  dispersion: 10,
+  dispersion: 3,
   dispersionRadius: 58,
   dispersionHighlightsOnly: false,
   seed: 4817
@@ -25,7 +25,7 @@ const DEFAULT_FILM_PARAMS = Object.freeze({
 const PRESETS = Object.freeze({
   natural: {
     label: "自然胶片",
-    description: "均衡的负片质感：柔和卤化、细颗粒和轻微暗角，适合人像与日常画面。",
+    description: "保留线稿黑位，阴影微冷，高光柔暖。适合给插画统一色调。",
     amount: 68,
     exposure: 0,
     contrast: 8,
@@ -40,7 +40,7 @@ const PRESETS = Object.freeze({
     grainSize: 2,
     grainColor: 18,
     vignette: 12,
-    dispersion: 10,
+    dispersion: 3,
     dispersionRadius: 58
   },
   ccd: {
@@ -121,12 +121,10 @@ function hashNoise(x, y, seed) {
 }
 
 function grainNoise(x, y, grainSize, seed) {
-  const radius = Math.max(1, Math.round(Number(grainSize) || 1));
-  // Multi-scale grain with four hash calls instead of eleven per pixel.
-  const fine = (hashNoise(x, y, seed + 3) + hashNoise(x + 5, y - 7, seed + 31)) * 0.5;
-  const medium = hashNoise(x - radius * 2, y + radius * 3, seed + 67);
-  const broad = hashNoise(x + radius * 5, y - radius * 4, seed + 113);
-  return fine * 0.52 + medium * 0.32 + broad * 0.16;
+  // Sample in document space, so a larger grain spans pixels and crosses tile edges.
+  const fine = hashNoise(x, y, seed + 3);
+  const cluster = valueNoise2d(x / grainSize, y / grainSize, seed + 67);
+  return fine * 0.32 + cluster * 0.68;
 }
 
 function getDimensions(imageData) {
@@ -239,7 +237,8 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
   const srgbLut = new Float32Array(256);
   for (let value = 0; value < 256; value += 1) srgbLut[value] = srgbToLinear(value / 255);
   const exposure = Math.pow(2, params.exposure / 100);
-  const contrast = 1 + params.contrast / 100 * 0.72;
+  const contrast = params.contrast / 100 * 0.48;
+  const adjustContrast = (v) => v + contrast * (v - 0.5) * 4 * v * (1 - v);
   const saturation = 1 + params.saturation / 100;
   const warmth = params.warmth / 100;
   const dispersionShift = maxDimension * 0.024 * (params.dispersion / 100) * Math.pow(params.dispersionRadius / 100, 0.72);
@@ -272,30 +271,16 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
       let linearG = srgbLut[source[index + 1]] * exposure;
       let linearB = srgbLut[Math.round(b * 255)] * exposure;
       const linearLuma = linearR * 0.2126 + linearG * 0.7152 + linearB * 0.0722;
-      const shadowMask = 1 - smoothstep(0.08, 0.58, linearLuma);
-      const highlightMask = smoothstep(0.56, 1, linearLuma);
-      const lift = (params.shadowLift / 100) * shadowMask * 0.12;
-      linearR += lift;
-      linearG += lift;
-      linearB += lift;
-      const roll = params.highlightRollOff / 100;
-      if (roll > 0) {
-        const compress = (value) => value > 0.58 ? 0.58 + (value - 0.58) / (1 + roll * (value - 0.58) * 3.2) : value;
-        linearR = compress(linearR);
-        linearG = compress(linearG);
-        linearB = compress(linearB);
-      }
-      const toneLuma = linearR * 0.2126 + linearG * 0.7152 + linearB * 0.0722;
-      linearR = toneLuma + (linearR - toneLuma) * saturation;
-      linearG = toneLuma + (linearG - toneLuma) * saturation;
-      linearB = toneLuma + (linearB - toneLuma) * saturation;
-      linearR += warmth * 0.035 * (0.35 + highlightMask * 0.65);
-      linearB -= warmth * 0.026 * (0.35 + highlightMask * 0.65);
-      const fade = (100 - params.amount) / 100 * 0.018 + amount * 0.012;
-      linearR = linearR * (1 - fade) + fade * 0.055;
-      linearG = linearG * (1 - fade) + fade * 0.055;
-      linearB = linearB * (1 - fade) + fade * 0.055;
-      const adjustContrast = (value) => (value - 0.5) * contrast + 0.5;
+      // One luminance curve for all channels preserves hue. Pin black ink to zero.
+      const shadows = 1 - smoothstep(0.04, 0.46, linearLuma);
+      const lift = params.shadowLift / 100 * shadows * 0.14 * linearLuma / (linearLuma + 0.036);
+      const shoulder = Math.max(0, linearLuma - 0.58);
+      const toneLuma = linearLuma + lift - shoulder + shoulder / (1 + params.highlightRollOff / 100 * shoulder * 3.2);
+      const gain = toneLuma / Math.max(linearLuma, 0.000001) * saturation;
+      const tint = toneLuma * (warmth * 0.36 - Math.max(0, warmth) * 0.72 * shadows);
+      linearR = toneLuma + (linearR - linearLuma) * gain + tint;
+      linearG = toneLuma + (linearG - linearLuma) * gain;
+      linearB = toneLuma + (linearB - linearLuma) * gain - tint * 0.85;
       const displayR = adjustContrast(linearToSrgb(linearR));
       const displayG = adjustContrast(linearToSrgb(linearG));
       const displayB = adjustContrast(linearToSrgb(linearB));
@@ -320,9 +305,9 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
       const r = output[offset] / 255;
       const g = output[offset + 1] / 255;
       const b = output[offset + 2] / 255;
-      output[offset] = Math.round(clamp(r + halo * 1.1, 0, 1, r) * 255);
-      output[offset + 1] = Math.round(clamp(g + halo * 0.3, 0, 1, g) * 255);
-      output[offset + 2] = Math.round(clamp(b + halo * 0.08, 0, 1, b) * 255);
+      output[offset] = Math.round((r + (1 - r) * halo * 1.1) * 255);
+      output[offset + 1] = Math.round((g + (1 - g) * halo * 0.3) * 255);
+      output[offset + 2] = Math.round((b + (1 - b) * halo * 0.08) * 255);
     }
   }
 
@@ -347,7 +332,8 @@ export function renderFilmImageData(sourceImageData, inputParams = {}, options =
         const shadowWeight = 1 - smoothstep(0.10, 0.52, luma);
         const highlightWeight = smoothstep(0.58, 0.92, luma);
         const toneWeight = clamp(0.92 + shadowWeight * 0.24 - highlightWeight * 0.58, 0.26, 1.18, 0.92);
-        const pixelGrainStrength = grainStrength * toneWeight;
+        // Let grain build up just above black instead of speckling solid ink.
+        const pixelGrainStrength = grainStrength * toneWeight * smoothstep(0, 0.08, luma);
         const monochrome = noise * pixelGrainStrength;
         const chroma = chromaNoise * pixelGrainStrength * colorGrain * 0.08;
         output[index] = Math.round(clamp(output[index] / 255 + monochrome + chroma * 0.55, 0, 1, 0) * 255);

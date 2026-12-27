@@ -8,7 +8,8 @@ import {
   getFullBounds
 } from "./effect-image.js";
 import {
-  FILM_DEFAULTS,
+  POST_FX_DEFAULTS,
+  normalizeFilmParams,
   getFilmPresets,
   getPostFxEffects,
   normalizePostFxParams,
@@ -21,6 +22,21 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   const PREVIEW_CAPTURE_MAX_DIMENSION = 4000;
   const PREVIEW_MAX_SCALE = 24;
   const PREVIEW_DEBOUNCE_MS = 90;
+  // The same groups drive input, readouts, double-click defaults and scoped reset.
+  const sliderGroups = {
+    main: { effectAmount: "%" },
+    film: {
+      amount: "%", halation: "%", halationThreshold: "%", halationRadius: "px",
+      grain: "%", grainSize: "px", grainColor: "%", vignette: "%", dispersion: "%", dispersionRadius: "%"
+    },
+    crt: { crtPixelGrid: "%", crtScanlines: "%", crtCurvature: "%", crtConvergence: "%" },
+    pixelate: { pixelBlockSize: "px", pixelLevels: "", pixelDither: "%", pixelEdgePreserve: "%" },
+    wind: { windDirection: "°", windLength: "%", windBreakup: "%", windEdgeProtect: "%" },
+    shatter: { shatterFragmentSize: "px", shatterScatter: "%", shatterDirection: "°", shatterCracks: "%" }
+  };
+  const sliders = Object.values(sliderGroups).flatMap(group => Object.entries(group).map(([key, unit]) => ({
+    key, unit, prefix: `postFx${key[0].toUpperCase()}${key.slice(1)}`
+  })));
   const state = {
     bound: false,
     open: false,
@@ -28,7 +44,8 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     captured: null,
     sourceImage: null,
     previewObjectUrl: "",
-    params: normalizePostFxParams({ ...FILM_DEFAULTS, effectType: "film" }),
+    params: normalizePostFxParams({ effectType: "film", filmFinish: false, crtStrength: 100 }),
+    effectAmounts: {},
     previewTimer: 0,
     previewBusy: false,
     pendingPreview: false,
@@ -80,45 +97,33 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     node.dataset.status = type;
   }
 
+  // Keep the legacy CRT multiplier neutral: the panel has one amount per effect.
+  function defaultAmount(effect) {
+    return effect === "crt" ? POST_FX_DEFAULTS.crtStrength : POST_FX_DEFAULTS.effectAmount;
+  }
+
   function readParams() {
     const value = (id, fallback) => getById(id) ? getById(id).value : fallback;
     const checked = (id, fallback) => getById(id) ? Boolean(getById(id).checked) : fallback;
+    const values = {};
+    for (const { key, prefix } of sliders) values[key] = value(`${prefix}Input`, state.params[key]);
     return normalizePostFxParams({
+      ...values,
+      crtStrength: 100,
       effectType: value("postFxEffectTypeInput", state.params.effectType),
       effectEnabled: checked("postFxEffectEnabledInput", state.params.effectEnabled),
-      effectAmount: value("postFxEffectAmountInput", state.params.effectAmount),
       filmFinish: checked("postFxFilmFinishInput", state.params.filmFinish),
       preset: value("postFxPresetInput", state.params.preset),
-      amount: value("postFxAmountInput", state.params.amount),
-      halation: value("postFxHalationInput", state.params.halation),
-      halationThreshold: value("postFxHalationThresholdInput", state.params.halationThreshold),
-      halationRadius: value("postFxHalationRadiusInput", state.params.halationRadius),
-      grain: value("postFxGrainInput", state.params.grain),
-      grainSize: value("postFxGrainSizeInput", state.params.grainSize),
-      grainColor: value("postFxGrainColorInput", state.params.grainColor),
-      vignette: value("postFxVignetteInput", state.params.vignette),
-      dispersion: value("postFxDispersionInput", state.params.dispersion),
-      dispersionRadius: value("postFxDispersionRadiusInput", state.params.dispersionRadius),
       dispersionHighlightsOnly: checked("postFxDispersionHighlightsInput", state.params.dispersionHighlightsOnly),
-      crtStrength: value("postFxCrtStrengthInput", state.params.crtStrength),
-      crtPixelGrid: value("postFxCrtPixelGridInput", state.params.crtPixelGrid),
-      crtScanlines: value("postFxCrtScanlinesInput", state.params.crtScanlines),
-      crtCurvature: value("postFxCrtCurvatureInput", state.params.crtCurvature),
-      crtConvergence: value("postFxCrtConvergenceInput", state.params.crtConvergence),
-      pixelBlockSize: value("postFxPixelBlockSizeInput", state.params.pixelBlockSize),
-      pixelLevels: value("postFxPixelLevelsInput", state.params.pixelLevels),
-      pixelDither: value("postFxPixelDitherInput", state.params.pixelDither),
-      pixelEdgePreserve: value("postFxPixelEdgePreserveInput", state.params.pixelEdgePreserve),
-      windDirection: value("postFxWindDirectionInput", state.params.windDirection),
-      windLength: value("postFxWindLengthInput", state.params.windLength),
-      windBreakup: value("postFxWindBreakupInput", state.params.windBreakup),
-      windEdgeProtect: value("postFxWindEdgeProtectInput", state.params.windEdgeProtect),
-      shatterFragmentSize: value("postFxShatterFragmentSizeInput", state.params.shatterFragmentSize),
-      shatterScatter: value("postFxShatterScatterInput", state.params.shatterScatter),
-      shatterDirection: value("postFxShatterDirectionInput", state.params.shatterDirection),
-      shatterCracks: value("postFxShatterCracksInput", state.params.shatterCracks),
       seed: state.params.seed
     });
+  }
+
+  function setLocalizedText(id, key, fallback) {
+    const node = getById(id);
+    if (!node) return;
+    node.dataset.i18n = key;
+    node.textContent = modules.i18n?.t(key, undefined, fallback) || fallback;
   }
 
   function setControlValue(id, value) {
@@ -135,77 +140,29 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     const params = state.params;
     setControlValue("postFxEffectTypeInput", params.effectType);
     setChecked("postFxEffectEnabledInput", params.effectEnabled);
-    setControlValue("postFxEffectAmountInput", params.effectAmount);
     setChecked("postFxFilmFinishInput", params.filmFinish);
     setControlValue("postFxPresetInput", params.preset);
-    setControlValue("postFxAmountInput", params.amount);
-    setControlValue("postFxHalationInput", params.halation);
-    setControlValue("postFxHalationThresholdInput", params.halationThreshold);
-    setControlValue("postFxHalationRadiusInput", params.halationRadius);
-    setControlValue("postFxGrainInput", params.grain);
-    setControlValue("postFxGrainSizeInput", params.grainSize);
-    setControlValue("postFxGrainColorInput", params.grainColor);
-    setControlValue("postFxVignetteInput", params.vignette);
-    setControlValue("postFxDispersionInput", params.dispersion);
-    setControlValue("postFxDispersionRadiusInput", params.dispersionRadius);
     setChecked("postFxDispersionHighlightsInput", params.dispersionHighlightsOnly);
-    [
-      ["postFxAmountValue", `${Math.round(params.amount)}%`],
-      ["postFxHalationValue", `${Math.round(params.halation)}%`],
-      ["postFxHalationThresholdValue", `${Math.round(params.halationThreshold)}%`],
-      ["postFxHalationRadiusValue", `${Math.round(params.halationRadius)}px`],
-      ["postFxGrainValue", `${Math.round(params.grain)}%`],
-      ["postFxGrainSizeValue", `${Math.round(params.grainSize)}px`],
-      ["postFxGrainColorValue", `${Math.round(params.grainColor)}%`],
-      ["postFxVignetteValue", `${Math.round(params.vignette)}%`],
-      ["postFxDispersionValue", `${Math.round(params.dispersion)}%`],
-      ["postFxDispersionRadiusValue", `${Math.round(params.dispersionRadius)}%`],
-      ["postFxEffectAmountValue", `${Math.round(params.effectAmount)}%`],
-      ["postFxCrtStrengthValue", `${Math.round(params.crtStrength)}%`],
-      ["postFxCrtPixelGridValue", `${Math.round(params.crtPixelGrid)}%`],
-      ["postFxCrtScanlinesValue", `${Math.round(params.crtScanlines)}%`],
-      ["postFxCrtCurvatureValue", `${Math.round(params.crtCurvature)}%`],
-      ["postFxCrtConvergenceValue", `${Math.round(params.crtConvergence)}%`],
-      ["postFxPixelBlockSizeValue", `${Math.round(params.pixelBlockSize)}px`],
-      ["postFxPixelLevelsValue", `${Math.round(params.pixelLevels)}`],
-      ["postFxPixelDitherValue", `${Math.round(params.pixelDither)}%`],
-      ["postFxPixelEdgePreserveValue", `${Math.round(params.pixelEdgePreserve)}%`],
-      ["postFxWindDirectionValue", `${Math.round(params.windDirection)}°`],
-      ["postFxWindLengthValue", `${Math.round(params.windLength)}%`],
-      ["postFxWindBreakupValue", `${Math.round(params.windBreakup)}%`],
-      ["postFxWindEdgeProtectValue", `${Math.round(params.windEdgeProtect)}%`],
-      ["postFxShatterFragmentSizeValue", `${Math.round(params.shatterFragmentSize)}px`],
-      ["postFxShatterScatterValue", `${Math.round(params.shatterScatter)}%`],
-      ["postFxShatterDirectionValue", `${Math.round(params.shatterDirection)}°`],
-      ["postFxShatterCracksValue", `${Math.round(params.shatterCracks)}%`]
-    ].forEach(([id, value]) => {
-      const node = getById(id);
-      if (node) node.textContent = value;
-    });
-    const badge = getById("postFxPresetBadge");
-    const preset = getFilmPresets().find((item) => item.id === params.preset) || {};
-    [
-      ["postFxAmountInput", preset.amount],
-      ["postFxHalationInput", preset.halation],
-      ["postFxHalationThresholdInput", preset.halationThreshold],
-      ["postFxHalationRadiusInput", preset.halationRadius],
-      ["postFxGrainInput", preset.grain],
-      ["postFxGrainSizeInput", preset.grainSize],
-      ["postFxGrainColorInput", preset.grainColor],
-      ["postFxVignetteInput", preset.vignette],
-      ["postFxDispersionInput", preset.dispersion],
-      ["postFxDispersionRadiusInput", preset.dispersionRadius]
-    ].forEach(([id, presetVal]) => {
-      const node = getById(id);
-      if (node && presetVal != null) node.dataset.default = String(presetVal);
-    });
-    const effect = getPostFxEffects().find((item) => item.id === params.effectType) || {};
-    const label = effect.label || preset.label || "镜头与后期";
-    const description = getById("postFxPresetDescription");
-    if (description) description.textContent = effect.description || preset.description || "选择一种效果，再用胶片质感收尾。";
-    if (badge) badge.textContent = label;
-    const modalBadge = getById("postFxPresetBadgeModal");
-    if (modalBadge) modalBadge.textContent = label;
+    const defaults = normalizePostFxParams({ preset: params.preset });
+    for (const { key, unit, prefix } of sliders) {
+      const input = getById(`${prefix}Input`);
+      if (input) {
+        input.value = String(params[key]);
+        input.dataset.default = String(key === "effectAmount" ? defaultAmount(params.effectType) : defaults[key]);
+      }
+      const value = getById(`${prefix}Value`);
+      if (value) value.textContent = `${Math.round(params[key])}${unit}`;
+    }
+    const preset = getFilmPresets().find(item => item.id === params.preset);
+    const presetKey = `tools.postFx.preset${params.preset[0].toUpperCase()}${params.preset.slice(1)}`;
+    const isFilm = params.effectType === "film";
+    const effect = getPostFxEffects().find(item => item.id === params.effectType);
+    const labelKey = isFilm ? presetKey : `tools.postFx.catalog.${params.effectType}Title`;
+    const label = isFilm ? preset.label : effect.label;
+    setLocalizedText("postFxPresetBadge", labelKey, label);
+    setLocalizedText("postFxPresetBadgeModal", labelKey, label);
+    setLocalizedText("postFxFinishPreset", presetKey, preset.label);
+    setLocalizedText("postFxPresetDescription", `${presetKey}Desc`, preset.description);
     document.querySelectorAll("[data-post-fx-effect]").forEach((button) => {
       const active = button.getAttribute("data-post-fx-effect") === params.effectType;
       button.classList.toggle("active", active);
@@ -222,7 +179,9 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
       pill.setAttribute("aria-pressed", active ? "true" : "false");
     });
     const finish = getById("postFxFinishOptions");
-    if (finish) finish.hidden = params.effectType === "film";
+    if (finish) finish.hidden = isFilm;
+    const reseed = getById("btnPostFxReseed");
+    if (reseed) reseed.hidden = !isFilm && !params.filmFinish;
     if (modules.ui && typeof modules.ui.syncAllSliderFills === "function") {
       modules.ui.syncAllSliderFills(getById("postFxModal") || document);
     }
@@ -688,22 +647,24 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
   }
 
   function applyPreset(presetId) {
-    const preset = getFilmPresets().some((item) => item.id === presetId) ? presetId : "natural";
-    state.params = normalizePostFxParams({ ...state.params, preset, effectType: "film", effectEnabled: true, effectAmount: 100, filmFinish: true });
+    const film = normalizeFilmParams({ preset: presetId, seed: state.params.seed });
+    state.params = normalizePostFxParams({ ...state.params, ...film, effectType: "film", effectEnabled: true, effectAmount: 100 });
     syncControls();
     schedulePreview();
   }
 
   function resetCurrentEffect() {
-    const currentType = state.params.effectType || "film";
-    if (currentType === "film") {
-      const preset = state.params.preset || "natural";
-      state.params = normalizePostFxParams({ ...FILM_DEFAULTS, preset, effectType: "film", effectEnabled: true, effectAmount: 100, filmFinish: true });
+    const { effectType, preset } = state.params;
+    if (effectType === "film") {
+      applyPreset(preset);
     } else {
-      state.params = normalizePostFxParams({ effectType: currentType });
+      const defaults = normalizePostFxParams({ effectType });
+      const reset = { ...state.params, effectEnabled: defaults.effectEnabled, effectAmount: defaultAmount(effectType), filmFinish: defaults.filmFinish };
+      for (const key of Object.keys(sliderGroups[effectType])) reset[key] = defaults[key];
+      state.params = reset;
+      syncControls();
+      schedulePreview();
     }
-    syncControls();
-    schedulePreview();
     setStatus("已重置当前效果参数为默认值。", "info");
   }
 
@@ -808,37 +769,30 @@ import { stageBlobForPlacement } from "./placement-transfer.js";
     document.querySelectorAll("[data-post-fx-effect]").forEach((button) => {
       button.addEventListener("click", () => {
         const nextEffect = button.getAttribute("data-post-fx-effect");
+        state.effectAmounts[state.params.effectType] = state.params.effectAmount;
         state.params = normalizePostFxParams({
           ...state.params,
           effectType: nextEffect,
-          ...(nextEffect === "film" ? { effectEnabled: true, effectAmount: 100 } : {})
+          effectAmount: state.effectAmounts[nextEffect] ?? defaultAmount(nextEffect),
+          effectEnabled: true
         });
         syncControls();
         schedulePreview();
       });
     });
     [
-      "postFxEffectTypeInput", "postFxEffectEnabledInput", "postFxEffectAmountInput", "postFxFilmFinishInput",
-      "postFxAmountInput", "postFxHalationInput",
-      "postFxHalationThresholdInput", "postFxHalationRadiusInput", "postFxGrainInput", "postFxGrainSizeInput",
-      "postFxGrainColorInput", "postFxVignetteInput", "postFxDispersionInput", "postFxDispersionRadiusInput",
-      "postFxDispersionHighlightsInput", "postFxCrtStrengthInput", "postFxCrtPixelGridInput", "postFxCrtScanlinesInput", "postFxCrtCurvatureInput", "postFxCrtConvergenceInput",
-      "postFxPixelBlockSizeInput", "postFxPixelLevelsInput", "postFxPixelDitherInput", "postFxPixelEdgePreserveInput",
-      "postFxWindDirectionInput", "postFxWindLengthInput", "postFxWindBreakupInput", "postFxWindEdgeProtectInput",
-      "postFxShatterFragmentSizeInput", "postFxShatterScatterInput", "postFxShatterDirectionInput", "postFxShatterCracksInput"
+      "postFxEffectTypeInput", "postFxEffectEnabledInput", "postFxFilmFinishInput", "postFxDispersionHighlightsInput",
+      ...sliders.map(({ prefix }) => `${prefix}Input`)
     ].forEach((id) => {
       const node = getById(id);
       if (!node) return;
-      node.addEventListener("input", () => {
+      const update = () => {
         state.params = readParams();
         syncControls();
         schedulePreview();
-      });
-      node.addEventListener("change", () => {
-        state.params = readParams();
-        syncControls();
-        schedulePreview();
-      });
+      };
+      node.addEventListener("input", update);
+      node.addEventListener("change", update);
     });
     const seedButton = getById("btnPostFxReseed");
     if (seedButton) seedButton.addEventListener("click", () => {
