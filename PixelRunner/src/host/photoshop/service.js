@@ -695,7 +695,11 @@ async function createTemporarySelectionMaskLayer(action) {
     throw new Error("Photoshop 返回的临时蒙版图层身份不一致，已停止捕获");
   }
   await selectLayerById(action, layerId);
-  return { layerId, layerName };
+  return {
+    layerId,
+    layerName,
+    hasUserMask: Boolean(descriptor && (descriptor.hasUserMask === true || descriptor.userMaskEnabled === true))
+  };
 }
 
 async function getLayerDescriptorById(action, layerId) {
@@ -827,6 +831,7 @@ async function captureGenerativeFillAssets(deps, doc, selectionBounds, sourceBou
   let maskLayerId = 0;
   let maskLayerName = "";
   let maskDocument = null;
+  let preservedSelectionChannel = "";
   let selectionMaskDataUrl = "";
   const selectionMaskBounds = normalizeBounds(sourceBounds);
   const selectionMaskWidth = Math.max(1, Number(targetSize && targetSize.width) || 1);
@@ -839,16 +844,26 @@ async function captureGenerativeFillAssets(deps, doc, selectionBounds, sourceBou
   });
   try {
     await activateDocument(app, action, documentId);
+    try {
+      preservedSelectionChannel = await createSelectionSnapshotChannel(action, documentId);
+    } catch (_) {
+      preservedSelectionChannel = "";
+    }
     const temporaryLayer = await createTemporarySelectionMaskLayer(action);
     maskLayerId = temporaryLayer.layerId;
     maskLayerName = temporaryLayer.layerName;
     console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-layer-created", JSON.stringify({
       maskLayerId,
-      maskLayerName
+      maskLayerName,
+      hasUserMask: temporaryLayer.hasUserMask
     }));
-    console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-apply-start");
-    await applyLayerMaskFromSelection(action);
-    console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-apply-complete");
+    if (!temporaryLayer.hasUserMask) {
+      console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-apply-start");
+      await applyLayerMaskFromSelection(action);
+      console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-apply-complete");
+    } else {
+      console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-already-attached");
+    }
     const sourceMaskLayer = doc && doc.activeLayers && doc.activeLayers[0];
     if (!sourceMaskLayer || Number(sourceMaskLayer.id) !== maskLayerId || typeof sourceMaskLayer.duplicate !== "function") {
       throw new Error("Photoshop 未能访问临时选区蒙版图层");
@@ -883,7 +898,32 @@ async function captureGenerativeFillAssets(deps, doc, selectionBounds, sourceBou
     await selectLayerById(action, duplicatedLayerId);
 
     console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-export-file-start");
-    const maskBuffer = await exportDocumentAsPng(storage, action, maskDocument);
+    let maskBuffer = null;
+    try {
+      maskBuffer = await exportDocumentAsPng(storage, action, maskDocument);
+    } catch (exportError) {
+      console.warn("[PixelRunner/Photoshop] generativeFillCapture PNG save failed; falling back to imaging pixels", exportError);
+      let maskPixels = null;
+      try {
+        const maskDocBounds = { left: 0, top: 0, right: selectionMaskWidth, bottom: selectionMaskHeight };
+        const maskTargetSize = { width: selectionMaskWidth, height: selectionMaskHeight };
+        maskPixels = await getPixelsWithFallback(imaging, {
+          documentID: Number(maskDocument.id),
+          sourceBounds: maskDocBounds,
+          targetSize: maskTargetSize,
+          componentSize: 8,
+          applyAlpha: false
+        });
+        if (!maskPixels || !maskPixels.imageData) throw exportError;
+        const maskBytes = await maskPixels.imageData.getData({ chunky: true });
+        const rgba = readSampleRegion(maskPixels, maskBytes, maskDocBounds, maskTargetSize);
+        maskBuffer = await encodeRgbaPng(selectionMaskWidth, selectionMaskHeight, rgba);
+      } finally {
+        try {
+          maskPixels && maskPixels.imageData && typeof maskPixels.imageData.dispose === "function" && maskPixels.imageData.dispose();
+        } catch (_) {}
+      }
+    }
     selectionMaskDataUrl = buildDataUrl("image/png", arrayBufferToBase64(maskBuffer));
     console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-export-file-complete", JSON.stringify({
       bytes: maskBuffer.byteLength,
@@ -923,6 +963,15 @@ async function captureGenerativeFillAssets(deps, doc, selectionBounds, sourceBou
       try {
         await selectLayerById(action, originalLayerId);
       } catch (_) {}
+    }
+    if (preservedSelectionChannel) {
+      try {
+        await loadSelectionFromChannel(action, preservedSelectionChannel);
+      } catch (_) {}
+      try {
+        await deleteChannelByName(action, preservedSelectionChannel);
+      } catch (_) {}
+      await selectCompositeChannel(action);
     }
   }
   console.log("[PixelRunner/Photoshop] generativeFillCapture:mask-export-complete");

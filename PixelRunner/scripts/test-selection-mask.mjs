@@ -447,13 +447,10 @@ assert.equal(reqRegularAuto.method, "photoshop.placeResultWithBlendMatch");
 assert.equal(reqRegularAuto.payload.blendMatch.featherRadius, 72);
 assert.equal(reqRegularAuto.payload.blendMatch.totalStrength, 64);
 
-// Matrix: autoEnabled ON x irregular -> forces featherRadius === 0, preserves all other toolbox settings
+// Matrix: autoEnabled ON x irregular -> decoupled from Blend Match (hint only, never bundled)
 const reqIrregularAuto = workspace.buildAutoPlacementHostRequest(irregularResult);
-assert.equal(reqIrregularAuto.method, "photoshop.placeResultWithBlendMatch");
-assert.equal(reqIrregularAuto.payload.blendMatch.featherRadius, 0, "irregular placement forces featherRadius = 0");
-assert.equal(reqIrregularAuto.payload.blendMatch.totalStrength, 64, "other toolbox settings preserved");
-assert.equal(reqIrregularAuto.payload.blendMatch.alignmentEnabled, true, "alignmentEnabled preserved");
-assert.equal(reqIrregularAuto.payload.blendMatch.mode, "natural", "mode preserved");
+assert.equal(reqIrregularAuto.method, "photoshop.placeResultFromUrl", "irregular placement does not bind to placeResultWithBlendMatch");
+assert.equal("blendMatch" in reqIrregularAuto.payload, false, "irregular placement omits blendMatch payload");
 
 // Face analysis happens in the WebView after placement. Disabling either
 // alignment switch restores the single bundled host operation.
@@ -469,7 +466,7 @@ blendMatchUnlocked = false;
 assert.equal(workspace.buildAutoPlacementHostRequest(irregularResult).method, "photoshop.placeResultFromUrl");
 blendMatchUnlocked = true;
 
-// 8. Fallback non-bundled path in webview/blend-match.js also forces featherRadius = 0 for irregular placement
+// 8. Non-bundled path in webview/blend-match.js also decouples irregular placement and only logs a hint
 await import("../src/webview/blend-match.js");
 const bmModule = modules.blendMatch;
 // Seed blend-match internal settings via storage + bind/load or directly through settings update
@@ -483,13 +480,27 @@ bmModule.bindBlendMatchActions();
 await new Promise((r) => setTimeout(r, 10));
 
 hostCalls.length = 0;
-await bmModule.applyAutoPlacementFusion({ layerId: 101 }, { taskId: "t-irreg", sourceDocument: resolvedFirst });
+logs.length = 0;
+const irregularFusion = await bmModule.applyAutoPlacementFusion({ layerId: 101 }, { taskId: "t-irreg", sourceDocument: resolvedFirst });
 assert.equal(bmModule.getSettings().faceAlignmentEnabled, true);
-assert.equal(hostCalls[0].args[0].action, "blendMatchPreviewSamples");
-const fallbackIrregCall = hostCalls.find((c) => c.method === "photoshop.runToolAction" && c.args[0].action === "blendMatch");
-assert.ok(fallbackIrregCall, "fallback path invokes photoshop.runToolAction");
-assert.equal(fallbackIrregCall.args[0].featherRadius, 0, "fallback path forces featherRadius = 0 for irregular placement");
-assert.equal(fallbackIrregCall.args[0].totalStrength, 64);
+assert.equal(irregularFusion, null, "irregular placement skips auto blendMatch fusion");
+assert.equal(hostCalls.length, 0, "irregular placement does not invoke blendMatch host actions");
+assert.ok(logs.some((entry) => /不规则选区.*对齐与校色/.test(entry.msg)), "logs hint-only notice when blendMatch autoEnabled is on");
+
+// Quick bar shows hint-only notice when both irregular selection and blendMatch are enabled (and no Enable Blend button when off)
+const quickBar = { innerHTML: "", hidden: false };
+elements.set("workspaceQuickBar", quickBar);
+appState.workspaceMode = "app";
+appState.settings = normalizeSettings({ irregularSelectionEnabled: true });
+bmModule.setAutoEnabled(true);
+workspace.renderRunQuickBar();
+assert.match(quickBar.innerHTML, /workspace-seam-hint/, "shows hint banner when irregular selection and blendMatch are both on");
+assert.doesNotMatch(quickBar.innerHTML, /workspace-seam-hint-btn/, "hint banner does not bind a toggle button");
+bmModule.setAutoEnabled(false);
+workspace.renderRunQuickBar();
+assert.doesNotMatch(quickBar.innerHTML, /workspace-seam-hint/, "no blend-match binding prompt when blendMatch is off");
+bmModule.setAutoEnabled(true);
+elements.delete("workspaceQuickBar");
 
 hostCalls.length = 0;
 await bmModule.applyAutoPlacementFusion({ layerId: 102 }, { taskId: "t-reg", sourceDocument: resolvedRegular });
@@ -550,4 +561,146 @@ const prepared = await ratioOffsetCorrection.prepareRunPayload(ratioPayload, res
 assert.deepEqual(transformedKeys, [{ id: "main", mode: "edge" }], "referenceImage is not treated as generative-fill mask");
 assert.equal(prepared.applied, true);
 
-console.log("Selection mask, unified blend-match, ComfyUI placeholder, and ratio cleanup tests passed.");
+// 11. Host generativeFillCapture skips redundant applyLayerMaskFromSelection when solidColorLayer already has userMask
+const batchPlayOps = [];
+let createdMaskLayerName = "";
+let maskDocCreated = null;
+const fakePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]).buffer;
+const fakeMaskLayer = {
+  id: 501,
+  name: "",
+  duplicate: async (targetDoc) => {
+    const dup = { id: 601, name: createdMaskLayerName };
+    targetDoc.activeLayers = [dup];
+    return dup;
+  }
+};
+const fakeSourceDoc = {
+  id: 42,
+  title: "Irregular.psd",
+  width: 800,
+  height: 600,
+  resolution: 72,
+  mode: "RGB",
+  bitsPerChannel: 8,
+  selection: { bounds: { left: 100, top: 100, right: 300, bottom: 300 } },
+  layers: [{ id: 10, name: "Background", visible: true }],
+  activeLayers: [{ id: 10, name: "Background", visible: true }]
+};
+const fakeApp = {
+  activeDocument: fakeSourceDoc,
+  documents: {
+    forEach: (cb) => {
+      cb(fakeSourceDoc);
+      if (maskDocCreated) cb(maskDocCreated);
+    },
+    add: async ({ width, height, name }) => {
+      maskDocCreated = {
+        id: 43,
+        title: name,
+        width,
+        height,
+        activeLayers: [],
+        closeWithoutSaving: async () => {
+          maskDocCreated = null;
+          fakeApp.activeDocument = fakeSourceDoc;
+        }
+      };
+      fakeApp.activeDocument = maskDocCreated;
+      return maskDocCreated;
+    }
+  }
+};
+globalThis.require = (id) => {
+  if (id === "photoshop") {
+    return {
+      app: fakeApp,
+      core: { executeAsModal: async (fn) => fn() },
+      imaging: {
+        getPixels: async () => ({
+          imageData: {
+            width: 300,
+            height: 300,
+            colorSpace: "RGB",
+            colorProfile: "sRGB IEC61966-2.1",
+            componentSize: 8,
+            dispose: () => {}
+          }
+        }),
+        encodeImageData: async () => "cmVjdFVwbG9hZA=="
+      },
+      action: {
+        batchPlay: async (descriptors) => {
+          const d = descriptors[0];
+          batchPlayOps.push(d);
+          if (d._obj === "make" && d._target?.[0]?._ref === "contentLayer") {
+            createdMaskLayerName = d.using.name;
+            fakeMaskLayer.name = createdMaskLayerName;
+            fakeSourceDoc.activeLayers = [fakeMaskLayer];
+            return [{ layerID: 501 }];
+          }
+          if (d._obj === "make" && d.at?._value === "mask") {
+            return [{ _obj: "error", message: "The command 'Make' is not currently available" }];
+          }
+          if (d._obj === "get" && d._target?.[0]?._ref === "layer") {
+            return [{
+              layerID: 501,
+              name: createdMaskLayerName,
+              hasUserMask: true,
+              userMaskEnabled: true,
+              bounds: { left: 100, top: 100, right: 300, bottom: 300 }
+            }];
+          }
+          if (d._obj === "select" && d._target?.[0]?._ref === "document") {
+            fakeApp.activeDocument = d._target[0]._id === 43 && maskDocCreated ? maskDocCreated : fakeSourceDoc;
+          }
+          return [{}];
+        }
+      }
+    };
+  }
+  if (id === "uxp") {
+    return {
+      storage: {
+        formats: { binary: "binary" },
+        localFileSystem: {
+          getTemporaryFolder: async () => ({
+            createFile: async () => ({
+              read: async () => fakePngBytes,
+              delete: async () => {}
+            })
+          }),
+          createSessionToken: async () => "fake-token"
+        }
+      }
+    };
+  }
+  throw new Error(`Unexpected require(${id})`);
+};
+const photoshopService = await import("../src/host/photoshop/service.js");
+const hostIrregularCapture = await photoshopService.captureDocumentPreview({
+  generativeFillCapture: true,
+  captureSelectionMask: true,
+  selectionPadding: 64,
+  maxDimension: 1536,
+  expectedDocumentId: 42,
+  expectedSelectionBounds: { left: 100, top: 100, right: 300, bottom: 300 }
+});
+assert.equal(hostIrregularCapture.ok, true, "host irregular capture succeeds when solidColorLayer already has userMask");
+assert.match(hostIrregularCapture.selectionMaskDataUrl, /^data:image\/png;base64,/);
+assert.equal(
+  batchPlayOps.some((d) => d._obj === "make" && d.at?._value === "mask"),
+  false,
+  "does not invoke redundant applyLayerMaskFromSelection when solidColorLayer already attached a userMask"
+);
+assert.ok(
+  batchPlayOps.some((d) => d._obj === "duplicate" && d._target?.[0]?._property === "selection"),
+  "preserves user selection via temporary snapshot channel"
+);
+assert.ok(
+  batchPlayOps.some((d) => d._obj === "set" && d._target?.[0]?._property === "selection" && d.to?._name),
+  "restores user selection after irregular mask export"
+);
+delete globalThis.require;
+
+console.log("Selection mask, decoupled blend-match, host capture fix, ComfyUI placeholder, and ratio cleanup tests passed.");

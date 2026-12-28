@@ -20,6 +20,13 @@ export const PSCT_V2_KIND = "ps-comfy-tiheaven/workflow";
 export const COMFY_PARAM_ZH_MAP = Object.freeze({
   prompt: "提示词",
   text: "文本",
+  string: "文本",
+  str: "文本",
+  multiline_text: "多行文本",
+  prompt_text: "提示词",
+  input_text: "输入文本",
+  text_positive: "正向提示词",
+  text_negative: "反向提示词",
   positive: "正向提示词",
   negative: "反向提示词",
   caption: "描述文本",
@@ -282,6 +289,14 @@ export function classifyComfyInput(inputDef) {
 
   const firstElement = inputDef[0];
   const rawConfig = inputDef.length > 1 && inputDef[1] && typeof inputDef[1] === "object" ? inputDef[1] : {};
+
+  if (rawConfig.forceInput === true) {
+    return {
+      widgetType: "CONNECTED",
+      config: rawConfig,
+      typeName: typeof firstElement === "string" ? firstElement.toUpperCase() : "CONNECTED"
+    };
+  }
 
   // Combo/dropdown: [["option1", "option2", ...], { ... }]
   if (Array.isArray(firstElement)) {
@@ -956,6 +971,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
 
   // 1. API Prompt format: { "3": { class_type, inputs: {...} } }
   if (!Array.isArray(workflow.nodes)) {
+    const promptSourceIds = collectPromptSourceNodeIdsFromApiPrompt(workflow);
     const apiResult = [];
     for (const nodeId of Object.keys(workflow)) {
       const node = workflow[nodeId];
@@ -963,7 +979,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
         continue;
       }
       const classType = String(node.class_type);
-      if (isFrontendOnlyNodeType(classType)) continue;
+      if (isFrontendOnlyNodeType(classType) && !/^PrimitiveString(?:Multiline)?$/i.test(classType)) continue;
 
       const info = objectInfo && objectInfo[classType];
       const defs = getAllNodeInputDefs(info);
@@ -1046,6 +1062,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
           hasAt37Tag: meta.hasAt37Tag,
           isPsctExposed: false,
           isPsctMain: isLoadImageNodeType(classType) && String(rawTitle || "").trim().toLowerCase() === "main",
+          isPromptSource: promptSourceIds.has(String(nodeId)),
           defaultIgnore: false,
           sortOrder: meta.sortOrder,
           widgets,
@@ -1060,6 +1077,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
 
   // 2. LiteGraph format: { nodes: [...], links: [...] }
   const result = [];
+  const promptSourceIds = collectPromptSourceNodeIdsFromLiteGraph(workflow);
   const linkMap = {};
   if (Array.isArray(workflow.links)) {
     for (const link of workflow.links) {
@@ -1077,7 +1095,10 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
   for (const node of workflow.nodes) {
     if (!node || typeof node !== "object") continue;
     const classType = String(node.type || "").trim();
-    if (!classType || isFrontendOnlyNodeType(classType)) continue;
+    const isBackendPrimitiveString =
+      /^PrimitiveString(?:Multiline)?$/i.test(classType) &&
+      Boolean(objectInfo && objectInfo[classType] && objectInfo[classType].input);
+    if (!classType || (isFrontendOnlyNodeType(classType) && !isBackendPrimitiveString)) continue;
     // Skip muted (mode === 2) and bypassed (mode === 4) nodes from active UI controls
     if (node.mode === 2 || node.mode === 4) continue;
 
@@ -1209,6 +1230,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
           hasAt37Tag: meta.hasAt37Tag,
           isPsctExposed,
           isPsctMain,
+          isPromptSource: promptSourceIds.has(nodeId),
           defaultIgnore: Boolean(psctProp && psctProp.defaultIgnore),
           sortOrder: psctProp && psctProp.order != null && Number.isFinite(Number(psctProp.order)) ? Number(psctProp.order) : meta.sortOrder,
           widgets: filteredWidgets,
@@ -1393,6 +1415,7 @@ export function parseWorkflowWidgets(rawWorkflow, objectInfo = null) {
         hasAt37Tag: meta.hasAt37Tag,
         isPsctExposed,
         isPsctMain,
+        isPromptSource: promptSourceIds.has(nodeId),
         defaultIgnore: Boolean(psctProp && psctProp.defaultIgnore),
         sortOrder: psctProp && psctProp.order != null && Number.isFinite(Number(psctProp.order)) ? Number(psctProp.order) : meta.sortOrder,
         widgets: filteredWidgets,
@@ -1571,7 +1594,7 @@ export function convertToApiPrompt(rawWorkflow, objectInfo = {}, editedValues = 
     for (const nodeId of Object.keys(workflow)) {
       const node = workflow[nodeId];
       if (!node || typeof node !== "object" || !node.class_type) continue;
-      if (isFrontendOnlyNodeType(node.class_type)) continue;
+      if (isFrontendOnlyNodeType(node.class_type) && !/^PrimitiveString(?:Multiline)?$/i.test(String(node.class_type))) continue;
 
       const inputs = { ...(node.inputs || {}) };
       const info = objectInfo && objectInfo[node.class_type];
@@ -1748,7 +1771,10 @@ export function convertToApiPrompt(rawWorkflow, objectInfo = {}, editedValues = 
   for (const node of workflow.nodes) {
     if (!node || typeof node !== "object") continue;
     const classType = String(node.type || "").trim();
-    if (!classType || isFrontendOnlyNodeType(classType)) continue;
+    const isBackendPrimitiveString =
+      /^PrimitiveString(?:Multiline)?$/i.test(classType) &&
+      Boolean(objectInfo && objectInfo[classType] && objectInfo[classType].input);
+    if (!classType || (isFrontendOnlyNodeType(classType) && !isBackendPrimitiveString)) continue;
     if (node.mode === 2 || node.mode === 4) continue;
 
     const nodeId = String(node.id);
@@ -2125,6 +2151,182 @@ export function injectUploadedImagesIntoPrompt(
   return injectedNodes;
 }
 
+const NON_PROMPT_NODE_TYPE_RE =
+  /saveimage|previewimage|saveanimated|savevideo|checkpoint|unetloader|diffusionmodel|vaeloader|cliploader|loraloader|ksampler|samplercustom|controlnetloader|upscalemodel|loadimage|ps\s*bridge.*image|image\s*loader|image\s*saver|save\s*text|\bnote$|\bmarkdownnote$/i;
+
+const NON_PROMPT_STRING_WIDGET_RE =
+  /^(?:filename_prefix|file_?name|file_?path|output_?path|output_?dir|folder|directory|subfolder|save_?path|path|url|uri|endpoint|api_?key|token|model_?name|ckpt_?name|lora_?name|vae_?name|clip_?name\d*|control_?net_?name|image|mask|channel|delimiter|separator|sep|prefix|suffix|find|replace|regex|pattern|format|extension|ext|color|hex|font|font_?name|align|mode|method|type|seed|control_after_generate)$/i;
+
+const PROMPT_NODE_HINT_RE =
+  /cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline|stringconstant|stringliteral|primitivestring|textbox|simpletext|showtext|wildcard|\bcr[\s_-]*(?:text|prompt|string|multiline|simple\s*text|combine\s*prompt|input\s*text)|cr[\s_-]*(?:文本|提示词|字符|多行)|(?:^|[\s_-])(?:string|text)(?:$|[\s_-])|提示词|文本输入|字符输入|描述/i;
+
+const PROMPT_WIDGET_NAME_RE =
+  /^(?:prompt|positive|negative|caption|text|text_g|text_l|text_positive|text_negative|text_a|text_b|text1|text2|t5xxl|clip_l|clip_g|string|str|string_a|string_b|multiline_text|prompt_text|input_text|system_prompt|user_prompt|wildcard_text|populated_text)$/i;
+
+const PROMPT_CONSUMER_TYPE_RE =
+  /cliptextencode|textencode|prompt|conditioning|wildcard|stringconcat|textconcat|combine.*prompt|combine.*text|\bcr[\s_-]*(?:combine|prompt|text|string)/i;
+
+const PROMPT_CONSUMER_INPUT_RE =
+  /^(?:prompt|positive|negative|caption|text|text_g|text_l|text_positive|text_negative|text_a|text_b|text1|text2|t5xxl|clip_l|clip_g|string|str|string_a|string_b|part1|part2|part3|part4|multiline_text|prompt_text|input_text|system_prompt|user_prompt)$/i;
+
+function isStringLikeLinkType(type) {
+  const t = String(type || "").trim().toUpperCase();
+  return !t || t === "*" || t === "STRING" || t === "TEXT";
+}
+
+function collectPromptSourceNodeIdsFromLiteGraph(workflow) {
+  const promptSources = new Set();
+  if (!workflow || !Array.isArray(workflow.nodes) || !Array.isArray(workflow.links)) return promptSources;
+
+  const nodeById = new Map();
+  for (const node of workflow.nodes) {
+    if (node && node.id !== undefined) nodeById.set(String(node.id), node);
+  }
+  const linkById = new Map();
+  for (const link of workflow.links) {
+    if (Array.isArray(link) && link.length >= 5) {
+      linkById.set(link[0], {
+        originId: String(link[1]),
+        originSlot: link[2],
+        targetId: String(link[3]),
+        targetSlot: link[4],
+        type: link[5]
+      });
+    }
+  }
+
+  const queue = [];
+  const visited = new Set();
+  const enqueueUpstream = (originId) => {
+    const id = String(originId);
+    if (!id || visited.has(id)) return;
+    const node = nodeById.get(id);
+    if (!node || node.mode === 2) return;
+    visited.add(id);
+    if (
+      (!isFrontendOnlyNodeType(node.type) || /^PrimitiveString(?:Multiline)?$/i.test(String(node.type || ""))) &&
+      !NON_PROMPT_NODE_TYPE_RE.test(String(node.type || "").toLowerCase())
+    ) {
+      promptSources.add(id);
+    }
+    queue.push(node);
+  };
+
+  for (const node of workflow.nodes) {
+    if (!node || typeof node !== "object" || node.mode === 2 || !Array.isArray(node.inputs)) continue;
+    const typeText = String(node.type || "").toLowerCase();
+    const titleText = String(node.title || "").toLowerCase();
+    const isConsumerNode = PROMPT_CONSUMER_TYPE_RE.test(`${typeText} ${titleText}`);
+    for (const inp of node.inputs) {
+      if (!inp || inp.link == null) continue;
+      const link = linkById.get(inp.link);
+      if (!link) continue;
+      const inputName = String(inp.name || "").trim();
+      const inputType = inp.type || link.type;
+      if (!isStringLikeLinkType(inputType)) continue;
+      if (isConsumerNode || PROMPT_CONSUMER_INPUT_RE.test(inputName)) {
+        enqueueUpstream(link.originId);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || !Array.isArray(current.inputs)) continue;
+    for (const inp of current.inputs) {
+      if (!inp || inp.link == null) continue;
+      const link = linkById.get(inp.link);
+      if (!link) continue;
+      const inputType = inp.type || link.type;
+      if (isStringLikeLinkType(inputType)) {
+        enqueueUpstream(link.originId);
+      }
+    }
+  }
+
+  return promptSources;
+}
+
+function collectPromptSourceNodeIdsFromApiPrompt(workflow) {
+  const promptSources = new Set();
+  if (!workflow || typeof workflow !== "object" || Array.isArray(workflow.nodes)) return promptSources;
+
+  const queue = [];
+  const visited = new Set();
+  const enqueueUpstream = (originId) => {
+    const id = String(originId);
+    if (!id || visited.has(id)) return;
+    const node = workflow[id];
+    if (!node || typeof node !== "object" || !node.class_type) return;
+    visited.add(id);
+    if (
+      (!isFrontendOnlyNodeType(node.class_type) || /^PrimitiveString(?:Multiline)?$/i.test(String(node.class_type || ""))) &&
+      !NON_PROMPT_NODE_TYPE_RE.test(String(node.class_type || "").toLowerCase())
+    ) {
+      promptSources.add(id);
+    }
+    queue.push(node);
+  };
+
+  const isConnTuple = (val) =>
+    Array.isArray(val) &&
+    val.length === 2 &&
+    (typeof val[0] === "string" || typeof val[0] === "number") &&
+    typeof val[1] === "number";
+
+  for (const node of Object.values(workflow)) {
+    if (!node || typeof node !== "object" || !node.class_type || !node.inputs || typeof node.inputs !== "object") continue;
+    const typeText = String(node.class_type || "").toLowerCase();
+    const titleText = String((node._meta && node._meta.title) || node.title || "").toLowerCase();
+    const isConsumerNode = PROMPT_CONSUMER_TYPE_RE.test(`${typeText} ${titleText}`);
+    for (const [inputName, value] of Object.entries(node.inputs)) {
+      if (!isConnTuple(value)) continue;
+      if (PROMPT_CONSUMER_INPUT_RE.test(inputName) || (isConsumerNode && !/^(?:clip|model|vae|image|images|mask|latent|samples|conditioning|control_net)$/i.test(inputName))) {
+        enqueueUpstream(value[0]);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || !current.inputs || typeof current.inputs !== "object") continue;
+    for (const [inputName, value] of Object.entries(current.inputs)) {
+      if (!isConnTuple(value)) continue;
+      if (PROMPT_CONSUMER_INPUT_RE.test(inputName) || !/^(?:clip|model|vae|image|images|mask|latent|samples|conditioning|control_net)$/i.test(inputName)) {
+        enqueueUpstream(value[0]);
+      }
+    }
+  }
+
+  return promptSources;
+}
+
+export function isComfyPromptWidget(node, widget) {
+  if (!widget || widget.isConnected || widget.isImageInput || widget.isMaskInput) return false;
+  if (widget.widgetType !== "STRING") return false;
+  const typeText = String((node && (node.type || node.class_type)) || "").toLowerCase();
+  if (NON_PROMPT_NODE_TYPE_RE.test(typeText)) return false;
+  const widgetName = String(widget.name || "").trim();
+  if (NON_PROMPT_STRING_WIDGET_RE.test(widgetName)) return false;
+  if (widget.config && widget.config.multiline) return true;
+  if (node && node.isPromptSource === true) return true;
+  if (PROMPT_WIDGET_NAME_RE.test(widgetName)) return true;
+  const titleText = String((node && (node.title || node.name)) || "").toLowerCase();
+  return PROMPT_NODE_HINT_RE.test(`${typeText} ${titleText}`);
+}
+
+export function isComfyPromptNode(node) {
+  if (!node || typeof node !== "object") return false;
+  const editableWidgets = (Array.isArray(node.widgets) ? node.widgets : []).filter((w) => w && !w.isConnected);
+  if (editableWidgets.length === 0) return false;
+  const typeText = String(node.type || node.class_type || "").toLowerCase();
+  if (NON_PROMPT_NODE_TYPE_RE.test(typeText)) return false;
+  if (node.isPromptSource === true && editableWidgets.some((w) => w.widgetType === "STRING" && !w.isImageInput && !w.isMaskInput)) {
+    return true;
+  }
+  return editableWidgets.some((w) => isComfyPromptWidget(node, w));
+}
+
 /**
  * Smart priority classification for ComfyUI nodes.
  * Returns a non-negative rank for key user-facing input nodes, or -1 for secondary nodes.
@@ -2149,7 +2351,7 @@ export function classifyComfyNodePriority(node) {
   if (editableWidgets.some((w) => w.isImageInput) || /loadimage|ps\s*bridge.*image|image\s*loader/.test(text)) {
     return 1;
   }
-  if (/cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline/.test(text)) {
+  if (isComfyPromptNode(node) || /cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline/.test(text)) {
     return 10;
   }
   if (
@@ -2200,14 +2402,10 @@ export function isComfyCoreExpandedNode(node) {
     );
   if (isLoaderOrSamplerOrSave) return false;
 
-  // 2. Prompts & multiline text inputs
+  // 2. Prompts & standalone/multiline text inputs (including CR Text / CR-文本 / String nodes)
   if (
-    /cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline|提示词|描述/.test(text) ||
-    editableWidgets.some(
-      (w) =>
-        w.widgetType === "STRING" &&
-        (Boolean(w.config && w.config.multiline) || /^(?:prompt|positive|negative|caption|text|system_prompt|user_prompt)$/i.test(String(w.name || "")))
-    )
+    isComfyPromptNode(node) ||
+    /cliptextencode|textencode|prompt|positive|negative|caption|textmultiline|string.*multiline|提示词|描述/.test(text)
   ) {
     return true;
   }

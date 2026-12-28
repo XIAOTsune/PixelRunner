@@ -12,6 +12,7 @@ import {
   getSelectionExpansionPreset,
   groupWorkflowsByCategory,
   isComfyCoreExpandedNode,
+  isComfyPromptWidget,
   isPsctV2Workflow,
   localizeComfyParamName,
   normalizeComfyServerList,
@@ -1651,6 +1652,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
 
     const isPromptTextarea =
+      isComfyPromptWidget(node, widget) ||
       cfg.multiline ||
       /prompt|text|caption|positive|negative|clip/i.test(`${node.type || ""} ${widget.name || ""}`) ||
       String(currentValue || "").length > 60;
@@ -1727,6 +1729,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         const fullWidth =
           w.isImageInput ||
           w.isSeed ||
+          isComfyPromptWidget(node, w) ||
           (w.widgetType === "STRING" &&
             (w.config?.multiline || /prompt|text|caption/i.test(`${node.type || ""} ${w.name || ""}`)));
         const zhLabel = w.label && w.label !== w.name
@@ -2046,7 +2049,7 @@ import { pickLocaleText } from "../shared/i18n.js";
               <input type="checkbox" data-comfy-option="autoCaptureSelection" ${comfy.autoCaptureSelection ? "checked" : ""} />
               <span>${esc(pickText("自动抓选区", "Auto Capture"))}</span>
             </label>
-            <label class="comfy-option-check" title="${esc(pickText("生成完成后自动按原选区贴回 Photoshop（支持不规则选区与对齐校色）", "Automatically place generated outputs back into Photoshop"))}">
+            <label class="comfy-option-check" title="${esc(pickText("生成完成后自动按原选区贴回 Photoshop（不规则选区保留轮廓蒙版，不自动绑定对齐校色）", "Automatically place generated outputs back into Photoshop (irregular selection preserves its mask without auto Blend Match)"))}">
               <input type="checkbox" data-comfy-option="autoReturnToPhotoshop" ${comfy.autoReturnToPhotoshop ? "checked" : ""} />
               <span>${esc(pickText("自动贴回", "Auto Place"))}</span>
             </label>
@@ -2231,7 +2234,10 @@ import { pickLocaleText } from "../shared/i18n.js";
       if (ignoredMap[nid]) continue;
       for (const w of node.widgets || []) {
         if (!w || w.isConnected || w.widgetType !== "STRING") continue;
-        const looksPrompt = Boolean(w.config?.multiline) || /prompt|text|caption|positive|negative/i.test(`${node.type || ""} ${w.name || ""}`);
+        const looksPrompt =
+          isComfyPromptWidget(node, w) ||
+          Boolean(w.config?.multiline) ||
+          /prompt|text|caption|positive|negative/i.test(`${node.type || ""} ${w.name || ""}`);
         if (!looksPrompt) continue;
         const pKey = `${nid}.${w.name}`;
         const val = Object.prototype.hasOwnProperty.call(comfy.nodeValues, pKey) ? comfy.nodeValues[pKey] : w.value;

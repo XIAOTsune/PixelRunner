@@ -11,6 +11,8 @@ import {
   groupWorkflowsByCategory,
   injectUploadedImagesIntoPrompt,
   isComfyCoreExpandedNode,
+  isComfyPromptNode,
+  isComfyPromptWidget,
   isPsctV2Workflow,
   localizeComfyParamName,
   normalizeComfyServerList,
@@ -905,6 +907,189 @@ assert.equal(
   false,
   "SaveImageAdvanced collapsed by default"
 );
+
+// 10b. Comfyroll CR Text / CR-文本 / standalone string prompt nodes & graph-linked prompt sources
+const crObjectInfo = {
+  ...mockObjectInfo,
+  "CR Text": {
+    input: {
+      required: {
+        text: ["STRING", { default: "", multiline: true }]
+      }
+    }
+  },
+  "CR String": {
+    input: {
+      required: {
+        string: ["STRING", { default: "", multiline: false }]
+      }
+    }
+  },
+  "CR Text Replace": {
+    input: {
+      required: {
+        text: ["STRING", { default: "", multiline: true, forceInput: true }],
+        find: ["STRING", { default: "", multiline: false }],
+        replace: ["STRING", { default: "", multiline: false }]
+      }
+    }
+  },
+  PrimitiveStringMultiline: {
+    input: {
+      required: {
+        value: ["STRING", { default: "", multiline: true }]
+      }
+    }
+  },
+  CustomMysteryBox: {
+    input: {
+      required: {
+        val: ["STRING", { default: "" }]
+      }
+    }
+  }
+};
+
+const crLiteGraphWorkflow = {
+  nodes: [
+    {
+      id: 21,
+      type: "CR Text",
+      title: "CR-文本",
+      widgets_values: ["editorial studio portrait"],
+      outputs: [{ name: "text", type: "STRING", links: [201] }]
+    },
+    {
+      id: 22,
+      type: "CR String",
+      title: "CR-字符输入",
+      widgets_values: ["bad anatomy"],
+      outputs: [{ name: "STRING", type: "STRING", links: [202] }]
+    },
+    {
+      id: 23,
+      type: "CLIPTextEncode",
+      title: "Positive CLIP",
+      inputs: [{ name: "text", type: "STRING", link: 201 }],
+      widgets_values: ["ignored"]
+    },
+    {
+      id: 24,
+      type: "CLIPTextEncode",
+      title: "Negative CLIP",
+      inputs: [{ name: "text", type: "STRING", link: 202 }],
+      widgets_values: ["ignored"]
+    },
+    {
+      id: 25,
+      type: "CR Text Replace",
+      inputs: [{ name: "text", type: "STRING", link: 201 }],
+      widgets_values: ["studio", "outdoor"]
+    },
+    {
+      id: 26,
+      type: "PrimitiveStringMultiline",
+      title: "多行字符串",
+      widgets_values: ["cinematic lighting"],
+      outputs: [{ name: "STRING", type: "STRING", links: [203] }]
+    },
+    {
+      id: 27,
+      type: "CustomMysteryBox",
+      title: "自定义输入",
+      widgets_values: ["secret prompt"],
+      outputs: [{ name: "STRING", type: "STRING", links: [204] }]
+    },
+    {
+      id: 28,
+      type: "CLIPTextEncode",
+      inputs: [{ name: "text", type: "STRING", link: 204 }],
+      widgets_values: [""]
+    },
+    {
+      id: 29,
+      type: "CLIPTextEncode",
+      inputs: [{ name: "text", type: "STRING", link: 203 }],
+      widgets_values: [""]
+    }
+  ],
+  links: [
+    [201, 21, 0, 23, 0, "STRING"],
+    [202, 22, 0, 24, 0, "STRING"],
+    [203, 26, 0, 29, 0, "STRING"],
+    [204, 27, 0, 28, 0, "STRING"]
+  ]
+};
+
+const crParsed = parseWorkflowWidgets(crLiteGraphWorkflow, crObjectInfo);
+const crTextNode = crParsed.find((n) => n.nodeId === "21");
+const crStringNode = crParsed.find((n) => n.nodeId === "22");
+const crReplaceNode = crParsed.find((n) => n.nodeId === "25");
+const primMultilineNode = crParsed.find((n) => n.nodeId === "26");
+const customBoxNode = crParsed.find((n) => n.nodeId === "27");
+
+assert.ok(crTextNode, "CR Text node parsed");
+assert.equal(crTextNode.isPromptSource, true, "CR Text marked as prompt source from graph");
+assert.equal(classifyComfyNodePriority(crTextNode), 10, "CR Text classified as key prompt node");
+assert.equal(isComfyCoreExpandedNode(crTextNode), true, "CR Text expanded by default");
+assert.equal(isComfyPromptWidget(crTextNode, crTextNode.widgets[0]), true, "CR Text widget treated as prompt textarea");
+
+assert.ok(crStringNode, "CR String node parsed");
+assert.equal(classifyComfyNodePriority(crStringNode), 10, "CR String classified as key prompt node");
+assert.equal(isComfyCoreExpandedNode(crStringNode), true, "CR String expanded by default");
+assert.equal(isComfyPromptWidget(crStringNode, crStringNode.widgets[0]), true, "CR String widget treated as prompt textarea");
+
+assert.ok(crReplaceNode, "CR Text Replace node parsed");
+assert.equal(crReplaceNode.widgets.find((w) => w.name === "find")?.value, "studio", "forceInput: true does not shift widgets_values cursor");
+assert.equal(crReplaceNode.widgets.find((w) => w.name === "replace")?.value, "outdoor");
+assert.equal(isComfyPromptWidget(crReplaceNode, crReplaceNode.widgets.find((w) => w.name === "find")), false, "find/replace are not treated as prompt textareas");
+
+assert.ok(primMultilineNode, "backend-registered PrimitiveStringMultiline is exposed for editing");
+assert.equal(classifyComfyNodePriority(primMultilineNode), 10, "PrimitiveStringMultiline classified as key prompt node");
+assert.equal(isComfyCoreExpandedNode(primMultilineNode), true, "PrimitiveStringMultiline expanded by default");
+
+assert.ok(customBoxNode, "custom graph-linked string node parsed");
+assert.equal(customBoxNode.isPromptSource, true, "custom node wired to CLIPTextEncode marked as prompt source");
+assert.equal(classifyComfyNodePriority(customBoxNode), 10, "graph-linked custom string node prioritized as prompt");
+assert.equal(isComfyCoreExpandedNode(customBoxNode), true, "graph-linked custom string node expanded by default");
+
+const crConverted = convertToApiPrompt(crLiteGraphWorkflow, crObjectInfo, {
+  "21.text": "updated editorial portrait",
+  "22.string": "low quality",
+  "26.value": "soft rim light"
+});
+assert.equal(crConverted.prompt["21"].inputs.text, "updated editorial portrait", "CR Text edited value applied in API prompt");
+assert.equal(crConverted.prompt["22"].inputs.string, "low quality", "CR String edited value applied in API prompt");
+assert.deepEqual(crConverted.prompt["23"].inputs.text, ["21", 0], "CLIPTextEncode keeps link to CR Text");
+assert.equal(crConverted.prompt["25"].inputs.find, "studio", "forceInput: true preserves find value in API prompt");
+assert.equal(crConverted.prompt["25"].inputs.replace, "outdoor", "forceInput: true preserves replace value in API prompt");
+assert.equal(crConverted.prompt["29"].inputs.text, "soft rim light", "PrimitiveStringMultiline edit inlined cleanly into CLIPTextEncode");
+
+// Offline unknown CR-Text node (no objectInfo) still recognized as prompt node
+const offlineCrNodes = parseWorkflowWidgets(
+  { nodes: [{ id: 31, type: "CR Text", title: "CR-文本", widgets_values: ["hello"] }], links: [] },
+  null
+);
+assert.equal(classifyComfyNodePriority(offlineCrNodes[0]), 10, "offline CR Text prioritized as prompt");
+assert.equal(isComfyCoreExpandedNode(offlineCrNodes[0]), true, "offline CR Text expanded by default");
+assert.equal(isComfyPromptNode(offlineCrNodes[0]), true);
+
+// API Prompt format with CR Text & PrimitiveStringMultiline
+const crApiWorkflow = {
+  "1": { class_type: "CR Text", inputs: { text: "api cr prompt" }, _meta: { title: "CR-文本" } },
+  "2": { class_type: "PrimitiveStringMultiline", inputs: { value: "api prim prompt" } },
+  "3": { class_type: "CLIPTextEncode", inputs: { text: ["1", 0], clip: ["4", 0] } },
+  "5": { class_type: "CLIPTextEncode", inputs: { text: ["2", 0], clip: ["4", 0] } }
+};
+const crApiParsed = parseWorkflowWidgets(crApiWorkflow, crObjectInfo);
+assert.equal(classifyComfyNodePriority(crApiParsed.find((n) => n.nodeId === "1")), 10);
+assert.equal(classifyComfyNodePriority(crApiParsed.find((n) => n.nodeId === "2")), 10);
+const crApiConverted = convertToApiPrompt(crApiWorkflow, crObjectInfo, {
+  "1.text": "edited api cr prompt",
+  "2.value": "edited api prim prompt"
+});
+assert.equal(crApiConverted.prompt["1"].inputs.text, "edited api cr prompt");
+assert.equal(crApiConverted.prompt["2"].inputs.value, "edited api prim prompt");
 
 // 11. /api/view fallback & cache: "no-store"
 const origFetchFallback = globalThis.fetch;

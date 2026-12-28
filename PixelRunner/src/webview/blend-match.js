@@ -2160,6 +2160,18 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
       placementResponse && Object.prototype.hasOwnProperty.call(placementResponse, "blendMatchFusion")
     );
     const settings = (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.thirdPartyPlacement && resultContext.sourceDocument.thirdPartyPlacement.blendMatch) || localState.settings;
+    if (isIrregularPlacement) {
+      if (settings.autoEnabled && modules.ui && typeof modules.ui.logToWorkspace === "function") {
+        modules.ui.logToWorkspace(
+          pickLocaleText(
+            "[对齐与校色] 不规则选区不自动绑定对齐与校色，已保留原始选区蒙版；如需调整请在回贴后到工具箱手动使用「对齐与校色」。",
+            "[Blend Match] Irregular selection does not auto-run Blend Match and keeps its selection mask. Use Blend Match manually from the Toolbox if needed."
+          ),
+          "info"
+        );
+      }
+      return null;
+    }
     if ((!settings.autoEnabled && !hasBundledFusion) || !placementResponse || !placementResponse.layerId || !modules.runtime.isPluginRuntime()) {
       return null;
     }
@@ -2185,7 +2197,6 @@ import { applyGlobalAndLocalWarp } from "../shared/blend-match-warp.js";
     const payload = {
       action: "blendMatch",
       ...settings,
-      ...(isIrregularPlacement ? { featherRadius: 0 } : {}),
       documentId: Number(placementResponse.documentId || (placementResponse.document && placementResponse.document.documentId) || (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.documentId)) || undefined,
       referenceSample: (resultContext && resultContext.sourceDocument && resultContext.sourceDocument.thirdPartyPlacement && resultContext.sourceDocument.thirdPartyPlacement.reference) || undefined,
       layerId: Number(placementResponse.layerId) || 0,

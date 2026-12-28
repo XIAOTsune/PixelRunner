@@ -865,11 +865,12 @@ export function createTaskSubmission({
     const captured = resolveSourceDocumentFromImageInputs(app, thirdParty ? { mainImage: main } : values);
     const target = captured || fallback || captureSourceDocumentInfo();
     const ratio = String((payload && payload.inputs && payload.inputs.aspectRatio) || "");
-    const blendMatch = thirdParty && modules.blendMatch && typeof modules.blendMatch.getSettings === "function"
+    const isIrregular = Boolean(captured && captured.generativeFill);
+    const blendMatch = thirdParty && !isIrregular && modules.blendMatch && typeof modules.blendMatch.getSettings === "function"
       ? { ...modules.blendMatch.getSettings() }
       : null;
     const bounds = (captured && captured.generativeFill && captured.generativeFill.contextBounds) || (captured && captured.selectionBounds) || getDocumentCanvasBounds(captured);
-    const preview = captured && blendMatch && blendMatch.autoEnabled ? getImageAssetPreviewSrc(main) : "";
+    const preview = !isIrregular && captured && blendMatch && blendMatch.autoEnabled ? getImageAssetPreviewSrc(main) : "";
     const [doc, reference] = await Promise.all([target, samplePlacementReference(preview, bounds).catch(() => null)]);
     return thirdParty && doc && doc.hasActiveDocument
       ? { ...doc, thirdPartyPlacement: { ratio, blendMatch, reference } }

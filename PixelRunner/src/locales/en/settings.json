@@ -111,7 +111,7 @@
   "irregularSelection": {
     "toggle": "Irregular Selection Mode",
     "toggleLabel": "Capture & paste back with irregular selection mask",
-    "toggleHint": "When enabled, captured images remember irregular selections and paste back to the selection shape while still sending rectangular images to apps. Configure auto color matching in Toolbox → Align & Color Match."
+    "toggleHint": "When enabled, captured images remember irregular selections and paste back to the selection shape while still sending rectangular images to apps. Irregular selection does not auto-run Align & Color Match; run it manually in Toolbox after placement if needed."
   },
   "theme": {
     "title": "Theme & Appearance",

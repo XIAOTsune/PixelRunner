@@ -254,6 +254,14 @@ export function createResultDelivery({
       result.sourceDocument.generativeFill &&
       typeof result.sourceDocument.generativeFill === "object"
     );
+    // Irregular selection keeps its own feathered mask and must not be bound to auto Blend Match.
+    if (isIrregularPlacement) {
+      return {
+        method: "photoshop.placeResultFromUrl",
+        payload,
+        timeoutMs: 180000
+      };
+    }
     const blendMatchUnlocked = !modules.license ||
       typeof modules.license.isFeatureUnlocked !== "function" ||
       modules.license.isFeatureUnlocked("blendMatch");
@@ -272,14 +280,11 @@ export function createResultDelivery({
         timeoutMs: 180000
       };
     }
-    const effectiveBlendMatch = isIrregularPlacement
-      ? { ...blendMatchSettings, featherRadius: 0 }
-      : { ...blendMatchSettings };
     return {
       method: "photoshop.placeResultWithBlendMatch",
       payload: {
         ...payload,
-        blendMatch: { ...effectiveBlendMatch, referenceSample: (binding && binding.reference) || null }
+        blendMatch: { ...blendMatchSettings, referenceSample: (binding && binding.reference) || null }
       },
       timeoutMs: 300000
     };

@@ -702,18 +702,14 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         title="${runtime.escapeHtml(pickLocaleText("更多运行参数（羽化、细节半径、比例修正、本地排队）", "More run options"))}"
       >···</button>
       ${
-        irregularOn && !blendOn
+        irregularOn && blendOn
           ? `<div class="workspace-seam-hint" role="note">
               <span>${runtime.escapeHtml(
-                blendUnlocked
-                  ? pickLocaleText("不规则选区改光影/色调未开「对齐校色」，边缘易出接缝。", "Irregular selection without Blend Match may show lighting seams.")
-                  : pickLocaleText("不规则选区改光影易出接缝，建议在 ··· 调大羽化（96–180px）或整图运行。", "Irregular lighting edits may show seams; try wider feather (96–180px) in ···.")
+                pickLocaleText(
+                  "提示：不规则选区不自动绑定「对齐校色」，将保留选区蒙版回贴；如需校色/对齐请在回贴后到工具箱手动使用。",
+                  "Note: Irregular selection does not auto-run Blend Match and keeps its mask. Use Blend Match manually in Toolbox after placement if needed."
+                )
               )}</span>
-              ${
-                blendUnlocked
-                  ? `<button class="mini-btn workspace-seam-hint-btn" type="button" data-action="quick-toggle-blend-match">${runtime.escapeHtml(pickLocaleText("开启对齐校色", "Enable Blend"))}</button>`
-                  : ""
-              }
             </div>`
           : ""
       }
@@ -1609,12 +1605,19 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
       if (action === "quick-toggle-irregular") {
         event.preventDefault();
         const nextVal = !(modules.state.state.settings.irregularSelectionEnabled === true);
+        const blendOn = Boolean(
+          modules.blendMatch &&
+          typeof modules.blendMatch.getSettings === "function" &&
+          modules.blendMatch.getSettings().autoEnabled
+        );
         if (modules.settings && typeof modules.settings.patchQuickSettings === "function") {
           await modules.settings.patchQuickSettings(
             { irregularSelectionEnabled: nextVal },
             {
               logMessage: nextVal
-                ? pickLocaleText("已开启「不规则选区模式」：将按选区轮廓扩展羽化回贴。", "Irregular Selection enabled.")
+                ? blendOn
+                  ? pickLocaleText("已开启「不规则选区模式」：将按选区轮廓扩展羽化回贴（不自动绑定对齐与校色，如需调整可在回贴后手动使用）。", "Irregular Selection enabled (does not auto-run Blend Match; use manually after placement if needed).")
+                  : pickLocaleText("已开启「不规则选区模式」：将按选区轮廓扩展羽化回贴。", "Irregular Selection enabled.")
                 : pickLocaleText("已关闭「不规则选区模式」，恢复常规矩形选区。", "Irregular Selection disabled.")
             }
           );
