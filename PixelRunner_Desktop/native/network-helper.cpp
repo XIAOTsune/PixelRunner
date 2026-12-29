@@ -2,6 +2,7 @@
 #include "network-pipe.h"
 #include "websocket-core.h"
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -16,19 +17,22 @@ int main() {
   try {
     const auto request = nlohmann::json::parse(readHttpFrame(input));
     if (request.value("kind", "") == "websocket") {
-      std::atomic<bool> closed{false};
-      std::mutex handleMutex;
+      struct SessionState {
+        std::atomic<bool> closed{false};
+        std::mutex handleMutex;
+        HINTERNET activeHandle = nullptr;
+      };
+      auto state = std::make_shared<SessionState>();
       std::mutex outputMutex;
-      HINTERNET activeHandle = nullptr;
-      std::thread([input, &closed, &handleMutex, &activeHandle] {
+      std::thread([input, state] {
         char byte = 0;
         DWORD read = 0;
         while (ReadFile(input, &byte, 1, &read, nullptr) && read > 0) {}
-        closed = true;
-        std::lock_guard<std::mutex> lock(handleMutex);
-        if (activeHandle) {
-          WinHttpCloseHandle(activeHandle);
-          activeHandle = nullptr;
+        state->closed = true;
+        std::lock_guard<std::mutex> lock(state->handleMutex);
+        if (state->activeHandle) {
+          WinHttpCloseHandle(state->activeHandle);
+          state->activeHandle = nullptr;
         }
       }).detach();
       runWebSocketSession(
@@ -37,11 +41,11 @@ int main() {
           std::lock_guard<std::mutex> lock(outputMutex);
           writeHttpFrame(output, message);
         },
-        closed,
-        handleMutex,
-        activeHandle
+        state->closed,
+        state->handleMutex,
+        state->activeHandle
       );
-      return 0;
+      ExitProcess(0);
     }
 
     nlohmann::json response;

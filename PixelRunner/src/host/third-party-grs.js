@@ -901,6 +901,43 @@ function summarizeGrsPayload(value) {
   return `keys=${keys}${data}${output}`.slice(0, 300);
 }
 
+function inferGrsTaskMeta(payload = {}) {
+  const model = String(
+    payload.model ||
+    (payload.inputs && payload.inputs.model) ||
+    (payload.config && payload.config.selectedModel) ||
+    ""
+  ).trim();
+  if (model && (isGrsNanoBananaModel(model) || isGrsGptImageModel(model))) {
+    return {
+      resultEndpointPath: "/v1/draw/result",
+      resultMethod: "POST"
+    };
+  }
+  return {
+    resultEndpointPath: "/v1/api/result",
+    resultMethod: "GET"
+  };
+}
+
+function resolveGrsTaskMeta(taskId, payload = {}) {
+  const cached = grsTaskMeta.get(taskId);
+  if (cached && cached.resultEndpointPath) return cached;
+  return inferGrsTaskMeta(payload);
+}
+
+function isTransientGrsPollError(error) {
+  if (!error) return false;
+  if (error.name === "AbortError" || /cancelled/i.test(String(error.message || ""))) return false;
+  const status = Number(error.status) || 0;
+  if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
+  if (status >= 400 && status < 500) return false;
+  const msg = String(error.message || error || "");
+  if (/HTTP\s+(408|429|5\d\d)\b/i.test(msg)) return true;
+  if (/HTTP\s+4\d\d\b/i.test(msg)) return false;
+  return /超时|timeout|timed out|network|fetch|socket|econn|reset|temporarily/i.test(msg);
+}
+
 async function fetchGrsTaskResult(apiUrl, apiKey, taskId, meta = {}, controller = null, timeoutMs = 30000) {
   const resultEndpointPath = String(meta.resultEndpointPath || "/v1/api/result");
   const resultMethod = String(meta.resultMethod || "GET").toUpperCase();
@@ -951,17 +988,26 @@ export async function pollThirdPartyGrsTask(args = []) {
   const startedAt = Date.now();
   const controller = grsTaskControllers.get(taskId) || (typeof AbortController !== "undefined" ? new AbortController() : null);
   if (controller) grsTaskControllers.set(taskId, controller);
-  const taskMeta = grsTaskMeta.get(taskId) || {};
+  const taskMeta = resolveGrsTaskMeta(taskId, payload);
+  const maxTransientErrors = 5;
+  let consecutiveTransientErrors = 0;
   let lastResult = null;
 
   try {
     while (Date.now() - startedAt < timeoutMs) {
       if (controller && controller.signal.aborted) throw new Error("GRS task polling cancelled");
       const requestTimeoutMs = Math.min(30000, timeoutMs - (Date.now() - startedAt));
-      const { json, rawText } = await fetchGrsTaskResult(apiUrl, apiKey, taskId, taskMeta, controller, Math.max(100, requestTimeoutMs));
-      lastResult = buildPollResponse(taskId, json, rawText);
-      if (lastResult.outputUrl) return { ...lastResult, ok: true, result: json };
-      if (lastResult.failed) return { ...lastResult, ok: false, result: json };
+      try {
+        const { json, rawText } = await fetchGrsTaskResult(apiUrl, apiKey, taskId, taskMeta, controller, Math.max(100, requestTimeoutMs));
+        consecutiveTransientErrors = 0;
+        lastResult = buildPollResponse(taskId, json, rawText);
+        if (lastResult.outputUrl) return { ...lastResult, ok: true, result: json };
+        if (lastResult.failed) return { ...lastResult, ok: false, result: json };
+      } catch (error) {
+        if ((controller && controller.signal.aborted) || !isTransientGrsPollError(error)) throw error;
+        consecutiveTransientErrors += 1;
+        if (consecutiveTransientErrors > maxTransientErrors) throw error;
+      }
       await sleep(pollIntervalMs);
     }
     return {
@@ -1006,7 +1052,7 @@ export async function fetchThirdPartyGrsTaskStatus(args = []) {
     apiUrl,
     apiKey,
     taskId,
-    grsTaskMeta.get(taskId) || {},
+    resolveGrsTaskMeta(taskId, payload),
     null,
     Math.max(5000, Number(payload.timeoutMs) || 30000)
   );

@@ -16,13 +16,12 @@
 #include <fstream>
 #include <ctime>
 #include <vector>
+#include <crt_externs.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-extern char **environ;
 
 namespace {
 using Json=nlohmann::json;
@@ -157,9 +156,12 @@ static PRWorkspace* workspace=nil;
       }
       else if(type=="pixelrunner.window.resize"&&!windowMaximized){
         const auto edge=envelope.value("edge","");const std::set<std::string> edges={"n","s","e","w","ne","nw","se","sw"};
-        if(edges.count(edge)){
+        if(edges.count(edge)&&(([NSEvent pressedMouseButtons]&1)!=0)){
           const NSPoint start=NSEvent.mouseLocation;const NSRect initial=self.window.frame;
-          for(;;){NSEvent* event=[self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp untilDate:NSDate.distantFuture inMode:NSEventTrackingRunLoopMode dequeue:YES];if(!event||event.type==NSEventTypeLeftMouseUp)break;
+          while(!self.stopping&&(([NSEvent pressedMouseButtons]&1)!=0)){
+            NSEvent* event=[self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
+            if(!event)continue;
+            if(event.type==NSEventTypeLeftMouseUp)break;
             const NSPoint pointer=NSEvent.mouseLocation;const CGFloat dx=pointer.x-start.x,dy=pointer.y-start.y;NSRect rect=initial;
             if(edge.find('e')!=std::string::npos)rect.size.width=std::max<CGFloat>(self.window.minSize.width,initial.size.width+dx);
             if(edge.find('w')!=std::string::npos){rect.size.width=std::max<CGFloat>(self.window.minSize.width,initial.size.width-dx);rect.origin.x=NSMaxX(initial)-rect.size.width;}
@@ -272,7 +274,7 @@ bool launchUpdateInstaller(const std::string& payload){
     "fi\n"
     "/bin/mkdir -p \"$EXTRACT_DIR\"\n"
     "/usr/bin/ditto -xk \"$ZIP_PATH\" \"$EXTRACT_DIR\"\n"
-    "INSTALL_SH=\"$(/usr/bin/find \"$EXTRACT_DIR\" -type f -path '*/files/install.sh' | /usr/bin/head -n 1)\"\n"
+    "INSTALL_SH=\"$(/usr/bin/find \"$EXTRACT_DIR\" -type f -path '*/files/install.sh' -print -quit)\"\n"
     "if [ -z \"$INSTALL_SH\" ]; then\n"
     "  /usr/bin/osascript -e 'display dialog \"安装包中未找到 files/install.sh，请重新下载完整安装包。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
     "  exit 1\n"
@@ -282,10 +284,24 @@ bool launchUpdateInstaller(const std::string& payload){
     "  /usr/bin/osascript -e 'display dialog \"安装包结构不完整，请重新下载完整安装包。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
     "  exit 1\n"
     "fi\n"
+    "LOG_FILE=\"$RUN_DIR/install.log\"\n"
+    "set +e\n"
     "if [ -n \"$PS_APP\" ]; then\n"
-    "  /bin/bash \"$INSTALL_SH\" --app \"$PS_APP\" --wait-for-exit\n"
+    "  /bin/bash \"$INSTALL_SH\" --app \"$PS_APP\" --wait-for-exit >\"$LOG_FILE\" 2>&1\n"
     "else\n"
-    "  /bin/bash \"$INSTALL_SH\" --wait-for-exit\n"
+    "  /bin/bash \"$INSTALL_SH\" --wait-for-exit >\"$LOG_FILE\" 2>&1\n"
+    "fi\n"
+    "STATUS=$?\n"
+    "set -e\n"
+    "if [ \"$STATUS\" -ne 0 ]; then\n"
+    "  ERR_MSG=\"$(/usr/bin/tail -n 3 \"$LOG_FILE\" 2>/dev/null || true)\"\n"
+    "  if [ -z \"$ERR_MSG\" ]; then ERR_MSG=\"自动安装未能完成（退出码 $STATUS），请手动解压安装包运行安装程序。\"; fi\n"
+    "  /usr/bin/osascript - \"$ERR_MSG\" <<'APPLESCRIPT' >/dev/null 2>&1 || true\n"
+    "on run argv\n"
+    "  display dialog item 1 of argv with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"\n"
+    "end run\n"
+    "APPLESCRIPT\n"
+    "  exit \"$STATUS\"\n"
     "fi\n";
   const int fd=::open(scriptPath.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0700);
   if(fd<0){
@@ -304,12 +320,35 @@ bool launchUpdateInstaller(const std::string& payload){
   }
   ::close(fd);
 
+  posix_spawn_file_actions_t actions;
+  if(::posix_spawn_file_actions_init(&actions)!=0){
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to initialize macOS spawn file actions");
+  }
+  ::posix_spawn_file_actions_addopen(&actions,STDIN_FILENO,"/dev/null",O_RDONLY,0);
+  ::posix_spawn_file_actions_addopen(&actions,STDOUT_FILENO,"/dev/null",O_WRONLY,0);
+  ::posix_spawn_file_actions_addopen(&actions,STDERR_FILENO,"/dev/null",O_WRONLY,0);
+
+  posix_spawnattr_t attr;
+  if(::posix_spawnattr_init(&attr)!=0){
+    ::posix_spawn_file_actions_destroy(&actions);
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to initialize macOS spawn attributes");
+  }
+  short spawnFlags=POSIX_SPAWN_CLOEXEC_DEFAULT;
+#ifdef POSIX_SPAWN_SETSID
+  spawnFlags|=POSIX_SPAWN_SETSID;
+#endif
+  ::posix_spawnattr_setflags(&attr,spawnFlags);
+
   pid_t childPid=0;
   char bashArg[]="/bin/bash";
   std::vector<char> scriptArg(scriptPath.begin(),scriptPath.end());
   scriptArg.push_back('\0');
   char* argv[]={bashArg,scriptArg.data(),nullptr};
-  const int spawned=::posix_spawn(&childPid,"/bin/bash",nullptr,nullptr,argv,environ);
+  const int spawned=::posix_spawn(&childPid,"/bin/bash",&actions,&attr,argv,*_NSGetEnviron());
+  ::posix_spawnattr_destroy(&attr);
+  ::posix_spawn_file_actions_destroy(&actions);
   if(spawned!=0){
     std::filesystem::remove_all(runDir,ec);
     throw std::runtime_error("Unable to launch macOS update script");

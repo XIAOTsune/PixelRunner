@@ -772,7 +772,7 @@ import {
   async function checkForUpdates(options = {}) {
     const silent = Boolean(options.silent);
     const force = Boolean(options.force);
-    if (updaterState.checking) return updaterState.latestResult;
+    if (updaterState.checking || updaterState.downloading) return updaterState.latestResult;
 
     if (!force && silent) {
       if (updaterState.prefs.autoCheck === false) return null;

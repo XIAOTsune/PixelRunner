@@ -711,12 +711,24 @@ try {
   assert.equal(uploadPostCount, 1, "unchanged selection image reuses previous upload without re-uploading");
   assert.equal(sub2.uploadReusedCount, 1);
 
-  // Test SaveImageWebsocket output capture when /history has empty outputs!
+  // Test SaveImageWebsocket output capture when /history has empty outputs,
+  // including async Blob frames resolving AFTER executing: { node: null } clears currentNodeClass!
   const taskWs2 = wsInstances[wsInstances.length - 1];
   taskWs2.emitJson({ type: "executing", data: { prompt_id: sub2.taskId, node: "20" } });
-  taskWs2.emitBinary(makePreviewFrameV1(2, fakePng));
+  const pngFrame = makePreviewFrameV1(2, fakePng);
+  let resolveBlob;
+  const asyncBlobFrame = {
+    arrayBuffer: () => new Promise((resolve) => {
+      const ab = pngFrame instanceof ArrayBuffer ? pngFrame.slice(0) : pngFrame.buffer.slice(pngFrame.byteOffset, pngFrame.byteOffset + pngFrame.byteLength);
+      resolveBlob = () => resolve(ab);
+    })
+  };
+  taskWs2.onmessage?.({ data: asyncBlobFrame });
+  taskWs2.emitJson({ type: "executing", data: { prompt_id: sub2.taskId, node: null } });
+  resolveBlob();
+  await Promise.resolve();
   const polled2 = await pollComfyUiTask([{ url: "http://127.0.0.1:8188", taskId: sub2.taskId, pollIntervalMs: 500 }]);
-  assert.equal(polled2.ok, true, "SaveImageWebsocket outputs captured over WS when history outputs empty");
+  assert.equal(polled2.ok, true, "SaveImageWebsocket async Blob output captured even after executing:null");
   assert.match(polled2.dataUrl, /^data:image\/png;base64,/);
 
   // Server controls & presets proxy
@@ -1090,6 +1102,26 @@ const crApiConverted = convertToApiPrompt(crApiWorkflow, crObjectInfo, {
 });
 assert.equal(crApiConverted.prompt["1"].inputs.text, "edited api cr prompt");
 assert.equal(crApiConverted.prompt["2"].inputs.value, "edited api prim prompt");
+
+// PSCT V2 (.psapi) workflow preserves PrimitiveStringMultiline instead of stripping it
+const psctV2WithPrim = {
+  kind: "ps-comfy-tiheaven/workflow",
+  schema: 2,
+  meta: {
+    schema: 2,
+    key: "fedcba9876543210fedcba9876543210",
+    workflow: { displayName: "PSCT Prim Test" },
+    params: [{ nodeId: "1", order: 0, title: "多行字符串", items: [{ key: "value", type: "STRING", value: "psct prim prompt" }] }]
+  },
+  prompt: {
+    "1": { class_type: "PrimitiveStringMultiline", inputs: { value: "psct prim prompt" } },
+    "2": { class_type: "CLIPTextEncode", inputs: { text: ["1", 0], clip: ["3", 0] } }
+  }
+};
+const psctV2Converted = convertToApiPrompt(psctV2WithPrim, crObjectInfo, { "1.value": "updated psct prim" });
+assert.ok(psctV2Converted.prompt["1"], "PSCT V2 must retain PrimitiveStringMultiline node");
+assert.equal(psctV2Converted.prompt["1"].inputs.value, "updated psct prim");
+assert.deepEqual(psctV2Converted.prompt["2"].inputs.text, ["1", 0]);
 
 // 11. /api/view fallback & cache: "no-store"
 const origFetchFallback = globalThis.fetch;

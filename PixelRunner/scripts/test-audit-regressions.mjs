@@ -6,6 +6,9 @@ import { createUxpDataMirror, DISPOSABLE_CACHE_KEYS } from "../src/host/uxp-data
 import { createRenderWorker } from "../src/webview/render-worker.js";
 import { renderFilmImageData } from "../src/webview/post-fx/renderer.js";
 import { fetchRunningHubAppPreview, parseRunningHubApp } from "../src/host/runninghub-parser.js";
+import { readThirdPartyGeminiTempPreview } from "../src/host/third-party-gemini.js";
+import { fetchThirdPartyGrsTaskStatus, pollThirdPartyGrsTask } from "../src/host/third-party-grs.js";
+import fs from "node:fs";
 
 const problem = { _obj: "error", message: "descriptor failed" };
 await assert.rejects(checkedBatchPlay({ batchPlay: async () => [{}, problem] }, [{ _obj: "first" }, { _obj: "second" }]), /descriptor failed/);
@@ -278,4 +281,99 @@ try {
   if (originalWindow === undefined) delete globalThis.window;
   else globalThis.window = originalWindow;
 }
+
+// Local cached pixelrunner-result-* temp files are readable without falling back to expired remote URLs.
+{
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const prevReq = globalThis.require;
+  globalThis.require = (name) => {
+    if (name === "uxp") {
+      return {
+        storage: {
+          formats: { binary: "binary" },
+          localFileSystem: {
+            async getTemporaryFolder() {
+              return {
+                async getEntry(fileName) {
+                  return {
+                    nativePath: `C:\\Temp\\${fileName}`,
+                    async read() { return pngBytes.buffer.slice(0); }
+                  };
+                }
+              };
+            }
+          }
+        }
+      };
+    }
+    if (name === "photoshop") return { app: {}, core: {}, action: {}, imaging: {} };
+    throw new Error(`Unexpected require: ${name}`);
+  };
+  try {
+    const ok = await readThirdPartyGeminiTempPreview([{ filePath: "C:\\Temp\\pixelrunner-result-task123-abc.png" }]);
+    assert.equal(ok.ok, true);
+    assert.match(ok.dataUrl, /^data:image\/png;base64,/);
+    await assert.rejects(
+      readThirdPartyGeminiTempPreview([{ filePath: "C:\\Other\\pixelrunner-result-task123-abc.png" }]),
+      /路径不匹配/
+    );
+    await assert.rejects(
+      readThirdPartyGeminiTempPreview([{ filePath: "C:\\Temp\\unrelated.png" }]),
+      /不支持读取非 PixelRunner 临时图片文件/
+    );
+  } finally {
+    if (prevReq === undefined) delete globalThis.require;
+    else globalThis.require = prevReq;
+  }
+}
+
+// GRS recovery infers POST /v1/draw/result for nano-banana when in-memory meta is absent,
+// and polling survives transient HTTP 503 blips.
+{
+  const savedFetch = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (url, init = {}) => {
+      seen.push({ url: String(url), method: init.method || "GET" });
+      return new Response(JSON.stringify({ code: 0, data: { status: "succeeded", results: [{ url: "https://cdn.example.test/out.png" }] } }), { status: 200 });
+    };
+    const recovered = await fetchThirdPartyGrsTaskStatus([{
+      apiKey: "grs-test-key",
+      taskId: "recovered-task-1",
+      model: "nano-banana-pro"
+    }]);
+    assert.equal(recovered.ok, true);
+    assert.equal(seen[0].method, "POST");
+    assert.match(seen[0].url, /\/v1\/draw\/result$/);
+
+    let attempts = 0;
+    globalThis.fetch = async () => {
+      attempts += 1;
+      if (attempts === 1) return new Response("service unavailable", { status: 503 });
+      return new Response(JSON.stringify({ code: 0, data: { status: "succeeded", results: [{ url: "https://cdn.example.test/out2.png" }] } }), { status: 200 });
+    };
+    const polled = await pollThirdPartyGrsTask([{
+      apiKey: "grs-test-key",
+      taskId: "transient-task-2",
+      model: "nano-banana-pro",
+      settings: { pollInterval: 0.01, timeoutSeconds: 10 }
+    }]);
+    assert.equal(polled.ok, true);
+    assert.equal(attempts, 2);
+  } finally {
+    globalThis.fetch = savedFetch;
+  }
+}
+
+// Windows native launcher uses config.json (no PS 5.1 single-quote literal interpolation),
+// and network-helper avoids stack UAF via shared_ptr + ExitProcess(0).
+{
+  const winWindowCpp = fs.readFileSync(new URL("../../PixelRunner_Desktop/native/window.cpp", import.meta.url), "utf8");
+  const winHelperCpp = fs.readFileSync(new URL("../../PixelRunner_Desktop/native/network-helper.cpp", import.meta.url), "utf8");
+  assert.doesNotMatch(winWindowCpp, /escapePsSingleQuoted/);
+  assert.match(winWindowCpp, /config\.json/);
+  assert.match(winHelperCpp, /std::make_shared<SessionState>/);
+  assert.match(winHelperCpp, /ExitProcess\(0\)/);
+}
+
 console.log("Audit regressions passed: history, placement, migration, dispersion, worker retry, parser budgets, ComfyUI slot policy");

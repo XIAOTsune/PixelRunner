@@ -93,6 +93,26 @@ function Select-Photoshop([string[]]$Paths) {
   if ($form.ShowDialog() -ne 'OK') { return $null }
   return [string]$list.SelectedItem
 }
+function Start-PhotoshopUnelevated([string]$PhotoshopExe) {
+  # Avoid launching Photoshop elevated (which breaks Explorer drag-and-drop via UIPI
+  # and can load the wrong %APPDATA% profile if a standard user authorized with another admin account).
+  $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+  $interactiveUser = ''
+  try {
+    $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction SilentlyContinue
+    if ($cs -and $cs.UserName) { $interactiveUser = [string]$cs.UserName }
+  } catch {}
+  if ($interactiveUser -and ![string]::Equals($interactiveUser, $currentUser, [StringComparison]::OrdinalIgnoreCase)) {
+    Show-Message "像素起子桌面版已自动升级完成！`r`n当前通过其他管理员账号授权，为保护你的个人资料，请手动重新打开 Photoshop。" '像素起子升级完成'
+    return
+  }
+  $explorer = Join-Path $env:WINDIR 'explorer.exe'
+  if (Test-Path -LiteralPath $explorer) {
+    Start-Process -FilePath $explorer -ArgumentList ('"' + $PhotoshopExe + '"')
+  } else {
+    Show-Message "像素起子桌面版已自动升级完成！请手动重新打开 Photoshop。" '像素起子升级完成'
+  }
+}
 try {
   $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
   $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -127,7 +147,7 @@ try {
   Install-DesktopPayload $payload (Join-Path $PSScriptRoot 'checksums.json') $pluginsRoot
   if ($WaitForExit) {
     $reopen = [System.Windows.Forms.MessageBox]::Show("像素起子桌面版已自动升级完成！`r`n原有应用、提示词、API 密钥与设备授权均已保留。`r`n`r`n是否立即重新打开 Photoshop？",'像素起子升级完成','YesNo','Information')
-    if ($reopen -eq 'Yes') { Start-Process -FilePath $photoshopExe }
+    if ($reopen -eq 'Yes') { Start-PhotoshopUnelevated $photoshopExe }
     exit
   }
   Show-Message '安装完成！重新打开 Photoshop，在「增效工具 / 插件 → 像素起子桌面版 → 打开像素起子工作台」打开。已有资料会自动保留，并自动继承原版 PS 插件的设备授权与 API Key。'

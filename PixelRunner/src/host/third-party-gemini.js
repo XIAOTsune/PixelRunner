@@ -415,13 +415,19 @@ export async function readThirdPartyGeminiTempPreview(args = []) {
   if (!storage || !storage.localFileSystem) throw new Error("UXP 临时文件系统不可用");
   const tempFolder = await storage.localFileSystem.getTemporaryFolder();
   const baseName = requestedPath.split(/[\\/]/).pop() || "";
-  if (!/^pixelrunner-gemini-[a-z0-9_-]+\.(?:png|jpg|webp)$/i.test(baseName)) {
+  if (!/^pixelrunner-(?:gemini|result)-[a-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(baseName)) {
     throw new Error("不支持读取非 PixelRunner 临时图片文件");
   }
   const entry = await tempFolder.getEntry(baseName);
+  if (entry && entry.nativePath) {
+    const normalizePath = (value) => String(value).replace(/\\/g, "/").toLowerCase();
+    if (normalizePath(entry.nativePath) !== normalizePath(requestedPath)) {
+      throw new Error("临时图片路径不匹配");
+    }
+  }
   const buffer = await entry.read({ format: storage.formats.binary });
   const ext = baseName.split(".").pop().toLowerCase();
-  const mimeType = String(payload.mimeType || (ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png")).trim() || "image/png";
+  const mimeType = String(payload.mimeType || ((ext === "jpg" || ext === "jpeg") ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png")).trim() || "image/png";
   const base64 = arrayBufferToBase64(buffer);
   const dataUrl = `data:${mimeType};base64,${base64}`;
   if (dataUrl.length <= BRIDGE_TRANSFER_INLINE_LIMIT_CHARS) {
@@ -916,16 +922,68 @@ async function pollMomoMidjourneyTask(payload, once = false) {
   return { ok: false, taskId, status: "CANCELLED", stillRunning: false, remoteCancelled: false, message: "已停止本地轮询，远端任务可能仍在运行" };
 }
 
+function isTransientPollError(error) {
+  if (!error) return false;
+  if (error.code === "cancelled" || error.name === "AbortError") return false;
+  const status = Number(error.status) || 0;
+  if (status === 408 || status === 429 || (status >= 500 && status <= 599)) return true;
+  if (status >= 400 && status < 500) return false;
+  const code = String(error.code || "").toLowerCase();
+  if (code === "timeout" || code === "network") return true;
+  const msg = String(error.message || error || "");
+  return /超时|timeout|timed out|network|fetch|socket|econn|reset|temporarily|502|503|504|429/i.test(msg);
+}
+
+function isGeminiTaskCancelled(taskId, controller) {
+  if (controller && controller.signal && controller.signal.aborted) return true;
+  const current = geminiTaskResults.get(taskId);
+  return Boolean(current && String(current.status || "").toUpperCase() === "CANCELLED");
+}
+
+async function cleanupGeminiTempFiles(delivery) {
+  if (!delivery || typeof delivery !== "object") return;
+  const paths = new Set();
+  if (delivery.filePath) paths.add(String(delivery.filePath));
+  for (const output of Array.isArray(delivery.outputs) ? delivery.outputs : []) {
+    if (output && output.filePath) paths.add(String(output.filePath));
+  }
+  if (!paths.size) return;
+  try {
+    const { storage } = await ensureDeps();
+    const tempFolder = storage && storage.localFileSystem && typeof storage.localFileSystem.getTemporaryFolder === "function"
+      ? await storage.localFileSystem.getTemporaryFolder()
+      : null;
+    if (!tempFolder || typeof tempFolder.getEntry !== "function") return;
+    for (const filePath of paths) {
+      const baseName = filePath.split(/[\\/]/).pop() || "";
+      if (!/^pixelrunner-gemini-[a-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(baseName)) continue;
+      try {
+        const entry = await tempFolder.getEntry(baseName);
+        await entry?.delete?.();
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 async function runMomoPoll(payload, poll, once) {
   const taskId = String(payload.taskId || "").trim();
   const timeoutMs = getThirdPartyGenerationTimeoutMs(payload);
   const pollIntervalMs = Math.max(250, Number(payload.settings && payload.settings.pollInterval || 3) * 1000);
   const startedAt = Date.now();
+  const maxTransientErrors = 5;
+  let consecutiveTransientErrors = 0;
   let lastResult = null;
   while (Date.now() - startedAt < timeoutMs) {
     poll.controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    lastResult = await fetchMomoMidjourneyTaskStatus({ ...payload, timeoutMs: Math.min(30000, Number(payload.timeoutMs) || 30000) }, taskId, poll.controller);
-    if (once || poll.cancelled || !lastResult.stillRunning) return lastResult;
+    try {
+      lastResult = await fetchMomoMidjourneyTaskStatus({ ...payload, timeoutMs: Math.min(30000, Number(payload.timeoutMs) || 30000) }, taskId, poll.controller);
+      consecutiveTransientErrors = 0;
+      if (once || poll.cancelled || !lastResult.stillRunning) return lastResult;
+    } catch (error) {
+      if (once || poll.cancelled || !isTransientPollError(error)) throw error;
+      consecutiveTransientErrors += 1;
+      if (consecutiveTransientErrors > maxTransientErrors) throw error;
+    }
     await new Promise(resolve => {
       const timer = setTimeout(resolve, pollIntervalMs);
       poll.wake = () => { clearTimeout(timer); resolve(); };
@@ -1323,9 +1381,14 @@ export async function submitThirdPartyGeminiTask(args = []) {
           request = buildOpenAiImageGenerateRequest(params);
         }
         const { json, requestId } = await fetchGeminiJson(request, { controller, timeoutMs });
+        if (isGeminiTaskCancelled(taskId, controller)) return;
         const parsed = parseOpenAiImageResponse(json, { preserveOrder: isKzBanana3 });
         if (!parsed.images.length) throw new Error("图片模型未返回图片结果");
         const delivery = await deliverOpenAiImageResult(parsed, taskId, { controller, timeoutMs });
+        if (isGeminiTaskCancelled(taskId, controller)) {
+          await cleanupGeminiTempFiles(delivery);
+          return;
+        }
         geminiTaskResults.set(taskId, {
           ok: true,
           taskId,
@@ -1423,6 +1486,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
         }
       }
       const { json, requestId } = responseEnvelope;
+      if (isGeminiTaskCancelled(taskId, controller)) return;
       const parsed = parseGeminiImageResponse(json);
       if (!parsed.image) {
         const failure = normalizeGeminiFailure({ json });
@@ -1431,6 +1495,10 @@ export async function submitThirdPartyGeminiTask(args = []) {
         throw new Error(`Gemini 未返回图片${returnedText ? `：${returnedText.slice(0, 240)}` : ""}`);
       }
       const delivery = await deliverOpenAiImageResult(parsed, taskId, { controller, timeoutMs });
+      if (isGeminiTaskCancelled(taskId, controller)) {
+        await cleanupGeminiTempFiles(delivery);
+        return;
+      }
       geminiTaskResults.set(taskId, {
         ok: true,
         taskId,
@@ -1451,7 +1519,7 @@ export async function submitThirdPartyGeminiTask(args = []) {
         finishedAt: Date.now()
       });
     } catch (error) {
-      const cancelled = error?.code === "cancelled" || (error?.code !== "timeout" && controller?.signal.aborted);
+      const cancelled = error?.code === "cancelled" || (error?.code !== "timeout" && isGeminiTaskCancelled(taskId, controller));
       geminiTaskResults.set(taskId, {
         ok: false,
         taskId,

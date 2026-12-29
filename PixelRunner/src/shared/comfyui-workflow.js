@@ -1524,7 +1524,7 @@ export function convertToApiPrompt(rawWorkflow, objectInfo = {}, editedValues = 
     for (const nodeId of Object.keys(basePrompt)) {
       const node = basePrompt[nodeId];
       if (!node || typeof node !== "object" || !node.class_type) continue;
-      if (isFrontendOnlyNodeType(node.class_type)) continue;
+      if (isFrontendOnlyNodeType(node.class_type) && !/^PrimitiveString(?:Multiline)?$/i.test(String(node.class_type))) continue;
 
       const inputs = { ...(node.inputs || {}) };
       const info = objectInfo && objectInfo[node.class_type];

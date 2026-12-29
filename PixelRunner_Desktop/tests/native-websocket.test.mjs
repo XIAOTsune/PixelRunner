@@ -31,14 +31,24 @@ test("native socket errors and explicit cancellation release task state",()=>{
   assert.throws(()=>new (createNativeWebSocket({openSocket(){throw new Error("Native addon unavailable");}}).WebSocket)("wss://progress.example.test/"),/unavailable/);
 });
 
-test("native socket decodes binary preview frames into ArrayBuffer",()=>{
+test("native socket decodes binary preview frames into ArrayBuffer without relying on Buffer or atob",()=>{
   const opened=[],received=[];
   const transport=createNativeWebSocket({openSocket(text){opened.push(JSON.parse(text));},closeSocket(){}});
   const socket=new transport.WebSocket("ws://127.0.0.1:8188/ws?clientId=comfy-test");
   socket.onmessage=({data})=>received.push(data);
-  const sample=Uint8Array.from([0,0,0,1,0,0,0,2,0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
-  transport.receive({id:opened[0].id,event:"open"});
-  transport.receive({id:opened[0].id,event:"message",binary:true,data:Buffer.from(sample).toString("base64")});
+  const sample=Uint8Array.from([0,0,0,1,0,0,0,2,0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0xff,0xfe,0x80]);
+  const encoded=Buffer.from(sample).toString("base64");
+  const savedBuffer=globalThis.Buffer;
+  const savedAtob=globalThis.atob;
+  try{
+    globalThis.Buffer=undefined;
+    globalThis.atob=()=>{throw new Error("atob must not be used for binary frames");};
+    transport.receive({id:opened[0].id,event:"open"});
+    transport.receive({id:opened[0].id,event:"message",binary:true,data:encoded});
+  }finally{
+    globalThis.Buffer=savedBuffer;
+    globalThis.atob=savedAtob;
+  }
   assert.equal(received.length,1);
   assert.ok(received[0] instanceof ArrayBuffer,"binary WS frame delivered as ArrayBuffer");
   assert.deepEqual(new Uint8Array(received[0]),sample);

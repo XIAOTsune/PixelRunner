@@ -100,10 +100,10 @@ async function requestSrgbPixels(imaging, options, compatibilityFallback, allow1
 // Only call this on a disposable document copy, never the user document.
 export async function prepareTemporaryRgb8Document(tempDoc, action) {
   const mode = normalizeDocumentMode(tempDoc.mode);
-  const toRgb = async () => action.batchPlay([{
+  const toRgb = async () => checkedBatchPlay(action, [{
     _obj: "convertMode",
     _target: [{ _ref: "document", _id: Number(tempDoc.id) }],
-    _to: { _class: "RGBColor" },
+    to: { _class: "RGBColorMode" },
     merge: true,
     _options: { dialogOptions: "dontDisplay" }
   }], {});
@@ -112,7 +112,7 @@ export async function prepareTemporaryRgb8Document(tempDoc, action) {
       await checkedBatchPlay(action, [{
         _obj: "convertMode",
         _target: [{ _ref: "document", _id: Number(tempDoc.id) }],
-        _to: { _class: "grayscaleMode" },
+        to: { _class: "grayscaleMode" },
         merge: true,
         _options: { dialogOptions: "dontDisplay" }
       }], {});

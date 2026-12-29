@@ -90,7 +90,7 @@ await prepareTemporaryRgb8Document({ id: 25, mode: "CMYKColor", bitsPerChannel: 
   async batchPlay(descriptors) { conversionActions.push(descriptors[0]); return []; }
 });
 assert.deepEqual(conversionActions.map((action) => action._obj), ["convertMode", "convertMode"]);
-assert.deepEqual(conversionActions[0]._to, { _class: "RGBColor" });
+assert.deepEqual(conversionActions[0].to, { _class: "RGBColorMode" });
 assert.equal(conversionActions[1].depth, 8);
 assert.ok(conversionActions.every((action) => action._options && action._options.dialogOptions === "dontDisplay"));
 
@@ -138,6 +138,37 @@ await prepareTemporaryRgb8Document({
 });
 assert.deepEqual(highBitActions.map((action) => action._obj), ["convertMode"]);
 assert.equal(highBitActions[0].depth, 8);
+
+const cmykActions = [];
+await prepareTemporaryRgb8Document({
+  id: 31,
+  mode: "CMYKColor",
+  bitsPerChannel: 8,
+  colorProfileName: "U.S. Web Coated (SWOP) v2"
+}, {
+  async batchPlay(descriptors) { cmykActions.push(descriptors[0]); return [{}]; }
+});
+assert.equal(cmykActions.length, 1);
+assert.equal(cmykActions[0]._obj, "convertMode");
+assert.deepEqual(cmykActions[0].to, { _class: "RGBColorMode" });
+assert.equal("_to" in cmykActions[0], false, "convertMode must use 'to', never '_to'");
+
+const bitmapActions = [];
+await prepareTemporaryRgb8Document({
+  id: 32,
+  mode: "bitmap",
+  bitsPerChannel: 8
+}, {
+  async batchPlay(descriptors) { bitmapActions.push(descriptors[0]); return [{}]; }
+});
+assert.deepEqual(bitmapActions.map((a) => a.to?._class), ["grayscaleMode", "RGBColorMode"]);
+
+await assert.rejects(
+  prepareTemporaryRgb8Document({ id: 33, mode: "LabColor", bitsPerChannel: 8 }, {
+    async batchPlay() { return [{ _obj: "error", message: "convertMode failed" }]; }
+  }),
+  /convertMode failed/
+);
 
 const placeDescriptor = buildPlaceSessionDescriptor("token-123");
 assert.equal(placeDescriptor._obj, "placeEvent");

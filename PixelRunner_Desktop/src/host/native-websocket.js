@@ -1,13 +1,8 @@
+import { decodeBinaryBase64 } from "../../../PixelRunner/src/shared/binary-base64.js";
+
 function decodeBase64ToArrayBuffer(base64){
-  const text=String(base64||"");
-  if(typeof Buffer==="function"){
-    const buf=Buffer.from(text,"base64");
-    return buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength);
-  }
-  const binary=atob(text);
-  const bytes=new Uint8Array(binary.length);
-  for(let i=0;i<binary.length;i+=1)bytes[i]=binary.charCodeAt(i);
-  return bytes.buffer;
+  const bytes=decodeBinaryBase64(String(base64||""));
+  return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
 }
 
 export function createNativeWebSocket(addon){

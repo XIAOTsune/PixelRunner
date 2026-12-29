@@ -45,6 +45,7 @@ size_t hostBytes=0;
 std::thread uiThread;
 std::atomic<HWND> hwnd{nullptr};
 std::atomic<bool> ready{false},running{false},stopping{false};
+std::atomic<int> pendingWebViewCallbacks{0};
 std::wstring root;
 std::string errorText;
 ICoreWebView2Controller* controller=nullptr;
@@ -108,10 +109,12 @@ void initializeWebView(HWND window){
 #endif
   std::filesystem::create_directories(userData);
   auto environmentCallback=new Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*>([window](HRESULT hr,ICoreWebView2Environment* environment){
+    struct PendingGuard{ ~PendingGuard(){ --pendingWebViewCallbacks; } } envGuard;
     check(hr,"Create WebView2 environment; install Microsoft Edge WebView2 Runtime if missing");
     if(stopping||!IsWindow(window))return S_OK;
     if(!environment)throw std::runtime_error("WebView2 environment is null");
     auto controlCallback=new Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreWebView2Controller*>([window](HRESULT result,ICoreWebView2Controller* value){
+      struct PendingGuard{ ~PendingGuard(){ --pendingWebViewCallbacks; } } ctrlGuard;
       check(result,"Create WebView2 controller");if(stopping||!IsWindow(window))return S_OK;
       if(!value)throw std::runtime_error("WebView2 controller is null");
       controller=value;controller->AddRef();check(controller->get_CoreWebView2(&webview),"Read WebView2");
@@ -140,9 +143,15 @@ void initializeWebView(HWND window){
       added=webview->add_ProcessFailed(failed,&token);failed->Release();check(added,"Watch WebView2 lifecycle");
       check(webview->Navigate(L"https://pixelrunner.local/app.html"),"Open workspace");return S_OK;
     });
-    const HRESULT pending=environment->CreateCoreWebView2Controller(window,controlCallback);controlCallback->Release();check(pending,"Start WebView2 controller");return S_OK;
+    ++pendingWebViewCallbacks;
+    const HRESULT pending=environment->CreateCoreWebView2Controller(window,controlCallback);controlCallback->Release();
+    if(FAILED(pending))--pendingWebViewCallbacks;
+    check(pending,"Start WebView2 controller");return S_OK;
   });
-  const HRESULT pending=create(nullptr,userData.c_str(),nullptr,environmentCallback);environmentCallback->Release();check(pending,"Start WebView2; install Microsoft Edge WebView2 Runtime if missing");
+  ++pendingWebViewCallbacks;
+  const HRESULT pending=create(nullptr,userData.c_str(),nullptr,environmentCallback);environmentCallback->Release();
+  if(FAILED(pending))--pendingWebViewCallbacks;
+  check(pending,"Start WebView2; install Microsoft Edge WebView2 Runtime if missing");
 }
 LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam){
   try{
@@ -207,7 +216,8 @@ void runUi(){
   }catch(const std::exception& error){fail(error.what());if(hwnd&&IsWindow(hwnd))DestroyWindow(hwnd);SetEvent(started);}
   ready=false;hwnd=nullptr;
   if(webview){webview->Release();webview=nullptr;}if(controller){controller->Close();controller->Release();controller=nullptr;}
-  if(loader){FreeLibrary(loader);loader=nullptr;}waiting.clear();waitingBytes=0;
+  if(loader&&pendingWebViewCallbacks.load()==0){FreeLibrary(loader);loader=nullptr;}
+  waiting.clear();waitingBytes=0;
   MSG residual{};while(PeekMessageW(&residual,nullptr,sendMessage,sendMessage,PM_REMOVE))delete reinterpret_cast<std::string*>(residual.lParam);
   if(windowModule){UnregisterClassW(L"PixelRunnerHybridWindow",windowModule);windowModule=nullptr;}
   if(SUCCEEDED(com))CoUninitialize();running=false;
@@ -233,10 +243,20 @@ bool openLocalFolder(const std::wstring& folderPath){
   const HINSTANCE launched=ShellExecuteW(nullptr,L"open",folderPath.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
   return reinterpret_cast<INT_PTR>(launched)>32;
 }
-static std::string escapePsSingleQuoted(const std::string& value){
-  std::string out;out.reserve(value.size()+8);
-  for(char ch:value){out.push_back(ch);if(ch=='\'')out.push_back('\'');}
-  return out;
+static bool writeFileNew(const std::filesystem::path& filePath,const char* data,size_t size,bool withUtf8Bom){
+  HANDLE file=CreateFileW(filePath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return false;
+  DWORD written=0;
+  bool ok=true;
+  if(withUtf8Bom){
+    static constexpr unsigned char bom[3]={0xEF,0xBB,0xBF};
+    ok=WriteFile(file,bom,3,&written,nullptr)&&written==3;
+  }
+  if(ok&&size>0){
+    ok=WriteFile(file,data,static_cast<DWORD>(size),&written,nullptr)&&written==size;
+  }
+  CloseHandle(file);
+  return ok;
 }
 static std::wstring createUniqueToken(){
   GUID guid{};
@@ -307,23 +327,28 @@ bool launchUpdateInstaller(const std::wstring& payload){
   const std::filesystem::path runDir=updateRoot/(L"run-"+createUniqueToken());
   if(!std::filesystem::create_directory(runDir,ec)||ec)throw std::runtime_error("Unable to create isolated update directory");
   const std::filesystem::path scriptPath=runDir/L"run-update.ps1";
+  const std::filesystem::path configPath=runDir/L"config.json";
   const std::wstring psExe=resolvePowerShellExe();
 
-  const std::string zipUtf8=escapePsSingleQuoted(utf8(canonicalZip.wstring()));
-  const std::string psDirUtf8=escapePsSingleQuoted(utf8(psDir));
-  const std::string runDirUtf8=escapePsSingleQuoted(utf8(runDir.wstring()));
-  const std::string psExeUtf8=escapePsSingleQuoted(utf8(psExe));
-  const std::string shaUtf8=escapePsSingleQuoted(expectedSha256);
+  const std::string configJson=Json{
+    {"zipPath",utf8(canonicalZip.wstring())},
+    {"psDir",utf8(psDir)},
+    {"runDir",utf8(runDir.wstring())},
+    {"psExe",utf8(psExe)},
+    {"expectedSha256",expectedSha256}
+  }.dump();
   const std::string scriptBody=
     "$ErrorActionPreference = 'Stop'\r\n"
     "$ProgressPreference = 'SilentlyContinue'\r\n"
     "Add-Type -AssemblyName System.IO.Compression.FileSystem\r\n"
     "Add-Type -AssemblyName System.Windows.Forms\r\n"
-    "$zipPath = '"+zipUtf8+"'\r\n"
-    "$psDir = '"+psDirUtf8+"'\r\n"
-    "$runDir = '"+runDirUtf8+"'\r\n"
-    "$psExe = '"+psExeUtf8+"'\r\n"
-    "$expectedSha256 = '"+shaUtf8+"'\r\n"
+    "$configPath = Join-Path $PSScriptRoot 'config.json'\r\n"
+    "$config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json\r\n"
+    "$zipPath = [string]$config.zipPath\r\n"
+    "$psDir = [string]$config.psDir\r\n"
+    "$runDir = [string]$config.runDir\r\n"
+    "$psExe = [string]$config.psExe\r\n"
+    "$expectedSha256 = [string]$config.expectedSha256\r\n"
     "$extractDir = Join-Path $runDir 'extract'\r\n"
     "try {\r\n"
     "  if ($expectedSha256) {\r\n"
@@ -344,22 +369,13 @@ bool launchUpdateInstaller(const std::wstring& payload){
     "} catch {\r\n"
     "  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, '像素起子自动更新失败', 'OK', 'Error') | Out-Null\r\n"
     "} finally {\r\n"
-    "  if (Test-Path -LiteralPath $runDir) { Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+    "  if ($runDir -and (Test-Path -LiteralPath $runDir)) { Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
     "}\r\n";
 
-  HANDLE file=CreateFileW(scriptPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-  if(file==INVALID_HANDLE_VALUE){
+  if(!writeFileNew(configPath,configJson.data(),configJson.size(),false)||
+     !writeFileNew(scriptPath,scriptBody.data(),scriptBody.size(),true)){
     std::filesystem::remove_all(runDir,ec);
-    throw std::runtime_error("Unable to create update bootstrap script");
-  }
-  static constexpr unsigned char bom[3]={0xEF,0xBB,0xBF};
-  DWORD written=0;
-  const bool okBom=WriteFile(file,bom,3,&written,nullptr)&&written==3;
-  const bool okBody=okBom&&WriteFile(file,scriptBody.data(),static_cast<DWORD>(scriptBody.size()),&written,nullptr)&&written==scriptBody.size();
-  CloseHandle(file);
-  if(!okBody){
-    std::filesystem::remove_all(runDir,ec);
-    throw std::runtime_error("Unable to write update bootstrap script");
+    throw std::runtime_error("Unable to write update bootstrap files");
   }
 
   const std::wstring params=L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+scriptPath.wstring()+L"\"";
@@ -371,8 +387,9 @@ bool launchUpdateInstaller(const std::wstring& payload){
   return true;
 }
 bool postWindowMessage(const std::string& message){
-  if(stopping||!hwnd)throw std::runtime_error("Native window is not open");
-  auto text=std::make_unique<std::string>(message);if(!PostMessageW(hwnd,sendMessage,0,reinterpret_cast<LPARAM>(text.get())))throw std::runtime_error("Unable to queue native response");text.release();return true;
+  const HWND target=hwnd.load();
+  if(stopping||!target)throw std::runtime_error("Native window is not open");
+  auto text=std::make_unique<std::string>(message);if(!PostMessageW(target,sendMessage,0,reinterpret_cast<LPARAM>(text.get())))throw std::runtime_error("Unable to queue native response");text.release();return true;
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
 std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);const auto window=hwnd.load();return Json{{"open",window!=nullptr},{"visible",window!=nullptr&&IsWindowVisible(window)!=FALSE&&IsIconic(window)==FALSE},{"topmost",window!=nullptr&&(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0},{"maximized",window!=nullptr&&IsZoomed(window)!=FALSE},{"frameless",window!=nullptr&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==0},{"ready",ready.load()},{"running",running.load()},{"error",errorText}}.dump();}

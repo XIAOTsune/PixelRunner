@@ -129,7 +129,14 @@ async function fetchImageDataForWebView(request = {}) {
     return deliverImage(buffer, mimeType);
   }
   if (filePath) {
-    return readThirdPartyGeminiTempPreview([{ filePath, mimeType: requestedMime }]);
+    try {
+      return await readThirdPartyGeminiTempPreview([{ filePath, mimeType: requestedMime }]);
+    } catch (localError) {
+      // Only fall back to remote URL when the local cached temp file is gone/unreadable and a URL exists.
+      // Many providers destroy one-time image URLs after download, so local cache always takes priority.
+      const fallbackUrl = String(payload.url || "").trim();
+      if (!fallbackUrl) throw localError;
+    }
   }
   const url = String(payload.url || "").trim();
   if (!url) {

@@ -1552,6 +1552,16 @@ const runninghubTaskQueryVersions = new Map();
 async function fetchTaskSnapshotRequest(apiKey, taskId, options = {}) {
   const timeoutMs = Math.max(5000, Number(options.timeoutMs) || 30000);
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const externalSignal = options.signal;
+  const onExternalAbort = () => {
+    try {
+      controller?.abort();
+    } catch (_) {}
+  };
+  if (controller && externalSignal) {
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
   const timer = controller
     ? setTimeout(() => {
         try {
@@ -1569,7 +1579,7 @@ async function fetchTaskSnapshotRequest(apiKey, taskId, options = {}) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify(options.includeApiKey ? { apiKey, taskId } : { taskId }),
-      signal: controller ? controller.signal : options.signal
+      signal: controller ? controller.signal : externalSignal
     });
     const text = await response.text();
     let result = null;
@@ -1590,6 +1600,11 @@ async function fetchTaskSnapshotRequest(apiKey, taskId, options = {}) {
     };
   } finally {
     if (timer) clearTimeout(timer);
+    if (controller && externalSignal) {
+      try {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      } catch (_) {}
+    }
   }
 }
 

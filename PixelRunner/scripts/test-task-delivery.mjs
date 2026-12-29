@@ -246,3 +246,50 @@ test("account queries omit image inputs and ignore superseded responses", async 
   assert.equal(await first, null);
   assert.equal(account.getThirdPartyAccountSnapshot(payload).balance, 8);
 });
+
+test("placeTaskResultInCurrentDocument succeeds after target-document failure (including multi-output tasks)", async () => {
+  const placedDocs = [];
+  const ctx = workspace(async (method, [args]) => {
+    assert.equal(method, "photoshop.placeResultFromUrl");
+    placedDocs.push({ docId: args.targetDocumentId, filePath: args.filePath });
+    return { placed: true, documentId: args.targetDocumentId };
+  });
+  ctx.modules.resultGallery = {
+    findItemByTaskId: () => null,
+    markItemReturned: noop,
+    markTaskReturned: noop
+  };
+  const multiOutputs = [
+    { filePath: "out-1.png", returned: false },
+    { filePath: "out-2.png", returned: false }
+  ];
+  ctx.upsertRunningTask({
+    taskId,
+    remoteTaskId: taskId,
+    appName: "TestApp",
+    status: "placement-failed",
+    placementRetryable: false,
+    placementErrorType: "target-document",
+    detail: "源 Photoshop 文档已关闭",
+    sourceDocument: { hasActiveDocument: true, documentId: 42, width: 1024, height: 1024 },
+    outputs: multiOutputs
+  });
+  const delivery = createResultDelivery({
+    ...ctx,
+    global: window,
+    runState: {},
+    getDocumentCanvasBounds: noop,
+    getResultDefaultLayerName: () => "AI",
+    refreshPhotoshopDocumentStatus: async () => ({ hasActiveDocument: true, documentId: 99, title: "Target.psd", width: 1024, height: 1024 }),
+    markLastResultPlaced: noop,
+    setLastResult: noop,
+    showLocalOriginal: noop
+  });
+  const res = await delivery.placeTaskResultInCurrentDocument(taskId);
+  assert.equal(res.placed, true);
+  assert.deepEqual(placedDocs, [
+    { docId: 99, filePath: "out-1.png" },
+    { docId: 99, filePath: "out-2.png" }
+  ]);
+  assert.equal(ctx.task().status, "succeeded");
+});

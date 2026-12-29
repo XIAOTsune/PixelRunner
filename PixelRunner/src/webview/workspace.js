@@ -2614,6 +2614,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     captureCurrentDocumentImage,
     buildAutoPlacementPayload,
     buildAutoPlacementHostRequest,
+    autoPlaceResult,
     getAutoPlacementFusionSuffix,
     runQuickEntry,
     clearCompletedRunningTasks,

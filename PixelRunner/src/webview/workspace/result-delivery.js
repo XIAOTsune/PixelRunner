@@ -1115,13 +1115,17 @@ export function createResultDelivery({
     pendingResultDownloads.delete(normalizedTaskId);
     pendingResultDownloads.delete(result.taskId);
     const startsWithCachedResult = Boolean(result.filePath || result.dataUrl || result.previewDataUrl);
+    const placementDocumentId = Number(options.placementDocumentId || result.sourceDocument?.documentId) || 0;
     upsertRunningTask({
       taskId: normalizedTaskId,
       remoteTaskId: result.taskId,
       appName: result.appName,
       sourceDocument: result.sourceDocument,
+      ...(placementDocumentId > 0 ? { placementDocumentId } : {}),
       status: startsWithCachedResult ? "placing" : "downloading",
-      detail: startsWithCachedResult ? "正在使用已缓存的结果贴回 Photoshop。" : "正在刷新云端结果地址并重新下载。",
+      detail: options.reassignmentNotice
+        ? String(options.reassignmentNotice)
+        : (startsWithCachedResult ? "正在使用已缓存的结果贴回 Photoshop。" : "正在刷新云端结果地址并重新下载。"),
       placementRetryable: false,
       placementErrorType: "",
       placementRetryAt: 0,
@@ -1217,19 +1221,12 @@ export function createResultDelivery({
       height: currentHeight || sourceHeight || null,
       generativeFill
     };
-    upsertRunningTask({
-      taskId: normalizedTaskId,
-      sourceDocument: reassignedSourceDocument,
-      placementDocumentId: Number(currentDocument.documentId),
-      detail: `已明确改用当前 Photoshop 文档 #${currentDocument.documentId}，正在准备回贴。`,
-      placementErrorType: "",
-      placementRetryAt: 0,
-      placementRetryCount: 0
-    });
     modules.ui.logToWorkspace(`返图目标已改为当前 Photoshop 文档 #${currentDocument.documentId}。`, "info");
     return retryTaskAutoPlacement(normalizedTaskId, {
       allowTargetReassignment: true,
-      sourceDocument: reassignedSourceDocument
+      sourceDocument: reassignedSourceDocument,
+      placementDocumentId: Number(currentDocument.documentId),
+      reassignmentNotice: `已明确改用当前 Photoshop 文档 #${currentDocument.documentId}，正在准备回贴。`
     });
   }
 

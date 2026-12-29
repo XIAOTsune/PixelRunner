@@ -37,3 +37,13 @@ test("macOS workspace build CSP permits WebAssembly for offline face alignment w
   assert.match(page,/script-src 'self' 'wasm-unsafe-eval'/);
   assert.doesNotMatch(page,/script-src[^;]*'unsafe-eval'/);
 });
+test("macOS native window uses dynamiclib-safe _NSGetEnviron, bounded resize tracking, and isolated posix_spawn",async()=>{
+  const windowMm=await fs.readFile(new URL("../native/window.mm",import.meta.url),"utf8");
+  assert.doesNotMatch(windowMm,/extern\s+char\s*\*\*\s*environ/);
+  assert.match(windowMm,/#include\s+<crt_externs\.h>/);
+  assert.match(windowMm,/\*_NSGetEnviron\(\)/);
+  assert.match(windowMm,/pressedMouseButtons/);
+  assert.doesNotMatch(windowMm,/NSDate\.distantFuture/);
+  assert.match(windowMm,/posix_spawn_file_actions_init/);
+  assert.match(windowMm,/POSIX_SPAWN_CLOEXEC_DEFAULT/);
+});

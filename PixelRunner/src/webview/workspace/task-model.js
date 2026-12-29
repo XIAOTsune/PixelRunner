@@ -38,7 +38,7 @@ export function isTaskTargetDocumentUnavailable(task) {
       String(task.placementErrorType || "").trim() === "target-document" ||
       isAutoPlacementTargetDocumentError(task.detail || task.errorMessage || "")
     ) &&
-    hasResultReference(task)
+    (hasResultReference(task) || getValidTaskOutputs(task).length > 0)
   );
 }
 

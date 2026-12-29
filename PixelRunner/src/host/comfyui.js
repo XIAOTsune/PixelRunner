@@ -249,9 +249,15 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeCl
         monitor.nodeTimings.shift();
       }
     },
-    handleBinaryFrame(rawBuffer) {
+    handleBinaryFrame(rawBuffer, frameContext = null) {
       const now = Date.now();
-      const isWebsocketSave = monitor.currentNodeClass === "SaveImageWebsocket";
+      const nodeClass = frameContext && typeof frameContext.nodeClass === "string"
+        ? frameContext.nodeClass
+        : monitor.currentNodeClass;
+      const nodeId = frameContext && typeof frameContext.nodeId === "string"
+        ? frameContext.nodeId
+        : monitor.currentNodeId;
+      const isWebsocketSave = nodeClass === "SaveImageWebsocket";
       // Throttle before copying and encoding preview bytes. Every output frame must be kept.
       if (!isWebsocketSave && now - monitor.lastPreviewEncodeAt < PREVIEW_THROTTLE_MS) return;
       const parsed = parseComfyBinaryPreview(rawBuffer);
@@ -265,7 +271,7 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeCl
           filename: `comfyui_ws_${monitor.websocketOutputs.length + 1}.${mimeToExtension(parsed.mimeType)}`,
           subfolder: "",
           type: "output",
-          nodeId: monitor.currentNodeId || "",
+          nodeId: nodeId || "",
           mimeType: parsed.mimeType,
           outputUrl: "",
           dataUrl
@@ -323,12 +329,20 @@ function createComfyProgressMonitor(baseUrl, clientId, nodeTitleMap = {}, nodeCl
       if (monitor.socket !== sock) return;
       const rawData = event && event.data;
       if (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)) {
-        monitor.handleBinaryFrame(rawData);
+        monitor.handleBinaryFrame(rawData, {
+          nodeClass: monitor.currentNodeClass,
+          nodeId: monitor.currentNodeId
+        });
         return;
       }
       if (rawData && typeof rawData === "object" && typeof rawData.arrayBuffer === "function") {
+        // Snapshot executing node metadata synchronously before a following executing:null clears it.
+        const frameContext = {
+          nodeClass: monitor.currentNodeClass,
+          nodeId: monitor.currentNodeId
+        };
         void rawData.arrayBuffer().then((buf) => {
-          if (monitor.socket === sock) monitor.handleBinaryFrame(buf);
+          if (monitor.socket === sock) monitor.handleBinaryFrame(buf, frameContext);
         }).catch(() => {});
         return;
       }
@@ -1325,6 +1339,7 @@ export async function pollComfyUiTask(args = []) {
   const startTime = Date.now();
   let pollCount = 0;
   let missingFromQueueStreak = 0;
+  let keepActiveTaskAlive = false;
 
   try {
     while (Date.now() - startTime < timeoutMs) {
@@ -1472,6 +1487,13 @@ export async function pollComfyUiTask(args = []) {
       await sleep(pollIntervalMs);
     }
 
+    keepActiveTaskAlive = true;
+    task?.monitor?.touch?.();
+    if (task) {
+      clearTimeout(task.idleTimer);
+      task.idleTimer = setTimeout(() => cleanupActiveTask(promptId), MONITOR_IDLE_MS);
+      task.idleTimer?.unref?.();
+    }
     return {
       ok: false,
       timedOut: true,
@@ -1480,7 +1502,7 @@ export async function pollComfyUiTask(args = []) {
       status: "RUNNING"
     };
   } finally {
-    cleanupActiveTask(promptId);
+    if (!keepActiveTaskAlive) cleanupActiveTask(promptId);
   }
 }
 

@@ -2328,6 +2328,8 @@ import { pickLocaleText } from "../shared/i18n.js";
     }
 
     let placedCount = 0;
+    let queuedCount = 0;
+    const useUnifiedAutoPlace = typeof modules.workspace?.autoPlaceResult === "function";
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
       const sourceDoc = toActiveDocument
@@ -2341,15 +2343,28 @@ import { pickLocaleText } from "../shared/i18n.js";
         taskId: `${comfy.lastResultTaskId || "comfy"}_gallery_${item.index}_${Date.now()}`,
         layerNameSuffix: items.length > 1 ? `#${i + 1}` : ""
       };
-      const req = modules.workspace.buildAutoPlacementHostRequest(resultPayload);
-      const res = await modules.runtime.callHost(req.method, [req.payload], { timeoutMs: req.timeoutMs });
+      let res;
+      if (useUnifiedAutoPlace) {
+        res = await modules.workspace.autoPlaceResult(resultPayload);
+      } else {
+        const req = modules.workspace.buildAutoPlacementHostRequest(resultPayload);
+        res = await modules.runtime.callHost(req.method, [req.payload], { timeoutMs: req.timeoutMs });
+      }
       if (res && res.placed) {
         item.returned = true;
         placedCount += 1;
+      } else if (res && res.queued) {
+        queuedCount += 1;
       }
     }
     refreshUI();
-    modules.ui.logToWorkspace(`已将 ${placedCount} 张 ComfyUI 结果贴回 Photoshop。`, "success");
+    if (placedCount > 0 && queuedCount > 0) {
+      modules.ui.logToWorkspace(`已贴回 ${placedCount} 张 ComfyUI 结果，另有 ${queuedCount} 张已加入自动重试队列。`, "warn");
+    } else if (queuedCount > 0) {
+      modules.ui.logToWorkspace(`Photoshop 当前忙碌，${queuedCount} 张 ComfyUI 结果已加入自动重试队列。`, "warn");
+    } else {
+      modules.ui.logToWorkspace(`已将 ${placedCount} 张 ComfyUI 结果贴回 Photoshop。`, "success");
+    }
   }
 
   async function saveCurrentGalleryImage() {
