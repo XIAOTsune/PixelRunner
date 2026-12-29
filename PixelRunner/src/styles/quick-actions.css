@@ -56,24 +56,6 @@
   opacity: 0.72;
 }
 
-.run-quick-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted-soft);
-  flex-shrink: 0;
-}
-
-.run-quick-pill.is-active .run-quick-dot {
-  background: var(--accent);
-  box-shadow: 0 0 6px var(--accent);
-}
-
-.run-quick-pill.is-pick-mode .run-quick-dot {
-  background: var(--sun);
-  box-shadow: 0 0 6px var(--sun);
-}
-
 .run-quick-badge {
   padding: 1px 5px;
   border-radius: 999px;

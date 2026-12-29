@@ -133,9 +133,3 @@
 
 .rh-api-guide { display: grid; gap: 3px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .rh-api-guide strong { color: var(--text); }
-button[data-feature-new] { position: relative; overflow: visible; }
-button[data-feature-new]::before {
-  content: "NEW"; display: block; position: absolute; z-index: 1; right: -3px; top: -8px; pointer-events: none;
-  padding: 1px 4px; border-radius: 5px; font: 700 9px/1.25 system-ui, sans-serif;
-  color: #271908; background: #ffca68; box-shadow: 0 1px 3px #0005;
-}

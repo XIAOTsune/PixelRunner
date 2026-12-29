@@ -959,7 +959,6 @@ import { createWorkspaceLog } from "./workspace-log.js";
     };
 
     const clearInlineGlowPreview = () => {
-      if (glowInlinePreview) glowInlinePreview.hidden = true;
       [
         glowPreviewBaseImage,
         glowPreviewGlowImage,

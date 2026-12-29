@@ -1523,12 +1523,8 @@ import { pickLocaleText } from "../shared/i18n.js";
               <button class="mini-btn" type="button" data-action="comfy-capture-image" data-comfy-key="${escapedKey}">${esc(hasAsset ? pickText("重抓", "Recap") : pickText("选区", "Select"))}</button>
               <button class="mini-btn" type="button" data-action="comfy-capture-full" data-comfy-key="${escapedKey}" title="${esc(pickText("忽略选区直接抓取整个画布", "Capture entire canvas"))}">${esc(pickText("全图", "Full"))}</button>
               <button class="mini-btn" type="button" data-action="comfy-local-image" data-comfy-key="${escapedKey}">${esc(pickText("本地", "Local"))}</button>
-              ${
-                hasAsset
-                  ? `<button class="mini-btn" type="button" data-action="comfy-favorite-image" data-comfy-key="${escapedKey}" title="${esc(pickText("收藏到参考图库（预设可引用）", "Save to favorite references"))}">★</button>
-                     <button class="mini-btn" type="button" data-action="comfy-clear-image" data-comfy-key="${escapedKey}">${esc(pickText("清空", "Clear"))}</button>`
-                  : ""
-              }
+              <button class="mini-btn" type="button" data-action="comfy-favorite-image" data-comfy-key="${escapedKey}" ${hasAsset ? "" : "disabled"} title="${esc(pickText("收藏到参考图库（预设可引用）", "Save to favorite references"))}">★</button>
+              <button class="mini-btn" type="button" data-action="comfy-clear-image" data-comfy-key="${escapedKey}" ${hasAsset ? "" : "disabled"}>${esc(pickText("清空", "Clear"))}</button>
               ${
                 favCount > 0
                   ? `<button class="mini-btn ${showRefPicker ? "is-active" : ""}" type="button" data-action="comfy-toggle-ref-picker" data-comfy-key="${escapedKey}" title="${esc(pickText("从收藏参考图库选择", "Pick from favorites"))}">图库(${favCount})</button>`

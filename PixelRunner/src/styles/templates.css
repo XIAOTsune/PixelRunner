@@ -1040,8 +1040,12 @@ button.prompt-history-item:focus-visible {
 
 .prompt-length-hint {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.35;
+}
+
+.prompt-length-hint:not(.is-warning) {
+  display: none;
 }
 
 .prompt-length-hint.is-warning {
@@ -1104,13 +1108,14 @@ button.prompt-history-item:focus-visible {
 }
 
 .image-capture-stage {
-  min-height: 224px;
+  height: 156px;
+  min-height: 156px;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  border: 2px dashed var(--control-edge);
-  border-radius: 14px;
+  border: 1px dashed var(--control-edge);
+  border-radius: 10px;
   background: rgba(var(--surface-rgb), var(--surface-soft-alpha));
   overflow: hidden;
 }

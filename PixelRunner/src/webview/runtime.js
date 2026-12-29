@@ -499,8 +499,12 @@ import { assertHostStorageWriteAcknowledged } from "../shared/license-storage-co
 
   function setSummaryStatus(element, message, type = "info") {
     if (!element) return;
-    element.textContent = String(message || "");
+    const text = String(message || "");
+    element.textContent = text;
     element.dataset.status = String(type || "info");
+    if (element.dataset.autoHide === "true") {
+      element.hidden = !text.trim();
+    }
   }
 
   modules.runtime = {

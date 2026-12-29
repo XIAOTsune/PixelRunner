@@ -50,7 +50,7 @@ for (const [, name] of appSource.matchAll(/id="postFx(\w+)Input"[^>]*type="range
   assert.match(sliderGroups, new RegExp(`\\b${key}:`), `${key} is bound to a reset group`);
   assert.ok(appSource.includes(`id="postFx${name}Value"`), `${key} has a readout`);
 }
-assert.match(appSource, /最长边 4000px/, "the panel explains the 4000px preview");
+assert.match(appSource, /id="postFxInlinePreview" class="post-fx-inline-preview">/, "the preview container stays mounted to avoid button shift");
 assert.match(styleSource, /\.tool-post-fx-card[\s\S]*?background: var\(--workspace-card-background\)/, "post FX entry uses the shared surface color configuration");
 
 const source = {

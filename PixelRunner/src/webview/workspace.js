@@ -635,7 +635,6 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         aria-pressed="${irregularOn ? "true" : "false"}"
         title="${runtime.escapeHtml(pickLocaleText("不规则选区模式：按套索/魔棒轮廓羽化回贴（与设置页双向同步）", "Irregular Selection mode (synced with Settings)"))}"
       >
-        <span class="run-quick-dot" aria-hidden="true"></span>
         <span>${runtime.escapeHtml(pickLocaleText("不规则选区", "Irregular"))}</span>
         ${irregularOn ? `<span class="run-quick-badge">${featherPx}px</span>` : ""}
       </button>
@@ -646,7 +645,6 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         aria-pressed="${autoReturnOn ? "true" : "false"}"
         title="${runtime.escapeHtml(autoReturnOn ? pickLocaleText("自动回贴已开启：生成完成自动贴回 PS 并收入画廊；点击切为「仅进画廊」抽卡模式", "Auto Place ON: places automatically & saves to gallery. Click for Gallery-Only pick mode.") : pickLocaleText("仅进画廊（抽卡模式）：返图暂不贴回画布，在画廊挑好后再贴回", "Gallery-Only Pick Mode: review results before placing"))}"
       >
-        <span class="run-quick-dot" aria-hidden="true"></span>
         <span>${runtime.escapeHtml(autoReturnOn ? pickLocaleText("自动回贴", "Auto Place") : pickLocaleText("仅进画廊", "Gallery Only"))}</span>
       </button>
       <button
@@ -656,7 +654,6 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         aria-pressed="${blendOn ? "true" : "false"}"
         title="${runtime.escapeHtml(blendUnlocked ? pickLocaleText("返图后自动执行像素对齐与校色（与工具箱双向同步）", "Auto Align & Color Match after return (synced with Toolbox)") : pickLocaleText("对齐与校色需要授权，点击查看授权信息", "Align & Color Match requires license"))}"
       >
-        <span class="run-quick-dot" aria-hidden="true"></span>
         <span>${runtime.escapeHtml(pickLocaleText("对齐校色", "Blend Match"))}${blendUnlocked ? "" : " 🔒"}</span>
       </button>
       <button
@@ -666,7 +663,6 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         aria-pressed="${detailOn ? "true" : "false"}"
         title="${runtime.escapeHtml(pickLocaleText("返图后自动执行细节迁移，保留下方原图高频纹理（若同开对齐校色则自动顺次执行）", "Auto Detail Transfer after placement (runs after Blend Match)"))}"
       >
-        <span class="run-quick-dot" aria-hidden="true"></span>
         <span>${runtime.escapeHtml(pickLocaleText("细节迁移", "Detail Keep"))}</span>
         ${detailOn ? `<span class="run-quick-badge">${detailRadius}px</span>` : ""}
       </button>
@@ -679,7 +675,6 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
               aria-pressed="${antiModOn ? "true" : "false"}"
               title="${runtime.escapeHtml(pickLocaleText("防误审：上传前对普通输入图执行可逆颜色反向（可在 ··· 中切换算法或叠加上下翻转），返图后自动反向还原", "Safe Guard: reversible color inversion before upload and auto-restore on return (configure in ···)"))}"
             >
-              <span class="run-quick-dot" aria-hidden="true"></span>
               <span>${runtime.escapeHtml(pickLocaleText("防误审", "Safe Guard"))}</span>
               ${antiModOn ? `<span class="run-quick-badge">${runtime.escapeHtml(antiModBadge)}</span>` : ""}
             </button>`
@@ -843,15 +838,23 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     return modules.runtime.isPluginRuntime() && !String(state.settings.apiKey || "").trim() ? "RunningHub" : "";
   }
 
+  function setTaskSummaryText(el, text) {
+    if (!el) return;
+    const content = String(text || "").trim();
+    el.textContent = content;
+    el.hidden = !content;
+  }
+
   let showingInputSummary = false;
   function refreshInputSummary() {
     const state = modules.state.state;
     const taskStatusSummary = modules.runtime.getById("taskStatusSummary");
     if (!taskStatusSummary || !state.currentApp || ["quick", "comfyui"].includes(state.workspaceMode) || runState.captureInProgress || isRunCooldownActive()) return;
     const missing = (state.currentApp.inputs || []).find(input => isRequiredInput(input) && isMissingRequiredValue(input, state.formValues[input.key]));
-    taskStatusSummary.textContent = missing
-      ? pickLocaleText(`请先填写必填项 · ${fieldLabel(missing)}`, `Required · ${fieldLabel(missing)}`)
-      : pickLocaleText("输入已就绪", "Inputs ready");
+    setTaskSummaryText(
+      taskStatusSummary,
+      missing ? pickLocaleText(`还缺少必填项：${fieldLabel(missing)}`, `Required: ${fieldLabel(missing)}`) : ""
+    );
   }
 
   function updateRunButtonState() {
@@ -950,33 +953,37 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     showingInputSummary = false;
     if (taskStatusSummary) {
       if (quickMode) {
-        taskStatusSummary.textContent =
+        setTaskSummaryText(
+          taskStatusSummary,
           activeCount > 0
-            ? `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}。`
-            : "后台任务：选择一个快捷入口即可直接运行。";
+            ? `进行中 ${activeCount}/${maxConcurrentTasks}${queuedCount ? ` · 排队 ${queuedCount}` : ""}`
+            : ""
+        );
       } else if (comfyMode) {
-        taskStatusSummary.textContent =
+        setTaskSummaryText(
+          taskStatusSummary,
           activeCount > 0
-            ? `ComfyUI 任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}。`
-            : hasComfyWorkflow
-              ? `ComfyUI 已就绪：${String(comfyState.currentWorkflowName || "工作流")}。`
-              : "ComfyUI：请先连接服务器并选择或导入工作流。";
+            ? `进行中 ${activeCount}/${maxConcurrentTasks}${queuedCount ? ` · 排队 ${queuedCount}` : ""}`
+            : !hasComfyWorkflow
+              ? pickLocaleText("请先连接 ComfyUI 并选择工作流", "Connect ComfyUI and pick a workflow")
+              : ""
+        );
       } else if (!hasCurrentApp) {
-        taskStatusSummary.textContent = "后台任务：无，请先选择应用。";
+        setTaskSummaryText(taskStatusSummary, "");
       } else if (runState.captureInProgress) {
-        taskStatusSummary.textContent = "后台任务：正在从 Photoshop 捕获图像，完成后即可运行。";
+        setTaskSummaryText(taskStatusSummary, pickLocaleText("正在读取 Photoshop 画面…", "Capturing from Photoshop…"));
       } else if (concurrencyReached && localQueueEnabled) {
-        taskStatusSummary.textContent = `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个，本地排队 ${queuedCount} 个；新任务会先排队，空出位置后自动提交。`;
+        setTaskSummaryText(taskStatusSummary, pickLocaleText(`进行中 ${activeCount}/${maxConcurrentTasks} · 排队 ${queuedCount}，空位后自动提交`, `Running ${activeCount}/${maxConcurrentTasks} · Queued ${queuedCount}`));
       } else if (concurrencyReached) {
-        taskStatusSummary.textContent = `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个，已达到并发上限，请等待任务完成或在卡片中取消。`;
+        setTaskSummaryText(taskStatusSummary, pickLocaleText(`已达并发上限（${activeCount}/${maxConcurrentTasks}），请等待任务完成`, `Concurrency full (${activeCount}/${maxConcurrentTasks})`));
       } else if (cooldownActive) {
-        taskStatusSummary.textContent = `后台任务：已进入提交冷却，${cooldownSeconds}s 后可继续发送新任务。`;
+        setTaskSummaryText(taskStatusSummary, pickLocaleText(`请稍候 ${cooldownSeconds}s 再提交`, `Wait ${cooldownSeconds}s`));
       } else if (activeCount > 0) {
-        taskStatusSummary.textContent = `后台任务：进行中 ${activeCount}/${maxConcurrentTasks} 个${queuedCount ? `，本地排队 ${queuedCount} 个` : ""}，可继续发送新任务，也可在卡片中逐个取消。`;
+        setTaskSummaryText(taskStatusSummary, `进行中 ${activeCount}/${maxConcurrentTasks}${queuedCount ? ` · 排队 ${queuedCount}` : ""}`);
       } else if (missingKey) {
-        taskStatusSummary.textContent = pickLocaleText(`尚未配置 ${missingKey} API Key，点击上方按钮前往设置。`, `Add your ${missingKey} API key using the button above.`);
+        setTaskSummaryText(taskStatusSummary, pickLocaleText(`请先填写 ${missingKey} API Key（点上方按钮前往）`, `Set your ${missingKey} API key above`));
       } else if (hasRunningTask) {
-        taskStatusSummary.textContent = `后台任务：当前无进行中任务，已保留最近 ${runningTasks.length} 条任务卡片。`;
+        setTaskSummaryText(taskStatusSummary, "");
       } else {
         showingInputSummary = true;
         refreshInputSummary();

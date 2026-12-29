@@ -922,8 +922,6 @@ body[data-theme-style="glass"] .primary-btn {
 
 body[data-theme-style="glass"] .field-input,
 body[data-theme-style="glass"] .log-window,
-body[data-theme-style="glass"] .summary-strip,
-body[data-theme-style="glass"] .metric-pill,
 body[data-theme-style="glass"] .running-task-item,
 body[data-theme-style="glass"] #viewTools .tool-item,
 body[data-theme-style="glass"] .region-segmented {
@@ -1020,20 +1018,6 @@ body[data-theme-style="cream"] #viewTools .image-splitter-tool-card {
     0 5px 16px rgba(138, 102, 66, 0.1);
 }
 
-/* Subtle colored stationery dot accent before card titles */
-body[data-theme-style="cream"] .card-title::before,
-body[data-theme-style="cream"] .workspace-app-label::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 6px;
-  vertical-align: 1px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
 /* Soft Macaron Tactile Buttons */
 body[data-theme-style="cream"] .ghost-btn,
 body[data-theme-style="cream"] .mini-btn,
@@ -1074,13 +1058,19 @@ body[data-theme-style="cream"] .primary-btn {
 
 body[data-theme-style="cream"] .field-input,
 body[data-theme-style="cream"] .log-window,
-body[data-theme-style="cream"] .input-zone,
-body[data-theme-style="cream"] .picker-list,
-body[data-theme-style="cream"] .selection-meta {
+body[data-theme-style="cream"] .picker-list {
   background: #fffdf9;
   color: #2e241b;
   border: 1.5px solid #dfd0bb;
   box-shadow: inset 0 2px 4px rgba(138, 102, 66, 0.06);
+}
+
+body[data-theme-style="cream"] .input-zone,
+body[data-theme-style="cream"] .selection-meta {
+  background: transparent;
+  color: #2e241b;
+  border: 0;
+  box-shadow: none;
 }
 
 body[data-theme-style="cream"] select.field-input option {
@@ -1088,10 +1078,7 @@ body[data-theme-style="cream"] select.field-input option {
   color: #2e241b;
 }
 
-body[data-theme-style="cream"] .summary-strip,
-body[data-theme-style="cream"] .metric-pill,
 body[data-theme-style="cream"] .status-chip,
-body[data-theme-style="cream"] .version-text,
 body[data-theme-style="cream"] .running-task-item,
 body[data-theme-style="cream"] #viewTools .tool-item,
 body[data-theme-style="cream"] .picker-item,
@@ -1099,6 +1086,14 @@ body[data-theme-style="cream"] .list-item {
   background: #f6ede0;
   border: 1px solid #e2d3be;
   color: #42352a;
+}
+
+body[data-theme-style="cream"] .summary-strip,
+body[data-theme-style="cream"] .metric-pill,
+body[data-theme-style="cream"] .version-text {
+  background: transparent;
+  border: 0;
+  color: #5c4b3c;
 }
 
 body[data-theme-style="cream"] .running-task-item::before {

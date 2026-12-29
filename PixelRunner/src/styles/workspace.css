@@ -13,14 +13,14 @@
 }
 
 .workspace-app-meta {
-  min-height: 40px;
+  min-height: 36px;
   display: flex;
   align-items: center;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(var(--surface-rgb), var(--surface-alpha));
-  border: 1px solid rgba(84, 108, 130, 0.72);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(var(--surface-soft-rgb), 0.45);
+  border: 0;
+  box-shadow: none;
   color: #d7e3ee;
   font-size: 13px;
 }
@@ -219,7 +219,7 @@
 }
 
 .workspace-input-card .input-zone {
-  border-radius: 18px;
+  border-radius: 0;
 }
 
 .workspace-input-card #imageInputContainer,
@@ -621,10 +621,10 @@
 }
 
 .input-zone:hover {
-  border-color: var(--cta-strong);
-  background: rgba(var(--surface-rgb), var(--surface-alpha));
-  transform: translateY(-1px);
-  box-shadow: 0 4px 0 rgba(29, 40, 54, 0.78);
+  border-color: transparent;
+  background: transparent;
+  transform: none;
+  box-shadow: none;
 }
 
 .empty-panel {
@@ -692,34 +692,36 @@
 }
 
 .summary-strip {
-  padding: 6px 8px;
+  padding: 3px 2px;
   border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 10px;
-  line-height: 1.35;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .summary-strip[data-status="success"] {
+  padding: 5px 8px;
   color: #dffbea;
-  border-color: rgba(66, 183, 113, 0.65);
-  background: rgba(45, 112, 71, 0.34);
+  background: rgba(45, 112, 71, 0.28);
 }
 
 .summary-strip[data-status="error"] {
+  padding: 5px 8px;
   color: #ffe3df;
-  border-color: rgba(205, 109, 109, 0.7);
-  background: rgba(113, 49, 49, 0.36);
+  background: rgba(113, 49, 49, 0.32);
 }
 
 .summary-strip[data-status="warn"] {
+  padding: 5px 8px;
   color: #fff2cf;
-  border-color: rgba(214, 171, 83, 0.7);
-  background: rgba(111, 85, 29, 0.36);
+  background: rgba(111, 85, 29, 0.3);
 }
 
 .summary-strip[data-status="pending"],
 .summary-strip[data-status="info"] {
-  color: #e8f2ff;
+  color: var(--muted);
 }
 
 .log-window {

@@ -174,13 +174,11 @@ body[data-theme-preset="focus"] #btnDonateSettings {
 .post-fx-modal-hero {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(214, 169, 112, 0.48);
-  background:
-    radial-gradient(circle at top left, rgba(249, 197, 126, 0.11), transparent 36%),
-    linear-gradient(180deg, rgba(58, 43, 38, 0.96), rgba(33, 30, 34, 0.98));
+  gap: 6px;
+  padding: 4px 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .post-fx-modal-badges {
@@ -196,15 +194,13 @@ body[data-theme-preset="focus"] #btnDonateSettings {
 .post-fx-inline-preview {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(184, 143, 102, 0.46);
-  background:
-    linear-gradient(135deg, rgba(15, 14, 18, 0.76), rgba(46, 37, 39, 0.86)),
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.035) 0 8px, transparent 8px 16px);
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   overflow: hidden;
 }
 
@@ -341,10 +337,10 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   gap: 10px;
   min-width: 0;
   overflow: auto;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(184, 143, 102, 0.38);
-  background: rgba(25, 21, 22, 0.64);
+  padding: 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .post-fx-effect-catalog {
@@ -427,10 +423,11 @@ body[data-theme-preset="focus"] #btnDonateSettings {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border: 1px solid rgba(184, 143, 102, 0.26);
-  border-radius: 7px;
-  background: rgba(25, 21, 22, 0.46);
+  padding: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 
 .post-fx-section-title {

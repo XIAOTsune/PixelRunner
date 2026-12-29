@@ -3,13 +3,10 @@
 }
 
 .space-fx-modal-hero {
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(117, 216, 199, 0.48);
-  background:
-    radial-gradient(circle at top left, rgba(255, 213, 106, 0.1), transparent 34%),
-    radial-gradient(circle at right center, rgba(121, 191, 255, 0.14), transparent 38%),
-    linear-gradient(180deg, rgba(31, 52, 57, 0.95), rgba(20, 30, 42, 0.98));
+  padding: 4px 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .space-fx-modal-badges {
@@ -26,13 +23,11 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  gap: 8px;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(117, 216, 199, 0.42);
-  background:
-    linear-gradient(135deg, rgba(6, 15, 18, 0.74), rgba(18, 39, 45, 0.88)),
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.03) 0 8px, transparent 8px 16px);
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -232,10 +227,10 @@
   gap: 9px;
   min-width: 0;
   overflow: auto;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(117, 216, 199, 0.34);
-  background: rgba(11, 27, 33, 0.58);
+  padding: 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .space-fx-preset-row {

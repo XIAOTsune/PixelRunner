@@ -8,8 +8,8 @@
   gap: 7px;
   padding: 9px 10px;
   border-radius: 10px;
-  border: 1px solid var(--accent-soft);
-  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.62));
+  border: 0;
+  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.42));
 }
 
 .rh-invite-expanded {
@@ -46,8 +46,8 @@
   color: var(--accent);
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(var(--surface-rgb), 0.72);
-  border: 1px solid var(--border);
+  background: rgba(var(--surface-rgb), 0.65);
+  border: 0;
 }
 
 .rh-invite-desc,
@@ -126,8 +126,8 @@
   gap: 7px;
   padding: 9px 10px;
   border-radius: 10px;
-  border: 1px solid var(--accent-soft);
-  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.56));
+  border: 0;
+  background: linear-gradient(180deg, var(--accent-wash), rgba(var(--surface-soft-rgb), 0.42));
 }
 
 .donation-invite-window {
@@ -150,8 +150,8 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: rgba(var(--surface-rgb), 0.68);
+  border: 0;
+  background: rgba(var(--surface-rgb), 0.58);
 }
 
 .donation-invite-meta {

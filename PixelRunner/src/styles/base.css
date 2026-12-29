@@ -309,7 +309,12 @@ button {
 .status-chip,
 .metric-pill,
 .summary-strip {
-  border: 1px solid rgba(58, 75, 92, 0.95);
+  border: 0;
+  background: transparent;
+}
+
+.status-chip {
+  border: 1px solid rgba(58, 75, 92, 0.55);
   background: rgba(var(--surface-soft-rgb), 0.42);
 }
 
@@ -954,15 +959,10 @@ button {
 
 .input-zone {
   padding: 0;
-  border: var(--field-border-width) solid var(--ink);
-  background: rgba(var(--surface-soft-rgb), var(--surface-soft-alpha));
-  border-radius: var(--field-radius);
-  box-shadow: var(--field-shadow);
-  transition:
-    transform var(--motion-base) var(--ease-press),
-    box-shadow var(--motion-base) var(--ease-press),
-    border-color var(--motion-base) var(--ease-standard),
-    background var(--motion-base) var(--ease-standard);
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .workspace-header-strip {
@@ -1004,23 +1004,14 @@ button {
   align-items: center;
   gap: 4px;
   min-height: 20px;
-  padding: 0 5px;
-  border: 1px solid rgba(112, 218, 147, 0.26);
+  padding: 0 6px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: rgba(67, 156, 97, 0.14);
-  color: #bcecc9;
+  background: rgba(var(--surface-soft-rgb), 0.55);
+  color: var(--muted);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
-}
-
-.account-region-badge::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #80e894;
-  box-shadow: 0 0 5px rgba(128, 232, 148, 0.38);
 }
 
 .account-link-status {

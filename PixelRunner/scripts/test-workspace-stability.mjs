@@ -286,7 +286,8 @@ test("run action distinguishes missing keys, required values and a ready batch",
   state.formValues.subject = "test";
   state.settings.batchDrawCount = 3;
   ws.updateRunButtonState();
-  assert.match(summary.textContent, /已就绪/);
+  assert.equal(summary.textContent, "");
+  assert.equal(summary.hidden, true);
   assert.equal(run.textContent, "开始运行 ×3");
   state.currentApp = { id: modules.state.THIRD_PARTY_APP_ID, inputs: [] };
   ws.updateRunButtonState();

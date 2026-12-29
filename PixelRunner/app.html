@@ -98,7 +98,7 @@
             <div class="workspace-app-toolbar">
               <div class="workspace-app-label" data-i18n="workspace.app.selectTitle">选择应用</div>
               <div class="inline-actions workspace-app-actions">
-                <button class="mini-btn" type="button" data-open-relight data-feature-new>3D 打光</button>
+                <button class="mini-btn" type="button" data-open-relight>3D 打光</button>
                 <button id="btnOpenAppPicker" class="mini-btn" type="button" data-i18n="common.actions.switch">切换</button>
                 <button id="btnRefreshWorkspaceApps" class="mini-btn" type="button" data-i18n="common.actions.refresh">刷新</button>
                 <button id="btnCreateQuickEntry" class="mini-btn" type="button" title="把当前应用和参数保存为快捷入口" data-i18n="workspace.app.quickBtn" data-i18n-title="workspace.app.quickBtnTitle">快捷</button>
@@ -112,8 +112,8 @@
 
             <div id="dynamicInputContainer" class="input-zone input-zone-form">
               <div class="empty-panel">
-                <h4 data-i18n="workspace.app.emptyTitle">动态表单区</h4>
-                <p data-i18n="workspace.app.emptyDesc">这里会根据应用输入结构渲染文本、图像、布尔和枚举字段。</p>
+                <h4 data-i18n="workspace.app.emptyTitle">还没有选应用</h4>
+                <p data-i18n="workspace.app.emptyDesc">点上方「切换」选一个应用即可开始。</p>
               </div>
             </div>
             <span id="psDocumentStatus" class="ps-document-ratio" role="status" aria-atomic="true" hidden></span>
@@ -145,7 +145,7 @@
             <div id="runningTaskList" class="running-task-list">
               <div class="running-task-empty" data-i18n="workspace.run.noTasks">当前没有进行中的任务。</div>
             </div>
-            <div id="taskStatusSummary" class="summary-strip" data-i18n="workspace.run.idleSummary">后台任务：暂时空闲</div>
+            <div id="taskStatusSummary" class="summary-strip" hidden></div>
           </section>
 
           <section id="logCard" class="surface-card log-card is-collapsed">
@@ -175,13 +175,11 @@
         <div class="panel-header-strip panel-header-compact">
           <div class="panel-header-main">
             <div class="panel-heading-group">
-              <p class="panel-eyebrow" data-i18n="tools.eyebrow">常用工具</p>
               <h2 class="panel-title" data-i18n="tools.title">工具箱</h2>
             </div>
           </div>
           <div class="panel-header-side">
             <button id="btnDonateTools" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
-            <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -203,11 +201,10 @@
                 <span id="glowStrengthValue" class="status-chip" data-i18n="tools.cards.glow.defaultBadge">自然 47%</span>
                 <span class="status-chip license-tool-status" data-license-status-for="glow" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.glow.desc">点击打开独立预览面板，实时调节高光辉光，再确认生成最终结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.glow.desc">调节高光辉光、柔焦与星芒，生成独立结果层。</p>
             </div>
-            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow" data-i18n="tools.cards.glow.open">打开实时辉光</button>
+            <button id="btnOpenGlowPanel" class="primary-btn glow-open-btn" type="button" data-license-feature="glow" data-i18n="tools.cards.glow.open">打开</button>
           </div>
-          <div id="glowQuickHint" class="summary-strip" data-i18n="tools.cards.glow.hint">默认参数已切换为当前这组更自然的高光辉光手感。</div>
         </section>
 
         <section class="surface-card tool-studio-card tool-space-fx-card">
@@ -221,11 +218,10 @@
                 <span id="spaceFxPresetBadge" class="status-chip" data-i18n="tools.cards.spaceFx.defaultBadge">热浪</span>
                 <span class="status-chip license-tool-status" data-license-status-for="spaceFx" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.spaceFx.desc">生成热浪、气流、刀光等本地空间扭曲效果，实时预览后输出可编辑结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.spaceFx.desc">生成热浪、气流、刀光等扭曲光效，输出独立图层。</p>
             </div>
-            <button id="btnOpenSpaceFxPanel" class="primary-btn space-fx-open-btn" type="button" data-license-feature="spaceFx" data-i18n="tools.cards.spaceFx.open">打开空间特效</button>
+            <button id="btnOpenSpaceFxPanel" class="primary-btn space-fx-open-btn" type="button" data-license-feature="spaceFx" data-i18n="tools.cards.spaceFx.open">打开</button>
           </div>
-          <div id="spaceFxQuickHint" class="summary-strip" data-i18n="tools.cards.spaceFx.hint">点击预览图放置特效中心，滚轮可放大预览，拖动可查看局部。</div>
         </section>
 
         <section class="surface-card tool-studio-card tool-post-fx-card">
@@ -239,11 +235,10 @@
                 <span id="postFxPresetBadge" class="status-chip" data-i18n="tools.cards.postFx.defaultBadge">自然胶片</span>
                 <span class="status-chip license-tool-status" data-license-status-for="postFx" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.postFx.desc">对整张盖印图层施加统一成像与风格化后期：CRT、像素化、风切拖影、破碎与胶片收尾。</p>
+              <p class="subtle-note" data-i18n="tools.cards.postFx.desc">胶片、CCD、CRT、像素化、风切拖影与破碎后期。</p>
             </div>
-            <button id="btnOpenPostFxPanel" class="primary-btn post-fx-open-btn" type="button" data-license-feature="postFx" data-i18n="tools.cards.postFx.open">打开镜头与后期</button>
+            <button id="btnOpenPostFxPanel" class="primary-btn post-fx-open-btn" type="button" data-license-feature="postFx" data-i18n="tools.cards.postFx.open">打开</button>
           </div>
-          <div id="postFxQuickHint" class="summary-strip" data-i18n="tools.cards.postFx.hint">最长边 4000px 预览，应用时重新读取原始尺寸，不改写现有图层。</div>
         </section>
 
         <section class="surface-card tool-studio-card tool-post-fx-card">
@@ -256,11 +251,10 @@
                 <h3 class="card-title" data-i18n="tools.cards.oilPainting.title">油画工坊</h3>
                 <span class="status-chip license-tool-status" data-license-status-for="oilPainting" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.oilPainting.desc">用多层笔触重绘照片，调节干刷、厚涂和细节。</p>
+              <p class="subtle-note" data-i18n="tools.cards.oilPainting.desc">用多层笔触重绘照片，可调干刷、厚涂和细节。</p>
             </div>
-            <button id="btnOpenOilPainting" data-feature-new class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开油画工坊</button>
+            <button id="btnOpenOilPainting" class="primary-btn post-fx-open-btn" type="button" data-license-feature="oilPainting" data-i18n="tools.cards.oilPainting.open">打开</button>
           </div>
-          <div class="summary-strip" data-i18n="tools.cards.oilPainting.hint">本地处理整张画面，按原尺寸输出到新图层。</div>
         </section>
 
         <section class="surface-card tool-studio-card tool-blend-match-card">
@@ -274,14 +268,14 @@
                 <span id="blendMatchModeBadge" class="status-chip" data-i18n="tools.cards.blendMatch.defaultBadge">自动</span>
                 <span class="status-chip license-tool-status" data-license-status-for="blendMatch" data-i18n="common.status.locked">已锁定</span>
               </div>
-              <p class="subtle-note" data-i18n="tools.cards.blendMatch.desc">隐藏当前返图图层后采样原图参考，生成更匹配明度、色彩和边缘过渡的融合结果层。</p>
+              <p class="subtle-note" data-i18n="tools.cards.blendMatch.desc">自动对齐 AI 返图，匹配原图明度、色彩与边缘过渡。</p>
             </div>
-            <button id="btnOpenBlendMatchPanel" class="primary-btn blend-match-open-btn" type="button" data-license-feature="blendMatch" data-i18n="tools.cards.blendMatch.open">打开对齐与校色</button>
+            <button id="btnOpenBlendMatchPanel" class="primary-btn blend-match-open-btn" type="button" data-license-feature="blendMatch" data-i18n="tools.cards.blendMatch.open">打开</button>
           </div>
           <div id="blendMatchQuickHint" class="summary-strip" data-i18n="tools.cards.blendMatch.hint">像素 + 人脸 / 校色 100% / 羽化 72px</div>
           <label class="freq-sep-check-field blend-match-auto-field">
             <input id="blendMatchAutoToggle" type="checkbox" />
-            <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后立即对齐与校色</span>
+            <span data-i18n="tools.cards.blendMatch.autoAfterAi">AI 返图后自动对齐与校色</span>
           </label>
         </section>
 
@@ -293,9 +287,9 @@
               <h3 class="card-title" data-i18n="tools.cards.imageSplitter.title">社交平台切图</h3>
               <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button id="btnOpenImageSplitter" class="primary-btn" type="button" data-i18n="tools.cards.imageSplitter.open">打开切图</button>
+            <button id="btnOpenImageSplitter" class="primary-btn" type="button" data-i18n="tools.cards.imageSplitter.open">打开</button>
           </div>
-          <div class="summary-strip" data-i18n="tools.cards.imageSplitter.hint">本地图片或当前 Photoshop 文档 · JPG / PNG</div>
+          <div class="summary-strip" data-i18n="tools.cards.imageSplitter.hint">支持本地图片或当前 PS 文档，导出 JPG / PNG</div>
         </section>
 
         <section class="surface-card image-splitter-tool-card relight-launcher-card">
@@ -304,16 +298,15 @@
               <h3 class="card-title">3D 打光</h3>
               <span class="status-chip" data-i18n="common.status.freeTool">免费工具</span>
             </div>
-            <button id="btnOpenRelight" class="primary-btn" type="button" data-open-relight data-feature-new>打开布光台</button>
+            <button id="btnOpenRelight" class="primary-btn" type="button" data-open-relight>打开</button>
           </div>
-          <div class="summary-strip">拖动三维灯位实时预览白模/原图布光，生成重打光提示词或直接输出中性灰线性光图层</div>
+          <div class="summary-strip">拖动三维灯位预览布光，生成提示词或输出光影图层</div>
         </section>
 
         <div class="tool-group-grid">
           <section class="surface-card layer-assist-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.layerAssist">图层辅助</h3>
-              <span class="status-chip" data-i18n="tools.groups.layerAssistCount">10 项预置</span>
             </div>
             <div class="tool-list layer-quick-list">
               <article class="tool-item layer-quick-item" tabindex="0">
@@ -363,7 +356,7 @@
                   <h4 data-i18n="tools.items.colorGlaze.title">绘画藏色</h4>
                   <p data-i18n="tools.items.colorGlaze.desc">分别为暗部和亮部添加绘画色彩或珠光，可自动铺色或用黑蒙版手绘。</p>
                 </div>
-                <button id="btnColorGlaze" data-feature-new class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
+                <button id="btnColorGlaze" class="mini-btn" type="button" data-i18n="common.actions.open">打开</button>
               </article>
               <article class="tool-item layer-quick-item" tabindex="0">
                 <div>
@@ -392,34 +385,33 @@
           <section class="surface-card compact-tool-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.filters">滤镜与修复</h3>
-              <span class="status-chip" data-i18n="tools.groups.filtersCount">4 项预置</span>
             </div>
             <div class="tool-list compact-tool-list">
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.gaussianBlur.title">高斯模糊</h4>
-                  <p data-i18n="tools.items.gaussianBlur.desc">保留系统滤镜对话框入口。</p>
+                  <p data-i18n="tools.items.gaussianBlur.desc">打开 PS 高斯模糊。</p>
                 </div>
                 <button id="btnGaussianBlur" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.sharpen.title">锐化</h4>
-                  <p data-i18n="tools.items.sharpen.desc">快速执行常用锐化动作。</p>
+                  <p data-i18n="tools.items.sharpen.desc">快速锐化当前图层。</p>
                 </div>
                 <button id="btnSharpen" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.highPass.title">高反差保留</h4>
-                  <p data-i18n="tools.items.highPass.desc">为精修流程预留可配置入口。</p>
+                  <p data-i18n="tools.items.highPass.desc">提取边缘细节用于锐化。</p>
                 </div>
                 <button id="btnHighPass" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.contentAwareFill.title">内容识别填充</h4>
-                  <p data-i18n="tools.items.contentAwareFill.desc">与选区上下文联动的修复动作。</p>
+                  <p data-i18n="tools.items.contentAwareFill.desc">按选区自动修补画面。</p>
                 </div>
                 <button id="btnContentAwareFill" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
@@ -428,20 +420,19 @@
           <section class="surface-card compact-tool-card">
             <div class="card-head">
               <h3 class="card-title" data-i18n="tools.groups.merge">合并操作</h3>
-              <span class="status-chip" data-i18n="tools.groups.mergeCount">2 项预置</span>
             </div>
             <div class="tool-list compact-tool-list">
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.selectAndMask.title">选择并遮住</h4>
-                  <p data-i18n="tools.items.selectAndMask.desc">打开 Photoshop 原生面板，需先存在选区。</p>
+                  <p data-i18n="tools.items.selectAndMask.desc">精修当前选区边缘（需先有选区）。</p>
                 </div>
                 <button id="btnSelectAndMask" class="mini-btn" type="button" data-i18n="common.actions.run">运行</button>
               </article>
               <article class="tool-item compact-tool-item" tabindex="0">
                 <div>
                   <h4 data-i18n="tools.items.stamp.title">盖印图层</h4>
-                  <p data-i18n="tools.items.stamp.desc">高频合并动作的快捷入口。</p>
+                  <p data-i18n="tools.items.stamp.desc">把可见图层合并成新图层。</p>
                 </div>
                 <button id="btnStamp" class="mini-btn" type="button" data-i18n="common.actions.execute">执行</button>
               </article>
@@ -454,14 +445,12 @@
         <div class="panel-header-strip panel-header-compact">
           <div class="panel-header-main">
             <div class="panel-heading-group">
-              <p class="panel-eyebrow" data-i18n="settings.eyebrow">运行设置</p>
               <h2 class="panel-title" data-i18n="settings.title">设置</h2>
             </div>
           </div>
           <div class="panel-header-side">
             <button id="btnDonateSettings" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
             <button id="btnSettingsUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-            <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
           </div>
         </div>
 
@@ -507,7 +496,7 @@
                   <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
                   <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
                 </div>
-                <!--desktop:api--><input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="保存在宿主本地存储中" data-i18n-placeholder="settings.api.apiKeyPlaceholder" /><!--/desktop:api-->
+                <!--desktop:api--><input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="粘贴你的 API Key" data-i18n-placeholder="settings.api.apiKeyPlaceholder" /><!--/desktop:api-->
                 <div id="runningHubApiGuide" class="rh-api-guide">
                   <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
                   <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
@@ -561,8 +550,7 @@
                 <button id="btnDeleteApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.delete">删除</button>
                 <button id="btnSaveSettings" class="primary-btn" type="button" data-i18n="settings.api.saveSettings">保存设置</button>
               </div>
-              <div id="apiProfileList" class="api-profile-list"></div>
-              <div id="settingsStatusSummary" class="summary-strip" data-i18n="settings.api.notLoaded">设置尚未加载</div>
+              <div id="settingsStatusSummary" class="summary-strip" data-auto-hide="true" hidden></div>
             </div>
           </section>
 
@@ -609,12 +597,7 @@
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body bundle-transfer-body">
-              <p class="subtle-note" data-i18n="settings.bundle.desc">资料包会打包应用、提示词分类、提示词预设和快捷入口。RunningHub 国内版与国际版应用会分区保存，导入旧版资料包时无区域信息的应用会归入国内版。</p>
-              <div class="bundle-guide">
-                <span data-i18n="settings.bundle.guide1">导出会同时备份两个区域的应用</span>
-                <span data-i18n="settings.bundle.guide2">导入按“区域 + 名称”合并，同名应用不会串区</span>
-                <span data-i18n="settings.bundle.guide3">新版分类完全兼容旧模板 JSON</span>
-              </div>
+              <p class="subtle-note" data-i18n="settings.bundle.desc">打包备份应用、提示词预设与快捷入口；国内版和国际版分区保存，导入时自动合并。</p>
               <div class="bundle-manager-head">
                 <span class="field-label" data-i18n="settings.bundle.activeLabel">当前资料包</span>
               </div>
@@ -648,7 +631,6 @@
               <span class="settings-collapse-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M4.25 6.25L8 10l3.75-3.75"/></svg></span>
             </summary>
             <div class="form-stack collapsible-body">
-              <div class="summary-strip" data-i18n="settings.advanced.autoSaveHint">这里的选项会在修改后自动保存并立即生效。</div>
               <div class="dual-grid">
                 <label class="field">
                   <span class="field-label" data-i18n="settings.advanced.pollInterval">轮询间隔（秒）</span>
@@ -827,7 +809,7 @@
               <div class="action-row">
                 <button id="btnClearThemeImage" class="secondary-btn" type="button" data-i18n="settings.theme.clearImage">移除照片</button>
               </div>
-              <div id="themeStatusSummary" class="summary-strip" data-i18n="settings.theme.hint">风格与配色可自由组合，选择后立即预览并保存。</div>
+              <div id="themeStatusSummary" class="summary-strip" data-auto-hide="true" hidden></div>
             </div>
           </details>
 
@@ -973,12 +955,11 @@
                     <select id="thirdPartyGeminiDefaultResolutionInput" class="field-input"></select>
                   </label>
                 </div>
-                <span class="field-hint settings-field-hint" data-i18n="settings.thirdParty.modelListHint">模型列表来自当前渠道；刷新失败时会保留已保存模型。</span>
               </div>
               <div class="action-row">
                 <button id="btnSaveThirdPartySettings" class="primary-btn" type="button" data-i18n="settings.thirdParty.save">保存第三方设置</button>
               </div>
-              <div id="thirdPartyStatusSummary" class="summary-strip" data-i18n="settings.thirdParty.summary">第三方 API 卡片始终显示在工作台应用切换中；运行前请完成当前供应商配置。</div>
+              <div id="thirdPartyStatusSummary" class="summary-strip" data-auto-hide="true" hidden></div>
             </div>
           </details>
 
@@ -1006,7 +987,7 @@
                 <button id="btnOpenUpdateHistory" class="secondary-btn" type="button" data-i18n="settings.update.historyAndRollback">历史版本与回退</button>
                 <button id="btnOpenReleasesPage" class="secondary-btn" type="button" data-i18n="settings.update.openReleases">前往下载页</button>
               </div>
-              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-i18n="settings.update.defaultSummary">点击「检查更新」查看新版本，或点击「历史版本与回退」查看过往更新记录与下载旧版本。</div>
+              <div id="updateCheckStatusSummary" class="summary-strip" role="status" data-auto-hide="true" hidden></div>
             </div>
           </details>
         </div>
@@ -1019,7 +1000,6 @@
     <section class="overlay-card license-feature-modal-card" aria-labelledby="licenseFeatureTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.licenseModal.kicker">授权</p>
           <h3 id="licenseFeatureTitle" class="card-title" data-i18n="workspace.licenseModal.title">该功能需要授权</h3>
         </div>
         <button id="licenseFeatureModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1036,7 +1016,6 @@
     <section class="overlay-card resizable-overlay-card app-picker-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
           <h3 id="appPickerTitle" class="card-title" data-i18n="workspace.appPicker.title">选择与管理应用</h3>
         </div>
         <button id="appPickerModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1163,7 +1142,6 @@
     <section class="overlay-card quick-entry-name-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
           <h3 id="quickEntryNameTitle" class="card-title" data-i18n="workspace.quickEntry.addTitle">添加到快捷入口</h3>
         </div>
         <button id="quickEntryNameModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1186,7 +1164,6 @@
     <section class="overlay-card quick-entry-name-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.appPicker.kicker">工作台</p>
           <h3 class="card-title" data-i18n="workspace.quickEntry.deleteTitle">删除快捷入口</h3>
         </div>
         <button id="quickEntryDeleteModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1223,7 +1200,6 @@
     <section class="overlay-card resizable-overlay-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.templatePicker.kicker">工作台</p>
           <h3 id="templatePickerTitle" class="card-title" data-i18n="workspace.templatePicker.title">选择提示词模板</h3>
         </div>
         <button id="templatePickerModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1254,7 +1230,6 @@
     <section class="overlay-card resizable-overlay-card effect-preset-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.effectLibrary.kicker">第三方 API · 图形化效果</p>
           <h3 id="effectPresetModalTitle" class="card-title" data-i18n="workspace.effectLibrary.title">效果预设库</h3>
         </div>
         <button id="effectPresetModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1315,13 +1290,12 @@
     <section class="overlay-card ai-optimize-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="workspace.aiOptimize.kicker">工作台辅助工具</p>
           <h3 class="card-title" data-i18n="workspace.aiOptimize.title">AI优化提示词</h3>
         </div>
         <button id="aiOptimizeModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
-      <div id="aiOptimizeGuide" class="summary-strip ai-optimize-guide" data-i18n="workspace.aiOptimize.guide">请先在当前应用中导入图片并填写主提示词，然后再使用 AI优化。</div>
+      <div id="aiOptimizeGuide" class="summary-strip ai-optimize-guide" data-i18n="workspace.aiOptimize.guide">请先在工作台载入图片并填写提示词。</div>
 
       <div class="ai-optimize-modal-grid">
         <section class="ai-optimize-block">
@@ -1329,26 +1303,26 @@
             <h4 class="card-title" data-i18n="workspace.aiOptimize.currentContent">当前内容</h4>
           </div>
           <div class="ai-optimize-image-card">
-            <img id="aiOptimizeImagePreview" class="ai-optimize-image-preview" alt="当前图片预览" data-i18n-alt="workspace.aiOptimize.imageAlt" hidden />
-            <div id="aiOptimizeImageMeta" class="summary-strip" data-i18n="workspace.aiOptimize.noImage">未检测到可用图片输入</div>
+            <div class="ai-optimize-image-stage">
+              <img id="aiOptimizeImagePreview" class="ai-optimize-image-preview" alt="当前图片预览" data-i18n-alt="workspace.aiOptimize.imageAlt" hidden />
+              <div id="aiOptimizeImageMeta" class="summary-strip ai-optimize-image-meta" data-i18n="workspace.aiOptimize.noImage">还没有可用图片</div>
+            </div>
           </div>
           <div class="ai-optimize-image-picker-wrap">
             <div class="ai-optimize-block-head ai-optimize-subhead">
               <h5 class="card-title" data-i18n="workspace.aiOptimize.refImage">参考图片</h5>
               <div id="aiOptimizeImageMode" class="inline-actions ai-optimize-image-mode"></div>
             </div>
-            <div id="aiOptimizeImageModeHint" class="summary-strip" data-i18n="workspace.aiOptimize.refImageHint">当前会使用你选中的这张图作为 AI优化参考图。</div>
+            <div id="aiOptimizeImageModeHint" class="summary-strip" hidden></div>
             <div id="aiOptimizeImagePicker" class="picker-list ai-optimize-image-picker"></div>
           </div>
           <label class="field">
             <span class="field-label" data-i18n="workspace.aiOptimize.originalPrompt">原始提示词</span>
-            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.originalPromptHint">这里会自动带入当前应用主 prompt。运行前可以微调，但不会自动覆盖原字段。</span>
-            <textarea id="aiOptimizePromptInput" class="field-input field-textarea" rows="5" placeholder="这里会自动带入当前主 prompt" data-i18n-placeholder="workspace.aiOptimize.originalPromptPlaceholder"></textarea>
+            <textarea id="aiOptimizePromptInput" class="field-input field-textarea" rows="5" placeholder="输入或微调当前提示词" data-i18n-placeholder="workspace.aiOptimize.originalPromptPlaceholder"></textarea>
           </label>
           <label class="field">
-            <span class="field-label" data-i18n="workspace.aiOptimize.extraReq">附加优化要求</span>
-            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.extraReqHint">这里用于补充你希望 AI 重点优化的方向，例如保留主体、强化光影、控制风格等。</span>
-            <textarea id="aiOptimizeExtraInput" class="field-input field-textarea" rows="3" placeholder="例如：保留主体姿态，强化 3D 效果，减少背景杂乱" data-i18n-placeholder="workspace.aiOptimize.extraReqPlaceholder"></textarea>
+            <span class="field-label" data-i18n="workspace.aiOptimize.extraReq">补充要求</span>
+            <textarea id="aiOptimizeExtraInput" class="field-input field-textarea" rows="3" placeholder="例如：保留主体姿态，加强光影，减少背景杂乱" data-i18n-placeholder="workspace.aiOptimize.extraReqPlaceholder"></textarea>
           </label>
         </section>
 
@@ -1360,7 +1334,7 @@
             <button id="btnStartAiOptimize" class="primary-btn" type="button" data-i18n="workspace.aiOptimize.start">开始优化</button>
           </div>
           <div id="aiOptimizeTaskCard"></div>
-          <div id="aiOptimizeStatus" class="summary-strip" data-i18n="workspace.aiOptimize.statusIdle">点击“开始优化”后，这里会显示 AI 返回的优化提示词。</div>
+          <div id="aiOptimizeStatus" class="summary-strip" data-auto-hide="true" hidden></div>
 
           <div class="ai-optimize-block-head">
             <h4 class="card-title" data-i18n="workspace.aiOptimize.resultTitle">优化结果</h4>
@@ -1371,8 +1345,7 @@
           </div>
           <label class="field">
             <span class="field-label" data-i18n="workspace.aiOptimize.resultText">结果文本</span>
-            <span class="field-hint ai-optimize-field-hint" data-i18n="workspace.aiOptimize.resultHint">这里显示 RunningHub 返回的 `.txt` 内容。确认没问题后，再手动选择“替换当前”或“追加到当前”。</span>
-            <textarea id="aiOptimizeResultInput" class="field-input field-textarea ai-optimize-result-input" rows="10" placeholder="点击“开始优化”后，这里会显示 AI 返回的优化提示词。" data-i18n-placeholder="workspace.aiOptimize.statusIdle"></textarea>
+            <textarea id="aiOptimizeResultInput" class="field-input field-textarea ai-optimize-result-input" rows="10" placeholder="点「开始优化」生成润色后的提示词。" data-i18n-placeholder="workspace.aiOptimize.statusIdle"></textarea>
           </label>
         </section>
       </div>
@@ -1398,7 +1371,6 @@
     <section class="overlay-card donation-overlay-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.actions.supportAndGuide">支持与教程</p>
           <h3 class="card-title" data-i18n="common.guide.support">感谢支持像素起子</h3>
         </div>
         <button id="donationModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1454,8 +1426,8 @@
         </button>
       </div>
 
-      <div id="donationStatusHint" class="summary-strip donation-status">二维码已就绪，可点击二维码尝试打开链接。</div>
-      <div class="donation-tip">感谢支持。可直接手机扫码；如果当前环境支持，也可以点击二维码尝试唤起对应链接。</div>
+      <div id="donationStatusHint" class="summary-strip donation-status" data-auto-hide="true" hidden></div>
+      <div class="donation-tip">手机扫码或点击二维码打开链接，感谢支持。</div>
     </section>
   </div>
 
@@ -1464,7 +1436,6 @@
     <section class="overlay-card studio-modal-card space-fx-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 class="card-title" data-i18n="tools.cards.spaceFx.title">空间特效</h3>
         </div>
         <button id="spaceFxModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1481,7 +1452,7 @@
       </div>
 
       <div class="space-fx-workbench">
-        <div id="spaceFxInlinePreview" class="space-fx-inline-preview" hidden>
+        <div id="spaceFxInlinePreview" class="space-fx-inline-preview">
           <div class="space-fx-lab-grid">
             <figure class="space-fx-lab-tile">
               <div id="spaceFxPreviewViewport" class="space-fx-preview-viewport">
@@ -1504,7 +1475,6 @@
                   <button id="btnSpaceFxCompare" class="mini-btn studio-compare-btn" type="button" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.compareHold" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
                 </div>
               </div>
-              <figcaption data-i18n="tools.spaceFx.previewCaption">空间特效预览</figcaption>
             </figure>
           </div>
           <div id="spaceFxPreviewMeta" class="space-fx-preview-meta" data-i18n="tools.spaceFx.previewMeta">打开面板后会捕获当前图像。</div>
@@ -1595,7 +1565,7 @@
         </div>
       </div>
 
-      <div id="spaceFxHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.spaceFx.hint">空间特效使用本地 Canvas 位移纹理生成，不依赖 AI 模型或 Photoshop 原生置换对话框。</div>
+      <div id="spaceFxHint" class="summary-strip" role="status" aria-live="polite" data-auto-hide="true" hidden></div>
     </section>
   </div>
 
@@ -1679,7 +1649,6 @@
     <section class="overlay-card studio-modal-card post-fx-modal-card" aria-labelledby="postFxTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 id="postFxTitle" class="card-title" data-i18n="tools.cards.postFx.title">镜头与后期</h3>
         </div>
         <button id="postFxModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -1691,11 +1660,10 @@
           <span id="postFxPresetBadgeModal" class="status-chip" data-i18n="tools.postFx.presetNatural">自然胶片</span>
           <span class="status-chip" data-i18n="tools.postFx.stampedBadge">盖印当前可见内容</span>
         </div>
-        <p class="subtle-note" data-i18n="tools.postFx.heroNote">从效果目录选择一种全图后期；预览使用最长边 4000px，应用时按原尺寸输出新图层。</p>
       </div>
 
       <div class="post-fx-workbench">
-        <div id="postFxInlinePreview" class="post-fx-inline-preview" hidden>
+        <div id="postFxInlinePreview" class="post-fx-inline-preview">
           <figure class="post-fx-preview-tile">
             <div id="postFxPreviewViewport" class="post-fx-preview-viewport">
               <img id="postFxSourceImage" class="post-fx-base-image" alt="镜头与后期原图预览" />
@@ -1711,7 +1679,6 @@
                 <button class="mini-btn post-fx-preview-mode-btn" type="button" data-post-fx-preview-mode="original" title="按住或长按空格键对比原图" data-i18n="tools.preview.modeOriginal" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
               </div>
             </div>
-            <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
           </figure>
           <div id="postFxPreviewMeta" class="post-fx-preview-meta" data-i18n="tools.postFx.previewMeta">打开面板后会捕获当前可见内容。</div>
         </div>
@@ -1816,7 +1783,7 @@
         </div>
       </div>
 
-      <div id="postFxHint" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.postFx.hint">打开面板后会捕获当前可见内容，在插件内生成统一的全图后期预览。</div>
+      <div id="postFxHint" class="summary-strip" role="status" aria-live="polite" data-auto-hide="true" hidden></div>
     </section>
   </div>
 
@@ -1825,8 +1792,7 @@
     <section class="overlay-card studio-modal-card glow-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
-          <h3 class="card-title" data-i18n="tools.glow.modalTitle">实时辉光预览面板</h3>
+          <h3 class="card-title" data-i18n="tools.glow.modalTitle">实时辉光</h3>
         </div>
         <button id="glowModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
@@ -1839,12 +1805,11 @@
             <span id="glowRadiusValue" class="status-chip">扩散 20</span>
             <span id="glowThresholdValue" class="status-chip">阈值 0.20</span>
           </div>
-          <p class="subtle-note" data-i18n="tools.glow.heroNote">拖动滑杆只更新插件内预览，确认应用时才写回 Photoshop，减少大图层来回交换。</p>
         </div>
       </div>
 
       <div class="glow-workbench">
-        <div id="glowInlinePreview" class="glow-inline-preview" hidden>
+        <div id="glowInlinePreview" class="glow-inline-preview">
           <div class="glow-lab-grid">
             <figure class="glow-lab-tile glow-lab-tile-wide">
               <div id="glowPreviewViewport" class="glow-preview-viewport">
@@ -1861,7 +1826,6 @@
                   <button id="btnGlowCompare" class="mini-btn studio-compare-btn" type="button" aria-pressed="false" title="按住或长按空格键对比原图" data-i18n="tools.preview.compareHold" data-i18n-title="tools.preview.compareHoldTitle">原图</button>
                 </div>
               </div>
-              <figcaption data-i18n="tools.preview.resultCaption">预览结果</figcaption>
             </figure>
           </div>
           <div id="glowPreviewMeta" class="glow-preview-meta" data-i18n="tools.glow.previewMeta">等待捕获图像</div>
@@ -1964,7 +1928,7 @@
         </div>
       </div>
 
-      <div id="glowHint" class="summary-strip" data-i18n="tools.glow.hint">打开面板后会捕获当前图像，在插件内生成 CPU 辉光预览。</div>
+      <div id="glowHint" class="summary-strip" data-auto-hide="true" hidden></div>
     </section>
   </div>
 
@@ -2045,7 +2009,6 @@
     <section class="overlay-card studio-modal-card freq-sep-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 class="card-title" data-i18n="tools.freqSep.title">高低频分离</h3>
         </div>
         <button id="freqSepModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -2121,7 +2084,6 @@
     <section class="overlay-card studio-modal-card detail-transfer-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 class="card-title" data-i18n="tools.detailTransfer.title">细节迁移</h3>
         </div>
         <button id="detailTransferModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -2182,15 +2144,13 @@
     <section class="overlay-card studio-modal-card blend-match-modal-card">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 class="card-title" data-i18n="tools.cards.blendMatch.title">对齐与校色</h3>
         </div>
         <button id="blendMatchModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
       </div>
 
       <div class="blend-match-status-panel">
-        <span id="blendMatchPanelStatus" class="status-chip" data-i18n="tools.blendMatch.currentLayer">当前图层：使用 Photoshop 当前活动图层</span>
-        <p class="subtle-note" data-i18n="tools.blendMatch.heroNote">执行时会临时隐藏当前图层采样参考画面，完成或失败都会恢复图层状态。</p>
+        <span id="blendMatchPanelStatus" class="status-chip" data-i18n="tools.blendMatch.currentLayer">目标：当前选中图层</span>
       </div>
 
       <div class="blend-match-workbench">
@@ -2294,7 +2254,6 @@
     <section class="overlay-card studio-modal-card image-split-modal-card" aria-labelledby="imageSplitTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="common.nav.tools">工具箱</p>
           <h3 id="imageSplitTitle" class="card-title" data-i18n="tools.imageSplitter.title">社交平台切图</h3>
         </div>
         <button id="imageSplitModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>
@@ -2357,10 +2316,10 @@
         <button id="btnImageSplitChooseFolder" class="secondary-btn" type="button" data-i18n="tools.imageSplitter.chooseFolder">选择导出文件夹</button>
       </div>
       <div class="image-split-footer">
-        <span id="imageSplitLayoutMeta" class="image-split-layout-meta" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</span>
+        <span id="imageSplitLayoutMeta" class="image-split-layout-meta"></span>
         <button id="btnImageSplitExport" class="primary-btn" type="button" disabled data-i18n="tools.imageSplitter.export">导出切片</button>
       </div>
-      <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite" data-i18n="tools.imageSplitter.waitingImage">等待载入图片</div>
+      <div id="imageSplitExportStatus" class="summary-strip" role="status" aria-live="polite" data-auto-hide="true" hidden></div>
     </section>
   </div>
 
@@ -2369,7 +2328,6 @@
     <section class="overlay-card update-modal-card" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
       <div class="card-head">
         <div>
-          <p class="card-kicker" data-i18n="settings.update.title">在线更新</p>
           <h3 id="updateModalTitle" class="card-title" data-i18n="settings.update.modalTitle">版本更新与回退</h3>
         </div>
         <button id="updateModalClose" class="mini-btn" type="button" data-i18n="common.actions.close">关闭</button>

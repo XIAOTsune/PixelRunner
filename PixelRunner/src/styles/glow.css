@@ -6,13 +6,10 @@
 }
 
 .glow-modal-hero {
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(98, 128, 152, 0.55);
-  background:
-    radial-gradient(circle at top left, rgba(255, 213, 106, 0.1), transparent 34%),
-    radial-gradient(circle at right center, rgba(159, 220, 255, 0.12), transparent 38%),
-    linear-gradient(180deg, rgba(34, 48, 63, 0.96), rgba(26, 36, 48, 0.98));
+  padding: 6px 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .glow-modal-hero-copy {
@@ -44,13 +41,11 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  gap: 8px;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(98, 128, 152, 0.46);
-  background:
-    linear-gradient(135deg, rgba(9, 14, 21, 0.72), rgba(30, 44, 57, 0.88)),
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.035) 0 8px, transparent 8px 16px);
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -262,14 +257,14 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
   max-height: calc(100vh - 128px);
   overflow: auto;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(98, 128, 152, 0.38);
-  background: rgba(14, 24, 34, 0.58);
+  padding: 2px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
 }
 
 .glow-param-line {
@@ -294,9 +289,9 @@
 .glow-slider-field {
   flex: 1 1 auto;
   gap: 6px;
-  padding: 8px;
+  padding: 6px 8px;
   border-radius: 8px;
-  background: rgba(16, 27, 38, 0.52);
+  background: rgba(var(--surface-soft-rgb), 0.36);
 }
 
 .glow-slider-stack .glow-star-control,

@@ -571,7 +571,7 @@ export function createFormInputs({
             <button class="mini-btn image-capture-local-btn" type="button" data-action="select-local-image" data-form-key="${runtime.escapeHtml(key)}">${localLabel}</button>
             <input class="local-image-file-input" type="file" accept="image/*" data-local-image-key="${runtime.escapeHtml(key)}" hidden />
           </div>
-          ${hasAssignedAsset ? `<div class="image-capture-stage-note">${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}</div>` : ""}
+          <div class="image-capture-stage-note">${hasAssignedAsset ? `${runtime.escapeHtml(captureSource)}${captureMeta ? ` · ${runtime.escapeHtml(captureMeta)}` : ""}` : ""}</div>
         </div>
         ${input.warning ? `<span class="dynamic-field-hint mj-v9-warning" role="status">${runtime.escapeHtml(input.warning)}</span>` : ""}
         ${input.hint ? `<span class="dynamic-field-hint">${runtime.escapeHtml(input.hint)}</span>` : ""}
@@ -582,11 +582,10 @@ export function createFormInputs({
   function formatPromptLengthHint(value) {
     const text = String(value || "");
     const length = modules.templates.getTextLength(text);
-    const tail = modules.templates.getTailPreview(text, 24);
     const hintText = pickLocaleText(
-      "长度 {length} 字符 | 末尾预览 {tail}",
-      "{length} chars | End: {tail}",
-      { length, tail }
+      "提示词较长（{length} 字符）",
+      "Long prompt ({length} chars)",
+      { length }
     );
     return {
       text: hintText,
