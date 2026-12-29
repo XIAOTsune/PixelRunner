@@ -16,7 +16,10 @@
 #include <windowsx.h>
 #include <map>
 #include <algorithm>
+#include <cctype>
+#include <cwctype>
 #include <fstream>
+#include <objbase.h>
 
 #ifdef __MINGW32__
 __CRT_UUID_DECL(ICoreWebView2_3,0xa0d6df20,0x3b92,0x416d,0xaa,0x0c,0x43,0x7a,0x9c,0x72,0x78,0x57)
@@ -229,6 +232,143 @@ bool openLocalFolder(const std::wstring& folderPath){
   if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&FILE_ATTRIBUTE_DIRECTORY)==0)throw std::runtime_error("Folder does not exist");
   const HINSTANCE launched=ShellExecuteW(nullptr,L"open",folderPath.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
   return reinterpret_cast<INT_PTR>(launched)>32;
+}
+static std::string escapePsSingleQuoted(const std::string& value){
+  std::string out;out.reserve(value.size()+8);
+  for(char ch:value){out.push_back(ch);if(ch=='\'')out.push_back('\'');}
+  return out;
+}
+static std::wstring createUniqueToken(){
+  GUID guid{};
+  if(SUCCEEDED(CoCreateGuid(&guid))){
+    wchar_t buf[64]{};
+    const int n=StringFromGUID2(guid,buf,static_cast<int>(std::size(buf)));
+    if(n>2){
+      std::wstring raw(buf+1,static_cast<size_t>(n-3));
+      raw.erase(std::remove(raw.begin(),raw.end(),L'-'),raw.end());
+      return raw;
+    }
+  }
+  return std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+}
+static std::wstring resolvePowerShellExe(){
+  wchar_t sysBuf[MAX_PATH*2]{};
+  const UINT len=GetSystemDirectoryW(sysBuf,static_cast<UINT>(std::size(sysBuf)));
+  if(len>0&&len<std::size(sysBuf)){
+    const auto candidate=std::filesystem::path(sysBuf)/L"WindowsPowerShell"/L"v1.0"/L"powershell.exe";
+    std::error_code ec;
+    if(std::filesystem::is_regular_file(candidate,ec))return candidate.wstring();
+  }
+  return L"powershell.exe";
+}
+static bool isSha256Hex(const std::string& value){
+  if(value.size()!=64)return false;
+  for(unsigned char ch:value){if(!std::isxdigit(ch))return false;}
+  return true;
+}
+bool launchUpdateInstaller(const std::wstring& payload){
+  if(payload.empty())throw std::runtime_error("Update archive path is empty");
+  std::wstring zipPath=payload;
+  std::string expectedSha256;
+  const std::string payloadUtf8=utf8(payload);
+  if(!payloadUtf8.empty()&&payloadUtf8.front()=='{'){
+    const auto parsed=Json::parse(payloadUtf8);
+    if(!parsed.is_object())throw std::runtime_error("Invalid update installer payload");
+    zipPath=utf16(parsed.value("zipPath",""));
+    expectedSha256=parsed.value("expectedSha256","");
+    std::transform(expectedSha256.begin(),expectedSha256.end(),expectedSha256.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+    if(!expectedSha256.empty()&&!isSha256Hex(expectedSha256))throw std::runtime_error("Invalid update archive SHA-256");
+  }
+  if(zipPath.empty())throw std::runtime_error("Update archive path is empty");
+  std::error_code ec;
+  const std::filesystem::path canonicalZip=std::filesystem::canonical(zipPath,ec);
+  if(ec||!std::filesystem::is_regular_file(canonicalZip,ec))throw std::runtime_error("Update archive does not exist");
+  std::wstring ext=canonicalZip.extension().wstring();
+  std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
+  if(ext!=L".zip")throw std::runtime_error("Update archive must be a .zip file");
+
+  std::wstring psDir;
+  wchar_t exeBuf[MAX_PATH*4]{};
+  const DWORD exeLen=GetModuleFileNameW(nullptr,exeBuf,static_cast<DWORD>(std::size(exeBuf)));
+  if(exeLen>0&&exeLen<std::size(exeBuf)){
+    const std::filesystem::path exePath(exeBuf);
+    std::wstring exeName=exePath.filename().wstring();
+    std::transform(exeName.begin(),exeName.end(),exeName.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
+    if(exeName==L"photoshop.exe")psDir=exePath.parent_path().wstring();
+  }
+
+  wchar_t tempBuf[MAX_PATH*2]{};
+  const DWORD tempLen=GetTempPathW(static_cast<DWORD>(std::size(tempBuf)),tempBuf);
+  if(tempLen==0||tempLen>=std::size(tempBuf))throw std::runtime_error("Unable to resolve TEMP folder");
+  const std::filesystem::path updateRoot=std::filesystem::path(tempBuf)/L"PixelRunnerUpdate";
+  std::filesystem::create_directories(updateRoot,ec);
+  if(ec)throw std::runtime_error("Unable to prepare update temp directory");
+
+  const std::filesystem::path runDir=updateRoot/(L"run-"+createUniqueToken());
+  if(!std::filesystem::create_directory(runDir,ec)||ec)throw std::runtime_error("Unable to create isolated update directory");
+  const std::filesystem::path scriptPath=runDir/L"run-update.ps1";
+  const std::wstring psExe=resolvePowerShellExe();
+
+  const std::string zipUtf8=escapePsSingleQuoted(utf8(canonicalZip.wstring()));
+  const std::string psDirUtf8=escapePsSingleQuoted(utf8(psDir));
+  const std::string runDirUtf8=escapePsSingleQuoted(utf8(runDir.wstring()));
+  const std::string psExeUtf8=escapePsSingleQuoted(utf8(psExe));
+  const std::string shaUtf8=escapePsSingleQuoted(expectedSha256);
+  const std::string scriptBody=
+    "$ErrorActionPreference = 'Stop'\r\n"
+    "$ProgressPreference = 'SilentlyContinue'\r\n"
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem\r\n"
+    "Add-Type -AssemblyName System.Windows.Forms\r\n"
+    "$zipPath = '"+zipUtf8+"'\r\n"
+    "$psDir = '"+psDirUtf8+"'\r\n"
+    "$runDir = '"+runDirUtf8+"'\r\n"
+    "$psExe = '"+psExeUtf8+"'\r\n"
+    "$expectedSha256 = '"+shaUtf8+"'\r\n"
+    "$extractDir = Join-Path $runDir 'extract'\r\n"
+    "try {\r\n"
+    "  if ($expectedSha256) {\r\n"
+    "    $stream = [IO.File]::OpenRead($zipPath)\r\n"
+    "    $sha = [Security.Cryptography.SHA256]::Create()\r\n"
+    "    try { $actualSha = ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }\r\n"
+    "    finally { $sha.Dispose(); $stream.Dispose() }\r\n"
+    "    if ($actualSha -ne $expectedSha256) { throw '安装包 SHA-256 复核不匹配，已取消自动更新。' }\r\n"
+    "  }\r\n"
+    "  [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)\r\n"
+    "  $installScript = Get-ChildItem -LiteralPath $extractDir -Filter 'install.ps1' -Recurse -File | Where-Object { $_.Directory.Name -eq 'files' } | Select-Object -First 1\r\n"
+    "  if (!$installScript) { throw '安装包中未找到 files\\install.ps1，请重新下载安装包。' }\r\n"
+    "  $filesDir = $installScript.Directory.FullName\r\n"
+    "  if (!(Test-Path -LiteralPath (Join-Path $filesDir 'operations.ps1')) -or !(Test-Path -LiteralPath (Join-Path $filesDir 'checksums.json'))) { throw '安装包结构不完整，请重新下载安装包。' }\r\n"
+    "  $psArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File',$installScript.FullName,'-WaitForExit')\r\n"
+    "  if ($psDir) { $psArgs += @('-PhotoshopPath',$psDir) }\r\n"
+    "  & $psExe @psArgs\r\n"
+    "} catch {\r\n"
+    "  [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, '像素起子自动更新失败', 'OK', 'Error') | Out-Null\r\n"
+    "} finally {\r\n"
+    "  if (Test-Path -LiteralPath $runDir) { Remove-Item -LiteralPath $runDir -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+    "}\r\n";
+
+  HANDLE file=CreateFileW(scriptPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE){
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to create update bootstrap script");
+  }
+  static constexpr unsigned char bom[3]={0xEF,0xBB,0xBF};
+  DWORD written=0;
+  const bool okBom=WriteFile(file,bom,3,&written,nullptr)&&written==3;
+  const bool okBody=okBom&&WriteFile(file,scriptBody.data(),static_cast<DWORD>(scriptBody.size()),&written,nullptr)&&written==scriptBody.size();
+  CloseHandle(file);
+  if(!okBody){
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to write update bootstrap script");
+  }
+
+  const std::wstring params=L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+scriptPath.wstring()+L"\"";
+  const HINSTANCE launched=ShellExecuteW(nullptr,L"runas",psExe.c_str(),params.c_str(),nullptr,SW_HIDE);
+  if(reinterpret_cast<INT_PTR>(launched)<=32){
+    std::filesystem::remove_all(runDir,ec);
+    return false;
+  }
+  return true;
 }
 bool postWindowMessage(const std::string& message){
   if(stopping||!hwnd)throw std::runtime_error("Native window is not open");

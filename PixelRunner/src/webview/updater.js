@@ -28,6 +28,7 @@ import {
     currentVersion: normalizeSemver(typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion) || manifestVersion,
     displayVersion: typeof PIXELRUNNER_DISPLAY_VERSION === "string" ? PIXELRUNNER_DISPLAY_VERSION : manifestVersion,
     flavor: normalizeBuildFlavor(typeof PIXELRUNNER_BUILD_FLAVOR === "string" ? PIXELRUNNER_BUILD_FLAVOR : "uxp-standard"),
+    canAutoInstall: false,
     prefs: { ...DEFAULT_PREFS },
     latestResult: null,
     historyReleases: [],
@@ -52,6 +53,10 @@ import {
   function getFlavorLabel(flavor = updaterState.flavor) {
     const meta = getBuildFlavorMeta(flavor);
     return isEnglish() ? meta.labelEn : meta.labelZh;
+  }
+
+  function supportsAutoInstall() {
+    return Boolean(updaterState.canAutoInstall && updaterState.flavor.startsWith("desktop-"));
   }
 
   function formatBytes(bytes) {
@@ -83,6 +88,8 @@ import {
         return pickText("正在校验安装包完整性 (SHA-256)…", "Verifying package integrity (SHA-256)…");
       case "writing":
         return pickText("正在写入本地安装包…", "Saving package to disk…");
+      case "launching":
+        return pickText("正在启动自动更新程序…", "Launching auto-updater…");
       case "done":
         return isRollback
           ? pickText("回退安装包准备完成", "Rollback package ready")
@@ -422,10 +429,13 @@ import {
       notesEl.textContent = rawNotes || pickText("暂无详细说明，可点击「前往下载页」查看完整更新记录。", "No release notes provided. Click \"Download Page\" for full details.");
     }
     const pkg = result.matchedPackage;
+    const autoInstallAvailable = supportsAutoInstall();
     if (pkgEl) {
       if (pkg) {
         const sizeText = formatBytes(pkg.size);
-        const verifyText = pickText("下载后自动校验完整性", "Auto integrity check");
+        const verifyText = autoInstallAvailable
+          ? pickText("SHA-256 校验通过后自动安装（资料保留）", "Auto-installs after SHA-256 check (data preserved)")
+          : pickText("下载后自动校验完整性", "Auto integrity check");
         pkgEl.textContent = `${pkg.name}${sizeText ? `（${sizeText}）` : ""} · ${verifyText}`;
       } else {
         pkgEl.textContent = pickText(
@@ -442,7 +452,11 @@ import {
         : null;
       downloadBtn.textContent = updaterState.downloading
         ? getDownloadingButtonText(pct != null ? pct : 0, pct == null)
-        : pickText("下载并校验", "Download & Verify");
+        : autoInstallAvailable
+          ? (result.hasUpdate
+            ? pickText("下载并自动更新", "Download & Auto-Update")
+            : pickText("重新下载并自动安装", "Redownload & Auto-Install"))
+          : pickText("下载并校验", "Download & Verify");
     }
     if (openFolderBtn) {
       const hasFolder = Boolean(updaterState.lastDownload && updaterState.lastDownload.folderPath);
@@ -645,10 +659,13 @@ import {
     }
 
     const pkg = selected.matchedPackage;
+    const historyAutoInstall = relation !== "older" && supportsAutoInstall();
     if (detailPkgEl) {
       if (pkg) {
         const sizeText = formatBytes(pkg.size);
-        const verifyText = pickText("支持 SHA-256 自动校验", "SHA-256 verified download");
+        const verifyText = historyAutoInstall
+          ? pickText("支持 SHA-256 校验与一键自动安装", "SHA-256 verified · one-click auto-install")
+          : pickText("支持 SHA-256 自动校验", "SHA-256 verified download");
         detailPkgEl.textContent = `${pkg.name}${sizeText ? `（${sizeText}）` : ""} · ${verifyText}`;
       } else {
         detailPkgEl.textContent = pickText(
@@ -687,9 +704,13 @@ import {
       } else if (relation === "older") {
         actionBtn.textContent = pickText(`回退到 v${selected.version}`, `Rollback to v${selected.version}`);
       } else if (relation === "newer") {
-        actionBtn.textContent = pickText(`升级到 v${selected.version}`, `Upgrade to v${selected.version}`);
+        actionBtn.textContent = historyAutoInstall
+          ? pickText(`自动升级到 v${selected.version}`, `Auto-Upgrade to v${selected.version}`)
+          : pickText(`升级到 v${selected.version}`, `Upgrade to v${selected.version}`);
       } else {
-        actionBtn.textContent = pickText(`重新下载 v${selected.version}`, `Redownload v${selected.version}`);
+        actionBtn.textContent = historyAutoInstall
+          ? pickText(`自动重装 v${selected.version}`, `Auto-Reinstall v${selected.version}`)
+          : pickText(`重新下载 v${selected.version}`, `Redownload v${selected.version}`);
       }
     }
     if (openFolderBtn) {
@@ -782,6 +803,9 @@ import {
         { timeoutMs: 45000 }
       );
       updaterState.latestResult = result;
+      if (typeof result.canAutoInstall === "boolean") {
+        updaterState.canAutoInstall = result.canAutoInstall;
+      }
       updaterState.lastDownload = null;
       updaterState.progress = null;
       if (Array.isArray(result.history) && result.history.length > 0 && updaterState.historyReleases.length === 0) {
@@ -855,6 +879,9 @@ import {
         { timeoutMs: 45000 }
       );
       const releases = Array.isArray(result && result.releases) ? result.releases : [];
+      if (typeof result?.canAutoInstall === "boolean") {
+        updaterState.canAutoInstall = result.canAutoInstall;
+      }
       updaterState.historyReleases = releases;
       updaterState.historyFetchedAt = Date.now();
       updaterState.historyError = "";
@@ -920,6 +947,7 @@ import {
     const targetVersion = String(release.version || release.latestVersion || "").trim();
     const isRollback = mode === "rollback";
     const isReinstall = mode === "reinstall";
+    const wantAutoInstall = Boolean(options.autoInstall) && !isRollback && supportsAutoInstall();
 
     updaterState.downloading = true;
     updaterState.pendingRollbackVersion = "";
@@ -941,7 +969,9 @@ import {
     setModalStatus(
       isRollback
         ? pickText(`正在下载 v${targetVersion} 回退安装包并校验完整性…`, `Downloading and verifying rollback package v${targetVersion}…`)
-        : pickText("正在下载并校验安装包…", "Downloading and verifying package…"),
+        : wantAutoInstall
+          ? pickText("正在下载并校验安装包，完成后将自动启动更新程序…", "Downloading and verifying package; installer will launch automatically…")
+          : pickText("正在下载并校验安装包…", "Downloading and verifying package…"),
       "info"
     );
 
@@ -950,7 +980,8 @@ import {
         "updater.downloadPackage",
         [{
           url: pkg.url,
-          expectedSha256: pkg.sha256
+          expectedSha256: pkg.sha256,
+          autoInstall: wantAutoInstall
         }],
         { timeoutMs: 320000 }
       );
@@ -973,13 +1004,39 @@ import {
         speedBytesPerSec: 0,
         indeterminate: false,
         state: "success",
-        label: isRollback
-          ? pickText(`v${targetVersion} 回退安装包已下载并校验完成`, `Rollback package v${targetVersion} downloaded & verified`)
-          : pickText("安装包已下载并校验完成", "Package downloaded & verified"),
+        label: downloaded.autoInstallLaunched
+          ? pickText("下载完成，自动更新程序已启动", "Downloaded · Auto-updater launched")
+          : downloaded.autoInstallCancelled
+            ? pickText("安装包已下载，自动安装未启动", "Package downloaded · Auto-install cancelled")
+            : isRollback
+              ? pickText(`v${targetVersion} 回退安装包已下载并校验完成`, `Rollback package v${targetVersion} downloaded & verified`)
+              : pickText("安装包已下载并校验完成", "Package downloaded & verified"),
         metaText: `${verifyNote}${sizeText ? ` · ${sizeText}` : ""}`
       };
       renderUpdateProgress();
-      {
+      if (downloaded.autoInstallLaunched) {
+        const isMacDesktop = updaterState.flavor === "desktop-macos";
+        setModalStatus(
+          isMacDesktop
+            ? pickText(
+              `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，自动更新程序已启动！请先保存图片并退出 Photoshop（Command+Q），退出后将提示管理员授权并自动覆盖升级到原位置（资料全部保留）。`,
+              `${verifyNote}${sizeText ? ` (${sizeText})` : ""}. Auto-updater launched! Save your work and quit Photoshop (Command+Q) to complete the upgrade automatically.`
+            )
+            : pickText(
+              `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，自动更新程序已启动！请先保存图片并关闭 Photoshop，关闭后会自动覆盖升级到原位置并询问是否重新打开 Photoshop（资料全部保留）。`,
+              `${verifyNote}${sizeText ? ` (${sizeText})` : ""}. Auto-updater launched! Save your work and close Photoshop to finish upgrading automatically.`
+            ),
+          "success"
+        );
+      } else if (downloaded.autoInstallCancelled) {
+        setModalStatus(
+          pickText(
+            `${verifyNote}${sizeText ? `（${sizeText}）` : ""}，但未获得管理员权限，自动安装未启动。你可重新点击自动更新并允许授权，或点击「打开保存位置」手动解压安装。`,
+            `${verifyNote}${sizeText ? ` (${sizeText})` : ""}, but administrator permission was cancelled. Retry auto-update or open the folder to install manually.`
+          ),
+          "warn"
+        );
+      } else {
         const installGuide = isRollback
           ? (updaterState.flavor.startsWith("desktop-")
             ? pickText("请先备份资料并关闭 Photoshop，完整解压此旧版本安装包后按包内说明重新安装即可完成回退。", "Back up your data, close Photoshop, extract this older archive and follow its installation instructions to complete the rollback.")
@@ -1029,7 +1086,10 @@ import {
   async function downloadMatchedPackage() {
     const result = updaterState.latestResult;
     if (!result || !result.matchedPackage) return;
-    await downloadReleasePackage(result, { mode: "update" });
+    await downloadReleasePackage(result, {
+      mode: result.hasUpdate ? "update" : "reinstall",
+      autoInstall: true
+    });
   }
 
   function handleHistoryDownloadClick() {
@@ -1042,7 +1102,7 @@ import {
       return;
     }
     const mode = relation === "newer" ? "update" : "reinstall";
-    void downloadReleasePackage(selected, { mode });
+    void downloadReleasePackage(selected, { mode, autoInstall: true });
   }
 
   function openLastDownloadedFolder() {
@@ -1185,7 +1245,7 @@ import {
       confirmRollbackBtn.addEventListener("click", () => {
         const selected = getSelectedHistoryRelease();
         if (!selected || !selected.matchedPackage || updaterState.downloading) return;
-        void downloadReleasePackage(selected, { mode: "rollback" });
+        void downloadReleasePackage(selected, { mode: "rollback", autoInstall: false });
       });
     }
     const cancelRollbackBtn = runtime.getById("btnCancelRollbackDownload");

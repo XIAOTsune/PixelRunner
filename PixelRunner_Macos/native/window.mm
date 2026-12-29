@@ -16,6 +16,8 @@
 #include <fstream>
 #include <ctime>
 #include <vector>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <spawn.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -205,6 +207,114 @@ bool openLocalFolder(const std::string& folderPath){
   __block BOOL opened=NO;
   onMain(^{opened=[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path isDirectory:YES]];});
   return opened!=NO;
+}
+static std::string shellSingleQuote(const std::string& value){
+  std::string out="'";
+  for(char ch:value){if(ch=='\'')out+="'\\''";else out.push_back(ch);}
+  out.push_back('\'');
+  return out;
+}
+static bool isSha256Hex(const std::string& value){
+  if(value.size()!=64)return false;
+  for(unsigned char ch:value){if(!std::isxdigit(ch))return false;}
+  return true;
+}
+bool launchUpdateInstaller(const std::string& payload){
+  if(payload.empty())throw std::runtime_error("Update archive path is empty");
+  std::string zipPath=payload;
+  std::string expectedSha256;
+  if(!payload.empty()&&payload.front()=='{'){
+    const auto parsed=Json::parse(payload);
+    if(!parsed.is_object())throw std::runtime_error("Invalid update installer payload");
+    zipPath=parsed.value("zipPath","");
+    expectedSha256=parsed.value("expectedSha256","");
+    std::transform(expectedSha256.begin(),expectedSha256.end(),expectedSha256.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+    if(!expectedSha256.empty()&&!isSha256Hex(expectedSha256))throw std::runtime_error("Invalid update archive SHA-256");
+  }
+  if(zipPath.empty())throw std::runtime_error("Update archive path is empty");
+  std::error_code ec;
+  const std::filesystem::path canonicalZip=std::filesystem::canonical(zipPath,ec);
+  if(ec||!std::filesystem::is_regular_file(canonicalZip,ec))throw std::runtime_error("Update archive does not exist");
+  std::string ext=canonicalZip.extension().string();
+  std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+  if(ext!=".zip")throw std::runtime_error("Update archive must be a .zip file");
+
+  std::string psAppPath;
+  @autoreleasepool {
+    NSString* bundlePath=[[NSBundle mainBundle] bundlePath];
+    if(bundlePath&&[[bundlePath lastPathComponent] hasPrefix:@"Adobe Photoshop"]&&[bundlePath hasSuffix:@".app"]){
+      psAppPath=utf8(bundlePath);
+    }
+  }
+
+  char dirTemplate[]="/tmp/pixelrunner-macos-update.XXXXXX";
+  char* createdDir=::mkdtemp(dirTemplate);
+  if(!createdDir)throw std::runtime_error("Unable to create isolated macOS update directory");
+  const std::filesystem::path runDir(createdDir);
+  const std::string scriptPath=(runDir/"run-update.sh").string();
+  const std::string scriptBody=
+    "#!/bin/bash\n"
+    "set -euo pipefail\n"
+    "trap '' HUP\n"
+    "ZIP_PATH="+shellSingleQuote(canonicalZip.string())+"\n"
+    "PS_APP="+shellSingleQuote(psAppPath)+"\n"
+    "RUN_DIR="+shellSingleQuote(runDir.string())+"\n"
+    "EXPECTED_SHA256="+shellSingleQuote(expectedSha256)+"\n"
+    "EXTRACT_DIR=\"$RUN_DIR/extract\"\n"
+    "cleanup() { /bin/rm -rf -- \"$RUN_DIR\" >/dev/null 2>&1 || true; }\n"
+    "trap cleanup EXIT\n"
+    "if [ -n \"$EXPECTED_SHA256\" ]; then\n"
+    "  ACTUAL_SHA256=\"$(/usr/bin/shasum -a 256 \"$ZIP_PATH\" | /usr/bin/awk '{print $1}')\"\n"
+    "  if [ \"$ACTUAL_SHA256\" != \"$EXPECTED_SHA256\" ]; then\n"
+    "    /usr/bin/osascript -e 'display dialog \"安装包 SHA-256 复核不匹配，已取消自动更新。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
+    "    exit 1\n"
+    "  fi\n"
+    "fi\n"
+    "/bin/mkdir -p \"$EXTRACT_DIR\"\n"
+    "/usr/bin/ditto -xk \"$ZIP_PATH\" \"$EXTRACT_DIR\"\n"
+    "INSTALL_SH=\"$(/usr/bin/find \"$EXTRACT_DIR\" -type f -path '*/files/install.sh' | /usr/bin/head -n 1)\"\n"
+    "if [ -z \"$INSTALL_SH\" ]; then\n"
+    "  /usr/bin/osascript -e 'display dialog \"安装包中未找到 files/install.sh，请重新下载完整安装包。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
+    "  exit 1\n"
+    "fi\n"
+    "FILES_DIR=\"$(/usr/bin/dirname \"$INSTALL_SH\")\"\n"
+    "if [ ! -f \"$FILES_DIR/operations.sh\" ] || [ ! -f \"$FILES_DIR/checksums.sha256\" ]; then\n"
+    "  /usr/bin/osascript -e 'display dialog \"安装包结构不完整，请重新下载完整安装包。\" with title \"像素起子自动更新失败\" buttons {\"好\"} default button \"好\"' >/dev/null 2>&1 || true\n"
+    "  exit 1\n"
+    "fi\n"
+    "if [ -n \"$PS_APP\" ]; then\n"
+    "  /bin/bash \"$INSTALL_SH\" --app \"$PS_APP\" --wait-for-exit\n"
+    "else\n"
+    "  /bin/bash \"$INSTALL_SH\" --wait-for-exit\n"
+    "fi\n";
+  const int fd=::open(scriptPath.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0700);
+  if(fd<0){
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to create macOS update bootstrap script");
+  }
+  size_t totalWritten=0;
+  while(totalWritten<scriptBody.size()){
+    const ssize_t n=::write(fd,scriptBody.data()+totalWritten,scriptBody.size()-totalWritten);
+    if(n<=0){
+      ::close(fd);
+      std::filesystem::remove_all(runDir,ec);
+      throw std::runtime_error("Failed to write macOS update bootstrap script");
+    }
+    totalWritten+=static_cast<size_t>(n);
+  }
+  ::close(fd);
+
+  pid_t childPid=0;
+  char bashArg[]="/bin/bash";
+  std::vector<char> scriptArg(scriptPath.begin(),scriptPath.end());
+  scriptArg.push_back('\0');
+  char* argv[]={bashArg,scriptArg.data(),nullptr};
+  const int spawned=::posix_spawn(&childPid,"/bin/bash",nullptr,nullptr,argv,environ);
+  if(spawned!=0){
+    std::filesystem::remove_all(runDir,ec);
+    throw std::runtime_error("Unable to launch macOS update script");
+  }
+  return true;
 }
 bool postWindowMessage(const std::string& message){
   {std::lock_guard<std::mutex> lock(stateMutex);if(!windowOpen)throw std::runtime_error("Native window is not open");}

@@ -64,12 +64,16 @@ int main(){
       terminate(nullptr);
       throw std::runtime_error("Panel addon HTTP timed out");
     }
-    if(properties.size()!=14||properties.count("launchUpdateInstaller"))throw std::runtime_error("Desktop addon registration mismatch");
+    if(properties.size()!=15||!properties.count("launchUpdateInstaller"))throw std::runtime_error("Desktop addon registration mismatch");
     std::fprintf(stderr,"ABI test: inspect initial state\n");
     if(cast(invoke("takeWindowMessages")).text!="[]")throw std::runtime_error("Message queue was not empty");
     if(cast(invoke("getWindowStatus")).text.find("\"open\":false")==std::string::npos)throw std::runtime_error("Initial window state mismatch");
     std::fprintf(stderr,"ABI test: reject invalid input\n");
     bool rejected=false;try{invoke("showWindow",make("Z:\\不存在\\manifest-missing"));}catch(...){rejected=true;}if(!rejected)throw std::runtime_error("Invalid plugin root accepted");
+    for(const char* badUpdate:{"","Z:\\不存在\\missing.zip","{\"zipPath\":\"Z:\\\\不存在\\\\missing.zip\",\"expectedSha256\":\"not-a-sha\"}"}){
+      bool updateRejected=false;try{invoke("launchUpdateInstaller",make(badUpdate));}catch(...){updateRejected=true;}
+      if(!updateRejected)throw std::runtime_error("Invalid update archive accepted");
+    }
     std::fprintf(stderr,"ABI test: terminate\n");
     invoke("closeWindow");terminate(nullptr);FreeLibrary(module);std::printf("native addon ABI passed\n");return 0;
   }catch(const std::exception& error){std::fprintf(stderr,"%s\n",error.what());FreeLibrary(module);return 1;}

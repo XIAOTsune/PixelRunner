@@ -71,6 +71,16 @@ function formatReleaseForFlavor(release, currentVersion, flavor) {
   };
 }
 
+function isDesktopBuildFlavor(flavor) {
+  const normalized = normalizeBuildFlavor(flavor);
+  return normalized === "desktop-win" || normalized === "desktop-macos";
+}
+
+function hasNativeUpdateLauncher(options = {}) {
+  return typeof options.installerLauncher === "function" ||
+    typeof globalThis.__pixelrunnerLaunchUpdateInstaller === "function";
+}
+
 function makeApprovedPackageKey(pkg) {
   if (!pkg || !pkg.url || !pkg.sha256) return "";
   return `${pkg.url}|${pkg.sha256}`;
@@ -79,14 +89,15 @@ function makeApprovedPackageKey(pkg) {
 // The host selects verified packages for this build. The UI can only request
 // an exact download previously approved by the host from a check or history fetch.
 export function createUpdater(currentVersion, flavor) {
+  const normalizedFlavor = normalizeBuildFlavor(flavor);
   let checkApproved = new Map();
   let historyApproved = new Map();
   let checkGeneration = 0;
   let historyGeneration = 0;
 
-  const registerApproved = (targetMap, pkg) => {
+  const registerApproved = (targetMap, pkg, relation = "") => {
     const key = makeApprovedPackageKey(pkg);
-    if (key) targetMap.set(key, { ...pkg });
+    if (key) targetMap.set(key, { ...pkg, relation: String(relation || "") });
   };
 
   return {
@@ -94,32 +105,44 @@ export function createUpdater(currentVersion, flavor) {
       const id = ++checkGeneration;
       checkApproved = new Map();
       historyApproved = new Map();
-      const result = await checkForAppUpdate([{ currentVersion, flavor, timeoutMs: args[0]?.timeoutMs }]);
+      const result = await checkForAppUpdate([{ currentVersion, flavor: normalizedFlavor, timeoutMs: args[0]?.timeoutMs }]);
       if (id === checkGeneration) {
-        if (result.matchedPackage) registerApproved(checkApproved, result.matchedPackage);
+        if (result.matchedPackage) {
+          registerApproved(
+            checkApproved,
+            result.matchedPackage,
+            classifyReleaseRelation(result.latestVersion, currentVersion)
+          );
+        }
         if (Array.isArray(result.history)) {
           for (const entry of result.history) {
-            if (entry && entry.matchedPackage) registerApproved(checkApproved, entry.matchedPackage);
+            if (entry && entry.matchedPackage) registerApproved(checkApproved, entry.matchedPackage, entry.relation);
           }
         }
       }
-      return result;
+      return {
+        ...result,
+        canAutoInstall: isDesktopBuildFlavor(normalizedFlavor) && hasNativeUpdateLauncher()
+      };
     },
     async getHistory(args = []) {
       const id = ++historyGeneration;
       historyApproved = new Map();
       const result = await fetchUpdateHistory([{
         currentVersion,
-        flavor,
+        flavor: normalizedFlavor,
         timeoutMs: args[0]?.timeoutMs,
         limit: args[0]?.limit
       }]);
       if (id === historyGeneration && Array.isArray(result.releases)) {
         for (const entry of result.releases) {
-          if (entry && entry.matchedPackage) registerApproved(historyApproved, entry.matchedPackage);
+          if (entry && entry.matchedPackage) registerApproved(historyApproved, entry.matchedPackage, entry.relation);
         }
       }
-      return result;
+      return {
+        ...result,
+        canAutoInstall: isDesktopBuildFlavor(normalizedFlavor) && hasNativeUpdateLauncher()
+      };
     },
     async download(args = [], options = {}) {
       const reqUrl = String(args[0]?.url || "").trim();
@@ -127,7 +150,17 @@ export function createUpdater(currentVersion, flavor) {
       const key = reqUrl && reqSha256 ? `${reqUrl}|${reqSha256}` : "";
       const pkg = (key && (checkApproved.get(key) || historyApproved.get(key))) || null;
       if (!pkg) throw new Error("请重新检查更新后再下载匹配的安装包");
-      return downloadAppUpdatePackage([{ url: pkg.url, fileName: pkg.name, expectedSize: pkg.size, expectedSha256: pkg.sha256 }], options);
+      // Older-version rollbacks always stay manual so users can back up data first.
+      const allowAutoInstall = Boolean(args[0]?.autoInstall) &&
+        isDesktopBuildFlavor(normalizedFlavor) &&
+        pkg.relation !== "older";
+      return downloadAppUpdatePackage([{
+        url: pkg.url,
+        fileName: pkg.name,
+        expectedSize: pkg.size,
+        expectedSha256: pkg.sha256,
+        autoInstall: allowAutoInstall
+      }], options);
     }
   };
 }
@@ -551,12 +584,24 @@ export async function downloadAppUpdatePackage(args = [], options = {}) {
   if (!Number.isSafeInteger(expectedSize) || !expectedSize || expectedSize > 256 * 1024 * 1024) throw new Error("安装包大小无效");
   const storage = options.storage || getUxpStorage();
   const localFileSystem = storage && storage.localFileSystem;
-  if (!localFileSystem?.getFileForSaving) throw new Error("当前环境不支持保存，请使用官方下载页");
-  emitProgress({ phase: "preparing", percent: 2, loadedBytes: 0, totalBytes: expectedSize, indeterminate: true });
-  const targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
-  if (!targetFile) {
-    emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: expectedSize, indeterminate: false });
-    return { ok: false, cancelled: true, filePath: "", folderPath: "" };
+  const nativeLauncher = typeof options.installerLauncher === "function"
+    ? options.installerLauncher
+    : (typeof globalThis.__pixelrunnerLaunchUpdateInstaller === "function"
+        ? globalThis.__pixelrunnerLaunchUpdateInstaller
+        : null);
+  const wantAutoInstall = Boolean(payload.autoInstall) && Boolean(nativeLauncher);
+
+  let targetFile = null;
+  if (!wantAutoInstall) {
+    if (!localFileSystem?.getFileForSaving) throw new Error("当前环境不支持保存，请使用官方下载页");
+    emitProgress({ phase: "preparing", percent: 2, loadedBytes: 0, totalBytes: expectedSize, indeterminate: true });
+    targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
+    if (!targetFile) {
+      emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: expectedSize, indeterminate: false });
+      return { ok: false, cancelled: true, autoInstallLaunched: false, autoInstallCancelled: false, filePath: "", folderPath: "" };
+    }
+  } else if (!localFileSystem) {
+    throw new Error("当前环境不支持保存，请使用官方下载页");
   }
 
   const downloadStartedAt = Date.now();
@@ -601,13 +646,43 @@ export async function downloadAppUpdatePackage(args = [], options = {}) {
     throw new Error(`安装包完整性校验失败（SHA-256 不匹配），已阻止写入损坏文件。期望：${expectedSha256.slice(0, 12)}… 实际：${actualSha256.slice(0, 12)}…`);
   }
 
+  if (wantAutoInstall && !targetFile) {
+    if (typeof localFileSystem.getTemporaryFolder === "function") {
+      const tempFolder = await localFileSystem.getTemporaryFolder();
+      if (tempFolder && typeof tempFolder.createFile === "function") {
+        targetFile = await tempFolder.createFile(suggestedName, { overwrite: true });
+      }
+    }
+    if (!targetFile && typeof localFileSystem.getFileForSaving === "function") {
+      emitProgress({ phase: "preparing", percent: 93, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: true });
+      targetFile = await localFileSystem.getFileForSaving(suggestedName, { types: ["zip"] });
+      if (!targetFile) {
+        emitProgress({ phase: "cancelled", percent: 0, loadedBytes: 0, totalBytes: expectedSize, indeterminate: false });
+        return { ok: false, cancelled: true, autoInstallLaunched: false, autoInstallCancelled: false, filePath: "", folderPath: "" };
+      }
+    }
+    if (!targetFile) {
+      throw new Error("无法创建临时安装包文件，请点击「前往下载页」手动下载");
+    }
+  }
+
   emitProgress({ phase: "writing", percent: 95, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
   await targetFile.write(buffer, { format: storage.formats ? storage.formats.binary : undefined });
   const filePath = String(targetFile.nativePath || "");
+  let autoInstallLaunched = false;
+  let autoInstallCancelled = false;
+  if (wantAutoInstall && filePath) {
+    emitProgress({ phase: "launching", percent: 98, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
+    const launched = await nativeLauncher(filePath, actualSha256);
+    autoInstallLaunched = launched === true;
+    autoInstallCancelled = !autoInstallLaunched;
+  }
   emitProgress({ phase: "done", percent: 100, loadedBytes: bytes.length, totalBytes: bytes.length, indeterminate: false });
   return {
     ok: true,
     cancelled: false,
+    autoInstallLaunched,
+    autoInstallCancelled,
     filePath,
     folderPath: getParentFolderPath(filePath),
     fileName: suggestedName,

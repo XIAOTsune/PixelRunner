@@ -492,6 +492,152 @@ try {
     const manifestOnlyHistory = await rollbackUpdater.getHistory();
     assert.equal(manifestOnlyHistory.ok, true);
     assert.deepEqual(manifestOnlyHistory.releases.map((r) => r.version), ["3.2.1", "3.2.0"]);
+
+    // 7e. Desktop auto-install: upgrades & reinstalls launch native installer; rollbacks & UXP stay manual
+    {
+      const savedLauncher = globalThis.__pixelrunnerLaunchUpdateInstaller;
+      let launchedCalls = [];
+      let tempWriteCount = 0;
+      let saveDialogCount = 0;
+      const autoInstallStorage = {
+        formats: { binary: "binary" },
+        localFileSystem: {
+          getTemporaryFolder: async () => ({
+            createFile: async (name) => ({
+              nativePath: `C:\\Temp\\PixelRunner\\${name}`,
+              write: async (buf) => {
+                tempWriteCount += 1;
+                writtenBytes = new Uint8Array(buf);
+              }
+            })
+          }),
+          getFileForSaving: async (name) => {
+            saveDialogCount += 1;
+            return {
+              nativePath: `C:\\Users\\Test\\Downloads\\${name}`,
+              write: async (buf) => { writtenBytes = new Uint8Array(buf); }
+            };
+          }
+        }
+      };
+      try {
+        globalThis.__pixelrunnerLaunchUpdateInstaller = async (zipPath, sha) => {
+          launchedCalls.push({ zipPath, sha });
+          return true;
+        };
+
+        // Desktop upgrade (3.1.9 -> 3.2.1) auto-installs via temp folder without Save dialog
+        const winUpgradeUpdater = createUpdater("3.1.9", "desktop-win");
+        globalThis.fetch = async (url) => {
+          if (String(url).includes("update-manifest.json")) {
+            return { ok: true, status: 200, text: async () => JSON.stringify(regenerated) };
+          }
+          return { ok: true, status: 200, arrayBuffer: async () => prevZipBytes.buffer.slice(0) };
+        };
+        const upgradeCheck = await winUpgradeUpdater.check();
+        assert.equal(upgradeCheck.canAutoInstall, true);
+        const autoEvents = [];
+        const autoRes = await winUpgradeUpdater.download([{
+          url: upgradeCheck.matchedPackage.url,
+          expectedSha256: upgradeCheck.matchedPackage.sha256,
+          autoInstall: true
+        }], {
+          storage: autoInstallStorage,
+          onProgress: (ev) => autoEvents.push(ev)
+        });
+        assert.equal(autoRes.ok, true);
+        assert.equal(autoRes.autoInstallLaunched, true);
+        assert.equal(autoRes.autoInstallCancelled, false);
+        assert.equal(tempWriteCount, 1);
+        assert.equal(saveDialogCount, 0);
+        assert.equal(launchedCalls.length, 1);
+        assert.equal(launchedCalls[0].zipPath, "C:\\Temp\\PixelRunner\\PixelRunner-Desktop-3.2.1d-Windows.zip");
+        assert.equal(launchedCalls[0].sha, prevZipSha);
+        assert.ok(autoEvents.some((ev) => ev.phase === "launching"));
+
+        // UAC / admin elevation declined -> autoInstallCancelled: true
+        launchedCalls = [];
+        const declinedRes = await winUpgradeUpdater.download([{
+          url: upgradeCheck.matchedPackage.url,
+          expectedSha256: upgradeCheck.matchedPackage.sha256,
+          autoInstall: true
+        }], {
+          storage: autoInstallStorage,
+          installerLauncher: async (zipPath, sha) => {
+            launchedCalls.push({ zipPath, sha });
+            return false;
+          }
+        });
+        assert.equal(declinedRes.ok, true);
+        assert.equal(declinedRes.autoInstallLaunched, false);
+        assert.equal(declinedRes.autoInstallCancelled, true);
+        assert.equal(launchedCalls.length, 1);
+
+        // Desktop reinstall of current version (3.2.1 -> 3.2.1) allows auto-install,
+        // while rollback to older version (3.2.1 -> 3.2.0) is forced to manual Save dialog!
+        const winHistoryUpdater = createUpdater("3.2.1", "desktop-win");
+        globalThis.fetch = async (url) => {
+          const reqUrl = String(url);
+          if (reqUrl.includes("update-manifest.json")) {
+            return { ok: true, status: 200, text: async () => JSON.stringify(regenerated) };
+          }
+          if (reqUrl.includes("3.2.1")) {
+            return { ok: true, status: 200, arrayBuffer: async () => prevZipBytes.buffer.slice(0) };
+          }
+          if (reqUrl.includes("3.2.0")) {
+            return { ok: true, status: 200, arrayBuffer: async () => validZipBytes.buffer.slice(0) };
+          }
+          return { ok: false, status: 404, text: async () => "not found" };
+        };
+        const histForAuto = await winHistoryUpdater.getHistory();
+        assert.equal(histForAuto.canAutoInstall, true);
+        launchedCalls = [];
+        const reinstallRes = await winHistoryUpdater.download([{
+          url: histForAuto.releases[0].matchedPackage.url,
+          expectedSha256: histForAuto.releases[0].matchedPackage.sha256,
+          autoInstall: true
+        }], { storage: autoInstallStorage });
+        assert.equal(reinstallRes.autoInstallLaunched, true);
+        assert.equal(launchedCalls.length, 1);
+
+        launchedCalls = [];
+        saveDialogCount = 0;
+        const forcedManualRollback = await winHistoryUpdater.download([{
+          url: histForAuto.releases[1].matchedPackage.url,
+          expectedSha256: histForAuto.releases[1].matchedPackage.sha256,
+          autoInstall: true
+        }], { storage: autoInstallStorage });
+        assert.equal(forcedManualRollback.ok, true);
+        assert.equal(forcedManualRollback.autoInstallLaunched, false);
+        assert.equal(forcedManualRollback.autoInstallCancelled, false);
+        assert.equal(launchedCalls.length, 0, "older-version rollback must never auto-launch installer");
+        assert.equal(saveDialogCount, 1, "older-version rollback must prompt manual save dialog");
+
+        // Standard UXP edition never auto-launches desktop installer
+        const uxpUpdater = createUpdater("3.1.9", "uxp-standard");
+        globalThis.fetch = async (url) => {
+          if (String(url).includes("update-manifest.json")) {
+            return { ok: true, status: 200, text: async () => JSON.stringify(regenerated) };
+          }
+          return { ok: true, status: 200, arrayBuffer: async () => prevZipBytes.buffer.slice(0) };
+        };
+        const uxpCheck = await uxpUpdater.check();
+        assert.equal(uxpCheck.canAutoInstall, false);
+        launchedCalls = [];
+        saveDialogCount = 0;
+        const uxpDl = await uxpUpdater.download([{
+          url: uxpCheck.matchedPackage.url,
+          expectedSha256: uxpCheck.matchedPackage.sha256,
+          autoInstall: true
+        }], { storage: autoInstallStorage });
+        assert.equal(uxpDl.autoInstallLaunched, false);
+        assert.equal(launchedCalls.length, 0);
+        assert.equal(saveDialogCount, 1);
+      } finally {
+        if (savedLauncher === undefined) delete globalThis.__pixelrunnerLaunchUpdateInstaller;
+        else globalThis.__pixelrunnerLaunchUpdateInstaller = savedLauncher;
+      }
+    }
   } finally {
     for (const file of fs.readdirSync(fixture321)) fs.unlinkSync(path.join(fixture321, file));
     fs.rmdirSync(fixture321);
@@ -520,6 +666,9 @@ assert.match(appHtmlSrc, /id="updateRollbackConfirmBox"/, "update modal must ren
 assert.match(appHtmlSrc, /id="btnHistoryExportBackup"/, "rollback detail must offer one-click bundle backup export");
 assert.match(webviewUpdaterSrc, /updater\.getHistory/, "webview updater must query updater.getHistory");
 assert.match(webviewUpdaterSrc, /exportTemplatesAsJson/, "rollback flow must wire bundle backup export");
+assert.match(webviewUpdaterSrc, /autoInstallLaunched/, "webview updater must handle desktop auto-install launch result");
+assert.match(webviewUpdaterSrc, /autoInstallCancelled/, "webview updater must handle declined admin permission");
+assert.match(webviewUpdaterSrc, /canAutoInstall/, "webview updater must reflect host auto-install capability");
 assert.match(runtimeSrc, /pixelrunner\.updater\.progress/, "webview runtime must dispatch updater progress events");
 assert.match(hostMainSrc, /pixelrunner\.updater\.progress/, "host bridge must stream updater progress events");
 assert.match(hostMainSrc, /case "updater\.getHistory":/, "host bridge must handle updater.getHistory");
