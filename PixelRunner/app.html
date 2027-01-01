@@ -71,7 +71,7 @@
               </div>
               <div id="accountRechargeActions" class="account-recharge-actions" hidden>
                 <button id="btnAccountRecharge" class="mini-btn account-recharge-btn" type="button" data-i18n="common.actions.recharge">充值</button>
-                <span id="accountRunningHubRegion" class="account-region-badge" role="status" title="当前 RunningHub API 区域" data-i18n-title="workspace.account.regionTitle" hidden></span>
+                <button id="accountRunningHubRegion" class="account-region-badge account-api-switcher-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="workspaceApiSwitcherPopover" title="点击快速切换 RunningHub API 档案" data-i18n-title="workspace.account.switcherTitle" hidden></button>
               </div>
             </div>
             <button id="btnSoundToggle" class="mini-btn sound-toggle-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="提示音设置（音量、静音与音效）" aria-label="打开提示音设置（音量、静音与音效）" data-i18n-title="workspace.sound.toggleTitle" data-i18n-aria-label="workspace.sound.toggleAria">
@@ -87,7 +87,7 @@
             <div class="workspace-header-actions">
               <button id="btnDonate" class="ghost-btn" type="button" data-i18n="common.actions.supportAndGuide">支持与教程</button>
               <button id="btnHeaderUpdateBadge" class="update-badge-btn" type="button" hidden></button>
-              <span class="version-text"><!--desktop:version-->v3.2.2<!--/desktop:version--></span>
+              <span class="version-text"><!--desktop:version-->v3.2.3<!--/desktop:version--></span>
             </div>
             <div id="accountLinkStatus" class="summary-strip account-link-status" role="status" hidden></div>
           </div>
@@ -153,7 +153,7 @@
               <button id="btnToggleLog" class="log-toggle-trigger" type="button" aria-expanded="false" aria-controls="logBody">
                 <span class="log-toggle-chevron" aria-hidden="true"></span>
                 <h3 class="card-title" data-i18n="workspace.log.title">运行日志</h3>
-                <span id="logLatestPreview" class="log-latest-preview">v3.2.2</span>
+                <span id="logLatestPreview" class="log-latest-preview">v3.2.3</span>
               </button>
               <button id="logIssueBadge" class="log-action" type="button" aria-controls="logBody" hidden></button>
               <button id="btnClearLog" class="mini-btn" type="button" data-i18n="common.actions.clear" data-i18n-title="workspace.log.clearHint">清空</button>
@@ -455,7 +455,7 @@
         </div>
 
         <div class="settings-jumps">
-          <button type="button" class="mini-btn" data-jump="settingsApiKeyInput">RunningHub</button>
+          <button type="button" class="mini-btn" data-jump="runningHubApiCard">RunningHub</button>
           <button type="button" class="mini-btn" data-jump="thirdPartySettingsDetails" data-i18n="settings.jumpProviders">第三方 API</button>
           <button type="button" class="mini-btn" data-jump="workflowSettings" data-i18n="settings.jumpWorkflow">工作流</button>
           <button type="button" class="mini-btn" data-jump="appearanceSettings" data-i18n="settings.jumpTheme">外观</button>
@@ -475,34 +475,84 @@
             </div>
           </section>
 
-          <section class="surface-card">
-            <div class="card-head">
+          <section id="runningHubApiCard" class="surface-card api-settings-card">
+            <div class="card-head api-card-head">
               <h3 class="card-title" data-i18n="settings.api.title">API 设置</h3>
+              <button id="btnNewApiProfile" class="mini-btn api-add-btn" type="button" data-i18n="settings.api.addProfile">+ 新增 API</button>
             </div>
             <div class="form-stack">
-              <div class="field">
-                <span class="field-label" data-i18n="settings.api.regionLabel">RunningHub 服务区域</span>
-                <div id="runningHubRegionControl" class="region-segmented" role="group" aria-label="RunningHub 服务区域" data-i18n-aria-label="settings.api.regionLabel">
-                  <button class="region-segmented-btn is-active" type="button" data-runninghub-region="cn" aria-pressed="true">
-                    <span data-i18n="settings.api.cnLabel">国内版</span><small>.cn</small>
+              <div id="apiProfilesSection" class="api-profiles-section" hidden>
+                <div id="apiProfileFilterBar" class="api-profile-filter-bar" role="group" aria-label="按区域筛选 API 档案" data-i18n-aria-label="settings.api.filterAria">
+                  <button class="api-filter-pill is-active" type="button" data-api-filter="all" aria-pressed="true">
+                    <span data-i18n="settings.api.filterAll">全部</span><small data-api-count="all">0</small>
                   </button>
-                  <button class="region-segmented-btn" type="button" data-runninghub-region="global" aria-pressed="false">
-                    <span data-i18n="settings.api.globalLabel">国际版</span><small>.ai</small>
+                  <button class="api-filter-pill" type="button" data-api-filter="cn" aria-pressed="false">
+                    <span data-i18n="settings.api.filterCn">国内 .cn</span><small data-api-count="cn">0</small>
                   </button>
+                  <button class="api-filter-pill" type="button" data-api-filter="global" aria-pressed="false">
+                    <span data-i18n="settings.api.filterGlobal">国际 .ai</span><small data-api-count="global">0</small>
+                  </button>
+                </div>
+                <div id="apiFilteredActiveNotice" class="api-filtered-active-notice" hidden></div>
+                <div id="apiProfileList" class="api-profile-list" role="list" aria-label="已保存的 API 档案列表" data-i18n-aria-label="settings.api.listAria"></div>
+              </div>
+
+              <div id="apiProfileEditor" class="api-profile-editor">
+                <div class="api-editor-head">
+                  <h4 id="apiEditorTitle" class="api-editor-title" data-i18n="settings.api.editorTitleFirst">配置 RunningHub API</h4>
+                  <button id="btnCancelApiProfileTop" class="mini-btn api-editor-cancel-top" type="button" data-i18n="common.actions.cancel" hidden>取消</button>
+                </div>
+                <p id="apiEditorIntro" class="api-editor-intro" data-i18n="settings.api.editorCreateIntro">可保存多个账号（如企业级余额、消费级积分或国内/国际双区），保存后随时一键切换，无需反复粘贴 Key。</p>
+
+                <div class="field">
+                  <span class="field-label" data-i18n="settings.api.stepRegionLabel">1. 选择所属区域</span>
+                  <div id="runningHubRegionControl" class="region-segmented" role="group" aria-label="RunningHub 服务区域" data-i18n-aria-label="settings.api.regionLabel">
+                    <button class="region-segmented-btn is-active" type="button" data-runninghub-region="cn" aria-pressed="true">
+                      <span data-i18n="settings.api.cnLabel">国内版</span><small>.cn</small>
+                    </button>
+                    <button class="region-segmented-btn" type="button" data-runninghub-region="global" aria-pressed="false">
+                      <span data-i18n="settings.api.globalLabel">国际版</span><small>.ai</small>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <div class="api-key-field-heading">
+                    <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.stepKeyLabel">2. 粘贴 API Key</label>
+                    <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
+                  </div>
+                  <div class="api-key-input-wrap">
+                    <!--desktop:api--><input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="粘贴你的 API Key" data-i18n-placeholder="settings.api.apiKeyPlaceholder" /><!--/desktop:api-->
+                    <button id="btnResetSettings" class="secondary-btn api-visibility-btn" type="button" aria-label="显示 API Key" title="显示 API Key" data-i18n-title="settings.api.showKey" data-i18n-aria-label="settings.api.showKey" aria-pressed="false">
+                      <span class="api-visibility-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" focusable="false">
+                          <path class="eye-outline" d="M2.5 12s3.6-6 9.5-6 9.5 6 9.5 6-3.6 6-9.5 6-9.5-6-9.5-6Z"></path>
+                          <circle class="eye-pupil" cx="12" cy="12" r="3.2"></circle>
+                          <path class="eye-off-line" d="M4.5 4.5 19.5 19.5"></path>
+                        </svg>
+                      </span>
+                    </button>
+                  </div>
+                  <div id="runningHubApiGuide" class="rh-api-guide">
+                    <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
+                    <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
+                  </div>
+                  <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
+                </div>
+
+                <label class="field">
+                  <span class="field-label" data-i18n="settings.api.stepNameLabel">3. 档案名称（可选，方便区分）</span>
+                  <input id="settingsApiProfileNameInput" class="field-input" type="text" placeholder="例如：主账号、客户项目 A" data-i18n-placeholder="settings.api.profileNamePlaceholder" />
+                </label>
+
+                <div class="action-row api-editor-actions">
+                  <button id="btnCancelApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.cancel" hidden>取消</button>
+                  <button id="btnSaveSettings" class="primary-btn" type="button" data-i18n="settings.api.saveAndUse">保存并启用</button>
                 </div>
               </div>
-              <div class="field">
-                <div class="api-key-field-heading">
-                  <label class="field-label" for="settingsApiKeyInput" data-i18n="settings.api.apiKeyLabel">RunningHub API Key</label>
-                  <button id="btnRunningHubApiKeyPage" aria-describedby="runningHubApiGuide" class="mini-btn" type="button" data-i18n="common.actions.getApiKey">获取 API Key</button>
-                </div>
-                <!--desktop:api--><input id="settingsApiKeyInput" aria-describedby="runningHubApiGuide" class="field-input" type="password" placeholder="粘贴你的 API Key" data-i18n-placeholder="settings.api.apiKeyPlaceholder" /><!--/desktop:api-->
-                <div id="runningHubApiGuide" class="rh-api-guide">
-                  <strong data-i18n="settings.api.billingGuide">充值余额用企业级 API，充值积分用消费级 API。</strong>
-                  <span data-i18n="settings.api.copyGuide">只有新建或重置时才能复制完整的 API Key，请当场复制并妥善保存。</span>
-                </div>
-                <div id="runningHubAccountLinkStatus" class="summary-strip" role="status" hidden></div>
-              </div>
+
+              <div id="settingsStatusSummary" class="summary-strip" data-auto-hide="true" hidden></div>
+
               <div id="runningHubInviteCard" class="rh-invite-card">
                 <div id="runningHubInviteExpanded" class="rh-invite-expanded">
                   <div class="rh-invite-head">
@@ -526,31 +576,6 @@
                 </div>
                 <div id="runningHubInviteStatus" class="summary-strip" role="status" hidden></div>
               </div>
-              <label class="field">
-                <span class="field-label" data-i18n="settings.api.profileNameLabel">API 档案名称</span>
-                <input id="settingsApiProfileNameInput" class="field-input" type="text" placeholder="例如：主账号、客户项目 A" data-i18n-placeholder="settings.api.profileNamePlaceholder" />
-              </label>
-              <label class="field">
-                <span class="field-label" data-i18n="settings.api.activeProfileLabel">当前使用</span>
-                <select id="settingsApiProfileSelect" class="field-input">
-                  <option value="" data-i18n="settings.api.noProfiles">尚未保存 API 档案</option>
-                </select>
-              </label>
-              <div class="action-row">
-                <button id="btnResetSettings" class="secondary-btn api-visibility-btn" type="button" aria-label="显示 API Key" title="显示 API Key" data-i18n-title="settings.api.showKey" data-i18n-aria-label="settings.api.showKey" aria-pressed="false">
-                  <span class="api-visibility-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" focusable="false">
-                      <path class="eye-outline" d="M2.5 12s3.6-6 9.5-6 9.5 6 9.5 6-3.6 6-9.5 6-9.5-6-9.5-6Z"></path>
-                      <circle class="eye-pupil" cx="12" cy="12" r="3.2"></circle>
-                      <path class="eye-off-line" d="M4.5 4.5 19.5 19.5"></path>
-                    </svg>
-                  </span>
-                </button>
-                <button id="btnNewApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.add">新增</button>
-                <button id="btnDeleteApiProfile" class="secondary-btn" type="button" data-i18n="common.actions.delete">删除</button>
-                <button id="btnSaveSettings" class="primary-btn" type="button" data-i18n="settings.api.saveSettings">保存设置</button>
-              </div>
-              <div id="settingsStatusSummary" class="summary-strip" data-auto-hide="true" hidden></div>
             </div>
           </section>
 
@@ -971,7 +996,7 @@
             <div class="form-stack collapsible-body">
               <div class="update-version-row">
                 <span class="field-label" data-i18n="settings.update.currentLabel">当前版本</span>
-                <span id="updateCurrentVersionText" class="update-current-version">v3.2.2</span>
+                <span id="updateCurrentVersionText" class="update-current-version">v3.2.3</span>
               </div>
               <div class="update-proxy-tip" data-i18n="settings.update.proxyHint">提示：检查更新和下载安装包通过 GitHub 提供，国内网络建议先开启网络代理（挂梯子），连接更稳定。</div>
               <label class="update-checkbox-field">
@@ -2338,7 +2363,7 @@
       </div>
       <div class="update-modal-body">
         <div id="updateLatestPanel" class="update-tab-panel" role="tabpanel">
-          <div id="updateModalVersionRange" class="update-modal-version">v3.2.2</div>
+          <div id="updateModalVersionRange" class="update-modal-version">v3.2.3</div>
           <div id="updateModalMeta" class="field-hint"></div>
           <div class="update-proxy-tip" data-i18n="settings.update.modalProxyHint">下载后会自动校验文件完整性。请解压安装包，按包内说明安装。</div>
           <div class="update-notes-section">
@@ -2406,6 +2431,18 @@
         <div id="updateModalStatus" class="summary-strip" role="status" hidden></div>
       </div>
     </section>
+  </div>
+
+  <div id="workspaceApiSwitcherPopover" class="api-switcher-popover" role="dialog" aria-label="切换 RunningHub API" data-i18n-aria-label="workspace.account.switcherHeading" hidden>
+    <div class="api-switcher-head">
+      <p class="api-switcher-title" data-i18n="workspace.account.switcherHeading">切换 RunningHub API</p>
+      <span id="workspaceApiSwitcherCount" class="api-switcher-count">0</span>
+    </div>
+    <div id="workspaceApiSwitcherList" class="api-switcher-list" role="list"></div>
+    <div id="workspaceApiSwitcherFooter" class="api-switcher-footer">
+      <button id="btnSwitcherAddApi" class="mini-btn" type="button" data-i18n="workspace.account.switcherAdd">+ 新增 API</button>
+      <button id="btnSwitcherManageApi" class="mini-btn" type="button" data-i18n="workspace.account.switcherManage">管理 API…</button>
+    </div>
   </div>
 
   <div id="soundVolumePopover" class="sound-volume-popover" role="dialog" aria-label="提示音设置" data-i18n-aria-label="workspace.sound.volumeTitle" hidden>

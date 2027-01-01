@@ -76,6 +76,63 @@ int main(int argc,char** argv){@autoreleasepool{
       closeWindow();if(Json::parse(getWindowStatus())["visible"].get<bool>())throw std::runtime_error("Window did not hide");showWindow(argv[2]);if(!Json::parse(getWindowStatus())["visible"].get<bool>())throw std::runtime_error("Window did not reopen");
       stopRuntime();std::cout<<mode<<" passed\n";return 0;
     }
+    if(mode=="shutdown-no-deadlock"){
+      if(argc<3)throw std::runtime_error("Expected plugin root");
+      [NSApplication sharedApplication];
+      showWindow(argv[2]);
+      bool ready=false;
+      const auto waitReady=[&]{
+        const auto state=Json::parse(getWindowStatus());
+        if(!state.value("error","").empty())throw std::runtime_error(state["error"].get<std::string>());
+        for(const auto& item:Json::parse(takeWindowMessages())){
+          const auto request=Json::parse(item.get<std::string>());
+          if(request.value("type","")=="pixelrunner.test.ready")ready=true;
+          if(request.contains("id")){
+            postWindowMessage(Json{{"id",request["id"]},{"result",{{"runtime","native-test"}}},{"error",nullptr}}.dump());
+          }
+        }
+        return ready;
+      };
+      if(!pumpUntil(waitReady,20))throw std::runtime_error("WKWebView shutdown test timed out");
+      // Simulate Photoshop's macOS quit sequence: the Cocoa main thread blocks
+      // waiting for the UXP plugin runtime thread without pumping NSRunLoop,
+      // while the background thread invokes postWindowMessage(), closeWindow(),
+      // and stopRuntime() (uxp_addon_terminate).
+      std::string workerError;
+      std::thread pluginThread([&]{
+        try{
+          postWindowMessage(Json{{"type","pixelrunner.shutdown.probe"}}.dump());
+          closeWindow();
+          stopRuntime();
+        }catch(const std::exception& error){
+          workerError=error.what();
+        }catch(...){
+          workerError="Unexpected background shutdown error";
+        }
+      });
+      pluginThread.join();
+      if(!workerError.empty())throw std::runtime_error(workerError);
+      if(Json::parse(getWindowStatus())["open"].get<bool>())throw std::runtime_error("Window state did not clear on background stopRuntime");
+      pumpUntil([&]{return false;},0.1);
+      // Verify background-thread showWindow also never deadlocks and cleanly
+      // starts a new generation after background stopRuntime.
+      std::thread reopenThread([&]{
+        try{
+          showWindow(argv[2]);
+        }catch(const std::exception& error){
+          workerError=error.what();
+        }catch(...){
+          workerError="Unexpected background reopen error";
+        }
+      });
+      reopenThread.join();
+      if(!workerError.empty())throw std::runtime_error(workerError);
+      ready=false;
+      if(!pumpUntil(waitReady,20))throw std::runtime_error("WKWebView failed to reopen after background stopRuntime");
+      stopRuntime();
+      std::cout<<"shutdown-no-deadlock passed\n";
+      return 0;
+    }
     throw std::runtime_error("Unknown native test mode");
   }catch(const std::exception& error){std::cerr<<error.what()<<"\n";stopRuntime();return 1;}
 }}

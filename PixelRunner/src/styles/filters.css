@@ -54,6 +54,9 @@
   .overlay-card,
   .overlay-modal.is-open .overlay-card,
   .overlay-modal.is-closing .overlay-card,
+  .api-switcher-popover,
+  .api-switcher-popover.is-open,
+  .api-switcher-popover.is-closing,
   .sound-volume-popover,
   .sound-volume-popover.is-open,
   .sound-volume-popover.is-closing {

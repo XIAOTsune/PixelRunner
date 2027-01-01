@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
 import vm from "node:vm";
+import {build} from "esbuild";
 import {version,displayVersion} from "../scripts/version.mjs";
 import {createNativeFetch} from "../src/host/native-fetch.js";
 import {requireMac} from "../scripts/build-native.mjs";
@@ -46,4 +49,70 @@ test("macOS native window uses dynamiclib-safe _NSGetEnviron, bounded resize tra
   assert.doesNotMatch(windowMm,/NSDate\.distantFuture/);
   assert.match(windowMm,/posix_spawn_file_actions_init/);
   assert.match(windowMm,/POSIX_SPAWN_CLOEXEC_DEFAULT/);
+});
+test("macOS native addon never uses dispatch_sync and guards async main-queue teardown",async()=>{
+  const nativeDir=fileURLToPath(new URL("../native/",import.meta.url));
+  const files=(await fs.readdir(nativeDir)).filter(name=>/\.(?:mm|cpp|h)$/.test(name));
+  for(const name of files){
+    const source=await fs.readFile(path.join(nativeDir,name),"utf8");
+    assert.doesNotMatch(source,/\bdispatch_sync(?:_f)?\s*\(/,`${name} must not call dispatch_sync (deadlocks Photoshop quit)`);
+  }
+  const windowMm=await fs.readFile(path.join(nativeDir,"window.mm"),"utf8");
+  assert.match(windowMm,/dispatch_async\s*\(\s*dispatch_get_main_queue\s*\(\s*\)/);
+  assert.match(windowMm,/runtimeGeneration/);
+  assert.match(windowMm,/outputMutex/);
+  assert.match(windowMm,/NSApplicationWillTerminateNotification/);
+});
+test("macOS host plugin.destroy returns synchronously even if Photoshop removeNotificationListener never settles",async()=>{
+  const {outputFiles:[host]}=await build({
+    entryPoints:[fileURLToPath(new URL("../src/host/main.js",import.meta.url))],
+    bundle:true,write:false,format:"iife",
+    external:["photoshop","uxp","pixelrunner-window.uxpaddon"]
+  });
+  let entries,tick,closeCalls=0,removeCalls=0;
+  const messages=[];
+  const addon={
+    showWindow(){},
+    closeWindow(){closeCalls++;return true;},
+    postWindowMessage(){return true;},
+    takeWindowMessages(){return JSON.stringify(messages.splice(0).map(item=>JSON.stringify(item)));},
+    getWindowStatus(){return JSON.stringify({open:true,ready:true,visible:true,error:""});},
+    startHttp(){},startHelperHttp(){},cancelHttp(){},
+    openSocket(){},closeSocket(){},
+    readUserData(){return '{"entries":{}}';},
+    writeUserData(){return true;},
+    readPhotoshopData(){return '{"found":false}';}
+  };
+  const photoshop={
+    app:{version:"26.0.0",activeDocument:{id:1,title:"Doc",width:100,height:100}},
+    action:{
+      addNotificationListener(){return Promise.resolve();},
+      removeNotificationListener(){removeCalls++;return new Promise(()=>{});}
+    }
+  };
+  const context={
+    console,URL,atob,btoa,setTimeout,clearTimeout,
+    document:{getElementById(){return null;},addEventListener(){}},
+    setInterval(callback){tick=callback;return 1;},
+    clearInterval(){},
+    require(name){
+      if(name==="uxp")return {
+        entrypoints:{setup(value){entries=value;}},
+        storage:{localFileSystem:{async getPluginFolder(){return {nativePath:"test-plugin"};}}}
+      };
+      if(name==="photoshop")return photoshop;
+      if(name==="pixelrunner-window.uxpaddon")return addon;
+      throw new Error(`Unexpected module: ${name}`);
+    }
+  };
+  context.window=context;
+  vm.runInNewContext(host.text,context);
+  await entries.commands.openWorkspace();
+  messages.push({type:"pixelrunner.webview.ready"});
+  tick();
+  await new Promise(resolve=>setImmediate(resolve));
+  const result=entries.plugin.destroy();
+  assert.equal(result,undefined,"macOS plugin.destroy must return synchronously without awaiting host IPC");
+  assert.equal(closeCalls,1);
+  assert.equal(removeCalls,1);
 });

@@ -7,9 +7,59 @@ import { html, renderOption } from "../shared/html.js";
   let accountRefreshGeneration = 0;
   let accountSummaryIdentity = "";
   let accountRefreshPendingIdentity = "";
+  const apiProfileUiState = {
+    editorMode: "closed",
+    editingProfileId: "",
+    draftRegion: "cn",
+    filterRegion: "all",
+    confirmDeleteId: ""
+  };
+  const apiSwitcherState = {
+    open: false,
+    closeTimer: 0
+  };
+  const API_SWITCHER_CLOSE_MS = 160;
+
+  function tKey(key, fallback, params) {
+    const i18n = getI18n();
+    if (i18n && typeof i18n.t === "function") {
+      const value = i18n.t(key, params);
+      if (value && value !== key) return value;
+    }
+    return interpolateText(fallback, params);
+  }
+
+  function getApiRegionMeta(region) {
+    const normalized = modules.state.normalizeRunningHubRegion(region);
+    const isGlobal = normalized === modules.state.RUNNINGHUB_REGIONS.GLOBAL;
+    return {
+      key: normalized,
+      isGlobal,
+      cls: isGlobal ? "is-global" : "is-cn",
+      shortLabel: isGlobal ? pickText("国际", "Global") : pickText("国内", "CN"),
+      badgeLabel: isGlobal
+        ? tKey("settings.api.globalBadge", "国际 .ai")
+        : tKey("settings.api.cnBadge", "国内 .cn"),
+      fullLabel: isGlobal ? pickText("国际版", "Global") : pickText("国内版", "CN")
+    };
+  }
+
+  function getEffectiveEditorRegion() {
+    if (apiProfileUiState.editorMode !== "closed") {
+      return modules.state.normalizeRunningHubRegion(apiProfileUiState.draftRegion);
+    }
+    return getCurrentRunningHubRegion();
+  }
 
   function getI18n() {
     return modules.i18n || null;
+  }
+
+  function interpolateText(text, params) {
+    if (!params || typeof params !== "object") return String(text || "");
+    return String(text || "").replace(/\{(\w+)\}/g, (match, key) =>
+      Object.prototype.hasOwnProperty.call(params, key) ? String(params[key]) : match
+    );
   }
 
   function pickText(zh, en, params) {
@@ -17,7 +67,7 @@ import { html, renderOption } from "../shared/html.js";
     if (i18n && typeof i18n.pickLocaleText === "function") {
       return i18n.pickLocaleText(zh, en, params);
     }
-    return zh;
+    return interpolateText(zh, params);
   }
 
   function renderLocaleControl(locale) {
@@ -35,7 +85,8 @@ import { html, renderOption } from "../shared/html.js";
       modules.i18n.translateDom(document);
     }
     renderAccountRechargeActions();
-    renderRunningHubInviteCard();
+    renderApiProfileControls();
+    renderRunningHubInviteCard(getEffectiveEditorRegion());
     renderLocaleControl(modules.state.state.settings.locale);
     if (modules.workspace && typeof modules.workspace.renderWorkspace === "function") {
       modules.workspace.renderWorkspace();
@@ -147,11 +198,29 @@ import { html, renderOption } from "../shared/html.js";
     button.title = title;
     if (pages) button.setAttribute("aria-label", `${pages.label} 充值`);
 
-    const regionBadge = runtime.getById("accountRunningHubRegion");
-    if (regionBadge) {
-      const label = pages?.regionLabel || "";
-      regionBadge.hidden = !label;
-      if (regionBadge.textContent !== label) regionBadge.textContent = label;
+    const switcherBtn = runtime.getById("accountRunningHubRegion");
+    if (switcherBtn) {
+      const isRunningHub = Boolean(pages?.regionLabel);
+      switcherBtn.hidden = !isRunningHub;
+      if (!isRunningHub) {
+        closeWorkspaceApiSwitcher();
+      } else {
+        const active = getActiveApiProfile();
+        const regionMeta = getApiRegionMeta(active ? active.region : getCurrentRunningHubRegion());
+        const displayName = active
+          ? active.name
+          : tKey("workspace.account.unconfiguredBadge", "未配置 API");
+        switcherBtn.innerHTML = html`<span class="account-switcher-region ${regionMeta.cls}">${regionMeta.shortLabel}</span><span class="account-switcher-sep" aria-hidden="true">·</span><span class="account-switcher-name">${displayName}</span><span class="account-switcher-caret" aria-hidden="true">▾</span>`;
+        switcherBtn.title = active
+          ? pickText(
+              "当前使用：{name}（{region}）· 点击快速切换 API",
+              "Active: {name} ({region}) · Click to switch API",
+              { name: active.name, region: regionMeta.badgeLabel }
+            )
+          : tKey("workspace.account.switcherTitle", "点击快速切换 RunningHub API 档案");
+        switcherBtn.setAttribute("aria-expanded", apiSwitcherState.open ? "true" : "false");
+        if (apiSwitcherState.open) renderWorkspaceApiSwitcherPopover();
+      }
     }
   }
 
@@ -339,9 +408,19 @@ import { html, renderOption } from "../shared/html.js";
   }
 
   function fillSettingsForm(settings) {
-    if (modules.runtime.getById("settingsApiKeyInput")) modules.runtime.getById("settingsApiKeyInput").value = settings.apiKey || "";
-    renderRunningHubRegionControl(settings.runningHubRegion);
+    const profiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+    if (profiles.length === 0) {
+      apiProfileUiState.editorMode = "create";
+      apiProfileUiState.editingProfileId = "";
+      apiProfileUiState.draftRegion = modules.state.normalizeRunningHubRegion(settings.runningHubRegion);
+      const keyInput = modules.runtime.getById("settingsApiKeyInput");
+      if (keyInput && !keyInput.value && settings.apiKey) keyInput.value = settings.apiKey;
+    } else if (apiProfileUiState.editorMode === "closed") {
+      apiProfileUiState.draftRegion = modules.state.normalizeRunningHubRegion(settings.runningHubRegion);
+    }
+    renderRunningHubRegionControl(getEffectiveEditorRegion());
     renderApiProfileControls();
+    renderAccountRechargeActions();
     if (modules.runtime.getById("settingsPollIntervalInput")) {
       modules.runtime.getById("settingsPollIntervalInput").value = String(
         settings.pollInterval ?? modules.state.DEFAULT_SETTINGS.pollInterval
@@ -557,97 +636,339 @@ import { html, renderOption } from "../shared/html.js";
 
   function renderApiProfileControls() {
     const runtime = modules.runtime;
-    const select = runtime.getById("settingsApiProfileSelect");
-    const nameInput = runtime.getById("settingsApiProfileNameInput");
+    const profilesSection = runtime.getById("apiProfilesSection");
+    const filterBar = runtime.getById("apiProfileFilterBar");
+    const activeNotice = runtime.getById("apiFilteredActiveNotice");
     const listEl = runtime.getById("apiProfileList");
-    const deleteButton = runtime.getById("btnDeleteApiProfile");
-    const region = getCurrentRunningHubRegion();
-    const profiles = (Array.isArray(modules.state.state.apiProfiles) ? modules.state.state.apiProfiles : [])
-      .filter((profile) => modules.state.normalizeRunningHubRegion(profile.region) === region);
+    const editorEl = runtime.getById("apiProfileEditor");
+    const editorTitle = runtime.getById("apiEditorTitle");
+    const editorIntro = runtime.getById("apiEditorIntro");
+    const addButton = runtime.getById("btnNewApiProfile");
+    const cancelTopButton = runtime.getById("btnCancelApiProfileTop");
+    const cancelBottomButton = runtime.getById("btnCancelApiProfile");
+    const saveButton = runtime.getById("btnSaveSettings");
+
+    const allProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
     const active = getActiveApiProfile();
 
-    if (select) {
-      select.innerHTML = profiles.length
-        ? '<option value="">新增 API 档案...</option>' + profiles
-            .map((profile) => {
-              const selected = active && String(profile.id) === String(active.id);
-              return renderOption(profile.id, profile.name, selected);
-            })
-            .join("")
-        : '<option value="">尚未保存 API 档案</option>';
-      select.value = active ? active.id : "";
+    if (allProfiles.length === 0) {
+      apiProfileUiState.editorMode = "create";
+      apiProfileUiState.editingProfileId = "";
+      apiProfileUiState.confirmDeleteId = "";
+    } else if (
+      apiProfileUiState.editorMode === "edit" &&
+      !allProfiles.some((item) => String(item.id) === String(apiProfileUiState.editingProfileId))
+    ) {
+      apiProfileUiState.editorMode = "closed";
+      apiProfileUiState.editingProfileId = "";
     }
 
-    if (nameInput) nameInput.value = active ? active.name : "";
-    if (deleteButton) deleteButton.disabled = !active;
+    const isEditing = allProfiles.length === 0 || apiProfileUiState.editorMode !== "closed";
+    const isFirstSetup = allProfiles.length === 0;
+    const isEditMode = apiProfileUiState.editorMode === "edit";
+    const editingProfile = isEditMode
+      ? allProfiles.find((item) => String(item.id) === String(apiProfileUiState.editingProfileId)) || null
+      : null;
 
-    if (listEl) {
-      listEl.innerHTML = profiles.length
-        ? profiles
+    if (profilesSection) profilesSection.hidden = isEditing || allProfiles.length === 0;
+    if (editorEl) editorEl.hidden = !isEditing;
+    if (addButton) addButton.hidden = isEditing;
+
+    if (!isEditing && allProfiles.length > 0) {
+      const cnCount = allProfiles.filter((item) => item.region === modules.state.RUNNINGHUB_REGIONS.CN).length;
+      const globalCount = allProfiles.filter((item) => item.region === modules.state.RUNNINGHUB_REGIONS.GLOBAL).length;
+      const counts = { all: allProfiles.length, cn: cnCount, global: globalCount };
+
+      if (filterBar) {
+        filterBar.querySelectorAll("[data-api-filter]").forEach((button) => {
+          const filter = button.getAttribute("data-api-filter") || "all";
+          const selected = filter === apiProfileUiState.filterRegion;
+          button.classList.toggle("is-active", selected);
+          button.setAttribute("aria-pressed", selected ? "true" : "false");
+          const countEl = button.querySelector("[data-api-count]");
+          if (countEl) countEl.textContent = String(counts[filter] ?? 0);
+        });
+      }
+
+      const filtered = apiProfileUiState.filterRegion === "all"
+        ? allProfiles
+        : allProfiles.filter((item) => item.region === apiProfileUiState.filterRegion);
+
+      if (activeNotice) {
+        if (apiProfileUiState.filterRegion !== "all" && active && active.region !== apiProfileUiState.filterRegion) {
+          const activeMeta = getApiRegionMeta(active.region);
+          activeNotice.textContent = tKey(
+            "settings.api.filteredActiveNotice",
+            `当前正在使用：${active.name}（${activeMeta.badgeLabel}）`,
+            { name: active.name, region: activeMeta.badgeLabel }
+          );
+          activeNotice.hidden = false;
+        } else {
+          activeNotice.hidden = true;
+        }
+      }
+
+      if (listEl) {
+        if (!filtered.length) {
+          const targetRegion = apiProfileUiState.filterRegion === "global"
+            ? modules.state.RUNNINGHUB_REGIONS.GLOBAL
+            : modules.state.RUNNINGHUB_REGIONS.CN;
+          const regionMeta = getApiRegionMeta(targetRegion);
+          const emptyHint = tKey("settings.api.emptyRegionHint", "当前区域暂无已保存的 API 档案。");
+          const addRegionText = tKey(
+            "settings.api.addRegionProfile",
+            `+ 新增${regionMeta.fullLabel} API`,
+            { region: regionMeta.fullLabel }
+          );
+          listEl.innerHTML = html`
+            <div class="api-profile-empty-box">
+              <span>${emptyHint}</span>
+              <button class="mini-btn" type="button" data-api-action="create-in-region" data-api-region="${targetRegion}">${addRegionText}</button>
+            </div>
+          `;
+        } else {
+          const activeBadgeText = tKey("settings.api.activeBadge", "使用中");
+          const editTitle = tKey("settings.api.editProfileTitle", "编辑档案");
+          const deleteTitle = tKey("settings.api.deleteProfileTitle", "删除档案");
+          const confirmBtnText = tKey("settings.api.confirmDeleteBtn", "确认删除");
+          const cancelBtnText = tKey("settings.api.cancelDeleteBtn", "取消");
+
+          listEl.innerHTML = filtered
             .map((profile) => {
-              const isActive = active && String(profile.id) === String(active.id);
-              return html`
-                <button class="api-profile-chip ${isActive ? "is-active" : ""}" type="button" data-api-profile-id="${profile.id}">
-                  <span>${profile.name}</span>
-                  <small>${maskApiKey(profile.apiKey)}</small>
-                </button>
+              const isActive = Boolean(active && String(profile.id) === String(active.id));
+              const isConfirming = String(apiProfileUiState.confirmDeleteId) === String(profile.id);
+              const meta = getApiRegionMeta(profile.region);
+              const confirmPrompt = tKey(
+                "settings.api.confirmDeleteTitle",
+                `确认删除「${profile.name}」？`,
+                { name: profile.name }
+              );
+              const activeBadgeMarkup = isActive
+                ? html`<span class="api-active-pill">${activeBadgeText}</span>`
+                : "";
+              const confirmMarkup = isConfirming
+                ? html`
+                    <div class="api-profile-delete-confirm">
+                      <span>${confirmPrompt}</span>
+                      <div class="api-profile-delete-actions">
+                        <button class="mini-btn" type="button" data-api-action="delete-cancel">${cancelBtnText}</button>
+                        <button class="mini-btn api-confirm-danger-btn" type="button" data-api-action="delete-confirm" data-api-profile-id="${profile.id}">${confirmBtnText}</button>
+                      </div>
+                    </div>
+                  `
+                : "";
+              return `
+                <div class="api-profile-card ${isActive ? "is-active" : ""} ${isConfirming ? "is-confirming-delete" : ""}" role="listitem">
+                  <div class="api-profile-card-row">
+                    <button class="api-profile-card-main" type="button" data-api-action="select" data-api-profile-id="${modules.runtime.escapeHtml(profile.id)}" aria-pressed="${isActive ? "true" : "false"}">
+                      <span class="api-profile-radio" aria-hidden="true"></span>
+                      <span class="api-profile-info">
+                        <span class="api-profile-top">
+                          <span class="api-profile-name" title="${modules.runtime.escapeHtml(profile.name)}">${modules.runtime.escapeHtml(profile.name)}</span>
+                          <span class="api-region-pill ${meta.cls}">${modules.runtime.escapeHtml(meta.badgeLabel)}</span>
+                          ${activeBadgeMarkup}
+                        </span>
+                        <span class="api-profile-key">${modules.runtime.escapeHtml(maskApiKey(profile.apiKey))}</span>
+                      </span>
+                    </button>
+                    <div class="api-profile-card-actions">
+                      <button class="api-icon-btn" type="button" data-api-action="edit" data-api-profile-id="${modules.runtime.escapeHtml(profile.id)}" title="${modules.runtime.escapeHtml(editTitle)}" aria-label="${modules.runtime.escapeHtml(editTitle)}">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.6 2.4a1.6 1.6 0 0 1 2.2 2.2L6.2 12.2l-3.1.8.8-3.1 7.7-7.5Z"/></svg>
+                      </button>
+                      <button class="api-icon-btn is-danger" type="button" data-api-action="delete-ask" data-api-profile-id="${modules.runtime.escapeHtml(profile.id)}" title="${modules.runtime.escapeHtml(deleteTitle)}" aria-label="${modules.runtime.escapeHtml(deleteTitle)}">
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.3a1 1 0 0 0 1 .9h2.8a1 1 0 0 0 1-.9L11 4.5"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  ${confirmMarkup}
+                </div>
               `;
             })
-            .join("")
-        : '<div class="api-profile-empty">保存后会在这里显示 API 档案。</div>';
+            .join("");
+        }
+      }
+    }
+
+    if (isEditing) {
+      if (editorTitle) {
+        editorTitle.textContent = isFirstSetup
+          ? tKey("settings.api.editorTitleFirst", "配置 RunningHub API")
+          : isEditMode && editingProfile
+            ? tKey("settings.api.editorTitleEdit", `编辑档案：${editingProfile.name}`, { name: editingProfile.name })
+            : tKey("settings.api.editorTitleCreate", "新增 API 档案");
+      }
+      if (editorIntro) editorIntro.hidden = isEditMode;
+      if (cancelTopButton) cancelTopButton.hidden = isFirstSetup;
+      if (cancelBottomButton) cancelBottomButton.hidden = isFirstSetup;
+      if (saveButton) {
+        saveButton.textContent = isEditMode
+          ? tKey("settings.api.saveChanges", "保存修改")
+          : tKey("settings.api.saveAndUse", "保存并启用");
+      }
+      renderRunningHubRegionControl(apiProfileUiState.draftRegion);
+    } else {
+      renderRunningHubInviteCard(getCurrentRunningHubRegion());
     }
   }
 
-  function applyActiveApiProfile(profile) {
-    const normalized = modules.state.normalizeApiProfileRecord(profile || {}, 0);
-    modules.state.state.settings.runningHubRegion = normalized.region;
-    modules.state.state.activeApiProfileId = normalized.id;
-    modules.state.state.settings.activeApiProfileId = normalized.id;
-    modules.state.state.settings.apiKey = normalized.apiKey;
-    const keyInput = modules.runtime.getById("settingsApiKeyInput");
-    if (keyInput) keyInput.value = normalized.apiKey;
-    renderRunningHubRegionControl(normalized.region);
+  function openApiProfileEditor(options = {}) {
+    const runtime = modules.runtime;
+    const allProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+    const mode = options.mode === "edit" ? "edit" : "create";
+    const keyInput = runtime.getById("settingsApiKeyInput");
+    const nameInput = runtime.getById("settingsApiProfileNameInput");
+
+    apiProfileUiState.confirmDeleteId = "";
+    setApiKeyVisibility(false);
+
+    if (mode === "edit") {
+      const target = allProfiles.find((item) => String(item.id) === String(options.profileId || ""));
+      if (!target) return false;
+      apiProfileUiState.editorMode = "edit";
+      apiProfileUiState.editingProfileId = target.id;
+      apiProfileUiState.draftRegion = target.region;
+      if (keyInput) keyInput.value = target.apiKey || "";
+      if (nameInput) nameInput.value = target.name || "";
+    } else {
+      apiProfileUiState.editorMode = "create";
+      apiProfileUiState.editingProfileId = "";
+      const fallbackRegion = apiProfileUiState.filterRegion !== "all"
+        ? apiProfileUiState.filterRegion
+        : getCurrentRunningHubRegion();
+      apiProfileUiState.draftRegion = modules.state.normalizeRunningHubRegion(options.region || fallbackRegion);
+      if (keyInput) keyInput.value = "";
+      if (nameInput) nameInput.value = "";
+    }
+
+    renderApiProfileControls();
+    if (options.focus !== false) {
+      const focusTarget = mode === "edit" ? nameInput || keyInput : keyInput;
+      if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
+    }
+    return true;
+  }
+
+  function closeApiProfileEditor() {
+    const allProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+    apiProfileUiState.confirmDeleteId = "";
+    setApiKeyVisibility(false);
+    if (allProfiles.length === 0) {
+      apiProfileUiState.editorMode = "create";
+      apiProfileUiState.editingProfileId = "";
+    } else {
+      apiProfileUiState.editorMode = "closed";
+      apiProfileUiState.editingProfileId = "";
+      apiProfileUiState.draftRegion = getCurrentRunningHubRegion();
+    }
     renderApiProfileControls();
   }
 
-  function readApiProfilesFromUi(settings) {
-    const profiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
-    const apiKey = String(settings.apiKey || "").trim();
-    const region = modules.state.normalizeRunningHubRegion(settings.runningHubRegion);
-    const activeId = String(modules.state.state.activeApiProfileId || settings.activeApiProfileId || "").trim();
-    const nameInput = modules.runtime.getById("settingsApiProfileNameInput");
-    const profileName = String((nameInput && nameInput.value) || "").trim();
-    const now = Date.now();
+  function positionWorkspaceApiSwitcher() {
+    const button = modules.runtime.getById("accountRunningHubRegion");
+    const popover = modules.runtime.getById("workspaceApiSwitcherPopover");
+    if (!button || !popover || !button.getBoundingClientRect) return;
+    const buttonRect = button.getBoundingClientRect();
+    const popoverRect = popover.getBoundingClientRect();
+    const width = popoverRect.width || 272;
+    const height = popoverRect.height || 200;
+    const margin = 8;
+    const left = Math.max(margin, Math.min(global.innerWidth - width - margin, buttonRect.left));
+    const preferredTop = buttonRect.bottom + 6;
+    const top = preferredTop + height + margin <= global.innerHeight
+      ? preferredTop
+      : Math.max(margin, buttonRect.top - height - 6);
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
 
-    if (!apiKey) return { profiles, activeApiProfileId: "" };
+  function renderWorkspaceApiSwitcherPopover() {
+    const runtime = modules.runtime;
+    const listEl = runtime.getById("workspaceApiSwitcherList");
+    const countEl = runtime.getById("workspaceApiSwitcherCount");
+    const addBtn = runtime.getById("btnSwitcherAddApi");
+    const manageBtn = runtime.getById("btnSwitcherManageApi");
+    if (!listEl) return;
 
-    const existingIndex = profiles.findIndex((item) => String(item.id) === activeId);
-    if (existingIndex >= 0) {
-      profiles[existingIndex] = modules.state.normalizeApiProfileRecord({
-        ...profiles[existingIndex],
-        name: profileName || profiles[existingIndex].name,
-        apiKey,
-        region,
-        updatedAt: now
-      }, existingIndex);
-      return { profiles: modules.state.normalizeApiProfileList(profiles), activeApiProfileId: profiles[existingIndex].id };
+    const allProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+    const active = getActiveApiProfile();
+    if (countEl) countEl.textContent = String(allProfiles.length);
+
+    if (!allProfiles.length) {
+      const emptyText = tKey("workspace.account.switcherEmpty", "尚未保存 RunningHub API 档案");
+      listEl.innerHTML = html`<div class="api-switcher-empty">${emptyText}</div>`;
+      if (addBtn) addBtn.textContent = tKey("workspace.account.switcherAddFirst", "+ 添加 RunningHub API");
+      if (manageBtn) manageBtn.hidden = true;
+      return;
     }
 
-    const duplicate = profiles.find((item) => item.region === region && String(item.apiKey).trim() === apiKey);
-    if (duplicate) {
-      duplicate.name = profileName || duplicate.name;
-      duplicate.updatedAt = now;
-      return { profiles: modules.state.normalizeApiProfileList(profiles), activeApiProfileId: duplicate.id };
-    }
+    if (addBtn) addBtn.textContent = tKey("workspace.account.switcherAdd", "+ 新增 API");
+    if (manageBtn) manageBtn.hidden = false;
 
-    const nextProfile = modules.state.normalizeApiProfileRecord({
-      name: profileName || `API ${profiles.length + 1}`,
-      apiKey,
-      region,
-      createdAt: now,
-      updatedAt: now
-    }, profiles.length);
-    return { profiles: modules.state.normalizeApiProfileList([nextProfile, ...profiles]), activeApiProfileId: nextProfile.id };
+    const activeBadgeText = tKey("settings.api.activeBadge", "使用中");
+    listEl.innerHTML = allProfiles
+      .map((profile) => {
+        const isActive = Boolean(active && String(profile.id) === String(active.id));
+        const meta = getApiRegionMeta(profile.region);
+        const activeTag = isActive ? html`<span class="api-active-pill">${activeBadgeText}</span>` : "";
+        return `
+          <button class="api-switcher-item ${isActive ? "is-active" : ""}" type="button" role="listitem" data-switcher-profile-id="${modules.runtime.escapeHtml(profile.id)}" aria-pressed="${isActive ? "true" : "false"}">
+            <span class="api-switcher-item-dot" aria-hidden="true"></span>
+            <span class="api-switcher-item-body">
+              <span class="api-switcher-item-top">
+                <span class="api-switcher-item-name" title="${modules.runtime.escapeHtml(profile.name)}">${modules.runtime.escapeHtml(profile.name)}</span>
+                <span class="api-region-pill ${meta.cls}">${modules.runtime.escapeHtml(meta.badgeLabel)}</span>
+                ${activeTag}
+              </span>
+              <span class="api-switcher-item-key">${modules.runtime.escapeHtml(maskApiKey(profile.apiKey))}</span>
+            </span>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  function openWorkspaceApiSwitcher() {
+    const popover = modules.runtime.getById("workspaceApiSwitcherPopover");
+    const button = modules.runtime.getById("accountRunningHubRegion");
+    if (!popover || !button || button.hidden) return;
+    if (document.body && popover.parentNode !== document.body && typeof document.body.appendChild === "function") {
+      document.body.appendChild(popover);
+    }
+    if (apiSwitcherState.closeTimer) {
+      global.clearTimeout(apiSwitcherState.closeTimer);
+      apiSwitcherState.closeTimer = 0;
+    }
+    renderWorkspaceApiSwitcherPopover();
+    popover.hidden = false;
+    popover.classList.remove("is-closing");
+    positionWorkspaceApiSwitcher();
+    popover.classList.add("is-open");
+    apiSwitcherState.open = true;
+    button.setAttribute("aria-expanded", "true");
+  }
+
+  function closeWorkspaceApiSwitcher() {
+    const popover = modules.runtime.getById("workspaceApiSwitcherPopover");
+    const button = modules.runtime.getById("accountRunningHubRegion");
+    if (button) button.setAttribute("aria-expanded", "false");
+    if (!popover || popover.hidden) {
+      apiSwitcherState.open = false;
+      return;
+    }
+    popover.classList.remove("is-open");
+    popover.classList.add("is-closing");
+    apiSwitcherState.open = false;
+    if (apiSwitcherState.closeTimer) global.clearTimeout(apiSwitcherState.closeTimer);
+    apiSwitcherState.closeTimer = global.setTimeout(() => {
+      popover.classList.remove("is-closing");
+      popover.hidden = true;
+      apiSwitcherState.closeTimer = 0;
+    }, API_SWITCHER_CLOSE_MS);
+  }
+
+  function toggleWorkspaceApiSwitcher() {
+    if (apiSwitcherState.open) closeWorkspaceApiSwitcher();
+    else openWorkspaceApiSwitcher();
   }
 
   function fillThirdPartyModelSelect(models, selected) {
@@ -1718,7 +2039,7 @@ import { html, renderOption } from "../shared/html.js";
     const runningHubRegion = getCurrentRunningHubRegion();
     const aiOptimizeAppId = modules.runtime.getById("settingsAiOptimizeAppIdInput")?.value || "";
     return modules.state.normalizeSettings({
-      apiKey: modules.runtime.getById("settingsApiKeyInput")?.value || "",
+      apiKey: modules.state.state.settings.apiKey || "",
       runningHubRegion,
       pollInterval: modules.runtime.getById("settingsPollIntervalInput")?.value,
       timeout: modules.runtime.getById("settingsTimeoutInput")?.value,
@@ -1748,7 +2069,7 @@ import { html, renderOption } from "../shared/html.js";
       appPickerLayout: modules.runtime.getById("settingsAppPickerLayoutInput")?.checked === true ? "compact" : "visual",
       plusModeEnabled: modules.runtime.getById("settingsPlusModeEnabledInput")?.checked === true,
       locale: modules.state.state.settings.locale,
-      activeApiProfileId: modules.state.state.activeApiProfileId || modules.runtime.getById("settingsApiProfileSelect")?.value || ""
+      activeApiProfileId: modules.state.state.activeApiProfileId || modules.state.state.settings.activeApiProfileId || ""
     });
   }
 
@@ -1982,23 +2303,32 @@ import { html, renderOption } from "../shared/html.js";
     });
   }
 
-  async function saveSettingsSnapshot(settings) {
+  async function saveSettingsSnapshot(settings, options = {}) {
     validateRunningHubApiKey(settings?.apiKey);
     assertSettingsLoadedForPersist();
     const normalized = modules.state.normalizeSettings(settings);
     const thirdParty = modules.state.normalizeThirdPartySettings(modules.state.state.thirdPartySettings);
-    const apiProfileState = readApiProfilesFromUi(normalized);
+    const profiles = modules.state.normalizeApiProfileList(
+      Array.isArray(options.profiles) ? options.profiles : modules.state.state.apiProfiles
+    );
+    const requestedActiveId = String(normalized.activeApiProfileId || modules.state.state.activeApiProfileId || "").trim();
     const activeProfile =
-      apiProfileState.profiles.find(
+      profiles.find(
         (profile) =>
-          String(profile.id) === String(apiProfileState.activeApiProfileId) &&
+          String(profile.id) === requestedActiveId &&
+          profile.region === normalized.runningHubRegion
+      ) ||
+      profiles.find(
+        (profile) =>
+          normalized.apiKey &&
+          String(profile.apiKey) === String(normalized.apiKey) &&
           profile.region === normalized.runningHubRegion
       ) ||
       null;
     const nextSettings = modules.state.normalizeSettings({
       ...normalized,
       apiKey: activeProfile ? activeProfile.apiKey : normalized.apiKey,
-      runningHubRegion: normalized.runningHubRegion,
+      runningHubRegion: activeProfile ? activeProfile.region : normalized.runningHubRegion,
       activeApiProfileId: activeProfile ? activeProfile.id : ""
     });
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.API_KEY, nextSettings.apiKey);
@@ -2007,7 +2337,7 @@ import { html, renderOption } from "../shared/html.js";
       JSON.stringify({
         version: 2,
         activeApiProfileId: nextSettings.activeApiProfileId,
-        profiles: apiProfileState.profiles
+        profiles
       })
     );
     await modules.runtime.storageSetItem(modules.state.STORAGE_KEYS.THIRD_PARTY_SETTINGS, JSON.stringify(thirdParty));
@@ -2020,12 +2350,18 @@ import { html, renderOption } from "../shared/html.js";
     );
     await writeSettingsStorage(nextSettings, thirdParty);
 
-    modules.state.state.apiProfiles = apiProfileState.profiles;
+    modules.state.state.apiProfiles = profiles;
     modules.state.state.activeApiProfileId = nextSettings.activeApiProfileId;
-    applySettingsSnapshot(nextSettings, thirdParty);
-    renderSettingsStatus("设置已保存到宿主本地存储。", "success");
+    applySettingsSnapshot(nextSettings, thirdParty, { skipFillForm: options.skipFillForm === true });
+    if (!options.quiet) {
+      renderSettingsStatus(
+        options.statusMessage || pickText("设置已保存到宿主本地存储。", "Settings saved to local host storage."),
+        "success"
+      );
+    }
     modules.ui.logToWorkspace(
-      `设置已保存：轮询 ${nextSettings.pollInterval}s，超时 ${nextSettings.timeout}s，并发 ${nextSettings.maxConcurrentTasks} 个。`,
+      options.logMessage ||
+        `设置已保存：轮询 ${nextSettings.pollInterval}s，超时 ${nextSettings.timeout}s，并发 ${nextSettings.maxConcurrentTasks} 个。`,
       "success"
     );
     return nextSettings;
@@ -2129,11 +2465,18 @@ import { html, renderOption } from "../shared/html.js";
     const runtime = modules.runtime;
     const saveButton = runtime.getById("btnSaveSettings");
     const resetButton = runtime.getById("btnResetSettings");
-    const apiProfileSelect = runtime.getById("settingsApiProfileSelect");
     const newApiProfileButton = runtime.getById("btnNewApiProfile");
-    const deleteApiProfileButton = runtime.getById("btnDeleteApiProfile");
+    const cancelApiProfileTopButton = runtime.getById("btnCancelApiProfileTop");
+    const cancelApiProfileButton = runtime.getById("btnCancelApiProfile");
+    const apiProfileFilterBar = runtime.getById("apiProfileFilterBar");
     const apiProfileList = runtime.getById("apiProfileList");
+    const apiProfileEditor = runtime.getById("apiProfileEditor");
     const runningHubRegionButtons = Array.from(document.querySelectorAll("[data-runninghub-region]"));
+    const workspaceApiSwitcherBtn = runtime.getById("accountRunningHubRegion");
+    const workspaceApiSwitcherPopover = runtime.getById("workspaceApiSwitcherPopover");
+    const workspaceApiSwitcherList = runtime.getById("workspaceApiSwitcherList");
+    const switcherAddApiButton = runtime.getById("btnSwitcherAddApi");
+    const switcherManageApiButton = runtime.getById("btnSwitcherManageApi");
     const grsRegionButtons = Array.from(document.querySelectorAll("[data-grs-region]"));
     const thirdPartyProviderButtons = Array.from(document.querySelectorAll("[data-third-party-provider]"));
     const geminiChannelButtons = Array.from(document.querySelectorAll("[data-gemini-channel]"));
@@ -2252,82 +2595,232 @@ import { html, renderOption } from "../shared/html.js";
       advancedSaveTimer = window.setTimeout(run, 450);
     }
 
-    function prepareNewApiProfileDraft() {
-      modules.state.state.activeApiProfileId = "";
-      modules.state.state.settings.activeApiProfileId = "";
-      const keyInput = runtime.getById("settingsApiKeyInput");
-      const nameInput = runtime.getById("settingsApiProfileNameInput");
-      const select = runtime.getById("settingsApiProfileSelect");
-      const deleteButton = runtime.getById("btnDeleteApiProfile");
-      if (keyInput) keyInput.value = "";
-      const regionCount = modules.state.state.apiProfiles.filter(
-        (profile) => profile.region === getCurrentRunningHubRegion()
-      ).length;
-      if (nameInput) nameInput.value = `API ${regionCount + 1}`;
-      if (select) select.value = "";
-      if (deleteButton) deleteButton.disabled = true;
-      runtime.getById("apiProfileList")?.querySelectorAll(".api-profile-chip.is-active").forEach((button) => {
-        button.classList.remove("is-active");
-      });
-      if (keyInput) keyInput.focus();
-    }
-
     async function persistApiProfileSelection(profile) {
       if (!profile) return;
-      applyActiveApiProfile(profile);
-      const settings = modules.state.normalizeSettings({
-        ...readSettingsForm(),
-        apiKey: profile.apiKey,
-        activeApiProfileId: profile.id
-      });
-      await saveSettingsSnapshot(settings);
-      await refreshAccountSummary({ apiKey: settings.apiKey, region: settings.runningHubRegion, quiet: true, force: true });
-      renderSettingsStatus(`已切换到 API 档案：${profile.name}`, "success");
-    }
-
-    async function persistRunningHubRegion(region) {
-      const normalizedRegion = modules.state.normalizeRunningHubRegion(region);
-      if (normalizedRegion === getCurrentRunningHubRegion()) return;
-
-      modules.state.state.settings = modules.state.normalizeSettings({
+      const normalized = modules.state.normalizeApiProfileRecord(profile, 0);
+      const previousRegion = getCurrentRunningHubRegion();
+      const previousActiveId = String(modules.state.state.activeApiProfileId || "");
+      const regionChanged = normalized.region !== previousRegion;
+      if (previousActiveId === String(normalized.id) && !regionChanged) {
+        return;
+      }
+      apiProfileUiState.confirmDeleteId = "";
+      const meta = getApiRegionMeta(normalized.region);
+      const nextSettings = modules.state.normalizeSettings({
         ...modules.state.state.settings,
-        runningHubRegion: normalizedRegion
+        apiKey: normalized.apiKey,
+        runningHubRegion: normalized.region,
+        activeApiProfileId: normalized.id
       });
-      const nextProfile = modules.state.state.apiProfiles.find((profile) => profile.region === normalizedRegion) || null;
-      modules.state.state.activeApiProfileId = nextProfile ? nextProfile.id : "";
-      modules.state.state.settings.activeApiProfileId = nextProfile ? nextProfile.id : "";
-      modules.state.state.settings.apiKey = nextProfile ? nextProfile.apiKey : "";
-      renderRunningHubRegionControl(normalizedRegion);
-      fillSettingsForm(modules.state.state.settings);
-
-      const saved = await saveSettingsSnapshot(modules.state.state.settings);
-      await refreshAccountSummary({
-        apiKey: saved.apiKey,
-        region: saved.runningHubRegion,
-        quiet: true,
-        force: true
+      const saved = await saveSettingsSnapshot(nextSettings, {
+        profiles: modules.state.state.apiProfiles,
+        statusMessage: pickText(
+          "已切换到：{name}（{region}）",
+          "Switched to: {name} ({region})",
+          { name: normalized.name, region: meta.badgeLabel }
+        ),
+        logMessage: pickText(
+          "已切换 RunningHub API：{name}（{region}）",
+          "Switched RunningHub API: {name} ({region})",
+          { name: normalized.name, region: meta.badgeLabel }
+        )
       });
-      if (modules.apps && typeof modules.apps.hydrateCurrentApp === "function") {
+      await refreshAccountSummary({ apiKey: saved.apiKey, region: saved.runningHubRegion, quiet: true, force: true });
+      if (regionChanged && modules.apps && typeof modules.apps.hydrateCurrentApp === "function") {
         await modules.apps.hydrateCurrentApp({ quiet: true });
       }
+      renderAccountRechargeActions();
+    }
+
+    async function saveApiProfileEditor() {
+      const keyInput = runtime.getById("settingsApiKeyInput");
+      const nameInput = runtime.getById("settingsApiProfileNameInput");
+      const rawKey = String((keyInput && keyInput.value) || "").trim();
+      if (!rawKey) {
+        throw new Error(pickText("请先粘贴 RunningHub API Key。", "Please paste your RunningHub API Key first."));
+      }
+      const apiKey = validateRunningHubApiKey(rawKey);
+      const draftRegion = modules.state.normalizeRunningHubRegion(apiProfileUiState.draftRegion);
+      const rawName = String((nameInput && nameInput.value) || "").trim();
+      const existingProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+      const isEdit = apiProfileUiState.editorMode === "edit";
+      const editingId = isEdit ? String(apiProfileUiState.editingProfileId || "") : "";
+      const now = Date.now();
+
+      const duplicate = existingProfiles.find(
+        (item) =>
+          String(item.id) !== editingId &&
+          item.region === draftRegion &&
+          String(item.apiKey).trim().toLowerCase() === apiKey.toLowerCase()
+      );
+      if (duplicate) {
+        throw new Error(
+          pickText(
+            "该区域已保存相同的 API Key（档案：{name}），无需重复添加。",
+            "This API Key is already saved in this region ({name}).",
+            { name: duplicate.name }
+          )
+        );
+      }
+
+      const previousRegion = getCurrentRunningHubRegion();
+      const previousActive = getActiveApiProfile();
+      const meta = getApiRegionMeta(draftRegion);
+      let nextProfiles;
+      let targetProfile;
+      let shouldActivate = true;
+
+      if (isEdit) {
+        const index = existingProfiles.findIndex((item) => String(item.id) === editingId);
+        if (index < 0) {
+          throw new Error(pickText("要编辑的 API 档案不存在。", "API profile to edit no longer exists."));
+        }
+        targetProfile = modules.state.normalizeApiProfileRecord({
+          ...existingProfiles[index],
+          name: rawName || existingProfiles[index].name,
+          apiKey,
+          region: draftRegion,
+          updatedAt: now
+        }, index);
+        nextProfiles = existingProfiles.slice();
+        nextProfiles[index] = targetProfile;
+        shouldActivate = !previousActive || String(previousActive.id) === String(targetProfile.id);
+      } else {
+        const regionCount = existingProfiles.filter((item) => item.region === draftRegion).length;
+        const defaultName = `${meta.fullLabel} API ${regionCount + 1}`;
+        targetProfile = modules.state.normalizeApiProfileRecord({
+          name: rawName || defaultName,
+          apiKey,
+          region: draftRegion,
+          createdAt: now,
+          updatedAt: now
+        }, existingProfiles.length);
+        nextProfiles = [targetProfile, ...existingProfiles];
+        shouldActivate = true;
+      }
+
+      const activeAfterSave = shouldActivate ? targetProfile : previousActive;
+      const nextSettings = modules.state.normalizeSettings({
+        ...modules.state.state.settings,
+        apiKey: activeAfterSave ? activeAfterSave.apiKey : "",
+        runningHubRegion: activeAfterSave ? activeAfterSave.region : draftRegion,
+        activeApiProfileId: activeAfterSave ? activeAfterSave.id : ""
+      });
+
+      apiProfileUiState.editorMode = "closed";
+      apiProfileUiState.editingProfileId = "";
+      apiProfileUiState.confirmDeleteId = "";
+      if (apiProfileUiState.filterRegion !== "all" && apiProfileUiState.filterRegion !== targetProfile.region) {
+        apiProfileUiState.filterRegion = "all";
+      }
+      setApiKeyVisibility(false);
+
+      const saved = await saveSettingsSnapshot(nextSettings, {
+        profiles: nextProfiles,
+        statusMessage: shouldActivate
+          ? pickText(
+              "已保存并启用：{name}（{region}）",
+              "Saved & activated: {name} ({region})",
+              { name: targetProfile.name, region: meta.badgeLabel }
+            )
+          : pickText(
+              "已更新档案：{name}（{region}）",
+              "Updated profile: {name} ({region})",
+              { name: targetProfile.name, region: meta.badgeLabel }
+            ),
+        logMessage: shouldActivate
+          ? pickText(
+              "已保存并启用 RunningHub API：{name}（{region}）",
+              "Saved & activated RunningHub API: {name} ({region})",
+              { name: targetProfile.name, region: meta.badgeLabel }
+            )
+          : pickText(
+              "已更新 RunningHub API 档案：{name}（{region}）",
+              "Updated RunningHub API profile: {name} ({region})",
+              { name: targetProfile.name, region: meta.badgeLabel }
+            )
+      });
+
+      if (shouldActivate) {
+        await refreshAccountSummary({ apiKey: saved.apiKey, region: saved.runningHubRegion, quiet: true, force: true });
+        if (saved.runningHubRegion !== previousRegion && modules.apps && typeof modules.apps.hydrateCurrentApp === "function") {
+          await modules.apps.hydrateCurrentApp({ quiet: true });
+        }
+      }
+      renderAccountRechargeActions();
+      return saved;
+    }
+
+    async function deleteApiProfileById(profileId) {
+      const existingProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+      const target = existingProfiles.find((item) => String(item.id) === String(profileId || ""));
+      if (!target) return;
+
+      const previousActive = getActiveApiProfile();
+      const previousRegion = getCurrentRunningHubRegion();
+      const wasActive = Boolean(previousActive && String(previousActive.id) === String(target.id));
+      const nextProfiles = modules.state.normalizeApiProfileList(
+        existingProfiles.filter((item) => String(item.id) !== String(target.id))
+      );
+
+      let nextActive = previousActive;
+      if (wasActive) {
+        nextActive =
+          nextProfiles.find((item) => item.region === previousRegion) ||
+          nextProfiles[0] ||
+          null;
+      }
+
+      apiProfileUiState.confirmDeleteId = "";
+      if (nextProfiles.length === 0) {
+        apiProfileUiState.editorMode = "create";
+        apiProfileUiState.editingProfileId = "";
+        apiProfileUiState.draftRegion = previousRegion;
+        const keyInput = runtime.getById("settingsApiKeyInput");
+        const nameInput = runtime.getById("settingsApiProfileNameInput");
+        if (keyInput) keyInput.value = "";
+        if (nameInput) nameInput.value = "";
+      }
+
+      const nextSettings = modules.state.normalizeSettings({
+        ...modules.state.state.settings,
+        apiKey: nextActive ? nextActive.apiKey : "",
+        runningHubRegion: nextActive ? nextActive.region : previousRegion,
+        activeApiProfileId: nextActive ? nextActive.id : ""
+      });
+
+      const saved = await saveSettingsSnapshot(nextSettings, {
+        profiles: nextProfiles,
+        quiet: true,
+        logMessage: pickText("已删除 API 档案：{name}", "Deleted API profile: {name}", { name: target.name })
+      });
+      if (wasActive) {
+        await refreshAccountSummary({ apiKey: saved.apiKey, region: saved.runningHubRegion, quiet: true, force: true });
+        if (saved.runningHubRegion !== previousRegion && modules.apps && typeof modules.apps.hydrateCurrentApp === "function") {
+          await modules.apps.hydrateCurrentApp({ quiet: true });
+        }
+      }
+      renderAccountRechargeActions();
       renderSettingsStatus(
-        `已切换到 RunningHub ${normalizedRegion === modules.state.RUNNINGHUB_REGIONS.GLOBAL ? "国际版" : "国内版"}。`,
-        "success"
+        pickText("已删除 API 档案：{name}", "Deleted API profile: {name}", { name: target.name }),
+        "warn"
       );
     }
 
     runningHubRegionButtons.forEach((button) => {
-      button.addEventListener("click", async () => {
-        if (button.classList.contains("is-active")) return;
-        runningHubRegionButtons.forEach((item) => { item.disabled = true; });
-        try {
-          await persistRunningHubRegion(button.getAttribute("data-runninghub-region"));
-        } catch (error) {
-          renderSettingsStatus(`切换 RunningHub 区域失败：${error.message}`, "error");
-          renderRunningHubRegionControl();
-        } finally {
-          runningHubRegionButtons.forEach((item) => { item.disabled = false; });
+      button.addEventListener("click", () => {
+        const nextRegion = modules.state.normalizeRunningHubRegion(button.getAttribute("data-runninghub-region"));
+        if (nextRegion === apiProfileUiState.draftRegion) return;
+        apiProfileUiState.draftRegion = nextRegion;
+        const allProfiles = modules.state.normalizeApiProfileList(modules.state.state.apiProfiles);
+        if (allProfiles.length === 0) {
+          modules.state.state.settings = modules.state.normalizeSettings({
+            ...modules.state.state.settings,
+            runningHubRegion: nextRegion
+          });
+          renderAccountRechargeActions();
         }
+        renderRunningHubRegionControl(nextRegion);
       });
     });
 
@@ -2365,7 +2858,7 @@ import { html, renderOption } from "../shared/html.js";
       });
     });
     runtime.getById("btnCopyAndOpenRunningHubInvite")?.addEventListener("click", async () => {
-      const region = getCurrentRunningHubRegion();
+      const region = getEffectiveEditorRegion();
       const invite = modules.state.getRunningHubInviteConfig(region);
       const regionLabel = region === modules.state.RUNNINGHUB_REGIONS.GLOBAL ? pickText("国际版", "Global") : pickText("国内版", "CN");
       const copied = await copyTextToClipboard(invite.code);
@@ -2385,7 +2878,7 @@ import { html, renderOption } from "../shared/html.js";
     });
 
     runtime.getById("btnOpenRunningHubInviteRegister")?.addEventListener("click", async () => {
-      const region = getCurrentRunningHubRegion();
+      const region = getEffectiveEditorRegion();
       const invite = modules.state.getRunningHubInviteConfig(region);
       const regionLabel = region === modules.state.RUNNINGHUB_REGIONS.GLOBAL ? pickText("国际版", "Global") : pickText("国内版", "CN");
       const statusEl = runtime.getById("runningHubInviteStatus");
@@ -2413,7 +2906,7 @@ import { html, renderOption } from "../shared/html.js";
     });
 
     [
-      ["btnRunningHubApiKeyPage", getRunningHubAccountPages, "apiKey", "runningHubAccountLinkStatus"],
+      ["btnRunningHubApiKeyPage", () => getRunningHubAccountPages(getEffectiveEditorRegion()), "apiKey", "runningHubAccountLinkStatus"],
       ["btnGrsApiKeyPage", () => getThirdPartyAccountPages("grs"), "apiKey", "grsAccountLinkStatus"],
       ["btnGrsRechargePage", () => getThirdPartyAccountPages("grs"), "recharge", "grsAccountLinkStatus"],
       ["btnNewApiKeyPage", () => getThirdPartyAccountPages(getSelectedGeminiChannel()), "apiKey", "newApiAccountLinkStatus"],
@@ -2464,72 +2957,174 @@ if (customApiFormatInput) {
   });
 }
 
-    if (apiProfileSelect) {
-      apiProfileSelect.addEventListener("change", async () => {
-        const profile = modules.state.state.apiProfiles.find((item) => String(item.id) === String(apiProfileSelect.value));
-        if (!profile) {
-          prepareNewApiProfileDraft();
-          renderSettingsStatus("已准备新增 API 档案，填写 Key 后点击保存设置。", "pending");
-          return;
-        }
-        try {
-          await persistApiProfileSelection(profile);
-        } catch (error) {
-          renderSettingsStatus(`切换 API 档案失败：${error.message}`, "error");
-        }
+    if (apiProfileFilterBar) {
+      apiProfileFilterBar.addEventListener("click", (event) => {
+        const button = event.target && event.target.closest("[data-api-filter]");
+        if (!button) return;
+        const nextFilter = button.getAttribute("data-api-filter") || "all";
+        if (nextFilter === apiProfileUiState.filterRegion) return;
+        apiProfileUiState.filterRegion = nextFilter;
+        apiProfileUiState.confirmDeleteId = "";
+        renderApiProfileControls();
       });
     }
 
     if (apiProfileList) {
       apiProfileList.addEventListener("click", async (event) => {
-        const button = event.target && event.target.closest("[data-api-profile-id]");
-        if (!button) return;
-        const profile = modules.state.state.apiProfiles.find((item) => String(item.id) === String(button.getAttribute("data-api-profile-id")));
-        if (!profile) return;
-        try {
-          await persistApiProfileSelection(profile);
-        } catch (error) {
-          renderSettingsStatus(`切换 API 档案失败：${error.message}`, "error");
+        const target = event.target && event.target.closest("[data-api-action]");
+        if (!target) return;
+        const action = target.getAttribute("data-api-action");
+        const profileId = target.getAttribute("data-api-profile-id");
+        if (action === "create-in-region") {
+          openApiProfileEditor({ mode: "create", region: target.getAttribute("data-api-region") });
+          return;
+        }
+        if (action === "select" && profileId) {
+          const profile = modules.state.state.apiProfiles.find((item) => String(item.id) === String(profileId));
+          if (!profile) return;
+          try {
+            await persistApiProfileSelection(profile);
+          } catch (error) {
+            renderSettingsStatus(
+              pickText("切换 API 档案失败：{msg}", "Failed to switch API profile: {msg}", { msg: error.message }),
+              "error"
+            );
+          }
+          return;
+        }
+        if (action === "edit" && profileId) {
+          openApiProfileEditor({ mode: "edit", profileId });
+          return;
+        }
+        if (action === "delete-ask" && profileId) {
+          apiProfileUiState.confirmDeleteId =
+            String(apiProfileUiState.confirmDeleteId) === String(profileId) ? "" : String(profileId);
+          renderApiProfileControls();
+          return;
+        }
+        if (action === "delete-cancel") {
+          apiProfileUiState.confirmDeleteId = "";
+          renderApiProfileControls();
+          return;
+        }
+        if (action === "delete-confirm" && profileId) {
+          try {
+            await deleteApiProfileById(profileId);
+          } catch (error) {
+            renderSettingsStatus(
+              pickText("删除 API 档案失败：{msg}", "Failed to delete API profile: {msg}", { msg: error.message }),
+              "error"
+            );
+          }
         }
       });
     }
 
     if (newApiProfileButton) {
       newApiProfileButton.addEventListener("click", () => {
-        prepareNewApiProfileDraft();
-        renderSettingsStatus("已准备新增 API 档案，填写 Key 后点击保存设置。", "pending");
+        openApiProfileEditor({ mode: "create" });
       });
     }
 
-    if (deleteApiProfileButton) {
-      deleteApiProfileButton.addEventListener("click", async () => {
-        const active = getActiveApiProfile();
-        if (!active) return;
-        const nextProfiles = modules.state.state.apiProfiles.filter((profile) => String(profile.id) !== String(active.id));
-        modules.state.state.apiProfiles = modules.state.normalizeApiProfileList(nextProfiles);
-        const nextActive = modules.state.state.apiProfiles.find(
-          (profile) => profile.region === getCurrentRunningHubRegion()
-        ) || null;
-        modules.state.state.activeApiProfileId = nextActive ? nextActive.id : "";
-        modules.state.state.settings.apiKey = nextActive ? nextActive.apiKey : "";
-        modules.state.state.settings.activeApiProfileId = nextActive ? nextActive.id : "";
-        renderApiProfileControls();
-        const keyInput = runtime.getById("settingsApiKeyInput");
-        if (keyInput) keyInput.value = nextActive ? nextActive.apiKey : "";
-        try {
-          await saveSettingsSnapshot(modules.state.state.settings);
-          await refreshAccountSummary({
-            apiKey: modules.state.state.settings.apiKey,
-            region: modules.state.state.settings.runningHubRegion,
-            quiet: true,
-            force: true
-          });
-          renderSettingsStatus(`已删除 API 档案：${active.name}`, "warn");
-        } catch (error) {
-          renderSettingsStatus(`删除 API 档案失败：${error.message}`, "error");
+    [cancelApiProfileTopButton, cancelApiProfileButton].forEach((button) => {
+      if (!button) return;
+      button.addEventListener("click", () => {
+        closeApiProfileEditor();
+      });
+    });
+
+    if (apiProfileEditor) {
+      apiProfileEditor.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && modules.state.normalizeApiProfileList(modules.state.state.apiProfiles).length > 0) {
+          event.preventDefault();
+          closeApiProfileEditor();
         }
       });
     }
+
+    const viewSettingsEl = runtime.getById("viewSettings");
+    if (viewSettingsEl) {
+      viewSettingsEl.addEventListener("guide-reveal", (event) => {
+        const targetId = event && event.detail ? event.detail.targetId : "";
+        const editorTargets = new Set([
+          "runningHubRegionControl",
+          "btnRunningHubApiKeyPage",
+          "settingsApiKeyInput",
+          "settingsApiProfileNameInput",
+          "btnSaveSettings"
+        ]);
+        if (editorTargets.has(targetId) && apiProfileUiState.editorMode === "closed") {
+          openApiProfileEditor({ mode: "create", focus: false });
+        }
+      });
+    }
+
+    if (workspaceApiSwitcherBtn) {
+      workspaceApiSwitcherBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        toggleWorkspaceApiSwitcher();
+      });
+    }
+
+    if (workspaceApiSwitcherList) {
+      workspaceApiSwitcherList.addEventListener("click", async (event) => {
+        const item = event.target && event.target.closest("[data-switcher-profile-id]");
+        if (!item) return;
+        const profileId = item.getAttribute("data-switcher-profile-id");
+        const profile = modules.state.state.apiProfiles.find((entry) => String(entry.id) === String(profileId));
+        closeWorkspaceApiSwitcher();
+        if (!profile) return;
+        try {
+          await persistApiProfileSelection(profile);
+        } catch (error) {
+          modules.ui?.logToWorkspace?.(`切换 API 档案失败：${error.message}`, "error");
+        }
+      });
+    }
+
+    if (switcherAddApiButton) {
+      switcherAddApiButton.addEventListener("click", () => {
+        closeWorkspaceApiSwitcher();
+        modules.ui?.setActiveView?.("tabSettings");
+        openApiProfileEditor({ mode: "create" });
+        runtime.getById("runningHubApiCard")?.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    if (switcherManageApiButton) {
+      switcherManageApiButton.addEventListener("click", () => {
+        closeWorkspaceApiSwitcher();
+        modules.ui?.setActiveView?.("tabSettings");
+        if (modules.state.normalizeApiProfileList(modules.state.state.apiProfiles).length > 0) {
+          closeApiProfileEditor();
+        }
+        runtime.getById("runningHubApiCard")?.scrollIntoView({ block: "start" });
+      });
+    }
+
+    document.addEventListener("pointerdown", (event) => {
+      if (!apiSwitcherState.open) return;
+      const target = event && event.target;
+      if (workspaceApiSwitcherPopover && target && workspaceApiSwitcherPopover.contains(target)) return;
+      if (workspaceApiSwitcherBtn && target && workspaceApiSwitcherBtn.contains(target)) return;
+      closeWorkspaceApiSwitcher();
+    }, true);
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && apiSwitcherState.open) {
+        event.preventDefault();
+        closeWorkspaceApiSwitcher();
+        workspaceApiSwitcherBtn?.focus?.();
+      }
+    });
+
+    global.addEventListener("resize", () => {
+      if (apiSwitcherState.open) positionWorkspaceApiSwitcher();
+    });
+
+    runtime.getById("appMain")?.addEventListener("scroll", () => {
+      if (apiSwitcherState.open) closeWorkspaceApiSwitcher();
+    }, { passive: true });
 
     document.querySelectorAll(".theme-style-card[data-theme-style]").forEach((button) => {
       button.addEventListener("click", async () => {
@@ -2886,15 +3481,17 @@ if (customApiFormatInput) {
     if (saveButton) {
       saveButton.addEventListener("click", async () => {
         saveButton.disabled = true;
-        renderSettingsStatus("正在保存设置...", "info");
+        renderSettingsStatus(pickText("正在保存 API 档案...", "Saving API profile..."), "info");
         try {
-          await saveSettingsSnapshot(readSettingsForm());
-          await refreshAccountSummary({ quiet: true, force: true });
+          await saveApiProfileEditor();
         } catch (error) {
-          renderSettingsStatus(`设置保存失败：${error.message}`, "error");
+          renderSettingsStatus(
+            pickText("API 档案保存失败：{msg}", "Failed to save API profile: {msg}", { msg: error.message }),
+            "error"
+          );
           renderSettingsDiagnostics("保存设置时发生错误，请检查宿主桥接与当前环境。", {
             runtime: modules.state.state.hostRuntime,
-            hasApiKey: Boolean(runtime.getById("settingsApiKeyInput")?.value)
+            hasApiKey: Boolean(modules.state.state.settings.apiKey)
           });
           modules.ui.logToWorkspace(`设置保存失败：${error.message}`, "error");
         } finally {
@@ -2909,7 +3506,6 @@ if (customApiFormatInput) {
         const input = runtime.getById("settingsApiKeyInput");
         const visible = input ? input.type !== "password" : false;
         setApiKeyVisibility(!visible);
-        renderSettingsStatus("表单已恢复为当前已加载设置。", "info");
       });
     }
 
@@ -3045,6 +3641,9 @@ if (customApiFormatInput) {
     renderSettingsStatus,
     renderSettingsDiagnostics,
     renderAccountRechargeActions,
+    openApiProfileEditor,
+    closeApiProfileEditor,
+    closeWorkspaceApiSwitcher,
     updateAccountSummary,
     refreshAccountSummary,
     loadParseDebug,

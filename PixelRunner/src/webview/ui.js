@@ -221,6 +221,9 @@ import { createWorkspaceLog } from "./workspace-log.js";
     if (modules.sound && typeof modules.sound.closeVolumePopover === "function") {
       modules.sound.closeVolumePopover();
     }
+    if (modules.settings && typeof modules.settings.closeWorkspaceApiSwitcher === "function") {
+      modules.settings.closeWorkspaceApiSwitcher();
+    }
     Object.entries(modules.main.VIEW_MAP).forEach(([tabId, viewId]) => {
       const tab = modules.runtime.getById(tabId);
       const view = modules.runtime.getById(viewId);

@@ -31,11 +31,11 @@ export function guideLessons(pick) {
       ["点「获取 API Key」，登录后复制密钥。插件靠它识别你的账号。", "复制的是一串字符。请保密，别把它发给客服。", "充值余额用企业级 API，充值积分用消费级 API。只选已有额度的那一种。"],
       ["Click Get API Key. Sign in and copy the key that identifies your account.", "Copy the key string. Keep it private, even from support.", "Use an enterprise key for balance or a consumer key for points. Check which you funded."]),
     step("settingsApiKeyInput",
-      ["回到插件，把完整密钥粘贴到橙框里。", "只填密钥本身。网址、登录密码或插件激活码都不能用。", "已有其他账号要保留？先点「新增」建立独立档案，避免改到原账号。"],
-      ["Return to the plugin and paste the full key in the orange field.", "Use the key alone. A URL, password or plugin activation code will not work.", "To keep an existing account, use Add to create a separate profile first."]),
+      ["回到插件，把完整密钥粘贴到橙框里。", "只填密钥本身。网址、登录密码或插件激活码都不能用。", "已有其他账号要保留？点右上角「+ 新增 API」建立独立档案，避免改到原账号。"],
+      ["Return to the plugin and paste the full key in the orange field.", "Use the key alone. A URL, password or plugin activation code will not work.", "To keep an existing account, click + Add API to create a separate profile first."]),
     step("btnSaveSettings",
-      ["点「保存设置」，等下方出现连接结果。", "连接成功再继续。保存设置不会开始生图。", "提示 401 时，先核对区域，再复制完整密钥。仍有问题可在目录搜“连不上”。"],
-      ["Click Save Settings and wait for the connection status below.", "Continue once connected. Saving does not generate an image.", "For 401, verify the region and recopy the key. Search Topics for “connection” if needed."]),
+      ["点「保存并启用」，等下方出现连接结果。", "连接成功再继续。保存设置不会开始生图。", "提示 401 时，先核对区域，再复制完整密钥。仍有问题可在目录搜“连不上”。"],
+      ["Click Save & Use and wait for the connection status below.", "Continue once connected. Saving does not generate an image.", "For 401, verify the region and recopy the key. Search Topics for “connection” if needed."]),
     step("btnOpenAppPicker",
       ["点「切换」。在「我的应用」找能用文字修改照片的图生图应用。", "选中后，工作台应有图片栏和提示词框。", "列表空？在「发现应用」选「图生图」，添加支持局部编辑的应用，再回「我的应用」选它。"],
       ["Click Switch. In My Apps, select an image editor that accepts a text prompt.", "Look for an image slot and prompt box on the workspace.", "Empty list? In Discover, filter by image-to-image. Add a local retouching app and select it in My Apps."], { inside: "appPickerModeTabs" }),
@@ -84,15 +84,15 @@ export function guideLessons(pick) {
 
   const services = pick("连接与生图", "AI services");
   lesson(services, "accounts", "切换 RunningHub 账号和区域", "Manage RunningHub accounts", [
-    step("settingsApiProfileSelect",
-      ["看「当前使用」里的档案名。一个档案保存一套账号设置。", "只想换回旧账号，直接选它。要加新账号，先点「新增」。", "给档案起个好认的名字，比如“工作室国内版”，不要用密钥当名字。"],
-      ["Check the active profile. Each holds one set of account settings.", "Select an existing profile or click Add for a new one.", "Use a name like “Studio China”. Keep keys out of names."]),
+    step("runningHubApiCard",
+      ["在「API 设置」卡片里可直接看到全部已保存的档案与 .cn / .ai 分区标签。", "点任意档案卡片即可一键切换账号和区域；也可在工作台顶栏点击当前 API 胶囊快速切换。要加新账号，点右上角「+ 新增 API」。", "给档案起个好认的名字，比如“工作室国内版”，不要用密钥当名字。"],
+      ["The API Settings card lists all saved profiles with their .cn / .ai region badges.", "Click any profile card to switch account and region in one click, or use the quick switcher pill in the workspace header. Click + Add API to add another.", "Use a clear name like “Studio China”. Keep keys out of names."]),
     step("runningHubRegionControl",
-      ["按密钥来源选 .cn 或 .ai，填入同站点的 API Key。", "区域和账号对应。切换区域后，应用列表也会变。", "之前的应用不见了？切回原来的区域看看，先别重新导入。"],
-      ["Match .cn or .ai to the key issuer and paste that site's API key.", "Check the region. Each has a separate app list.", "Missing apps? Switch back to the previous region before importing again."]),
+      ["新增或编辑档案时，按密钥来源选 .cn 或 .ai，填入同站点的 API Key。", "区域和账号对应。切换区域后，应用列表也会自动同步切换。", "之前的应用不见了？切回原来的区域看看，先别重新导入。"],
+      ["When adding or editing a profile, match .cn or .ai to the key issuer and paste that site's API key.", "Each region keeps a separate app list.", "Missing apps? Switch back to the previous region before importing again."]),
     step("btnSaveSettings",
-      ["点「保存设置」，等连接提示，再回工作台。", "确认余额或积分属于这次想用的账号。", "连接失败？先核对档案名和区域，再去目录搜“密钥”。"],
-      ["Save, wait for connection feedback and return to the workspace.", "Verify the balance or points match your intended account.", "Check profile and region, then search Topics for “key”."])
+      ["点「保存并启用」，等连接提示，再回工作台。", "确认余额或积分属于这次想用的账号。", "连接失败？先核对档案名和区域，再去目录搜“密钥”。"],
+      ["Click Save & Use, wait for connection feedback and return to the workspace.", "Verify the balance or points match your intended account.", "Check profile and region, then search Topics for “key”."])
   ], "切号 充值");
   lesson(services, "apps", "发现应用或用链接手动导入", "Find or import an app", [
     step("btnOpenAppPicker",
@@ -368,9 +368,9 @@ export function guideLessons(pick) {
     step("runningHubRegionControl",
       ["连不上或报 401？先核对档案和密钥来源。第三方用户直接看最后一步。", "国内版用 .cn 的密钥，国际版用 .ai 的密钥。", "重新复制完整密钥并保存。分享错误截图前遮住密钥。"],
       ["For connection errors or 401 check the active profile and key issuer. Third-party users can skip to the last step.", "Match keys to .cn or .ai.", "Recopy the full key and save. Hide keys in screenshots."]),
-    step("settingsApiProfileSelect",
-      ["报 416 或额度不足，先看「当前使用」是不是充值时的账号。", "企业级看余额，消费级看积分。", "有积分却提示余额不够？检查密钥类型，再决定是否充值。"],
-      ["For 416 or low credits check the selected account.", "Enterprise uses balance and consumer keys use points.", "If points remain, check key type before buying credits."]),
+    step("runningHubApiCard",
+      ["报 416 或额度不足，先核对标记为「使用中」的档案是不是充值时的账号。", "企业级看余额，消费级看积分。", "有积分却提示余额不够？检查密钥类型，再决定是否充值。"],
+      ["For 416 or low credits check that the Active profile matches the account you topped up.", "Enterprise uses balance and consumer keys use points.", "If points remain, check key type before buying credits."]),
     step("thirdPartyProviderControl",
       ["第三方用户核对渠道、节点或地址和协议，再刷新模型。", "列表里能找到有权限使用的模型，选中后保存。", "保存后仍失败？记录渠道名、模型名和错误提示，不要附带密钥。"],
       ["Check third-party channel, node or address and protocol. Refresh models.", "Choose an available model and save.", "Record channel, model and error without the key if still failing."])

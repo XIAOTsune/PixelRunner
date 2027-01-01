@@ -2284,7 +2284,8 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
         if (missingProviderKey()) {
           if (modules.state.isThirdPartyApp(modules.state.state.currentApp)) return openThirdPartySettings();
           modules.ui.setActiveView("tabSettings");
-          modules.runtime.getById("settingsApiKeyInput").focus();
+          modules.settings?.openApiProfileEditor?.({ mode: "create" });
+          modules.runtime.getById("settingsApiKeyInput")?.focus();
           return;
         }
         try {

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <ctime>
 #include <vector>
@@ -26,16 +27,21 @@
 namespace {
 using Json=nlohmann::json;
 constexpr size_t queueLimit=256*1024*1024;
-std::mutex stateMutex,queueMutex;
+std::mutex stateMutex,queueMutex,outputMutex;
 std::deque<std::string> hostMessages,waiting;
 size_t hostBytes=0,waitingBytes=0;
 std::atomic<bool> windowOpen{false},windowVisible{false},windowReady{false},windowPinned{true},windowMaximized{false};
+std::atomic<bool> flushScheduled{false};
+std::atomic<uint64_t> runtimeGeneration{0};
 std::string lastError;
 NSString* ns(const std::string& value){return [[NSString alloc] initWithBytes:value.data() length:value.size() encoding:NSUTF8StringEncoding];}
 std::string utf8(NSString* value){if(!value)return {};const char* bytes=[value UTF8String];if(!bytes)throw std::runtime_error("Invalid UTF-8 text");return bytes;}
 bool localURL(NSURL* url){return [url.scheme.lowercaseString isEqualToString:@"pixelrunner"]&&[url.host.lowercaseString isEqualToString:@"local"]&&url.user==nil&&url.password==nil;}
 void fail(const std::string& text){std::lock_guard<std::mutex> lock(stateMutex);lastError=text;}
-void onMain(dispatch_block_t action){if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);}
+// Never dispatch_sync to the Cocoa main queue: during Photoshop quit/unload,
+// the main thread blocks inside UXP runtime teardown waiting for the plugin
+// thread to finish destroy() and uxp_addon_terminate().
+void onMainAsync(dispatch_block_t action){if(NSThread.isMainThread)action();else dispatch_async(dispatch_get_main_queue(),action);}
 }
 
 @interface PRNativeWindow:NSWindow
@@ -60,26 +66,39 @@ void onMain(dispatch_block_t action){if(NSThread.isMainThread)action();else disp
 @property(nonatomic,copy) NSString* root;
 @property(nonatomic) NSRect restoreFrame;
 @property(nonatomic) BOOL stopping;
+@property(nonatomic) uint64_t generation;
+-(BOOL)isActive;
 -(void)open:(NSString*)root;
 -(void)stop;
 -(void)send:(const std::string&)message;
 -(void)flush;
 -(void)publishState;
 -(void)toggleMaximize;
+-(void)applicationWillTerminate:(NSNotification*)notification;
 @end
 
 static PRWorkspace* workspace=nil;
 @implementation PRWorkspace
+-(void)dealloc{
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+-(BOOL)isActive{
+  return !self.stopping&&self.generation==runtimeGeneration.load();
+}
 -(void)updateState{
+  if(![self isActive])return;
   std::lock_guard<std::mutex> lock(stateMutex);windowOpen=self.window!=nil;windowVisible=self.window.isVisible&&!self.window.isMiniaturized;windowPinned=self.window.level==NSFloatingWindowLevel;
 }
 -(void)publishState{
-  if(!self.webview||!windowReady)return;
+  if(![self isActive]||!self.webview||!windowReady)return;
   [self updateState];[self send:Json{{"type","pixelrunner.window.state"},{"topmost",windowPinned.load()},{"maximized",windowMaximized.load()}}.dump()];
 }
 -(void)open:(NSString*)root{
+  if(![self isActive])return;
   if(self.window){[self.window deminiaturize:nil];[self.window makeKeyAndOrderFront:nil];[self updateState];[self publishState];return;}
   self.stopping=NO;self.root=root;
+  [[NSNotificationCenter defaultCenter] removeObserver:self name:NSApplicationWillTerminateNotification object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillTerminate:) name:NSApplicationWillTerminateNotification object:nil];
   const NSWindowStyleMask style=NSWindowStyleMaskBorderless|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable;
   const NSRect screenFrame=NSScreen.mainScreen?NSScreen.mainScreen.visibleFrame:NSMakeRect(0,0,1440,900);
   const CGFloat width=std::min<CGFloat>(400,std::max<CGFloat>(340,screenFrame.size.width-40));
@@ -105,44 +124,65 @@ static PRWorkspace* workspace=nil;
   PRDragRegion* drag=[[PRDragRegion alloc] initWithFrame:NSMakeRect(4,self.window.contentView.bounds.size.height-32,self.window.contentView.bounds.size.width-128,32)];
   drag.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin;
   __weak PRWorkspace* weakSelf=self;drag.toggleMaximize=^{[weakSelf toggleMaximize];};[self.window.contentView addSubview:drag];
+  if(![self isActive]){[self stop];return;}
   [self.window makeKeyAndOrderFront:nil];
   {std::lock_guard<std::mutex> lock(stateMutex);windowReady=false;windowMaximized=false;lastError.clear();}
   [self updateState];[self.webview loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"pixelrunner://local/app.html"]]];
 }
 -(void)send:(const std::string&)message{
-  if(self.stopping||!self.webview)return;
+  if(![self isActive]||!self.webview)return;
   const auto script="window.PixelRunnerNativeReceive&&window.PixelRunnerNativeReceive("+Json(message).dump()+");";
   [self.webview evaluateJavaScript:ns(script) completionHandler:nil];
 }
 -(void)flush{
-  if(!windowReady)return;while(!waiting.empty()){[self send:waiting.front()];waitingBytes-=waiting.front().size();waiting.pop_front();}
+  if(![self isActive]||!self.webview||!windowReady)return;
+  std::deque<std::string> pending;
+  {
+    std::lock_guard<std::mutex> lock(outputMutex);
+    if(waiting.empty())return;
+    pending.swap(waiting);
+    waitingBytes=0;
+  }
+  for(const auto& item:pending){
+    if(![self isActive]||!self.webview)break;
+    [self send:item];
+  }
 }
 -(void)toggleMaximize{
+  if(![self isActive]||!self.window)return;
   if(windowMaximized){[self.window setFrame:self.restoreFrame display:YES animate:NO];windowMaximized=false;}
   else{self.restoreFrame=self.window.frame;windowMaximized=true;[self.window setFrame:(self.window.screen?:NSScreen.mainScreen).visibleFrame display:YES animate:NO];}
   [self publishState];
 }
 -(void)stop{
+  if(self.stopping)return;
   self.stopping=YES;
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
   [self.webview stopLoading];self.webview.navigationDelegate=nil;self.webview.UIDelegate=nil;
   [self.webview.configuration.userContentController removeScriptMessageHandlerForName:@"pixelrunner"];
   [self.webview removeFromSuperview];self.webview=nil;self.window.delegate=nil;[self.window orderOut:nil];[self.window close];self.window=nil;
-  waiting.clear();waitingBytes=0;
-  {std::lock_guard<std::mutex> lock(stateMutex);windowOpen=windowVisible=windowReady=windowMaximized=false;}
+  if(self.generation==runtimeGeneration.load()){
+    {std::lock_guard<std::mutex> lock(outputMutex);waiting.clear();waitingBytes=0;}
+    {std::lock_guard<std::mutex> lock(stateMutex);windowOpen=windowVisible=windowReady=windowMaximized=false;}
+  }
+}
+-(void)applicationWillTerminate:(NSNotification*)notification{
+  [self stop];
+  if(workspace==self)workspace=nil;
 }
 -(BOOL)windowShouldClose:(NSWindow*)window{[window orderOut:nil];[self updateState];return NO;}
 -(void)windowDidResize:(NSNotification*)notification{[self publishState];}
 -(void)windowDidMiniaturize:(NSNotification*)notification{[self updateState];}
 -(void)windowDidDeminiaturize:(NSNotification*)notification{[self updateState];[self publishState];}
--(void)webViewWebContentProcessDidTerminate:(WKWebView*)webView{windowReady=false;fail("WKWebView 内容进程已退出，请重新启动 Photoshop 后打开工作台。");}
--(void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error{if(error.code!=NSURLErrorCancelled)fail("macOS 工作台页面加载失败，请重新安装后重试。");}
+-(void)webViewWebContentProcessDidTerminate:(WKWebView*)webView{if(![self isActive])return;windowReady=false;fail("WKWebView 内容进程已退出，请重新启动 Photoshop 后打开工作台。");}
+-(void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error{if(![self isActive])return;if(error.code!=NSURLErrorCancelled)fail("macOS 工作台页面加载失败，请重新安装后重试。");}
 -(void)webView:(WKWebView*)webView didFailProvisionalNavigation:(WKNavigation*)navigation withError:(NSError*)error{[self webView:webView didFailNavigation:navigation withError:error];}
 -(void)webView:(WKWebView*)webView decidePolicyForNavigationAction:(WKNavigationAction*)action decisionHandler:(void(^)(WKNavigationActionPolicy))decisionHandler{
   decisionHandler(localURL(action.request.URL)?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
 }
 -(WKWebView*)webView:(WKWebView*)webView createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration forNavigationAction:(WKNavigationAction*)action windowFeatures:(WKWindowFeatures*)features{return nil;}
 -(void)userContentController:(WKUserContentController*)controller didReceiveScriptMessage:(WKScriptMessage*)message{
-  if(self.stopping||!message.frameInfo.isMainFrame||!localURL(message.frameInfo.request.URL)||![message.body isKindOfClass:NSString.class])return;
+  if(![self isActive]||!message.frameInfo.isMainFrame||!localURL(message.frameInfo.request.URL)||![message.body isKindOfClass:NSString.class])return;
   try{
     const auto raw=utf8(message.body);if(raw.size()>queueLimit)throw std::runtime_error("Native message exceeds 256 MB");const auto envelope=Json::parse(raw);const auto type=envelope.value("type","");
     if(type=="pixelrunner.native.ready"){windowReady=true;[self flush];[self publishState];return;}
@@ -158,7 +198,7 @@ static PRWorkspace* workspace=nil;
         const auto edge=envelope.value("edge","");const std::set<std::string> edges={"n","s","e","w","ne","nw","se","sw"};
         if(edges.count(edge)&&(([NSEvent pressedMouseButtons]&1)!=0)){
           const NSPoint start=NSEvent.mouseLocation;const NSRect initial=self.window.frame;
-          while(!self.stopping&&(([NSEvent pressedMouseButtons]&1)!=0)){
+          while([self isActive]&&(([NSEvent pressedMouseButtons]&1)!=0)){
             NSEvent* event=[self.window nextEventMatchingMask:NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05] inMode:NSEventTrackingRunLoopMode dequeue:YES];
             if(!event)continue;
             if(event.type==NSEventTypeLeftMouseUp)break;
@@ -193,22 +233,67 @@ static PRWorkspace* workspace=nil;
 -(void)webView:(WKWebView*)webView stopURLSchemeTask:(id<WKURLSchemeTask>)task{}
 @end
 
+static void openWorkspaceOnMain(const std::string& rootPath,uint64_t generation,std::string* syncFailure){
+  if(runtimeGeneration.load()!=generation)return;
+  @try{
+    if(workspace&&workspace.generation!=generation){[workspace stop];workspace=nil;}
+    if(!workspace){workspace=[PRWorkspace new];workspace.generation=generation;}
+    [workspace open:ns(rootPath)];
+  }@catch(NSException* error){
+    const std::string message="Unable to initialize Cocoa workspace";
+    fail(message);
+    if(syncFailure)*syncFailure=message;
+  }
+}
+
 namespace pixelrunner {
 void queueHostMessage(std::string message){std::lock_guard<std::mutex> lock(queueMutex);if(hostBytes+message.size()>queueLimit)throw std::runtime_error("Host input queue is full");hostBytes+=message.size();hostMessages.push_back(std::move(message));}
 bool showWindow(const std::string& pluginRoot){
-  const auto root=std::filesystem::canonical(pluginRoot);if(!std::filesystem::is_regular_file(root/"manifest.json"))throw std::runtime_error("Plugin root does not contain manifest.json");
-  __block std::string failure;onMain(^{@try{if(!workspace)workspace=[PRWorkspace new];[workspace open:ns(root.string())];}@catch(NSException* error){failure="Unable to initialize Cocoa workspace";}});
-  if(!failure.empty())throw std::runtime_error(failure);return true;
+  @autoreleasepool {
+    const auto root=std::filesystem::canonical(pluginRoot);
+    if(!std::filesystem::is_regular_file(root/"manifest.json"))throw std::runtime_error("Plugin root does not contain manifest.json");
+    const std::string rootPath=root.string();
+    const uint64_t generation=runtimeGeneration.load();
+    {std::lock_guard<std::mutex> lock(stateMutex);lastError.clear();}
+    if(NSThread.isMainThread){
+      std::string failure;
+      openWorkspaceOnMain(rootPath,generation,&failure);
+      if(!failure.empty())throw std::runtime_error(failure);
+    }else{
+      dispatch_async(dispatch_get_main_queue(),^{openWorkspaceOnMain(rootPath,generation,nullptr);});
+    }
+    return true;
+  }
 }
-bool closeWindow(){onMain(^{[workspace.window orderOut:nil];[workspace updateState];});return true;}
+bool closeWindow(){
+  @autoreleasepool {
+    const uint64_t generation=runtimeGeneration.load();
+    windowVisible=false;
+    onMainAsync(^{
+      if(runtimeGeneration.load()!=generation)return;
+      if(!workspace||workspace.generation!=generation)return;
+      [workspace.window orderOut:nil];
+      [workspace updateState];
+    });
+    return true;
+  }
+}
 bool openLocalFolder(const std::string& folderPath){
-  if(folderPath.empty())throw std::runtime_error("Folder path is empty");
-  NSString* path=ns(folderPath);
-  BOOL isDirectory=NO;
-  if(![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory]||!isDirectory)throw std::runtime_error("Folder does not exist");
-  __block BOOL opened=NO;
-  onMain(^{opened=[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path isDirectory:YES]];});
-  return opened!=NO;
+  @autoreleasepool {
+    if(folderPath.empty())throw std::runtime_error("Folder path is empty");
+    NSString* path=ns(folderPath);
+    BOOL isDirectory=NO;
+    if(![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory]||!isDirectory)throw std::runtime_error("Folder does not exist");
+    NSURL* url=[NSURL fileURLWithPath:path isDirectory:YES];
+    if(!url)throw std::runtime_error("Invalid folder path");
+    if(NSThread.isMainThread){
+      return [[NSWorkspace sharedWorkspace] openURL:url]!=NO;
+    }
+    dispatch_async(dispatch_get_main_queue(),^{
+      [[NSWorkspace sharedWorkspace] openURL:url];
+    });
+    return true;
+  }
 }
 static std::string shellSingleQuote(const std::string& value){
   std::string out="'";
@@ -356,10 +441,62 @@ bool launchUpdateInstaller(const std::string& payload){
   return true;
 }
 bool postWindowMessage(const std::string& message){
-  {std::lock_guard<std::mutex> lock(stateMutex);if(!windowOpen)throw std::runtime_error("Native window is not open");}
-  onMain(^{if(waitingBytes+message.size()>queueLimit){fail("Window output queue is full");return;}waiting.push_back(message);waitingBytes+=message.size();[workspace flush];});return true;
+  @autoreleasepool {
+    if(!windowOpen.load())throw std::runtime_error("Native window is not open");
+    const uint64_t generation=runtimeGeneration.load();
+    {
+      std::lock_guard<std::mutex> lock(outputMutex);
+      if(!windowOpen.load()||runtimeGeneration.load()!=generation)throw std::runtime_error("Native window is not open");
+      if(message.size()>queueLimit||waitingBytes>queueLimit-message.size()){
+        fail("Window output queue is full");
+        return true;
+      }
+      waiting.push_back(message);
+      waitingBytes+=message.size();
+    }
+    if(NSThread.isMainThread){
+      if(workspace&&workspace.generation==runtimeGeneration.load())[workspace flush];
+    }else if(!flushScheduled.exchange(true)){
+      dispatch_async(dispatch_get_main_queue(),^{
+        flushScheduled.store(false);
+        if(workspace&&workspace.generation==runtimeGeneration.load())[workspace flush];
+      });
+    }
+    return true;
+  }
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
 std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);return Json{{"open",windowOpen.load()},{"visible",windowVisible.load()},{"topmost",windowPinned.load()},{"maximized",windowMaximized.load()},{"frameless",true},{"ready",windowReady.load()},{"running",windowOpen.load()},{"error",lastError}}.dump();}
-void stopRuntime(){stopHelperSockets();stopSockets();stopHelperHttp();stopHttp();onMain(^{[workspace stop];workspace=nil;});std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
+void stopRuntime(){
+  @autoreleasepool {
+    const uint64_t stopGen=++runtimeGeneration;
+    {
+      std::lock_guard<std::mutex> lock(stateMutex);
+      windowOpen=false;
+      windowVisible=false;
+      windowReady=false;
+      windowMaximized=false;
+    }
+    {
+      std::lock_guard<std::mutex> lock(outputMutex);
+      waiting.clear();
+      waitingBytes=0;
+    }
+    stopHelperSockets();
+    stopSockets();
+    stopHelperHttp();
+    stopHttp();
+    onMainAsync(^{
+      if(workspace&&workspace.generation<stopGen){
+        [workspace stop];
+        workspace=nil;
+      }
+    });
+    {
+      std::lock_guard<std::mutex> lock(queueMutex);
+      hostMessages.clear();
+      hostBytes=0;
+    }
+  }
+}
 }

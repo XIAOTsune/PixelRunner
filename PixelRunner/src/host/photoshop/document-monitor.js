@@ -26,7 +26,18 @@ function snapshot(app) {
 
 export function createDocumentMonitor({ app, action }, target) {
   let visible = false, disposed = false, timer = null, last = "";
-  let registration, cleanup;
+  let registration, registeredNames = null, cleanup;
+
+  function removeListener(names) {
+    if (!names) return Promise.resolve();
+    try {
+      return Promise.resolve(action.removeNotificationListener(names, onAction))
+        .catch(error => console.warn("[PixelRunner] Document listener cleanup failed:", error.message));
+    } catch (error) {
+      console.warn("[PixelRunner] Document listener cleanup failed:", error.message);
+      return Promise.resolve();
+    }
+  }
 
   function publish(retry = true) {
     if (!visible || disposed) return;
@@ -61,6 +72,7 @@ export function createDocumentMonitor({ app, action }, target) {
       if (disposed) return;
       try {
         await action.addNotificationListener(names, onAction);
+        registeredNames = names;
         return names;
       } catch (error) {
         if (names === coreEvents) console.warn("[PixelRunner] Document notifications unavailable:", error.message);
@@ -82,9 +94,19 @@ export function createDocumentMonitor({ app, action }, target) {
   function dispose() {
     disposed = true;
     clearTimeout(timer);
+    if (cleanup) return cleanup;
+    if (registeredNames) {
+      const names = registeredNames;
+      registeredNames = null;
+      cleanup = removeListener(names);
+      return cleanup;
+    }
     // A panel may be destroyed before Photoshop finishes adding the listener.
-    cleanup ??= registration?.then(names => names && action.removeNotificationListener(names, onAction))
-      .catch(error => console.warn("[PixelRunner] Document listener cleanup failed:", error.message));
+    cleanup = registration?.then(names => {
+      if (!names || !registeredNames) return;
+      registeredNames = null;
+      return removeListener(names);
+    }).catch(error => console.warn("[PixelRunner] Document listener cleanup failed:", error.message));
     return cleanup;
   }
 

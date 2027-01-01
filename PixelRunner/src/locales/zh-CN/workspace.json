@@ -4,7 +4,14 @@
     "points": "积分",
     "regionTitle": "当前 RunningHub API 区域",
     "cnRegion": "国内版",
-    "globalRegion": "国际版"
+    "globalRegion": "国际版",
+    "switcherTitle": "点击快速切换 RunningHub API 档案",
+    "switcherHeading": "切换 RunningHub API",
+    "switcherEmpty": "尚未保存 RunningHub API 档案",
+    "switcherAddFirst": "+ 添加 RunningHub API",
+    "switcherAdd": "+ 新增 API",
+    "switcherManage": "管理 API…",
+    "unconfiguredBadge": "未配置 API"
   },
   "sound": {
     "toggleTitle": "提示音设置（音量、静音与音效）",

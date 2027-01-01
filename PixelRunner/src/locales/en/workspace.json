@@ -4,7 +4,14 @@
     "points": "Credits",
     "regionTitle": "Current RunningHub API Region",
     "cnRegion": "CN",
-    "globalRegion": "Global"
+    "globalRegion": "Global",
+    "switcherTitle": "Click to switch RunningHub API profile",
+    "switcherHeading": "Switch RunningHub API",
+    "switcherEmpty": "No saved RunningHub API profiles yet",
+    "switcherAddFirst": "+ Add RunningHub API",
+    "switcherAdd": "+ Add API",
+    "switcherManage": "Manage APIs…",
+    "unconfiguredBadge": "No API"
   },
   "sound": {
     "toggleTitle": "Notification sound (volume, mute & chime)",

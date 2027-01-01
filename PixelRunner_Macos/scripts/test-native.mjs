@@ -112,4 +112,4 @@ try{
 }finally{for(const socket of sockets)socket.destroy();await new Promise(resolve=>ws.close(resolve));}
 const windowFixture=path.join(root,".build/window-fixture");await fs.mkdir(windowFixture,{recursive:true});await fs.writeFile(path.join(windowFixture,"manifest.json"),"{}");
 await fs.writeFile(path.join(windowFixture,"app.html"),'<!doctype html><meta charset="utf-8"><script>window.PixelRunnerNativeReceive=payload=>{const message=JSON.parse(payload);if(message.id==="window-ping")webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({type:"pixelrunner.test.ready",method:"test.ready"}));};webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({type:"pixelrunner.native.ready"}));webkit.messageHandlers.pixelrunner.postMessage(JSON.stringify({id:"window-ping",method:"test.ping"}));</script>');
-console.log(await run(["window",windowFixture]));console.log(await run(["workspace",path.join(root,"out/plugin")]));
+console.log(await run(["window",windowFixture]));console.log(await run(["shutdown-no-deadlock",windowFixture]));console.log(await run(["workspace",path.join(root,"out/plugin")]));
