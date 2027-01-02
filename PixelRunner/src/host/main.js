@@ -105,6 +105,7 @@ import {
   stageDownloadTransfer
 } from "./bridge-transfer.js";
 import { readGalleryImage, updateGalleryCache } from "./gallery-cache.js";
+import { scheduleStaleTempFileCleanup } from "./temp-cleanup.js";
 import { detectImageFileType, ensureDeps, fetchBinaryWithMetadata } from "./photoshop/deps.js";
 
 function encodeArrayBufferToBase64(buffer) {
@@ -380,6 +381,7 @@ function getPhotoshopVersionInfo() {
 let desktop = null;
 export function configureDesktop(getStorage, transport) {
   desktop = { getStorage, transport };
+  void scheduleStaleTempFileCleanup();
 }
 
 const getLocalStorage = () => desktop ? desktop.getStorage() : globalThis.localStorage;
@@ -435,6 +437,7 @@ const updater = createUpdater(
 export async function handleBridgeRequest(message, responseTarget) {
   if (!message || typeof message !== "object" || !message.method) return;
   if (!responseTarget) return;
+  void scheduleStaleTempFileCleanup();
 
   const requestStartedAt = Date.now();
   try {
@@ -990,6 +993,7 @@ export function setupPanel(disposeNetwork) {
   onDomReady(() => {
     setHostStatus("正在挂载像素起子 WebView...", "info");
     void settingsStorage.hydrateMirror();
+    void scheduleStaleTempFileCleanup();
     unmount = mountWebView(target => {
       view = target;
       monitor?.setVisible(false); // A reloaded WebView needs a fresh initial snapshot.

@@ -7,6 +7,8 @@
 #include <shlobj.h>
 #include <json.hpp>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <thread>
 #include <mutex>
 #include <deque>
@@ -43,6 +45,13 @@ std::mutex queueMutex;
 std::deque<std::string> hostMessages;
 size_t hostBytes=0;
 std::thread uiThread;
+struct UiLifecycle {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool started = false;
+  bool exited = false;
+};
+std::shared_ptr<UiLifecycle> uiLifecycle;
 std::atomic<HWND> hwnd{nullptr};
 std::atomic<bool> ready{false},running{false},stopping{false};
 std::atomic<int> pendingWebViewCallbacks{0};
@@ -51,7 +60,6 @@ std::string errorText;
 ICoreWebView2Controller* controller=nullptr;
 ICoreWebView2* webview=nullptr;
 HMODULE loader=nullptr;
-HANDLE started=nullptr;
 HMODULE windowModule=nullptr;
 std::deque<std::string> waiting;
 size_t waitingBytes=0;
@@ -190,7 +198,12 @@ LRESULT CALLBACK windowProc(HWND window,UINT message,WPARAM wParam,LPARAM lParam
   }catch(const std::exception& error){fail(error.what());}catch(...){fail("Unexpected window error");}
   return DefWindowProcW(window,message,wParam,lParam);
 }
-void runUi(){
+void runUi(std::shared_ptr<UiLifecycle> life){
+  auto signalStarted=[&life](){
+    if(!life)return;
+    {std::lock_guard<std::mutex> lock(life->mutex);life->started=true;}
+    life->cv.notify_all();
+  };
   running=true;
   const HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
   try{
@@ -210,32 +223,39 @@ void runUi(){
     const int posY=workArea.top+std::max(0,(workHeight-targetHeight)/2);
     const auto window=CreateWindowExW(WS_EX_TOPMOST,cls.lpszClassName,L"像素起子 · Windows 工作台",WS_POPUP|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX,posX,posY,targetWidth,targetHeight,nullptr,nullptr,cls.hInstance,nullptr);
     if(!window)throw std::runtime_error("Unable to create native workspace window");
-    hwnd=window;ShowWindow(window,SW_SHOW);UpdateWindow(window);SetEvent(started);
+    hwnd=window;ShowWindow(window,SW_SHOW);UpdateWindow(window);signalStarted();
     initializeWebView(window);
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
-  }catch(const std::exception& error){fail(error.what());if(hwnd&&IsWindow(hwnd))DestroyWindow(hwnd);SetEvent(started);}
+  }catch(const std::exception& error){fail(error.what());if(hwnd&&IsWindow(hwnd))DestroyWindow(hwnd);signalStarted();}
   ready=false;hwnd=nullptr;
   if(webview){webview->Release();webview=nullptr;}if(controller){controller->Close();controller->Release();controller=nullptr;}
   if(loader&&pendingWebViewCallbacks.load()==0){FreeLibrary(loader);loader=nullptr;}
   waiting.clear();waitingBytes=0;
   MSG residual{};while(PeekMessageW(&residual,nullptr,sendMessage,sendMessage,PM_REMOVE))delete reinterpret_cast<std::string*>(residual.lParam);
   if(windowModule){UnregisterClassW(L"PixelRunnerHybridWindow",windowModule);windowModule=nullptr;}
-  if(SUCCEEDED(com))CoUninitialize();running=false;
+  if(SUCCEEDED(com))CoUninitialize();
+  running=false;
+  if(life){{std::lock_guard<std::mutex> lock(life->mutex);life->exited=true;}life->cv.notify_all();}
 }
 }
 void queueHostMessage(std::string message){std::lock_guard<std::mutex> lock(queueMutex);if(hostBytes+message.size()>256*1024*1024)throw std::runtime_error("Host input queue is full");hostBytes+=message.size();hostMessages.push_back(std::move(message));}
 bool showWindow(const std::wstring& pluginRoot){
   if(stopping)throw std::runtime_error("Native workspace is stopping");
-  if(hwnd){PostMessageW(hwnd,showMessage,0,0);return true;}
+  if(const HWND target=hwnd.load()){PostMessageW(target,showMessage,0,0);return true;}
   if(uiThread.joinable())uiThread.join();
-  if(started){CloseHandle(started);started=nullptr;}
+  uiLifecycle.reset();
   if(!std::filesystem::is_regular_file(std::filesystem::path(pluginRoot)/L"manifest.json"))throw std::runtime_error("Plugin root does not contain manifest.json");
   root=std::filesystem::canonical(pluginRoot).wstring();{std::lock_guard<std::mutex> lock(stateMutex);errorText.clear();}
-  started=CreateEventW(nullptr,TRUE,FALSE,nullptr);if(!started)throw std::runtime_error("Unable to create native startup event");
-  uiThread=std::thread(runUi);const DWORD result=WaitForSingleObject(started,5000);
-  if(result!=WAIT_OBJECT_0||!hwnd)throw std::runtime_error("Native window initialization failed");return true;
+  auto life=std::make_shared<UiLifecycle>();
+  uiLifecycle=life;
+  uiThread=std::thread(runUi,life);
+  bool didStart=false;
+  {std::unique_lock<std::mutex> lock(life->mutex);didStart=life->cv.wait_for(lock,std::chrono::milliseconds(5000),[&]{return life->started;});}
+  if(!didStart||!hwnd.load())throw std::runtime_error("Native window initialization failed");return true;
 }
-bool closeWindow(){if(hwnd)ShowWindow(hwnd,SW_HIDE);return true;}
+// Use ShowWindowAsync so plugin.destroy() never blocks on a cross-thread SendMessage
+// to the UI thread while Photoshop is shutting down.
+bool closeWindow(){if(const HWND target=hwnd.load())ShowWindowAsync(target,SW_HIDE);return true;}
 bool openLocalFolder(const std::wstring& folderPath){
   if(folderPath.empty())throw std::runtime_error("Folder path is empty");
   const DWORD attrs=GetFileAttributesW(folderPath.c_str());
@@ -393,7 +413,31 @@ bool postWindowMessage(const std::string& message){
 }
 std::string takeWindowMessages(){std::lock_guard<std::mutex> lock(queueMutex);Json result=Json::array();while(!hostMessages.empty()){result.push_back(std::move(hostMessages.front()));hostMessages.pop_front();}hostBytes=0;return result.dump();}
 std::string getWindowStatus(){std::lock_guard<std::mutex> lock(stateMutex);const auto window=hwnd.load();return Json{{"open",window!=nullptr},{"visible",window!=nullptr&&IsWindowVisible(window)!=FALSE&&IsIconic(window)==FALSE},{"topmost",window!=nullptr&&(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0},{"maximized",window!=nullptr&&IsZoomed(window)!=FALSE},{"frameless",window!=nullptr&&(GetWindowLongPtrW(window,GWL_STYLE)&WS_CAPTION)==0},{"ready",ready.load()},{"running",running.load()},{"error",errorText}}.dump();}
-void stopRuntime(){stopping=true;stopSockets();stopHttp();if(hwnd)PostMessageW(hwnd,stopMessage,0,0);if(uiThread.joinable())uiThread.join();if(started){CloseHandle(started);started=nullptr;}stopping=false;std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;}
+void stopRuntime(){
+  stopping=true;
+  stopSockets();
+  stopHttp();
+  if(const HWND target=hwnd.load())PostMessageW(target,stopMessage,0,0);
+  bool joined=true;
+  if(uiThread.joinable()){
+    const auto life=uiLifecycle;
+    bool exited=false;
+    if(life){
+      std::unique_lock<std::mutex> lock(life->mutex);
+      exited=life->cv.wait_for(lock,std::chrono::milliseconds(2000),[&]{return life->exited;});
+    }
+    if(exited){
+      uiThread.join();
+    }else{
+      // Avoid hanging Photoshop shutdown indefinitely if WebView2 teardown stalls.
+      uiThread.detach();
+      joined=false;
+    }
+  }
+  uiLifecycle.reset();
+  if(joined)stopping=false;
+  std::lock_guard<std::mutex> lock(queueMutex);hostMessages.clear();hostBytes=0;
+}
 #ifdef PIXELRUNNER_NATIVE_TEST
 void captureWindowPreview(const std::wstring& filename){auto value=std::make_unique<std::wstring>(filename);if(!PostMessageW(hwnd,captureMessage,0,reinterpret_cast<LPARAM>(value.get())))throw std::runtime_error("Unable to queue preview capture");value.release();}
 #endif

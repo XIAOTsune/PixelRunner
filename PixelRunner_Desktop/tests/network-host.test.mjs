@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
@@ -124,3 +125,62 @@ for (const [platform, productRoot] of [
     }
   });
 }
+
+test("Windows desktop plugin.destroy returns synchronously even if removeNotificationListener never settles, and native window uses non-blocking hide and bounded shutdown", async () => {
+  const { outputFiles: [host] } = await build({
+    entryPoints: [fileURLToPath(new URL("../src/host/main.js", import.meta.url))],
+    bundle: true, write: false, format: "iife",
+    external: ["photoshop", "uxp", "pixelrunner-window.uxpaddon"]
+  });
+  let entries, tick, closeCalls = 0, removeCalls = 0;
+  const messages = [];
+  const addon = {
+    showWindow() {},
+    closeWindow() { closeCalls++; return true; },
+    postWindowMessage() { return true; },
+    takeWindowMessages() { return JSON.stringify(messages.splice(0).map((item) => JSON.stringify(item))); },
+    getWindowStatus() { return JSON.stringify({ open: true, ready: true, visible: true, error: "" }); },
+    startHttp() {}, startHelperHttp() {}, cancelHttp() {},
+    openSocket() {}, closeSocket() {},
+    readUserData() { return '{"entries":{}}'; },
+    writeUserData() { return true; },
+    readPhotoshopData() { return '{"found":false}'; }
+  };
+  const photoshop = {
+    app: { version: "26.0.0", activeDocument: { id: 1, title: "Doc", width: 100, height: 100 } },
+    action: {
+      addNotificationListener() { return Promise.resolve(); },
+      removeNotificationListener() { removeCalls++; return new Promise(() => {}); }
+    }
+  };
+  const context = {
+    console, URL, atob, btoa, setTimeout, clearTimeout,
+    document: { getElementById() { return null; }, addEventListener() {} },
+    setInterval(callback) { tick = callback; return 1; },
+    clearInterval() {},
+    require(name) {
+      if (name === "uxp") return {
+        entrypoints: { setup(value) { entries = value; } },
+        storage: { localFileSystem: { async getPluginFolder() { return { nativePath: "test-plugin" }; } } }
+      };
+      if (name === "photoshop") return photoshop;
+      if (name === "pixelrunner-window.uxpaddon") return addon;
+      throw new Error(`Unexpected module: ${name}`);
+    }
+  };
+  context.window = context;
+  runInNewContext(host.text, context);
+  await entries.commands.openWorkspace();
+  messages.push({ type: "pixelrunner.webview.ready" });
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  const result = entries.plugin.destroy();
+  assert.equal(result, undefined, "Windows desktop plugin.destroy must return synchronously without awaiting host IPC");
+  assert.equal(closeCalls, 1);
+  assert.equal(removeCalls, 1);
+
+  const windowCpp = await fs.readFile(new URL("../native/window.cpp", import.meta.url), "utf8");
+  assert.match(windowCpp, /bool\s+closeWindow\(\)\s*\{[^}]*ShowWindowAsync\(/);
+  assert.match(windowCpp, /cv\.wait_for\([^)]*2000/);
+  assert.match(windowCpp, /uiThread\.detach\(\)/);
+});

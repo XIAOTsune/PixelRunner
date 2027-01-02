@@ -3,7 +3,13 @@ import { parseRunningHubApp } from "./runninghub-parser.js";
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
 import { readHttpResultUrl } from "../shared/result-url.js";
-import { ensureDeps, fetchBinaryWithMetadata, writeBinaryFileVerified } from "./photoshop/deps.js";
+import { deleteFileQuietly, ensureDeps, fetchBinaryWithMetadata, writeBinaryFileVerified } from "./photoshop/deps.js";
+import {
+  BRIDGE_BATCH_INLINE_PREVIEW_LIMIT_CHARS,
+  BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS,
+  BRIDGE_TRANSFER_INLINE_LIMIT_CHARS,
+  applyBatchInlinePreviewBudget
+} from "./bridge-transfer.js";
 import { extractImagesFromZipBuffer, isZipBuffer, MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_IMAGES } from "./zip-images.js";
 
 import { extractRunningHubTaskCostTime } from "../shared/runninghub-progress.js";
@@ -2096,7 +2102,7 @@ async function isCachedZipDeliveryUsable(entry) {
   }
 }
 
-async function writeZipImageDelivery(image, taskId, index, nonce, archiveUrl, tempStorage) {
+async function writeZipImageDelivery(image, taskId, index, nonce, archiveUrl, tempStorage, inlinePreviewBudget) {
   const safeTaskId = String(taskId || Date.now())
     .replace(/[^a-z0-9_-]+/gi, "-")
     .replace(/^-+|-+$/g, "")
@@ -2107,9 +2113,18 @@ async function writeZipImageDelivery(image, taskId, index, nonce, archiveUrl, te
       const file = await writeBinaryFileVerified(tempStorage.tempFolder, fileName, image.buffer, tempStorage.formats);
       const filePath = String(file && file.nativePath || "").trim();
       if (filePath) {
-        const previewDataUrl = image.byteLength <= MAX_ZIP_INLINE_PREVIEW_BYTES
+        const estimatedChars = 24 + String(image.mimeType || "image/png").length + Math.ceil(image.byteLength / 3) * 4;
+        const canInline = Boolean(
+          inlinePreviewBudget &&
+          estimatedChars <= inlinePreviewBudget.perItemMaxChars &&
+          estimatedChars <= inlinePreviewBudget.remainingChars
+        );
+        const previewDataUrl = canInline
           ? `data:${image.mimeType};base64,${arrayBufferToBase64(image.buffer)}`
           : "";
+        if (previewDataUrl && inlinePreviewBudget) {
+          inlinePreviewBudget.remainingChars = Math.max(0, inlinePreviewBudget.remainingChars - previewDataUrl.length);
+        }
         return {
           index: index + 1,
           filePath,
@@ -2120,7 +2135,8 @@ async function writeZipImageDelivery(image, taskId, index, nonce, archiveUrl, te
           filename: image.filename,
           delivery: "temp-file",
           outputUrl: "",
-          archiveUrl
+          archiveUrl,
+          _tempFile: file
         };
       }
     } catch (_) {}
@@ -2207,10 +2223,17 @@ async function resolveRunningHubZipStatus(taskId, status, options = {}) {
 
     const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const deliveredOutputs = [];
+    const writtenTempFiles = [];
     let encryptedCount = 0;
     let unsupportedMethodCount = 0;
     let truncatedCount = 0;
     const downloadTimeoutMs = Math.max(60000, Number(options.timeoutMs) || 120000);
+    const inlinePreviewBudget = {
+      remainingChars: BRIDGE_BATCH_INLINE_PREVIEW_LIMIT_CHARS,
+      perItemMaxChars: zipOutputs.length > 1
+        ? BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS
+        : BRIDGE_TRANSFER_INLINE_LIMIT_CHARS
+    };
 
     try {
       for (const zipItem of zipOutputs) {
@@ -2234,6 +2257,12 @@ async function resolveRunningHubZipStatus(taskId, status, options = {}) {
         encryptedCount += extracted.encryptedCount;
         unsupportedMethodCount += extracted.unsupportedMethodCount;
         truncatedCount += extracted.truncatedCount;
+        if (deliveredOutputs.length + extracted.images.length > 1) {
+          inlinePreviewBudget.perItemMaxChars = Math.min(
+            inlinePreviewBudget.perItemMaxChars,
+            BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS
+          );
+        }
 
         for (const image of extracted.images) {
           if (options.signal?.aborted) throw new Error("Task polling cancelled");
@@ -2243,12 +2272,18 @@ async function resolveRunningHubZipStatus(taskId, status, options = {}) {
             deliveredOutputs.length,
             nonce,
             zipItem.outputUrl,
-            tempStorage
+            tempStorage,
+            inlinePreviewBudget
           );
+          if (delivered._tempFile) {
+            writtenTempFiles.push(delivered._tempFile);
+            delete delivered._tempFile;
+          }
           deliveredOutputs.push(delivered);
         }
       }
     } catch (error) {
+      await Promise.all(writtenTempFiles.map((file) => deleteFileQuietly(file)));
       if (options.signal?.aborted) throw error;
       const message = mapZipFailureMessage(error);
       return {
@@ -2264,6 +2299,8 @@ async function resolveRunningHubZipStatus(taskId, status, options = {}) {
         errorMessage: message
       };
     }
+
+    applyBatchInlinePreviewBudget(deliveredOutputs);
 
     if (deliveredOutputs.length === 0) {
       const message = encryptedCount > 0

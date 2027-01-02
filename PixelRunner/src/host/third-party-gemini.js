@@ -54,7 +54,12 @@ import {
 } from "../shared/gemini-config.js";
 import { getThirdPartyGenerationTimeoutMs } from "../shared/third-party-timeout.js";
 import { detectImageFileType, ensureDeps, fetchBinaryWithMetadata, validateImageCompleteness, writeBinaryFileVerified } from "./photoshop/deps.js";
-import { BRIDGE_TRANSFER_INLINE_LIMIT_CHARS, stageDownloadTransfer } from "./bridge-transfer.js";
+import {
+  BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS,
+  BRIDGE_TRANSFER_INLINE_LIMIT_CHARS,
+  applyBatchInlinePreviewBudget,
+  stageDownloadTransfer
+} from "./bridge-transfer.js";
 
 const geminiTaskControllers = new Map();
 const geminiTaskResults = new Map();
@@ -379,8 +384,11 @@ async function writeGeminiImageToTemporaryFile(image, taskId) {
   return { filePath: String(file.nativePath || ""), mimeType: fileType.mimeType, byteLength: buffer.byteLength };
 }
 
-async function createGeminiDelivery(image, taskId) {
-  const inlinePreviewDataUrl = image && typeof image.dataUrl === "string" && image.dataUrl.length <= MAX_INLINE_PREVIEW_DATA_URL_LENGTH
+async function createGeminiDelivery(image, taskId, options = {}) {
+  const maxPreviewChars = Number.isFinite(Number(options.maxInlinePreviewChars))
+    ? Math.max(0, Number(options.maxInlinePreviewChars))
+    : MAX_INLINE_PREVIEW_DATA_URL_LENGTH;
+  const inlinePreviewDataUrl = image && typeof image.dataUrl === "string" && image.dataUrl.length <= maxPreviewChars
     ? image.dataUrl
     : "";
   try {
@@ -785,7 +793,7 @@ function getMomoMidjourneyImageFailure(error) {
 async function createMomoMidjourneyDelivery(buffer, mimeType, taskId, suffix = "", options = {}) {
   const data = arrayBufferToBase64(buffer);
   const image = { mimeType, data, dataUrl: `data:${mimeType};base64,${data}` };
-  const delivery = await createGeminiDelivery(image, `momo-mj-${taskId}${suffix}`);
+  const delivery = await createGeminiDelivery(image, `momo-mj-${taskId}${suffix}`, options);
   const keepInlineDataUrl = options.keepInlineDataUrl === true && image.dataUrl.length <= MAX_DATA_URL_FALLBACK_LENGTH;
   return {
     dataUrl: delivery.dataUrl || (keepInlineDataUrl ? image.dataUrl : ""),
@@ -820,7 +828,9 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
             url,
             options: { method: "GET", headers: { Accept: "image/*" } }
           }, { controller, timeoutMs: Math.max(100, deadline - Date.now()) });
-          const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`);
+          const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`, {
+            maxInlinePreviewChars: BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS
+          });
           return { index: index + 1, ...delivered, outputUrl: url };
         } catch (error) {
           if (controller?.signal.aborted) throw error;
@@ -841,6 +851,7 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
       await cleanupGeminiTempFiles({ outputs });
       throw abortError;
     }
+    applyBatchInlinePreviewBudget(outputs);
     const primary = outputs[0];
     return {
       dataUrl: primary.dataUrl,
@@ -1238,8 +1249,11 @@ function buildOpenAiImageEditFormRequest({ apiUrl, apiKey, channelId = "", model
 
 async function deliverSingleOpenAiImage(item, taskId, suffix = "", options = {}) {
   if (!item || typeof item !== "object") return null;
+  const deliveryOptions = Number.isFinite(Number(options.maxInlinePreviewChars))
+    ? { maxInlinePreviewChars: Number(options.maxInlinePreviewChars) }
+    : {};
   if (item.data) {
-    const delivery = await createGeminiDelivery(item, `${taskId}${suffix}`);
+    const delivery = await createGeminiDelivery(item, `${taskId}${suffix}`, deliveryOptions);
     return {
       ...delivery,
       outputUrl: item.url || ""
@@ -1257,7 +1271,8 @@ async function deliverSingleOpenAiImage(item, taskId, suffix = "", options = {})
     const base64 = arrayBufferToBase64(downloaded.buffer);
     const delivery = await createGeminiDelivery(
       { mimeType: downloaded.mimeType, data: base64, dataUrl: `data:${downloaded.mimeType};base64,${base64}` },
-      `${taskId}${suffix}`
+      `${taskId}${suffix}`,
+      deliveryOptions
     );
     return {
       ...delivery,
@@ -1293,7 +1308,12 @@ async function deliverOpenAiImageResult(parsed, taskId, options = {}) {
     if (parentSignal.aborted) batchController.abort();
     else parentSignal.addEventListener("abort", forwardAbort, { once: true });
   }
-  const itemOptions = batchController ? { ...options, controller: batchController } : options;
+  const itemOptions = {
+    ...(batchController ? { ...options, controller: batchController } : options),
+    maxInlinePreviewChars: rows.length > 1
+      ? BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS
+      : BRIDGE_TRANSFER_INLINE_LIMIT_CHARS
+  };
   let firstError = null;
   let settled;
   try {
@@ -1326,6 +1346,7 @@ async function deliverOpenAiImageResult(parsed, taskId, options = {}) {
     throw firstError;
   }
   if (!outputs.length) throw new Error("图片模型未返回可用的图片数据或地址");
+  applyBatchInlinePreviewBudget(outputs);
   const primary = outputs[0];
   return {
     ...primary,

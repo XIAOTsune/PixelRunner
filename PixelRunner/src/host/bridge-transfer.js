@@ -1,7 +1,37 @@
 export const BRIDGE_TRANSFER_CHUNK_CHARS = 2 * 1024 * 1024;
 export const BRIDGE_TRANSFER_INLINE_LIMIT_CHARS = 2 * 1024 * 1024;
+export const BRIDGE_BATCH_INLINE_PREVIEW_LIMIT_CHARS = BRIDGE_TRANSFER_INLINE_LIMIT_CHARS;
+export const BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS = 512 * 1024;
 const BRIDGE_TRANSFER_TTL_MS = 5 * 60 * 1000;
 const BRIDGE_TRANSFER_MAX_ITEMS = 8;
+
+/**
+ * Cap total inline previewDataUrl characters across file-backed multi-image
+ * outputs so a single bridge response never balloons into tens of megabytes.
+ * Items that lose their inline preview hydrate lazily from local filePath.
+ */
+export function applyBatchInlinePreviewBudget(outputs, options = {}) {
+  if (!Array.isArray(outputs) || outputs.length === 0) return outputs;
+  const isMulti = outputs.length > 1;
+  const maxBatchChars = Math.max(0, Number(options.maxBatchChars) || BRIDGE_BATCH_INLINE_PREVIEW_LIMIT_CHARS);
+  const perItemCap = Math.max(
+    0,
+    Number(options.perItemMaxChars) || (isMulti ? BRIDGE_MULTI_ITEM_INLINE_PREVIEW_MAX_CHARS : BRIDGE_TRANSFER_INLINE_LIMIT_CHARS)
+  );
+  let remaining = maxBatchChars;
+  for (const item of outputs) {
+    if (!item || typeof item !== "object") continue;
+    if (!String(item.filePath || "").trim()) continue;
+    const preview = typeof item.previewDataUrl === "string" ? item.previewDataUrl : "";
+    if (!preview) continue;
+    if (preview.length > perItemCap || preview.length > remaining) {
+      item.previewDataUrl = "";
+    } else {
+      remaining -= preview.length;
+    }
+  }
+  return outputs;
+}
 
 const downloadTransfers = new Map();
 const uploadTransfers = new Map();

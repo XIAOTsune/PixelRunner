@@ -87,6 +87,21 @@ async function openWorkspace(){
   catch(error){status(error.message);try{await require("photoshop").app.showAlert(`像素起子桌面版无法打开：\n${error.message}\n\n请查看安装包中的使用说明。如提示资料读取失败，请保留原资料文件并联系支持。`);}catch(_){}throw error;}
 }
 entrypoints.setup({
-  plugin:{create(){status("像素起子桌面版已加载，可从插件菜单打开工作台。");},destroy(){disposed=true;clearInterval(timer);delete globalThis.__pixelrunnerOpenLocalPath;delete globalThis.__pixelrunnerLaunchUpdateInstaller;sockets?.dispose();network?.dispose();try{addon?.closeWindow();}catch(_){}return stopDocumentMonitor();}},
+  plugin:{
+    create(){status("像素起子桌面版已加载，可从插件菜单打开工作台。");},
+    destroy(){
+      disposed=true;
+      clearInterval(timer);
+      timer=null;
+      delete globalThis.__pixelrunnerOpenLocalPath;
+      delete globalThis.__pixelrunnerLaunchUpdateInstaller;
+      sockets?.dispose();
+      network?.dispose();
+      try{addon?.closeWindow();}catch(_){}
+      // Trigger listener cleanup without returning a Photoshop host IPC Promise
+      // that could stall UXP runtime teardown when Photoshop exits.
+      void stopDocumentMonitor();
+    }
+  },
   commands:{openWorkspace}
 });
