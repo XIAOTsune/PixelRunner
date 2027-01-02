@@ -789,6 +789,7 @@ async function createMomoMidjourneyDelivery(buffer, mimeType, taskId, suffix = "
   const keepInlineDataUrl = options.keepInlineDataUrl === true && image.dataUrl.length <= MAX_DATA_URL_FALLBACK_LENGTH;
   return {
     dataUrl: delivery.dataUrl || (keepInlineDataUrl ? image.dataUrl : ""),
+    previewDataUrl: delivery.previewDataUrl || "",
     filePath: delivery.filePath,
     mimeType: delivery.mimeType,
     byteLength: delivery.byteLength,
@@ -809,27 +810,41 @@ async function fetchMomoMidjourneyImage(payload, taskId, fallbackUrl = "", allFa
     .map((item) => String(item || "").trim())
     .filter((item) => item && item !== request.url && isSafeExternalHttpsUrl(item));
 
-  // If the proxy returned multiple distinct final image URLs (e.g. 4 separate images), fetch them all without leaking auth.
+  // If the proxy returned multiple distinct final image URLs (e.g. 4 separate images), fetch them all concurrently without leaking auth.
   if (safeUrls.length > 1) {
+    const settled = await Promise.allSettled(
+      safeUrls.map(async (url, index) => {
+        try {
+          if (Date.now() >= deadline) throw new Error("Midjourney 取图超时");
+          const image = await fetchGeminiBinary({
+            url,
+            options: { method: "GET", headers: { Accept: "image/*" } }
+          }, { controller, timeoutMs: Math.max(100, deadline - Date.now()) });
+          const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`);
+          return { index: index + 1, ...delivered, outputUrl: url };
+        } catch (error) {
+          if (controller?.signal.aborted) throw error;
+          return { index: index + 1, dataUrl: "", previewDataUrl: "", filePath: "", mimeType: "", byteLength: 0, delivery: "url", outputUrl: url };
+        }
+      })
+    );
     const outputs = [];
-    for (let index = 0; index < safeUrls.length; index += 1) {
-      const url = safeUrls[index];
-      try {
-        if (Date.now() >= deadline) throw new Error("Midjourney 取图超时");
-        const image = await fetchGeminiBinary({
-          url,
-          options: { method: "GET", headers: { Accept: "image/*" } }
-        }, { controller, timeoutMs: deadline - Date.now() });
-        const delivered = await createMomoMidjourneyDelivery(image.buffer, image.mimeType, taskId, `-${index + 1}`);
-        outputs.push({ index: index + 1, ...delivered, outputUrl: url });
-      } catch (error) {
-        if (controller?.signal.aborted) throw error;
-        outputs.push({ index: index + 1, dataUrl: "", filePath: "", mimeType: "", byteLength: 0, delivery: "url", outputUrl: url });
+    let abortError = null;
+    for (const item of settled) {
+      if (item.status === "fulfilled") {
+        outputs.push(item.value);
+      } else if (!abortError) {
+        abortError = item.reason;
       }
+    }
+    if (abortError) {
+      await cleanupGeminiTempFiles({ outputs });
+      throw abortError;
     }
     const primary = outputs[0];
     return {
       dataUrl: primary.dataUrl,
+      previewDataUrl: primary.previewDataUrl || "",
       filePath: primary.filePath,
       mimeType: primary.mimeType,
       byteLength: primary.byteLength,
@@ -1269,11 +1284,46 @@ async function deliverOpenAiImageResult(parsed, taskId, options = {}) {
       : [];
   if (!rows.length) throw new Error("图片模型未返回图片结果");
   const outputUrls = rows.map((item) => String(item && item.url || "").trim()).filter(Boolean);
+  const batchController = options.requireDownload && rows.length > 1 && typeof AbortController === "function"
+    ? new AbortController()
+    : null;
+  const parentSignal = options.controller?.signal || null;
+  const forwardAbort = () => batchController?.abort();
+  if (batchController && parentSignal) {
+    if (parentSignal.aborted) batchController.abort();
+    else parentSignal.addEventListener("abort", forwardAbort, { once: true });
+  }
+  const itemOptions = batchController ? { ...options, controller: batchController } : options;
+  let firstError = null;
+  let settled;
+  try {
+    settled = await Promise.allSettled(
+      rows.map(async (row, index) => {
+        const suffix = rows.length > 1 ? `-${index + 1}` : "";
+        try {
+          const delivered = await deliverSingleOpenAiImage(row, taskId, suffix, itemOptions);
+          return delivered ? { index: index + 1, ...delivered } : null;
+        } catch (error) {
+          if (!firstError) firstError = error;
+          if (batchController && !batchController.signal.aborted) batchController.abort();
+          throw error;
+        }
+      })
+    );
+  } finally {
+    if (batchController && parentSignal) parentSignal.removeEventListener("abort", forwardAbort);
+  }
   const outputs = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const suffix = rows.length > 1 ? `-${index + 1}` : "";
-    const delivered = await deliverSingleOpenAiImage(rows[index], taskId, suffix, options);
-    if (delivered) outputs.push({ index: index + 1, ...delivered });
+  for (const result of settled) {
+    if (result.status === "fulfilled") {
+      if (result.value) outputs.push(result.value);
+    } else if (!firstError) {
+      firstError = result.reason;
+    }
+  }
+  if (firstError) {
+    await cleanupGeminiTempFiles({ outputs });
+    throw firstError;
   }
   if (!outputs.length) throw new Error("图片模型未返回可用的图片数据或地址");
   const primary = outputs[0];

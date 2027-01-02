@@ -238,7 +238,7 @@ export function createTaskRunner({
       outputs: trackedOutputs,
       resultImage,
       taskId: remoteTaskId
-    }, payload, { returned: false });
+    }, payload, { returned: false, deferRemoteThumbnail: autoReturnEnabled });
 
     if (!autoReturnEnabled) {
       upsertRunningTask({
@@ -280,8 +280,13 @@ export function createTaskRunner({
         if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
           modules.resultGallery.markTaskReturned(remoteTaskId, true);
         }
+        modules.resultGallery?.resumeDeferredThumbnails?.(remoteTaskId);
         const placedIndices = new Set(Array.isArray(placementResponse && placementResponse.placedIndices) ? placementResponse.placedIndices : []);
-        const nextOutputs = trackedOutputs.map((entry, idx) =>
+        const latestTask = getRunningTasks().find((t) => String(t.taskId || "") === remoteTaskId || String(t.remoteTaskId || "") === remoteTaskId);
+        const latestOutputs = Array.isArray(latestTask?.outputs) && latestTask.outputs.length === trackedOutputs.length
+          ? latestTask.outputs
+          : trackedOutputs;
+        const nextOutputs = latestOutputs.map((entry, idx) =>
           entry && typeof entry === "object"
             ? { ...entry, placed: entry.placed === true || placedIndices.has(idx) || Boolean(placementResponse && placementResponse.placed) }
             : entry
@@ -328,7 +333,7 @@ export function createTaskRunner({
       try {
         const statusRequest = buildTaskStatusRequest(remoteTaskId, payload);
         const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
-          timeoutMs: momo ? 160000 : payload.provider === "gemini" ? 65000 : 35000
+          timeoutMs: momo ? 160000 : 65000
         });
         if (!isCurrent()) return;
         const remoteStatus = String((statusResult && statusResult.status) || "").trim().toUpperCase();

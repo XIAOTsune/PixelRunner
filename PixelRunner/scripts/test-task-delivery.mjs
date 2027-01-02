@@ -5,6 +5,8 @@ import { createResultDelivery } from "../src/webview/workspace/result-delivery.j
 import { createTaskHistory } from "../src/webview/workspace/task-history.js";
 import { createTaskRunner } from "../src/webview/workspace/task-runner.js";
 import { createTaskSubmission } from "../src/webview/workspace/task-submission.js";
+import { createTaskCardsView } from "../src/webview/workspace/task-cards-view.js";
+import { createStagePreview } from "../src/webview/gallery-previews.js";
 import { createAccount } from "../src/webview/workspace/account.js";
 
 const noop = () => {};
@@ -292,4 +294,235 @@ test("placeTaskResultInCurrentDocument succeeds after target-document failure (i
     { docId: 99, filePath: "out-2.png" }
   ]);
   assert.equal(ctx.task().status, "succeeded");
+});
+
+test("task cards never emit remote outputUrl when filePath exists or host is downloading, and hydrate locally from filePath", async () => {
+  const ctx = workspace(async () => ({}));
+  const updatedGallery = [];
+  ctx.modules.resultGallery = {
+    findItemByTaskId: () => null,
+    updateItemPreview: (id, idx, src, opts) => updatedGallery.push({ id, idx, src, opts })
+  };
+  const hydratedPaths = [];
+  const cards = createTaskCardsView({
+    modules: ctx.modules,
+    getRunningTasks: ctx.getRunningTasks,
+    getActiveRunningTasks: () => [],
+    resolveTempPreviewSrc: async (filePath) => {
+      hydratedPaths.push(filePath);
+      return `data:image/jpeg;base64,thumb-${filePath}`;
+    },
+    syncPrimaryRunningTask: noop,
+    upsertRunningTask: ctx.upsertRunningTask
+  });
+
+  // 1. Pre-downloaded 4-up task with BOTH filePath and outputUrl (large >2MB PNGs, no previewDataUrl/dataUrl)
+  const outputs = [1, 2, 3, 4].map((n) => ({
+    filePath: `/tmp/pixelrunner-gemini-t1-${n}.png`,
+    outputUrl: `https://cdn.example.com/t1-${n}.png`,
+    previewDataUrl: "",
+    dataUrl: "",
+    mimeType: "image/png"
+  }));
+  ctx.upsertRunningTask({
+    taskId,
+    remoteTaskId: taskId,
+    status: "succeeded",
+    filePath: outputs[0].filePath,
+    outputUrl: outputs[0].outputUrl,
+    outputs
+  });
+  assert.deepEqual(cards.extractTaskPreviewItems(ctx.task()), [], "must not fall back to remote outputUrl when filePath exists");
+
+  cards.hydrateTaskOutputPreviews(taskId, outputs);
+  await settle();
+  await settle();
+  assert.deepEqual(hydratedPaths, outputs.map((o) => o.filePath), "must hydrate from local filePath even when outputUrl is set");
+  assert.equal(updatedGallery.length, 4);
+  assert.deepEqual(
+    cards.extractTaskPreviewItems(ctx.task()).map((item) => item.src),
+    outputs.map((o) => `data:image/jpeg;base64,thumb-${o.filePath}`)
+  );
+
+  // 2. While host is downloading or placing remote-only outputs, cards must not fire remote <img> GET
+  const remoteOnly = {
+    taskId: "downloading-task",
+    status: "downloading",
+    outputUrl: "https://cdn.example.com/downloading.png",
+    outputs: [{ outputUrl: "https://cdn.example.com/downloading.png" }]
+  };
+  assert.deepEqual(cards.extractTaskPreviewItems(remoteOnly), []);
+  assert.deepEqual(cards.extractTaskPreviewItems({ ...remoteOnly, status: "placing" }), []);
+  assert.deepEqual(
+    cards.extractTaskPreviewItems({ ...remoteOnly, status: "succeeded" }).map((item) => item.src),
+    ["https://cdn.example.com/downloading.png"]
+  );
+
+  // 3. Single-output task (outputs: []) with filePath + outputUrl hydrates locally without remote GET
+  const singleId = "single-local-task";
+  ctx.upsertRunningTask({
+    taskId: singleId,
+    remoteTaskId: singleId,
+    status: "succeeded",
+    filePath: "/tmp/pixelrunner-gemini-single.png",
+    outputUrl: "https://cdn.example.com/single.png",
+    outputs: []
+  });
+  const getSingle = () => ctx.state.runningTasks.find((t) => t.taskId === singleId);
+  assert.deepEqual(cards.extractTaskPreviewItems(getSingle()), []);
+  cards.hydrateTaskOutputPreviews(singleId, []);
+  await settle();
+  await settle();
+  assert.deepEqual(
+    cards.extractTaskPreviewItems(getSingle()).map((item) => item.src),
+    ["data:image/jpeg;base64,thumb-/tmp/pixelrunner-gemini-single.png"]
+  );
+});
+
+test("createStagePreview never fetches remote outputUrl when filePath is set or remote thumbnail is deferred", async () => {
+  const synced = [];
+  let resolveCount = 0;
+  const preview = createStagePreview(
+    async (item) => {
+      resolveCount += 1;
+      if (item.filePath === "expired.png") throw new Error("ENOENT");
+      return { src: `blob:local-${item.filePath}`, revoke: noop };
+    },
+    (_img, src) => synced.push(src || "")
+  );
+  const img = {};
+
+  // filePath + outputUrl: must show thumbnailSrc (not outputUrl), then resolve local filePath
+  preview.show({
+    filePath: "cached.png",
+    outputUrl: "https://cdn.example.com/cached.png",
+    thumbnailSrc: "data:image/jpeg;base64,local-thumb"
+  }, img);
+  assert.deepEqual(synced, ["data:image/jpeg;base64,local-thumb"]);
+  await new Promise((resolve) => setTimeout(resolve, 110));
+  assert.equal(resolveCount, 1);
+  assert.deepEqual(synced, ["data:image/jpeg;base64,local-thumb", "blob:local-cached.png"]);
+
+  // deferRemoteThumbnail: must not touch outputUrl while host is downloading
+  synced.length = 0;
+  preview.show({
+    filePath: "",
+    outputUrl: "https://cdn.example.com/in-flight.png",
+    thumbnailSrc: "",
+    deferRemoteThumbnail: true
+  }, img);
+  assert.deepEqual(synced, [""]);
+
+  // Expired filePath with no thumbnail falls back to outputUrl only after local read fails
+  synced.length = 0;
+  preview.show({
+    filePath: "expired.png",
+    outputUrl: "https://cdn.example.com/expired.png",
+    thumbnailSrc: ""
+  }, img);
+  assert.deepEqual(synced, [""]);
+  await new Promise((resolve) => setTimeout(resolve, 110));
+  assert.deepEqual(synced, ["", "https://cdn.example.com/expired.png"]);
+  preview.release();
+});
+
+test("resultGallery skips remote thumbnail fetch when filePath exists or deferRemoteThumbnail is set, and cacheAutoPlacementResult hydrates locally before placement cleanup", async (t) => {
+  const imageLoads = [];
+  globalThis.Image = class MockImage {
+    set src(value) {
+      if (value) {
+        imageLoads.push(value);
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    removeAttribute() {}
+  };
+  t.after(() => { delete globalThis.Image; });
+
+  const prevWindow = globalThis.window;
+  globalThis.window = { PixelRunnerModules: { runtime: { getById: () => null }, workspace: {} } };
+  await import("../src/webview/result-gallery.js");
+  const gallery = globalThis.window.PixelRunnerModules.resultGallery;
+  gallery.clearAll();
+
+  // 1. filePath + outputUrl must NOT trigger remote new Image().src = outputUrl
+  gallery.addTaskResults([{
+    taskId: "t-local",
+    outputIndex: 0,
+    filePath: "/tmp/pixelrunner-gemini-1.png",
+    outputUrl: "https://cdn.example.com/should-not-get-1.png"
+  }]);
+  assert.deepEqual(imageLoads, []);
+
+  // 2. remote-only with deferRemoteThumbnail: true must NOT trigger remote Image load while host downloads
+  gallery.addTaskResults([{
+    taskId: "t-defer",
+    outputIndex: 0,
+    outputUrl: "https://cdn.example.com/should-not-get-2.png"
+  }], { deferRemoteThumbnail: true });
+  assert.deepEqual(imageLoads, []);
+
+  // 3. When cacheAutoPlacementResult hydrates a local thumbnail before cleanupLocalSource deletes the temp file,
+  //    subsequent resumeDeferredThumbnails is a no-op with 0 remote Image loads.
+  const ctx = workspace(async (method) => {
+    if (method === "photoshop.cacheResultFromUrl") {
+      return { ok: true, cached: true, filePath: "/tmp/pixelrunner-result-t-defer.png", mimeType: "image/png" };
+    }
+    assert.equal(method, "photoshop.placeResultFromUrl");
+    return { placed: true, documentId: 42 };
+  });
+  ctx.modules.resultGallery = gallery;
+  ctx.upsertRunningTask({
+    taskId: "t-defer",
+    remoteTaskId: "t-defer",
+    status: "placing",
+    outputUrl: "https://cdn.example.com/should-not-get-2.png",
+    outputs: [{ outputUrl: "https://cdn.example.com/should-not-get-2.png" }]
+  });
+  const delivery = createResultDelivery({
+    ...ctx,
+    global: globalThis.window,
+    runState: {},
+    getDocumentCanvasBounds: noop,
+    getResultDefaultLayerName: () => "AI",
+    refreshPhotoshopDocumentStatus: noop,
+    markLastResultPlaced: noop,
+    setLastResult: noop,
+    showLocalOriginal: noop,
+    resolveTempPreviewSrc: async (filePath) => `data:image/jpeg;base64,cached-thumb-${filePath}`
+  });
+  await delivery.autoPlaceResult({
+    taskId: "t-defer",
+    sourceDocument,
+    outputIndex: 0,
+    outputUrl: "https://cdn.example.com/should-not-get-2.png"
+  });
+  gallery.resumeDeferredThumbnails("t-defer");
+  assert.deepEqual(imageLoads, [], "cached host thumbnail must prevent any remote WebView Image GET");
+  assert.equal(
+    gallery.findItemByTaskId("t-defer", 0).thumbnailSrc,
+    "data:image/jpeg;base64,cached-thumb-/tmp/pixelrunner-result-t-defer.png"
+  );
+
+  // 4. Download failure (allowRemote: false) must not trigger remote fallback GETs
+  gallery.addTaskResults([{
+    taskId: "t-fail-410",
+    outputIndex: 0,
+    outputUrl: "https://cdn.example.com/gone-410.png"
+  }], { deferRemoteThumbnail: true });
+  gallery.resumeDeferredThumbnails("t-fail-410", { allowRemote: false });
+  assert.deepEqual(imageLoads, []);
+
+  // 5. Non-download completion without local thumbnail unlocks remote thumbnail once host is done
+  gallery.addTaskResults([{
+    taskId: "t-fallback",
+    outputIndex: 0,
+    outputUrl: "https://cdn.example.com/late-thumb.png"
+  }], { deferRemoteThumbnail: true });
+  assert.deepEqual(imageLoads, []);
+  gallery.resumeDeferredThumbnails("t-fallback", { allowRemote: true });
+  assert.deepEqual(imageLoads, ["https://cdn.example.com/late-thumb.png"]);
+
+  gallery.clearAll();
+  globalThis.window = prevWindow;
 });

@@ -29,6 +29,12 @@
     "serverError": "RunningHub service is temporarily unavailable. Please try again later.",
     "timeout": "RunningHub polling timed out before completion. Continue tracking the existing task.",
     "cancelled": "Task cancelled.",
+    "zipEncrypted": "The workflow returned an encrypted ZIP archive. Download and extract it manually from the platform.",
+    "zipUnsupported": "The workflow returned a ZIP archive with an unsupported compression method. Extract it manually from the platform.",
+    "zipNoImages": "No supported images (PNG / JPG / WebP) were found inside the workflow's ZIP archive.",
+    "zipTooLarge": "The workflow's ZIP archive exceeds the safety size limit. Download and extract it manually from the platform.",
+    "zipCorrupt": "The workflow's ZIP archive is corrupted or invalid. Retry or download it from the platform.",
+    "zipDownloadFailed": "Failed to download the workflow's ZIP archive. Check your network and retry, or download it from the platform.",
     "genericFailed": "RunningHub task failed (platform details hidden for privacy). Keep the Task ID to inspect on the platform.",
     "codeSuffix": " (Code {code})"
   },

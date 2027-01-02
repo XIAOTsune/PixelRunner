@@ -552,7 +552,7 @@ export function createTaskSubmission({
       let pollResult = await modules.runtime.callHost(
         pollMethod,
         pollArgs,
-        { timeoutMs: taskTimeoutMs + (payload.provider === "gemini" ? 65000 : 15000) }
+        { timeoutMs: taskTimeoutMs + 65000 }
       );
 
       if (pollResult && pollResult.failed) {
@@ -699,7 +699,7 @@ export function createTaskSubmission({
         outputs: taskOutputs,
         resultImage: pollResult.resultImage,
         taskId: remoteTaskId
-      }, payload, { returned: false });
+      }, payload, { returned: false, deferRemoteThumbnail: willAutoPlace });
       logTask(remoteTaskId, "run", `任务已完成，已取得${pollResult.filePath ? "宿主临时文件" : pollResult.dataUrl ? "内联图片" : "结果地址"}。`, "success");
       if (modules.promptHistory && typeof modules.promptHistory.recordSuccessfulRun === "function") {
         if (isComfyTask && payload && Array.isArray(payload._promptHistoryInputs) && payload._promptHistoryInputs.length > 0) {
@@ -761,8 +761,15 @@ export function createTaskSubmission({
       if (modules.resultGallery && typeof modules.resultGallery.markTaskReturned === "function") {
         modules.resultGallery.markTaskReturned(remoteTaskId, true);
       }
+      modules.resultGallery?.resumeDeferredThumbnails?.(remoteTaskId);
       const placedIndices = new Set(Array.isArray(placementResponse && placementResponse.placedIndices) ? placementResponse.placedIndices : []);
-      const placedOutputs = taskOutputs.map((entry, idx) =>
+      const latestTask = Array.isArray(modules.state?.state?.runningTasks)
+        ? modules.state.state.runningTasks.find((t) => String(t.taskId || "") === remoteTaskId || String(t.remoteTaskId || "") === remoteTaskId)
+        : null;
+      const latestOutputs = Array.isArray(latestTask?.outputs) && latestTask.outputs.length === taskOutputs.length
+        ? latestTask.outputs
+        : taskOutputs;
+      const placedOutputs = latestOutputs.map((entry, idx) =>
         entry && typeof entry === "object"
           ? { ...entry, placed: entry.placed === true || placedIndices.has(idx) || Boolean(placementResponse && placementResponse.placed) }
           : entry

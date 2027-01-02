@@ -29,6 +29,12 @@
     "serverError": "RunningHub 云端服务暂时异常，请稍后重试。",
     "timeout": "RunningHub 任务等待超时，尚未确认最终结果，请继续追踪现有任务。",
     "cancelled": "任务已取消。",
+    "zipEncrypted": "工作流返回的 ZIP 压缩包已加密，插件无法自动解压，请到平台任务详情下载后手动解压。",
+    "zipUnsupported": "工作流返回的 ZIP 使用了暂不支持的压缩格式，请到平台任务详情下载后手动解压。",
+    "zipNoImages": "工作流返回的 ZIP 压缩包中未包含可识别的图片（仅支持 PNG / JPG / WebP）。",
+    "zipTooLarge": "工作流返回的 ZIP 压缩包体积超过安全限制，请到平台任务详情手动下载解压。",
+    "zipCorrupt": "工作流返回的 ZIP 压缩包已损坏或格式异常，请重试或到平台下载原文件。",
+    "zipDownloadFailed": "工作流返回的 ZIP 压缩包下载失败，请检查网络后重试或到平台下载原文件。",
     "genericFailed": "RunningHub 任务执行失败，平台详情已隐藏以保护隐私。请保留任务 ID，到平台任务页面查看原因。",
     "codeSuffix": "（错误码 {code}）"
   },

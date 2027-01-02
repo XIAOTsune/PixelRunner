@@ -118,7 +118,7 @@ import { pickLocaleText } from "../shared/i18n.js";
   // A reload can interrupt thumbnail generation after the original was saved.
   // Recover missing previews only while the gallery is visible, two at a time.
   function recoverThumbnail(item) {
-    if (!item.restored || item.thumbnailSrc) return;
+    if (!item.restored || item.thumbnailSrc || item.deferRemoteThumbnail) return;
     thumbnails.schedule(item, item.filePath
       ? isCurrent => modules.workspace.resolveResultImage(item, isCurrent)
       : item.outputUrl);
@@ -171,12 +171,16 @@ import { pickLocaleText } from "../shared/i18n.js";
       const resultImage = raw.resultImage && typeof raw.resultImage === "object" ? { ...raw.resultImage } : null;
       const inline = raw.dataUrl || (!filePath && resultImage?.base64 ? `data:${mimeType};base64,${resultImage.base64}` : "");
       if (resultImage) delete resultImage.base64;
-      const src = String(raw.src || raw.previewDataUrl || inline || outputUrl || "").trim();
-      if (!src && !filePath) continue;
+      const localSrc = String(raw.src || raw.previewDataUrl || inline || "").trim();
+      if (!localSrc && !filePath && !outputUrl) continue;
+      // Avoid firing a concurrent remote GET outputUrl when the host already
+      // downloaded a local filePath or is actively downloading for placement.
+      const deferRemoteThumbnail = Boolean(options.deferRemoteThumbnail || raw.deferRemoteThumbnail) && !filePath && !localSrc && Boolean(outputUrl);
+      const src = localSrc || (!filePath && !deferRemoteThumbnail ? outputUrl : "");
       // Preserve one full source for inline-only results. A file preview is not
       // an original, even if delivered as a large Base64 string by the host.
       const previewOnly = !filePath && !inline && !outputUrl;
-      const dataUrl = filePath ? "" : String(inline || (previewOnly ? src : "")).trim();
+      const dataUrl = filePath ? "" : String(inline || (previewOnly ? localSrc : "")).trim();
 
       const item = {
         id: String(raw.id || createItemId()),
@@ -192,6 +196,7 @@ import { pickLocaleText } from "../shared/i18n.js";
         thumbnailSrc: String(raw.thumbnailSrc || "").trim(),
         dataUrl,
         outputUrl,
+        deferRemoteThumbnail,
         previewOnly,
         filePath,
         mimeType,
@@ -302,6 +307,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     const target = findItemByTaskId(key, outputIndex);
     if (!target) return false;
     thumbnails.cancel(target);
+    target.deferRemoteThumbnail = false;
     if (!thumbnail && target.previewOnly) target.dataUrl = src;
     target.thumbnailSrc = thumbnail || src.length < 4096 ? src : "";
     if (!thumbnail) {
@@ -311,6 +317,27 @@ import { pickLocaleText } from "../shared/i18n.js";
     renderStrip();
     if (galleryState.modalOpen) renderModal();
     return true;
+  }
+
+  function resumeDeferredThumbnails(taskId, { allowRemote = true } = {}) {
+    const key = String(taskId || "").trim();
+    if (!key) return 0;
+    let resumed = 0;
+    let selectedChanged = false;
+    for (const item of galleryState.items) {
+      if (item.taskId !== key || !item.deferRemoteThumbnail) continue;
+      item.deferRemoteThumbnail = false;
+      resumed += 1;
+      if (item.id === galleryState.selectedId) selectedChanged = true;
+      if (item.thumbnailSrc) continue;
+      if (item.filePath && modules.workspace && typeof modules.workspace.resolveResultImage === "function") {
+        thumbnails.schedule(item, isCurrent => modules.workspace.resolveResultImage(item, isCurrent));
+      } else if (allowRemote !== false && item.outputUrl) {
+        thumbnails.schedule(item, item.outputUrl);
+      }
+    }
+    if (selectedChanged && galleryState.modalOpen) renderModal();
+    return resumed;
   }
 
   function removeItemsByTaskId(taskId) {
@@ -1165,6 +1192,7 @@ import { pickLocaleText } from "../shared/i18n.js";
     getSelectedItem,
     findItemByTaskId,
     updateItemPreview,
+    resumeDeferredThumbnails,
     removeItemsByTaskId,
     generateDemoBatch
   };

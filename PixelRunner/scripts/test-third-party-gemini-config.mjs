@@ -2425,6 +2425,225 @@ assert.equal(stateModule.normalizeMomoEndpoint("bad-url"), MOMO_DEFAULT_API_URL)
     assert.equal(mg8kErrRes.status, "FAILED");
     assert.match(mg8kErrRes.message, /upstream returned an error/);
     assert.match(mg8kErrRes.message, /建议改选 4K/);
+
+    // 12. Concurrent 4-image pre-download in deliverOpenAiImageResult preserves exact order and does not retry single failures
+    {
+      const urls = [
+        "https://cdn.example.com/batch-1.png",
+        "https://cdn.example.com/batch-2.png",
+        "https://cdn.example.com/batch-3.png",
+        "https://cdn.example.com/batch-4.png"
+      ];
+      const gates = urls.map(() => Promise.withResolvers());
+      const started = [];
+      let allStartedResolve;
+      const allStarted = new Promise((resolve) => { allStartedResolve = resolve; });
+      globalThis.fetch = async (url) => {
+        const requestUrl = String(url);
+        if (requestUrl === "https://maiguang.top/v1/images/generations") {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "" },
+            text: async () => JSON.stringify({ data: urls.map((u) => ({ url: u })) })
+          };
+        }
+        const idx = urls.indexOf(requestUrl);
+        assert.ok(idx >= 0, `Unexpected URL: ${requestUrl}`);
+        started.push(idx);
+        if (started.length === 4) allStartedResolve();
+        await gates[idx].promise;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => (String(name).toLowerCase() === "content-type" ? "image/png" : "") },
+          arrayBuffer: async () => resultPng.buffer.slice(0)
+        };
+      };
+      const sub = await submitThirdPartyGeminiTask([{
+        config: { apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang", selectedModel: "SM-Midjourney v8.2" },
+        inputs: { model: "SM-Midjourney v8.2", prompt: "four castles" },
+        timeoutMs: 3000
+      }]);
+      // All 4 image GETs must start before ANY of them resolves (true concurrency).
+      await Promise.race([
+        allStarted,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`Expected 4 concurrent GETs, only started ${started.length}`)), 1000))
+      ]);
+      assert.equal(started.length, 4, "all 4 downloads must start concurrently");
+      // Resolve out-of-order (#4 -> #2 -> #3 -> #1) and verify output order stays [1, 2, 3, 4].
+      gates[3].resolve();
+      gates[1].resolve();
+      gates[2].resolve();
+      gates[0].resolve();
+      const res = await pollThirdPartyGeminiTask([{ taskId: sub.taskId, timeoutMs: 3000, settings: { pollInterval: 0.01 } }]);
+      assert.equal(res.status, "SUCCEEDED");
+      assert.equal(res.outputs.length, 4);
+      assert.deepEqual(res.outputs.map((item) => item.index), [1, 2, 3, 4]);
+      assert.deepEqual(res.outputs.map((item) => item.outputUrl), urls);
+      assert.ok(res.outputs.every((item) => Boolean(item.filePath || item.dataUrl)));
+    }
+
+    // 13. Single-image 410 failure in 4-image pre-download does NOT independently retry and does NOT block siblings
+    {
+      const urls = [
+        "https://cdn.example.com/partial-1.png",
+        "https://cdn.example.com/partial-2.png",
+        "https://cdn.example.com/partial-3.png",
+        "https://cdn.example.com/partial-4.png"
+      ];
+      const hitCounts = new Map();
+      globalThis.fetch = async (url) => {
+        const requestUrl = String(url);
+        if (requestUrl === "https://maiguang.top/v1/images/generations") {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "" },
+            text: async () => JSON.stringify({ data: urls.map((u) => ({ url: u })) })
+          };
+        }
+        hitCounts.set(requestUrl, (hitCounts.get(requestUrl) || 0) + 1);
+        if (requestUrl === urls[1]) {
+          return { ok: false, status: 410, headers: { get: () => "" }, text: async () => "Gone" };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => (String(name).toLowerCase() === "content-type" ? "image/png" : "") },
+          arrayBuffer: async () => resultPng.buffer.slice(0)
+        };
+      };
+      const sub = await submitThirdPartyGeminiTask([{
+        config: { apiUrl: "https://maiguang.top", apiKey: "mg-key", channelId: "maiguang", selectedModel: "SM-Midjourney v8.2" },
+        inputs: { model: "SM-Midjourney v8.2", prompt: "four castles partial" },
+        timeoutMs: 3000
+      }]);
+      const res = await pollThirdPartyGeminiTask([{ taskId: sub.taskId, timeoutMs: 3000, settings: { pollInterval: 0.01 } }]);
+      assert.equal(res.status, "SUCCEEDED");
+      assert.equal(res.outputs.length, 4);
+      assert.equal(hitCounts.get(urls[1]), 1, "failed single image must not be independently retried");
+      assert.equal(res.outputs[1].delivery, "url");
+      assert.equal(res.outputs[1].outputUrl, urls[1]);
+      assert.equal(res.outputs[1].filePath, "");
+      assert.equal(res.outputs[1].dataUrl, "");
+      for (const okIdx of [0, 2, 3]) {
+        assert.equal(hitCounts.get(urls[okIdx]), 1);
+        assert.ok(res.outputs[okIdx].filePath || res.outputs[okIdx].dataUrl);
+      }
+    }
+
+    // 14. requireDownload: true (NewAPI Midjourney) aborts pending siblings and surfaces the true failure error
+    {
+      const urls = [
+        "https://cdn.example.com/req-1.png",
+        "https://cdn.example.com/req-2.png",
+        "https://cdn.example.com/req-3.png",
+        "https://cdn.example.com/req-4.png"
+      ];
+      let abortedSiblings = 0;
+      let failedHits = 0;
+      globalThis.fetch = async (url, options = {}) => {
+        const requestUrl = String(url);
+        if (requestUrl === "https://api.momoapi.icu/v1/images/generations") {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "" },
+            text: async () => JSON.stringify({
+              status: "SUCCESS",
+              results: urls.map((u) => ({ url: u }))
+            })
+          };
+        }
+        if (requestUrl === urls[1]) {
+          failedHits += 1;
+          return { ok: false, status: 410, headers: { get: () => "" }, text: async () => "Gone" };
+        }
+        return new Promise((resolve, reject) => {
+          const onAbort = () => {
+            abortedSiblings += 1;
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          };
+          if (options.signal?.aborted) return onAbort();
+          options.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      };
+      await assert.rejects(
+        () => fetchThirdPartyGeminiTaskStatus([{
+          taskId: "momo-mj-req-fail",
+          config: { apiUrl: "https://api.momoapi.icu", apiKey: "mj-key", selectedModel: "midjourney", channelId: "momo" },
+          timeoutMs: 3000
+        }]),
+        (err) => {
+          assert.equal(err.status, 410, `expected root HTTP 410 error, got ${err.message}`);
+          return true;
+        }
+      );
+      assert.equal(failedHits, 1);
+      assert.equal(abortedSiblings, 3, "requireDownload failure should abort the 3 pending sibling downloads");
+    }
+
+    // 15. Momo Midjourney proxy multi-URL fallback downloads all 4 URLs concurrently and preserves order
+    {
+      const urls = [
+        "https://img-cdn.example.com/mj-multi-1.png",
+        "https://img-cdn.example.com/mj-multi-2.png",
+        "https://img-cdn.example.com/mj-multi-3.png",
+        "https://img-cdn.example.com/mj-multi-4.png"
+      ];
+      const gates = urls.map(() => Promise.withResolvers());
+      const started = [];
+      let allStartedResolve;
+      const allStarted = new Promise((resolve) => { allStartedResolve = resolve; });
+      globalThis.fetch = async (url) => {
+        const requestUrl = String(url);
+        if (requestUrl.includes("/mj/task/mj-multi-4/fetch")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => "" },
+            text: async () => JSON.stringify({
+              status: "SUCCESS",
+              progress: "100%",
+              imageUrls: urls
+            })
+          };
+        }
+        const idx = urls.indexOf(requestUrl);
+        assert.ok(idx >= 0, `Unexpected Momo MJ URL: ${requestUrl}`);
+        started.push(idx);
+        if (started.length === 4) allStartedResolve();
+        await gates[idx].promise;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name) => (String(name).toLowerCase() === "content-type" ? "image/png" : "") },
+          arrayBuffer: async () => resultPng.buffer.slice(0)
+        };
+      };
+      const statusPromise = fetchThirdPartyGeminiTaskStatus([{
+        taskId: "mj-multi-4",
+        config: { apiUrl: "https://relay.example.com", apiKey: "mj-key", channelId: "custom", selectedModel: "MJ Fast" },
+        inputs: { model: "MJ Fast" },
+        timeoutMs: 3000
+      }]);
+      await Promise.race([
+        allStarted,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`Expected 4 concurrent Momo MJ GETs, got ${started.length}`)), 1000))
+      ]);
+      assert.equal(started.length, 4);
+      gates[2].resolve();
+      gates[0].resolve();
+      gates[3].resolve();
+      gates[1].resolve();
+      const res = await statusPromise;
+      assert.equal(res.status, "SUCCESS");
+      assert.equal(res.outputs.length, 4);
+      assert.deepEqual(res.outputs.map((item) => item.index), [1, 2, 3, 4]);
+      assert.deepEqual(res.outputs.map((item) => item.outputUrl), urls);
+      assert.ok(res.outputs.every((item) => Boolean(item.filePath || item.dataUrl)));
+    }
   } finally {
     globalThis.fetch = prevFetch;
   }

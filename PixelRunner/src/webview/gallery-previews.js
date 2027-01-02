@@ -126,13 +126,20 @@ export function createStagePreview(resolveImage, syncImage) {
             lease.resolved = resolved;
             if (resolved?.src) syncImage(lease.image, resolved.src);
           } catch {
-            // A temporary file may have expired. Keep the preview visible.
+            // A temporary file may have expired. Keep the thumbnail visible, or fall back
+            // to remote outputUrl only when no thumbnail is available and host isn't downloading.
+            if (isCurrent() && !item.thumbnailSrc && !item.deferRemoteThumbnail && item.outputUrl) {
+              syncImage(lease.image, item.outputUrl);
+            }
           }
         }, 80);
       }
     }
     current.image = image;
-    syncImage(image, current.resolved?.src || item.dataUrl || item.outputUrl || item.thumbnailSrc);
+    const fallbackSrc = item.filePath || item.deferRemoteThumbnail
+      ? item.thumbnailSrc
+      : (item.outputUrl || item.thumbnailSrc);
+    syncImage(image, current.resolved?.src || item.dataUrl || fallbackSrc);
   }
   return { show, release };
 }

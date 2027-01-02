@@ -649,7 +649,16 @@ export function createTaskCardsView({
   function extractTaskPreviewItems(task) {
     if (!task || typeof task !== "object") return [];
     const results = [];
+    const hostDownloadPending = task.status === "downloading" || task.status === "placing";
     const findGalleryItem = index => modules.resultGallery?.findItemByTaskId?.(task.remoteTaskId || task.taskId, index);
+    const pickRawFallback = (entry) => {
+      const localSrc = String(entry?.previewDataUrl || entry?.dataUrl || "").trim();
+      if (localSrc) return localSrc;
+      // Never let WebView <img> GET a remote outputUrl when the host already
+      // downloaded a local filePath or is actively downloading/placing it.
+      if (String(entry?.filePath || "").trim() || hostDownloadPending) return "";
+      return String(entry?.outputUrl || "").trim();
+    };
     const pickCardSrc = (explicitThumb, outputIndex, rawFallback) => {
       if (explicitThumb) return explicitThumb;
       const galleryItem = findGalleryItem(outputIndex);
@@ -663,7 +672,7 @@ export function createTaskCardsView({
     // Gallery/placement indexes skip empty outputs. Dragging uses the raw task index.
     getValidTaskOutputs(task).forEach((out, outputIndex) => {
       const idx = outputs.indexOf(out);
-      const rawFallback = String(out.previewDataUrl || out.dataUrl || out.outputUrl || "").trim();
+      const rawFallback = pickRawFallback(out);
       const src = String(pickCardSrc(String(out.thumbnailSrc || "").trim(), outputIndex, rawFallback)).trim();
       if (src) {
         results.push({
@@ -676,8 +685,8 @@ export function createTaskCardsView({
       }
     });
     if (results.length === 0) {
-      const rawDirect = String(task.previewDataUrl || task.dataUrl || task.outputUrl || "").trim();
-      const directSrc = rawDirect ? String(pickCardSrc("", 0, rawDirect)).trim() : "";
+      const rawDirect = pickRawFallback(task);
+      const directSrc = String(pickCardSrc(String(task.thumbnailSrc || "").trim(), 0, rawDirect)).trim();
       if (directSrc) {
         results.push({ src: directSrc, label: String(task.appName || ""), index: 0, source: "task", placed: task.galleryPlaced === true });
       } else {
@@ -692,35 +701,57 @@ export function createTaskCardsView({
 
   function hydrateTaskOutputPreviews(taskId, outputs = []) {
     const normalizedTaskId = String(taskId || "").trim();
-    if (!normalizedTaskId || !Array.isArray(outputs) || outputs.length === 0) return;
-    const missing = outputs
+    if (!normalizedTaskId || typeof resolveTempPreviewSrc !== "function") return;
+    const list = Array.isArray(outputs) ? outputs : [];
+    const missing = list
       .map((item, index) => ({ item, index }))
-      .filter(({ item }) => item && String(item.filePath || "").trim() && !String(item.thumbnailSrc || item.previewDataUrl || item.dataUrl || item.outputUrl || "").trim());
-    if (missing.length === 0) return;
+      .filter(({ item }) => item && String(item.filePath || "").trim() && !String(item.thumbnailSrc || item.previewDataUrl || item.dataUrl || "").trim());
+    if (missing.length > 0) {
+      void (async () => {
+        for (const { item, index } of missing) {
+          try {
+            const previewSrc = await resolveTempPreviewSrc(String(item.filePath || "").trim(), String(item.mimeType || "image/png"));
+            if (!previewSrc) continue;
+            const current = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
+            if (!current) return;
+            const nextOutputs = Array.isArray(current.outputs) ? current.outputs.map((entry) => (entry && typeof entry === "object" ? { ...entry } : entry)) : [];
+            if (nextOutputs[index]?.filePath !== item.filePath) continue;
+            // A downsampled card must never become an EOF recovery/placement source.
+            // The completion path may still be awaiting history before recording these outputs.
+            item.thumbnailSrc = previewSrc;
+            nextOutputs[index].thumbnailSrc = previewSrc;
+            upsertRunningTask({
+              taskId: String(current.taskId || normalizedTaskId),
+              outputs: nextOutputs
+            });
+            if (modules.resultGallery && typeof modules.resultGallery.updateItemPreview === "function") {
+              const outputIndex = getValidTaskOutputs({ outputs: nextOutputs }).indexOf(nextOutputs[index]);
+              modules.resultGallery.updateItemPreview(String(current.remoteTaskId || current.taskId || normalizedTaskId), outputIndex, previewSrc, { thumbnail: true });
+            }
+          } catch (_) {}
+        }
+      })();
+      return;
+    }
 
+    if (list.length > 0) return;
+    const currentTask = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
+    const singleFilePath = String(currentTask?.filePath || "").trim();
+    if (!currentTask || !singleFilePath || String(currentTask.thumbnailSrc || currentTask.previewDataUrl || currentTask.dataUrl || "").trim()) return;
     void (async () => {
-      for (const { item, index } of missing) {
-        try {
-          const previewSrc = await resolveTempPreviewSrc(String(item.filePath || "").trim(), String(item.mimeType || "image/png"));
-          if (!previewSrc) continue;
-          const current = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
-          if (!current) return;
-          const nextOutputs = Array.isArray(current.outputs) ? current.outputs.map((entry) => (entry && typeof entry === "object" ? { ...entry } : entry)) : [];
-          if (nextOutputs[index]?.filePath !== item.filePath) continue;
-          // A downsampled card must never become an EOF recovery/placement source.
-          // The completion path may still be awaiting history before recording these outputs.
-          item.thumbnailSrc = previewSrc;
-          nextOutputs[index].thumbnailSrc = previewSrc;
-          upsertRunningTask({
-            taskId: String(current.taskId || normalizedTaskId),
-            outputs: nextOutputs
-          });
-          if (modules.resultGallery && typeof modules.resultGallery.updateItemPreview === "function") {
-            const outputIndex = getValidTaskOutputs({ outputs: nextOutputs }).indexOf(nextOutputs[index]);
-            modules.resultGallery.updateItemPreview(String(current.remoteTaskId || current.taskId || normalizedTaskId), outputIndex, previewSrc, { thumbnail: true });
-          }
-        } catch (_) {}
-      }
+      try {
+        const previewSrc = await resolveTempPreviewSrc(singleFilePath, String(currentTask.mimeType || "image/png"));
+        if (!previewSrc) return;
+        const latest = getRunningTasks().find((t) => String(t.taskId || "") === normalizedTaskId || String(t.remoteTaskId || "") === normalizedTaskId);
+        if (!latest || String(latest.filePath || "").trim() !== singleFilePath) return;
+        upsertRunningTask({
+          taskId: String(latest.taskId || normalizedTaskId),
+          thumbnailSrc: previewSrc
+        });
+        if (modules.resultGallery && typeof modules.resultGallery.updateItemPreview === "function") {
+          modules.resultGallery.updateItemPreview(String(latest.remoteTaskId || latest.taskId || normalizedTaskId), 0, previewSrc, { thumbnail: true });
+        }
+      } catch (_) {}
     })();
   }
 

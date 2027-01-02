@@ -1,8 +1,10 @@
-import { base64ToArrayBuffer as decodeBuffer, normalizeBase64Text, parseUploadDataUrl } from "../shared/binary-base64.js";
+import { arrayBufferToBase64, base64ToArrayBuffer as decodeBuffer, normalizeBase64Text, parseUploadDataUrl } from "../shared/binary-base64.js";
 import { parseRunningHubApp } from "./runninghub-parser.js";
 import { getRunningHubRegionConfig, resolveRunningHubRegion } from "./runninghub-region.js";
 import { getNativeCloudErrorHint, getRunningHubSafeError, normalizeRunningHubErrorCode, getRunningHubErrorHint, isRunningHubPendingErrorCode } from "../shared/runninghub-error-hints.js";
 import { readHttpResultUrl } from "../shared/result-url.js";
+import { ensureDeps, fetchBinaryWithMetadata, writeBinaryFileVerified } from "./photoshop/deps.js";
+import { extractImagesFromZipBuffer, isZipBuffer, MAX_ZIP_ARCHIVE_BYTES, MAX_ZIP_IMAGES } from "./zip-images.js";
 
 import { extractRunningHubTaskCostTime } from "../shared/runninghub-progress.js";
 import { observeRunningHubProgress, stopRunningHubProgress } from "./runninghub-progress.js";
@@ -872,6 +874,8 @@ function scoreOutputUrlCandidate(url, source = {}, key = "") {
 
 const RH_NON_IMAGE_EXT_RE = /\.(?:mp4|mov|webm|mkv|avi|flv|wmv|mp3|wav|flac|ogg|m4a|aac|txt|json|csv|zip|rar|7z|tar|pdf|glb|obj|fbx|svg)(?:[?#]|$)/i;
 const RH_NON_IMAGE_META_RE = /(?:^|[\s/,_-])(?:video|audio|text|txt|json|zip|archive|mesh|model3d|mp4|mov|webm|mkv|avi|mp3|wav|csv|pdf)(?:$|[\s/,_-])/i;
+const RH_ZIP_EXT_RE = /\.zip(?:[?#]|$)/i;
+const RH_ZIP_META_RE = /(?:^|[\s/,_-])(?:zip|x-zip-compressed)(?:$|[\s/,_-])/i;
 const RH_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)(?:[?#]|$)/i;
 const RH_IMAGE_META_RE = /(?:image|\b(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic)\b)/i;
 const RH_INTERMEDIATE_TYPE_RE = /(?:^|[\s/_-])(?:temp|tmp|preview|previews|intermediate|cache|debug|input|thumbnail|thumb)(?:$|[\s/_-])/i;
@@ -910,6 +914,10 @@ function classifyOutputCandidate(url, source = {}, key = "") {
   const normalizedFilename = filename.toLowerCase();
 
   const looksLikeImage = RH_IMAGE_META_RE.test(fileTypeMarker) || RH_IMAGE_EXT_RE.test(normalizedUrl) || RH_IMAGE_EXT_RE.test(normalizedFilename);
+  const looksLikeZip =
+    RH_ZIP_EXT_RE.test(normalizedUrl) ||
+    RH_ZIP_EXT_RE.test(normalizedFilename) ||
+    (!looksLikeImage && RH_ZIP_META_RE.test(fileTypeMarker));
   const looksLikeNonImage =
     RH_NON_IMAGE_EXT_RE.test(normalizedUrl) ||
     RH_NON_IMAGE_EXT_RE.test(normalizedFilename) ||
@@ -968,6 +976,7 @@ function classifyOutputCandidate(url, source = {}, key = "") {
     url,
     score,
     isNonImage: looksLikeNonImage,
+    isZip: looksLikeZip,
     isIntermediate,
     explicitFinalNode,
     filename,
@@ -1058,9 +1067,42 @@ export function extractReadyOutputItems(payload) {
   return extractOutputItems(payload);
 }
 
+export function extractZipOutputItems(payload) {
+  // Strict priority: whenever direct image outputs exist, ignore ZIP archives completely.
+  if (extractOutputItems(payload).length > 0) return [];
+  const candidates = collectOutputUrlCandidates(payload);
+  if (candidates.length === 0) return [];
+  const seenUrls = new Set();
+  const zipCandidates = [];
+  for (const candidate of candidates) {
+    if (!candidate || !candidate.url || !candidate.isZip) continue;
+    if (seenUrls.has(candidate.url)) continue;
+    seenUrls.add(candidate.url);
+    zipCandidates.push(candidate);
+  }
+  if (zipCandidates.length === 0) return [];
+  const finalZips = zipCandidates.filter((item) => !item.isIntermediate);
+  const selected = finalZips.length > 0 ? finalZips : [zipCandidates[zipCandidates.length - 1]];
+  return selected.map((item, idx) => ({
+    index: idx + 1,
+    outputUrl: item.url,
+    filename: item.filename || "",
+    nodeId: item.nodeId || "",
+    fileType: item.fileType || "zip"
+  }));
+}
+
+export function extractReadyZipOutputItems(payload) {
+  const status = extractTaskStatus(payload?.data || payload?.result) || extractTaskStatus(payload);
+  if (isPendingStatus(status) || isFailedStatus(status)) return [];
+  return extractZipOutputItems(payload);
+}
+
 export function extractOutputUrl(payload) {
   const items = extractOutputItems(payload);
   if (items.length > 0) return items[0].outputUrl;
+  const zipItems = extractZipOutputItems(payload);
+  if (zipItems.length > 0) return zipItems[0].outputUrl;
   const candidates = collectOutputUrlCandidates(payload);
   if (candidates.length === 0) return "";
   candidates.sort((left, right) => right.score - left.score || left.order - right.order);
@@ -1765,6 +1807,7 @@ function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options
   const restSucceeded = isSucceededStatus(status) ||
     (Array.isArray(payloadData) && [0, 200].includes(getApiCode(result)));
   const readyOutputs = restSucceeded ? extractReadyOutputItems(result) : [];
+  const readyZipOutputs = restSucceeded && readyOutputs.length === 0 ? extractReadyZipOutputItems(result) : [];
   const outputUrls = readyOutputs.map((item) => item.outputUrl);
   const outputUrl = outputUrls[0] || (restSucceeded ? extractReadyOutputUrl(result) : "");
   const settlement = extractTaskSettlement(result, snapshot?.settlement);
@@ -1822,6 +1865,7 @@ function buildTaskStatusResponse(taskId, snapshot, fallbackMessage = "", options
     outputUrl: resolvedFailed || pendingErrorCode ? "" : outputUrl,
     outputUrls: resolvedFailed || pendingErrorCode ? [] : outputUrls,
     outputs: resolvedFailed || pendingErrorCode ? [] : readyOutputs,
+    ...(readyZipOutputs.length > 0 && !resolvedFailed && !pendingErrorCode ? { zipOutputs: readyZipOutputs } : {}),
     charge: balanceCharge,
     balanceCharge,
     coinsCharge,
@@ -2009,8 +2053,277 @@ function submissionPhase(result) {
   return ["RUNNING", "EXECUTING", "PROCESSING"].includes(status) ? "running" : "queued";
 }
 
+const MAX_ZIP_INLINE_PREVIEW_BYTES = 1450000;
+const MAX_ZIP_DATA_URL_FALLBACK_CHARS = 6 * 1024 * 1024;
+const ZIP_CACHE_TTL_MS = 30 * 60 * 1000;
+const ZIP_CACHE_MAX_ENTRIES = 12;
+const resolvedZipOutputsCache = new Map();
+const inflightZipResolutions = new Map();
+
+function hasStatusResult(status) {
+  return Boolean(
+    status &&
+    (status.outputUrl || status.filePath || status.dataUrl || (Array.isArray(status.outputs) && status.outputs.length > 0))
+  );
+}
+
+function pruneResolvedZipCache() {
+  const now = Date.now();
+  for (const [key, entry] of resolvedZipOutputsCache.entries()) {
+    if (now - entry.createdAt > ZIP_CACHE_TTL_MS) resolvedZipOutputsCache.delete(key);
+  }
+  while (resolvedZipOutputsCache.size > ZIP_CACHE_MAX_ENTRIES) {
+    const oldest = resolvedZipOutputsCache.keys().next().value;
+    if (!oldest) break;
+    resolvedZipOutputsCache.delete(oldest);
+  }
+}
+
+async function isCachedZipDeliveryUsable(entry) {
+  if (!entry || !Array.isArray(entry.outputs) || entry.outputs.length === 0) return false;
+  if (Date.now() - entry.createdAt > ZIP_CACHE_TTL_MS) return false;
+  const firstFilePath = String(entry.outputs[0]?.filePath || "").trim();
+  if (!firstFilePath) return Boolean(entry.outputs[0]?.dataUrl);
+  try {
+    const { storage } = await ensureDeps();
+    const tempFolder = await storage.localFileSystem.getTemporaryFolder();
+    const baseName = firstFilePath.split(/[\\/]/).pop() || "";
+    if (!baseName) return false;
+    await tempFolder.getEntry(baseName);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function writeZipImageDelivery(image, taskId, index, nonce, archiveUrl, tempStorage) {
+  const safeTaskId = String(taskId || Date.now())
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(-48) || "zip";
+  const fileName = `pixelrunner-result-zip-${safeTaskId}-${index + 1}-${nonce}.${image.extension}`;
+  if (tempStorage && tempStorage.tempFolder && tempStorage.formats) {
+    try {
+      const file = await writeBinaryFileVerified(tempStorage.tempFolder, fileName, image.buffer, tempStorage.formats);
+      const filePath = String(file && file.nativePath || "").trim();
+      if (filePath) {
+        const previewDataUrl = image.byteLength <= MAX_ZIP_INLINE_PREVIEW_BYTES
+          ? `data:${image.mimeType};base64,${arrayBufferToBase64(image.buffer)}`
+          : "";
+        return {
+          index: index + 1,
+          filePath,
+          dataUrl: "",
+          previewDataUrl,
+          mimeType: image.mimeType,
+          byteLength: image.byteLength,
+          filename: image.filename,
+          delivery: "temp-file",
+          outputUrl: "",
+          archiveUrl
+        };
+      }
+    } catch (_) {}
+  }
+
+  const base64 = arrayBufferToBase64(image.buffer);
+  const dataUrl = `data:${image.mimeType};base64,${base64}`;
+  if (dataUrl.length > MAX_ZIP_DATA_URL_FALLBACK_CHARS) {
+    const error = new Error("ZIP 解压后的图片过大且宿主临时文件写入失败");
+    error.zipCode = "size-limit";
+    throw error;
+  }
+  return {
+    index: index + 1,
+    filePath: "",
+    dataUrl,
+    previewDataUrl: image.byteLength <= MAX_ZIP_INLINE_PREVIEW_BYTES ? dataUrl : "",
+    mimeType: image.mimeType,
+    byteLength: image.byteLength,
+    filename: image.filename,
+    delivery: "data-url",
+    outputUrl: "",
+    archiveUrl
+  };
+}
+
+function mapZipFailureMessage(error) {
+  const nativeHint = getNativeCloudErrorHint(error?.message);
+  if (nativeHint) return nativeHint;
+  if (error?.zipCode === "size-limit") {
+    return "工作流返回的 ZIP 压缩包体积超过安全限制，请到平台任务详情手动下载解压。";
+  }
+  if (error?.zipCode === "corrupt") {
+    return "工作流返回的 ZIP 压缩包已损坏或格式异常，请重试或到平台下载原文件。";
+  }
+  return "工作流返回的 ZIP 压缩包下载失败，请检查网络后重试或到平台下载原文件。";
+}
+
+async function resolveRunningHubZipStatus(taskId, status, options = {}) {
+  const zipOutputs = Array.isArray(status?.zipOutputs) ? status.zipOutputs : [];
+  if (!status || status.failed || (Array.isArray(status.outputs) && status.outputs.length > 0) || zipOutputs.length === 0) {
+    return status;
+  }
+
+  const cacheKey = `${taskId}::${zipOutputs.map((item) => item.outputUrl).join("|")}`;
+  const cached = resolvedZipOutputsCache.get(cacheKey);
+  if (cached && await isCachedZipDeliveryUsable(cached)) {
+    const primary = cached.outputs[0];
+    return {
+      ...status,
+      ok: true,
+      failed: false,
+      outputUrl: "",
+      outputUrls: [],
+      archiveUrl: cached.archiveUrl,
+      filePath: primary.filePath,
+      dataUrl: primary.dataUrl,
+      previewDataUrl: primary.previewDataUrl || "",
+      mimeType: primary.mimeType,
+      byteLength: primary.byteLength,
+      delivery: primary.delivery,
+      outputs: cached.outputs.map((item) => ({ ...item })),
+      extractedFromZip: true,
+      zipTruncatedCount: cached.truncatedCount || 0
+    };
+  }
+  if (cached) resolvedZipOutputsCache.delete(cacheKey);
+
+  if (inflightZipResolutions.has(cacheKey)) {
+    return inflightZipResolutions.get(cacheKey);
+  }
+
+  const work = (async () => {
+    let tempStorage = null;
+    try {
+      const { storage } = await ensureDeps();
+      if (storage && storage.localFileSystem && typeof storage.localFileSystem.getTemporaryFolder === "function") {
+        tempStorage = {
+          tempFolder: await storage.localFileSystem.getTemporaryFolder(),
+          formats: storage.formats
+        };
+      }
+    } catch (_) {}
+
+    const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const deliveredOutputs = [];
+    let encryptedCount = 0;
+    let unsupportedMethodCount = 0;
+    let truncatedCount = 0;
+    const downloadTimeoutMs = Math.max(60000, Number(options.timeoutMs) || 120000);
+
+    try {
+      for (const zipItem of zipOutputs) {
+        const remaining = MAX_ZIP_IMAGES - deliveredOutputs.length;
+        if (remaining <= 0) break;
+        const downloaded = await fetchBinaryWithMetadata(zipItem.outputUrl, {
+          signal: options.signal,
+          timeoutMs: downloadTimeoutMs,
+          requireImage: false
+        });
+        if (options.signal?.aborted) throw new Error("Task polling cancelled");
+        if (!isZipBuffer(downloaded.buffer)) {
+          const invalidZip = new Error("ZIP archive signature missing");
+          invalidZip.zipCode = "corrupt";
+          throw invalidZip;
+        }
+        const extracted = extractImagesFromZipBuffer(downloaded.buffer, {
+          maxArchiveBytes: MAX_ZIP_ARCHIVE_BYTES,
+          maxImages: remaining
+        });
+        encryptedCount += extracted.encryptedCount;
+        unsupportedMethodCount += extracted.unsupportedMethodCount;
+        truncatedCount += extracted.truncatedCount;
+
+        for (const image of extracted.images) {
+          if (options.signal?.aborted) throw new Error("Task polling cancelled");
+          const delivered = await writeZipImageDelivery(
+            image,
+            taskId,
+            deliveredOutputs.length,
+            nonce,
+            zipItem.outputUrl,
+            tempStorage
+          );
+          deliveredOutputs.push(delivered);
+        }
+      }
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      const message = mapZipFailureMessage(error);
+      return {
+        ...status,
+        ok: false,
+        failed: true,
+        stillRunning: false,
+        outputUrl: "",
+        outputUrls: [],
+        outputs: [],
+        archiveUrl: zipOutputs[0].outputUrl,
+        message,
+        errorMessage: message
+      };
+    }
+
+    if (deliveredOutputs.length === 0) {
+      const message = encryptedCount > 0
+        ? "工作流返回的 ZIP 压缩包已加密，插件无法自动解压，请到平台任务详情下载后手动解压。"
+        : unsupportedMethodCount > 0
+          ? "工作流返回的 ZIP 使用了暂不支持的压缩格式，请到平台任务详情下载后手动解压。"
+          : "工作流返回的 ZIP 压缩包中未包含可识别的图片（仅支持 PNG / JPG / WebP）。";
+      return {
+        ...status,
+        ok: false,
+        failed: true,
+        stillRunning: false,
+        outputUrl: "",
+        outputUrls: [],
+        outputs: [],
+        archiveUrl: zipOutputs[0].outputUrl,
+        message,
+        errorMessage: message
+      };
+    }
+
+    pruneResolvedZipCache();
+    resolvedZipOutputsCache.set(cacheKey, {
+      createdAt: Date.now(),
+      archiveUrl: zipOutputs[0].outputUrl,
+      outputs: deliveredOutputs.map((item) => ({ ...item })),
+      truncatedCount
+    });
+
+    const primary = deliveredOutputs[0];
+    return {
+      ...status,
+      ok: true,
+      failed: false,
+      stillRunning: false,
+      outputUrl: "",
+      outputUrls: [],
+      archiveUrl: zipOutputs[0].outputUrl,
+      filePath: primary.filePath,
+      dataUrl: primary.dataUrl,
+      previewDataUrl: primary.previewDataUrl || "",
+      mimeType: primary.mimeType,
+      byteLength: primary.byteLength,
+      delivery: primary.delivery,
+      outputs: deliveredOutputs,
+      extractedFromZip: true,
+      zipTruncatedCount: truncatedCount
+    };
+  })();
+
+  inflightZipResolutions.set(cacheKey, work);
+  try {
+    return await work;
+  } finally {
+    if (inflightZipResolutions.get(cacheKey) === work) inflightZipResolutions.delete(cacheKey);
+  }
+}
+
 function updateTaskProgress(taskId, region, snapshot, status) {
-  if (status.failed || status.outputUrl) {
+  if (status.failed || hasStatusResult(status)) {
     stopRunningHubProgress(taskId, region);
   } else {
     const phase = ["QUEUED", "QUEUE", "PENDING", "CREATE", "CREATED"].includes(status.status) ? "queued"
@@ -2038,10 +2351,15 @@ export async function pollRunningHubTask(args = []) {
       if (controller?.signal.aborted) throw new Error("Task polling cancelled");
       const snapshot = await fetchTaskOutputsSnapshot(apiKey, taskId, { region, signal: controller?.signal, timeoutMs: 30000 });
       if (controller?.signal.aborted) throw new Error("Task polling cancelled");
-      const status = buildTaskStatusResponse(taskId, snapshot, "", { region });
-      updateTaskProgress(taskId, region, snapshot, status);
-      if (status.failed || status.outputUrl) void settleRunningHubBalanceWindow(region, apiKey, taskId, status);
-      if (status.outputUrl && !status.failed) {
+      const baseStatus = buildTaskStatusResponse(taskId, snapshot, "", { region });
+      updateTaskProgress(taskId, region, snapshot, baseStatus);
+      const status = await resolveRunningHubZipStatus(taskId, baseStatus, {
+        signal: controller?.signal,
+        timeoutMs: Math.max(60000, timeout)
+      });
+      const ready = hasStatusResult(status);
+      if (status.failed || ready) void settleRunningHubBalanceWindow(region, apiKey, taskId, status);
+      if (ready && !status.failed) {
         // AI optimization consumes text-result URLs, never the original response.
         const results = collectTxtResultCandidates(snapshot.result).map(item => ({ url: item.url }));
         return { ...status, ok: true, status: "SUCCEEDED", result: { results } };
@@ -2069,9 +2387,12 @@ export async function fetchRunningHubTaskStatus(args = []) {
     region,
     timeoutMs: Math.max(5000, Number(payload.timeoutMs) || 30000)
   });
-  const status = buildTaskStatusResponse(taskId, snapshot, "", { region });
-  updateTaskProgress(taskId, region, snapshot, status);
-  if (status.failed || status.outputUrl) void settleRunningHubBalanceWindow(region, apiKey, taskId, status);
+  const baseStatus = buildTaskStatusResponse(taskId, snapshot, "", { region });
+  updateTaskProgress(taskId, region, snapshot, baseStatus);
+  const status = await resolveRunningHubZipStatus(taskId, baseStatus, {
+    timeoutMs: Math.max(60000, Number(payload.timeoutMs) || 60000)
+  });
+  if (status.failed || hasStatusResult(status)) void settleRunningHubBalanceWindow(region, apiKey, taskId, status);
   return status;
 }
 

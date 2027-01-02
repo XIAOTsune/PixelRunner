@@ -197,6 +197,60 @@ export function getRunningHubSafeError(message, errorCode = null, httpStatus = 0
         undefined,
         pickLocaleText("任务已取消。", "Task cancelled.")
       );
+    } else if (/工作流返回的 ZIP 压缩包已加密/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipEncrypted",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 压缩包已加密，插件无法自动解压，请到平台任务详情下载后手动解压。",
+          "The workflow returned an encrypted ZIP archive. Download and extract it manually from the platform."
+        )
+      );
+    } else if (/工作流返回的 ZIP 使用了暂不支持的压缩格式/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipUnsupported",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 使用了暂不支持的压缩格式，请到平台任务详情下载后手动解压。",
+          "The workflow returned a ZIP archive with an unsupported compression method. Extract it manually from the platform."
+        )
+      );
+    } else if (/工作流返回的 ZIP 压缩包中未包含可识别的图片/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipNoImages",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 压缩包中未包含可识别的图片（仅支持 PNG / JPG / WebP）。",
+          "No supported images (PNG / JPG / WebP) were found inside the workflow's ZIP archive."
+        )
+      );
+    } else if (/工作流返回的 ZIP 压缩包体积超过安全限制/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipTooLarge",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 压缩包体积超过安全限制，请到平台任务详情手动下载解压。",
+          "The workflow's ZIP archive exceeds the safety size limit. Download and extract it manually from the platform."
+        )
+      );
+    } else if (/工作流返回的 ZIP 压缩包已损坏/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipCorrupt",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 压缩包已损坏或格式异常，请重试或到平台下载原文件。",
+          "The workflow's ZIP archive is corrupted or invalid. Retry or download it from the platform."
+        )
+      );
+    } else if (/工作流返回的 ZIP 压缩包下载失败/i.test(raw)) {
+      diagnostic = t(
+        "errors.runninghub.zipDownloadFailed",
+        undefined,
+        pickLocaleText(
+          "工作流返回的 ZIP 压缩包下载失败，请检查网络后重试或到平台下载原文件。",
+          "Failed to download the workflow's ZIP archive. Check your network and retry, or download it from the platform."
+        )
+      );
     } else {
       diagnostic = t(
         "errors.runninghub.genericFailed",

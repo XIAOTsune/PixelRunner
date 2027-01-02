@@ -10,7 +10,7 @@ export function createResultDelivery({
   global, modules, runState, getRunningTasks, logTask, decodeTransferChunkToUint8Array,
   updateRunButtonState, markLastResultPlaced, showLocalOriginal, setLastResult,
   refreshPhotoshopDocumentStatus, getResultDefaultLayerName, formatSelectionLabel,
-  getDocumentCanvasBounds, upsertRunningTask
+  getDocumentCanvasBounds, upsertRunningTask, resolveTempPreviewSrc
 }) {
   const AUTO_PLACEMENT_MAX_TEMP_FAILURES = 8;
   const AUTO_PLACEMENT_BLOCKED_MAX_WAIT_MS = 120000;
@@ -489,9 +489,11 @@ export function createResultDelivery({
         : errorType === "result-download"
           ? "结果地址已失效或返回内容不是图片，请到任务详情确认结果"
           : "可打开原图文件夹，将此张结果手动置入 Photoshop";
+    const remoteTaskId = String((currentTask && (currentTask.remoteTaskId || currentTask.taskId)) || normalizedTaskId);
+    modules.resultGallery?.resumeDeferredThumbnails?.(remoteTaskId, { allowRemote: errorType !== "result-download" });
     return upsertRunningTask({
       taskId: normalizedTaskId,
-      remoteTaskId: String((currentTask && (currentTask.remoteTaskId || currentTask.taskId)) || normalizedTaskId),
+      remoteTaskId,
       appName: String((currentTask && currentTask.appName) || options.appName || ""),
       status: "placement-failed",
       detail: `${prefix}：${message}。${retryHint}。`,
@@ -518,7 +520,7 @@ export function createResultDelivery({
 
     const statusRequest = buildTaskStatusRequest(remoteTaskId, task);
     const statusResult = await modules.runtime.callHost(statusRequest.method, statusRequest.args, {
-      timeoutMs: task.provider === "gemini" ? 65000 : 35000
+      timeoutMs: task.provider === "gemini" || !task.provider || task.provider === "runninghub" ? 65000 : 35000
     });
     if (statusResult && statusResult.failed) {
       throw new Error(String(statusResult.message || "云端任务未返回可用结果"));
@@ -587,9 +589,10 @@ export function createResultDelivery({
 
     const resultImage = response.resultImage && typeof response.resultImage === "object" ? response.resultImage : null;
     const prepared = { ...result, filePath, dataUrl: "", resultImage, cachedResult: true };
+    const outputIndex = Number(result.outputIndex) || 0;
     const task = findAutoPlacementTask(result);
     if (task) {
-      storeOutputReference(task, Number(result.outputIndex) || 0, {
+      storeOutputReference(task, outputIndex, {
         outputUrl,
         dataUrl: "",
         filePath,
@@ -599,6 +602,25 @@ export function createResultDelivery({
         placementRetryAt: 0,
         placementRetryCount: 0
       });
+    }
+    if (typeof resolveTempPreviewSrc === "function") {
+      const galleryItem = modules.resultGallery?.findItemByTaskId?.(prepared.taskId, outputIndex);
+      const taskOutput = task?.outputs?.[outputIndex];
+      const existingThumb = String(
+        taskOutput?.thumbnailSrc ||
+        (outputIndex === 0 ? task?.thumbnailSrc : "") ||
+        galleryItem?.thumbnailSrc ||
+        ""
+      ).trim();
+      if (!existingThumb) {
+        try {
+          const thumbSrc = await resolveTempPreviewSrc(filePath, String(response.mimeType || "image/png"));
+          if (thumbSrc) {
+            if (task) storeOutputReference(task, outputIndex, { thumbnailSrc: thumbSrc });
+            modules.resultGallery?.updateItemPreview?.(prepared.taskId, outputIndex, thumbSrc, { thumbnail: true });
+          }
+        } catch (_) {}
+      }
     }
     setLastResult({
       appName: prepared.appName,
@@ -691,6 +713,7 @@ export function createResultDelivery({
       modules.resultGallery?.markTaskReturned?.(taskId, true);
       if (task?.provider === "comfyui") modules.comfyui?.markTaskResultsReturned?.(taskId);
     }
+    modules.resultGallery?.resumeDeferredThumbnails?.(taskId);
     upsertRunningTask(patch);
   }
 
@@ -1150,6 +1173,7 @@ export function createResultDelivery({
       }
 
       modules.resultGallery?.markTaskReturned?.(result.taskId, true);
+      modules.resultGallery?.resumeDeferredThumbnails?.(result.taskId);
       const placedIndices = new Set(response?.placedIndices || []);
       const latestTask = findAutoPlacementTask(result) || task;
       const nextOutputs = (Array.isArray(latestTask.outputs) ? latestTask.outputs : []).map((output, outputIndex) => {

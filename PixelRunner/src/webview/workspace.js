@@ -83,7 +83,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     global, modules, runState, getRunningTasks, logTask, decodeTransferChunkToUint8Array,
     updateRunButtonState, markLastResultPlaced, showLocalOriginal, setLastResult,
     refreshPhotoshopDocumentStatus, getResultDefaultLayerName, formatSelectionLabel,
-    getDocumentCanvasBounds, upsertRunningTask
+    getDocumentCanvasBounds, upsertRunningTask, resolveTempPreviewSrc
   });
 
   const {
@@ -317,7 +317,7 @@ import { createTaskSubmission } from "./workspace/task-submission.js";
     const previewUrl = String(entry.previewDataUrl || "").trim();
 
     const filePath = String(entry.filePath || "").trim();
-    const outputUrl = String(entry.outputUrl || entry.url || "").trim();
+    const outputUrl = entry.deferRemoteThumbnail ? "" : String(entry.outputUrl || entry.url || "").trim();
     const mimeType = String(entry.mimeType || "image/png").trim() || "image/png";
 
     if (modules.runtime && typeof modules.runtime.callHost === "function" && modules.runtime.isPluginRuntime() && (filePath || outputUrl)) {

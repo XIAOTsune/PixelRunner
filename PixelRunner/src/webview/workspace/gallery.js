@@ -54,7 +54,7 @@ export function createGallery({
     return "";
   }
 
-  function recordResultToGallery(result, payload, { returned = false } = {}) {
+  function recordResultToGallery(result, payload, { returned = false, deferRemoteThumbnail = false } = {}) {
     if (!modules.resultGallery || typeof modules.resultGallery.addTaskResults !== "function") return [];
     const engine = isComfyRunPayload(payload)
       ? "comfyui"
@@ -67,6 +67,7 @@ export function createGallery({
     const batchGroupId = String((payload && payload._batchGroupId) || "");
     const batchIndex = Number(payload && payload._batchIndex) || 0;
     const batchTotal = Number(payload && payload._batchTotal) || 1;
+    const galleryOptions = deferRemoteThumbnail ? { deferRemoteThumbnail: true } : {};
     const multiOutputs = Array.isArray(result && result.outputs)
       ? result.outputs.filter((item) => item && (String(item.filePath || "").trim() || String(item.previewDataUrl || "").trim() || String(item.dataUrl || "").trim() || String(item.outputUrl || "").trim()))
       : [];
@@ -93,10 +94,14 @@ export function createGallery({
           originalPreviewSrc,
           sourceDocument: result.sourceDocument || null,
           returned: returned || item.placed === true
-        }))
+        })),
+        galleryOptions
       );
     }
 
+    const matchedTask = result?.taskId
+      ? getRunningTasks().find((t) => String(t.taskId || "") === String(result.taskId) || String(t.remoteTaskId || "") === String(result.taskId))
+      : null;
     return modules.resultGallery.addTaskResults([
       {
         taskId: String((result && result.taskId) || ""),
@@ -110,7 +115,7 @@ export function createGallery({
         outputUrl: String((result && result.outputUrl) || "").trim(),
         dataUrl: String((result && result.dataUrl) || "").trim(),
         mimeType: result?.mimeType,
-        thumbnailSrc: result?.thumbnailSrc || "",
+        thumbnailSrc: result?.thumbnailSrc || matchedTask?.thumbnailSrc || "",
         previewDataUrl: String((result && result.previewDataUrl) || "").trim(),
         filePath: String((result && result.filePath) || "").trim(),
         resultImage: (result && result.resultImage) || null,
@@ -118,7 +123,7 @@ export function createGallery({
         sourceDocument: (result && result.sourceDocument) || null,
         returned
       }
-    ]);
+    ], galleryOptions);
   }
 
   async function placeGalleryItem(item, { targetMode = "source" } = {}) {
