@@ -1,32 +1,60 @@
 {
   "schemaVersion": 1,
-  "version": "3.2.2",
-  "tag": "v3.2.2",
-  "publishedAt": "2026-12-29T14:13:34.928Z",
-  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.2",
-  "notes": "PixelRunner v3.2.2 正式发布：1. 恢复 Windows/macOS 桌面端插件内一键自动安装并加固本地 SHA-256 复核与降权安全重启 PS（旧版本回退保持手动下载防误覆盖）；2. 空间特效统一气流折射与散射流场并支持环境取色和分层输出，优化后期特效渲染与交互；3. 修复不规则选区捕获、非 RGB 文档兼容转换、任务卡片贴到当前文档及本地缓存预览读取；4. ComfyUI 支持 CR 与 PrimitiveString 节点（含 PSCT V2）、统一内置图库回贴管道并修复 SaveImageWebsocket 异步帧与超时断连；5. 修复 macOS 动态库链接与边缘缩放假死、Windows 联网助手退出 UAF，增强第三方生图与 RunningHub 轮询容错及取消响应。",
+  "version": "3.2.3",
+  "tag": "v3.2.3",
+  "publishedAt": "2027-01-02T14:25:44.712Z",
+  "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.3",
+  "notes": "PixelRunner v3.2.3 更新说明：\n- 修复 macOS 桌面版退出 Photoshop 时的主线程 ABBA 死锁假死，并对齐 Windows 桌面端非阻塞退出收尾\n- 重构多 RunningHub API 档案卡片管理，支持分区域筛选与工作台顶栏快捷切换\n- 优化第三方多图结果并发预下载，消除宿主已落盘或下载中时 WebView 重复 GET 远程链接\n- 新增 RunningHub 工作流回传 ZIP 图片自动解包支持（PNG/JPG/WebP），按自然顺序自动入画廊与回贴\n- 限制多图桥接内联预览累计体积预算，并新增宿主过期临时图片自动清理",
   "notesEn": "",
   "packages": {
     "desktop-macos": {
-      "name": "PixelRunner-Desktop-3.2.2d-macOS.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-Desktop-3.2.2d-macOS.zip",
-      "size": 11248810,
-      "sha256": "7364c0adcb3ed99130354915c97315a11a4cb893a277aa2e027b2d33d13c8744"
+      "name": "PixelRunner-Desktop-3.2.3d-macOS.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-Desktop-3.2.3d-macOS.zip",
+      "size": 11274698,
+      "sha256": "ac92f78f89bed645984b6a3048bcde09a216fdb7c570a3a5cc24cc15dda3cabf"
     },
     "desktop-win": {
-      "name": "PixelRunner-Desktop-3.2.2d-Windows.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-Desktop-3.2.2d-Windows.zip",
-      "size": 11493204,
-      "sha256": "5d6a4d0b6152fea956e180faf7469765ab7a0a8ec2b64014f8781fd11bd5f0e4"
+      "name": "PixelRunner-Desktop-3.2.3d-Windows.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-Desktop-3.2.3d-Windows.zip",
+      "size": 11516866,
+      "sha256": "b6b4848aec88079604594bf9a1c1637e2474c006257db054c9a77229600726f9"
     },
     "uxp-standard": {
-      "name": "PixelRunner-UXP-3.2.2.zip",
-      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-UXP-3.2.2.zip",
-      "size": 10427776,
-      "sha256": "4e513cf7b780e0fb9b1e6363a85ade02ab746110e2b8312f737bc64e9374284b"
+      "name": "PixelRunner-UXP-3.2.3.zip",
+      "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-UXP-3.2.3.zip",
+      "size": 10446321,
+      "sha256": "080f2abef83d224c0034c21ccefecc46e7b743985076d84cd8515ea97f69a23e"
     }
   },
   "history": [
+    {
+      "version": "3.2.3",
+      "tag": "v3.2.3",
+      "publishedAt": "2027-01-02T14:25:44.712Z",
+      "releaseUrl": "https://github.com/XIAOTsune/PixelRunner/releases/tag/v3.2.3",
+      "notes": "PixelRunner v3.2.3 更新说明：\n- 修复 macOS 桌面版退出 Photoshop 时的主线程 ABBA 死锁假死，并对齐 Windows 桌面端非阻塞退出收尾\n- 重构多 RunningHub API 档案卡片管理，支持分区域筛选与工作台顶栏快捷切换\n- 优化第三方多图结果并发预下载，消除宿主已落盘或下载中时 WebView 重复 GET 远程链接\n- 新增 RunningHub 工作流回传 ZIP 图片自动解包支持（PNG/JPG/WebP），按自然顺序自动入画廊与回贴\n- 限制多图桥接内联预览累计体积预算，并新增宿主过期临时图片自动清理",
+      "notesEn": "",
+      "packages": {
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.2.3d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-Desktop-3.2.3d-macOS.zip",
+          "size": 11274698,
+          "sha256": "ac92f78f89bed645984b6a3048bcde09a216fdb7c570a3a5cc24cc15dda3cabf"
+        },
+        "desktop-win": {
+          "name": "PixelRunner-Desktop-3.2.3d-Windows.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-Desktop-3.2.3d-Windows.zip",
+          "size": 11516866,
+          "sha256": "b6b4848aec88079604594bf9a1c1637e2474c006257db054c9a77229600726f9"
+        },
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.2.3.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.3/PixelRunner-UXP-3.2.3.zip",
+          "size": 10446321,
+          "sha256": "080f2abef83d224c0034c21ccefecc46e7b743985076d84cd8515ea97f69a23e"
+        }
+      }
+    },
     {
       "version": "3.2.2",
       "tag": "v3.2.2",
@@ -35,11 +63,11 @@
       "notes": "PixelRunner v3.2.2 正式发布：1. 恢复 Windows/macOS 桌面端插件内一键自动安装并加固本地 SHA-256 复核与降权安全重启 PS（旧版本回退保持手动下载防误覆盖）；2. 空间特效统一气流折射与散射流场并支持环境取色和分层输出，优化后期特效渲染与交互；3. 修复不规则选区捕获、非 RGB 文档兼容转换、任务卡片贴到当前文档及本地缓存预览读取；4. ComfyUI 支持 CR 与 PrimitiveString 节点（含 PSCT V2）、统一内置图库回贴管道并修复 SaveImageWebsocket 异步帧与超时断连；5. 修复 macOS 动态库链接与边缘缩放假死、Windows 联网助手退出 UAF，增强第三方生图与 RunningHub 轮询容错及取消响应。",
       "notesEn": "",
       "packages": {
-        "desktop-macos": {
-          "name": "PixelRunner-Desktop-3.2.2d-macOS.zip",
-          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-Desktop-3.2.2d-macOS.zip",
-          "size": 11248810,
-          "sha256": "7364c0adcb3ed99130354915c97315a11a4cb893a277aa2e027b2d33d13c8744"
+        "uxp-standard": {
+          "name": "PixelRunner-UXP-3.2.2.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-UXP-3.2.2.zip",
+          "size": 10427776,
+          "sha256": "4e513cf7b780e0fb9b1e6363a85ade02ab746110e2b8312f737bc64e9374284b"
         },
         "desktop-win": {
           "name": "PixelRunner-Desktop-3.2.2d-Windows.zip",
@@ -47,11 +75,11 @@
           "size": 11493204,
           "sha256": "5d6a4d0b6152fea956e180faf7469765ab7a0a8ec2b64014f8781fd11bd5f0e4"
         },
-        "uxp-standard": {
-          "name": "PixelRunner-UXP-3.2.2.zip",
-          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-UXP-3.2.2.zip",
-          "size": 10427776,
-          "sha256": "4e513cf7b780e0fb9b1e6363a85ade02ab746110e2b8312f737bc64e9374284b"
+        "desktop-macos": {
+          "name": "PixelRunner-Desktop-3.2.2d-macOS.zip",
+          "url": "https://github.com/XIAOTsune/PixelRunner/releases/download/v3.2.2/PixelRunner-Desktop-3.2.2d-macOS.zip",
+          "size": 11248810,
+          "sha256": "7364c0adcb3ed99130354915c97315a11a4cb893a277aa2e027b2d33d13c8744"
         }
       }
     },
